@@ -589,7 +589,7 @@ impl App {
         let theme =
             theme::load(theme_name).unwrap_or_else(|| theme::load("Visual Studio Dark").unwrap());
         let mut app = Self {
-            image_cell_pixels: (8, 16),
+            image_cell_pixels: crate::graphics::DEFAULT_CELL_PIXELS,
             graphics: crate::graphics::GraphicsState::default(),
             editors: Vec::new(),
             active: 0,

@@ -80,22 +80,46 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         return;
     }
     let protocol = app.graphics.protocol;
-    let native = protocol != crate::graphics::Protocol::HalfBlock;
+    let native = protocol.is_native();
     let (cw, ch) = app.image_cell_pixels;
-    let key = format!("{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}", app.active, canvas.x, canvas.y,
-        canvas.width, canvas.height, image.zoom, image.actual_pixels, image.pan_x, image.pan_y);
+    let dpi = app.graphics.dpi_scale;
+    // Cell size and DPI are part of the key: a font-size change that keeps
+    // the same column/row count still changes the physical placement, and a
+    // cached native payload sampled for the old size would go soft.
+    let key = format!("{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}x{}:{:.2}", app.active, canvas.x, canvas.y,
+        canvas.width, canvas.height, image.zoom, image.actual_pixels, image.pan_x, image.pan_y,
+        cw, ch, dpi);
+    let phys = (
+        u32::from(canvas.width) * u32::from(cw),
+        u32::from(canvas.height) * u32::from(ch),
+    );
     let (pixels, scale) = if native {
-        image.sample_pixels(u32::from(canvas.width) * u32::from(cw), u32::from(canvas.height) * u32::from(ch))
-    } else { image.sample(canvas.width, canvas.height) };
+        // Supersample the payload at the DPI scale; the placement still
+        // occupies the same cells and the terminal downscales it sharp.
+        let grid = crate::graphics::native_sample_size(canvas.width, canvas.height, (cw, ch), dpi);
+        image.sample_grid(grid.0, grid.1, phys.0, phys.1)
+    } else {
+        image.sample_cells(canvas.width, canvas.height, (cw, ch), protocol.subpixels())
+    };
     if native {
         app.graphics.stage(crate::graphics::Frame { key, area: canvas,
             image: pixels.clone(), protocol });
     }
-    let iw = pixels.width() as u16;
     if !native {
-        let ih = pixels.height().div_ceil(2) as u16;
+        let (sub_x, sub_y) = protocol.subpixels();
+        let iw = pixels.width().div_ceil(sub_x) as u16;
+        let ih = pixels.height().div_ceil(sub_y) as u16;
         let x0 = canvas.x + (canvas.width - iw) / 2;
         let y0 = canvas.y + (canvas.height - ih) / 2;
+        // A sample past the sampled edge (odd fit dimensions) is transparent,
+        // so it composites to the checkerboard stage like real alpha does.
+        let sample = |x: u32, y: u32| -> [u8; 4] {
+            if x < pixels.width() && y < pixels.height() {
+                pixels.get_pixel(x, y).0
+            } else {
+                [0, 0, 0, 0]
+            }
+        };
         for y in 0..ih {
             for x in 0..iw {
                 let checker = if (x / 2 + y) % 2 == 0 {
@@ -103,16 +127,28 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
                 } else {
                     mix(stage, pal.fg, 0.16)
                 };
-                let top = pixels.get_pixel(u32::from(x), u32::from(y) * 2).0;
-                let bottom = if u32::from(y) * 2 + 1 < pixels.height() {
-                    pixels.get_pixel(u32::from(x), u32::from(y) * 2 + 1).0
+                let (symbol, fg, bg) = if protocol == crate::graphics::Protocol::Quadrant {
+                    // TL, TR, BL, BR subpixels, composited first so alpha
+                    // participates in the two-color partition honestly.
+                    let subpixels = [
+                        sample(u32::from(x) * 2, u32::from(y) * 2),
+                        sample(u32::from(x) * 2 + 1, u32::from(y) * 2),
+                        sample(u32::from(x) * 2, u32::from(y) * 2 + 1),
+                        sample(u32::from(x) * 2 + 1, u32::from(y) * 2 + 1),
+                    ]
+                    .map(|px| match composite(px, checker) {
+                        Color::Rgb(r, g, b) => [r, g, b],
+                        _ => [0, 0, 0],
+                    });
+                    let (ch, fg, bg) = crate::graphics::quadrant_cell(subpixels);
+                    (ch.to_string(), Color::Rgb(fg[0], fg[1], fg[2]), Color::Rgb(bg[0], bg[1], bg[2]))
                 } else {
-                    [0, 0, 0, 0]
+                    let top = sample(u32::from(x), u32::from(y) * 2);
+                    let bottom = sample(u32::from(x), u32::from(y) * 2 + 1);
+                    ("▀".to_string(), composite(top, checker), composite(bottom, checker))
                 };
                 if let Some(cell) = buf.cell_mut((x0 + x, y0 + y)) {
-                    cell.set_symbol("▀")
-                        .set_fg(composite(top, checker))
-                        .set_bg(composite(bottom, checker));
+                    cell.set_symbol(&symbol).set_fg(fg).set_bg(bg);
                 }
             }
         }
@@ -122,7 +158,8 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         buf,
         area.x + 1,
         foot,
-        &format!("{} · {:.0}% · 1 = 1:1 · arrows pan", app.graphics.protocol.label(), scale * 100.0),
+        &format!("{}{} · {:.0}% · 1 = 1:1 · arrows pan", app.graphics.protocol.label(),
+            if native { format!(" · {dpi:.1}× DPI") } else { String::new() }, scale * 100.0),
         fgbg(pal.sidebar_dim, pal.bg),
         area.right(),
     );

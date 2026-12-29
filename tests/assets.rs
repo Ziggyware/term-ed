@@ -175,7 +175,14 @@ fn image_canvas_supports_resize_touch_targets_zoom_and_pan() {
         let text = b.content.iter().map(|c| c.symbol()).collect::<String>();
         assert!(text.contains("IMAGE PREVIEW"));
         assert!(text.contains("8 × 6"));
-        assert!(text.contains('▀'));
+        // Default rendering is the 2×2 quadrant grid, not half-blocks.
+        assert!(
+            text.chars().any(|c| "█▀▄▌▐▚▞▘▝▖▗▛▜▙▟".contains(c)),
+            "no quadrant block in {w}×{h} frame"
+        );
+        if w >= 80 {
+            assert!(text.contains("Quadrant · 2×2/cell"), "{text}");
+        }
         assert!(
             a.layout
                 .click_items

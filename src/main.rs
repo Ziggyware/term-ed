@@ -68,6 +68,11 @@ struct Args {
     /// (These turn on automatically below 80 columns.)
     #[arg(long, env = "TERMED_MOBILE")]
     mobile: bool,
+    /// High-DPI scale for native image graphics: sample image payloads at
+    /// this multiple of their display size (1.0–4.0, default 2.0, or
+    /// TERMED_DPI). Block-glyph rendering always uses the densest grid.
+    #[arg(long, value_name = "SCALE")]
+    dpi: Option<f32>,
     /// Never show the touch toolbar.
     #[arg(long)]
     no_toolbar: bool,
@@ -238,12 +243,16 @@ fn main() -> Result<()> {
     if args.no_toolbar {
         app.settings.toolbar = Some(false);
     }
+    if let Some(dpi) = args.dpi {
+        app.graphics.dpi_scale = termed::graphics::clamp_dpi_scale(dpi)
+            .ok_or_else(|| anyhow::anyhow!("--dpi must be a positive number (1.0–4.0)"))?;
+    }
 
     let mut terminal = ratatui::init();
-    if let Ok(size) = ratatui::crossterm::terminal::window_size()
-        && size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0 {
-            app.image_cell_pixels = ((size.width / size.columns).max(1), (size.height / size.rows).max(1));
-        }
+    if let Ok(size) = ratatui::crossterm::terminal::window_size() {
+        app.image_cell_pixels = termed::graphics::cell_pixels(
+            size.width, size.height, size.columns, size.rows, app.image_cell_pixels);
+    }
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     let mut out = stdout();
     execute!(
@@ -290,8 +299,8 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
             }
             let mut graphics_failed = false;
             if let Err(e) = app.graphics.present(&mut stdout()) {
-                app.graphics.protocol = termed::graphics::Protocol::HalfBlock;
-                app.toast(format!("Native graphics unavailable ({e}); using half-blocks"), termed::app::ToastKind::Info);
+                app.graphics.protocol = termed::graphics::Protocol::Quadrant;
+                app.toast(format!("Native graphics unavailable ({e}); using quadrant blocks"), termed::app::ToastKind::Info);
                 graphics_failed = true;
             }
             dirty = graphics_failed;
@@ -312,8 +321,11 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
         if event::poll(timeout)? {
             let event = event::read()?;
             if matches!(event, event::Event::Resize(..)) {
-                if let Ok(size) = ratatui::crossterm::terminal::window_size() && size.columns > 0 && size.rows > 0 {
-                    app.image_cell_pixels = ((size.width / size.columns).max(1), (size.height / size.rows).max(1));
+                // Zero pixel dimensions (common on Windows) keep the known
+                // cell size instead of collapsing it to 1×1.
+                if let Ok(size) = ratatui::crossterm::terminal::window_size() {
+                    app.image_cell_pixels = termed::graphics::cell_pixels(
+                        size.width, size.height, size.columns, size.rows, app.image_cell_pixels);
                 }
                 app.graphics.last_resize();
             }

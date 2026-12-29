@@ -33,7 +33,16 @@ pub fn image_extension(path: &std::path::Path) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ViewKey { width: u32, height: u32, zoom: i8, actual: bool, x: i32, y: i32 }
+struct ViewKey {
+    width: u32,
+    height: u32,
+    phys_width: u32,
+    phys_height: u32,
+    zoom: i8,
+    actual: bool,
+    x: i32,
+    y: i32,
+}
 
 pub struct ImageView {
     pub pixels: RgbaImage,
@@ -153,37 +162,96 @@ impl ImageView {
         self.zoom_by(d);
     }
 
+    /// Sample for a `cols × rows` cell canvas at the default cell size,
+    /// using the 2×2 quadrant subpixel grid.
     pub fn sample(&mut self, cols: u16, rows: u16) -> (&RgbaImage, f64) {
-        self.sample_pixels(u32::from(cols.max(1)), u32::from(rows.max(1)) * 2)
+        self.sample_cells(cols, rows, crate::graphics::DEFAULT_CELL_PIXELS, (2, 2))
     }
 
+    /// Sample for a cell canvas: `sub` is the subpixel grid per cell
+    /// (2×2 quadrant, 1×2 half-block) and `cell` the cell's pixel size, so
+    /// the fit uses the canvas's real physical aspect ratio instead of
+    /// assuming every font cell is exactly 1:2.
+    pub fn sample_cells(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell: (u16, u16),
+        sub: (u32, u32),
+    ) -> (&RgbaImage, f64) {
+        let cols = u32::from(cols.max(1));
+        let rows = u32::from(rows.max(1));
+        self.sample_grid(
+            cols * sub.0.max(1),
+            rows * sub.1.max(1),
+            cols * u32::from(cell.0.max(1)),
+            rows * u32::from(cell.1.max(1)),
+        )
+    }
+
+    /// Sample at exactly one sample per physical pixel.
+    pub fn sample_pixels(&mut self, width: u32, height: u32) -> (&RgbaImage, f64) {
+        self.sample_grid(width, height, width, height)
+    }
+
+    /// Sample onto a `width × height` grid that will be displayed at
+    /// `phys_width × phys_height` physical pixels. Keeping the grid and the
+    /// physical size separate is what makes high-DPI rendering correct:
+    /// a native payload supersampled 2× (grid = 2× physical) and a quadrant
+    /// canvas (grid = 2×2 samples per cell, each sample taller than wide)
+    /// both fit, zoom and pan by physical size, so 1:1 means one source
+    /// pixel per display pixel in every protocol. The returned scale is
+    /// physical pixels per source pixel.
+    ///
     /// One resize only. Fit uses a cached 2× reduction pyramid and a
     /// premultiplied-alpha Lanczos filter; magnification uses nearest pixels.
     /// Pan is applied BEFORE resizing, so fit, 1:1 and native graphics agree.
-    pub fn sample_pixels(&mut self, width: u32, height: u32) -> (&RgbaImage, f64) {
+    pub fn sample_grid(
+        &mut self,
+        width: u32,
+        height: u32,
+        phys_width: u32,
+        phys_height: u32,
+    ) -> (&RgbaImage, f64) {
         let width = width.max(1);
         let height = height.max(1);
-        let scale = self.scale_for(width, height);
+        let phys_width = phys_width.max(1);
+        let phys_height = phys_height.max(1);
+        let scale = self.scale_for(phys_width, phys_height);
+        // Physical pixels covered by one grid sample, per axis. Below 1.0
+        // the grid supersamples the display; above 1.0 (block protocols)
+        // each sample spans several display pixels.
+        let px_per_sample_x = f64::from(phys_width) / f64::from(width);
+        let px_per_sample_y = f64::from(phys_height) / f64::from(height);
         let iw = self.pixels.width();
         let ih = self.pixels.height();
-        let scaled_w = (f64::from(iw) * scale).round().max(1.0) as u32;
-        let scaled_h = (f64::from(ih) * scale).round().max(1.0) as u32;
+        let scaled_w = (f64::from(iw) * scale / px_per_sample_x).round().max(1.0) as u32;
+        let scaled_h = (f64::from(ih) * scale / px_per_sample_y).round().max(1.0) as u32;
         let out_w = width.min(scaled_w);
         let out_h = height.min(scaled_h);
         self.pan_x = self.pan_x.clamp(0, scaled_w.saturating_sub(out_w) as i32);
         self.pan_y = self.pan_y.clamp(0, scaled_h.saturating_sub(out_h) as i32);
-        let key = ViewKey { width, height, zoom: self.zoom, actual: self.actual_pixels,
-            x: self.pan_x, y: self.pan_y };
+        let key = ViewKey { width, height, phys_width, phys_height, zoom: self.zoom,
+            actual: self.actual_pixels, x: self.pan_x, y: self.pan_y };
         if self.cache.as_ref().is_none_or(|(k,_)| *k != key) {
-            let sx = (f64::from(self.pan_x) / scale).floor() as u32;
-            let sy = (f64::from(self.pan_y) / scale).floor() as u32;
-            let sw = ((f64::from(out_w) / scale).ceil() as u32).saturating_add(1).min(iw - sx);
-            let sh = ((f64::from(out_h) / scale).ceil() as u32).saturating_add(1).min(ih - sy);
+            let sx = ((f64::from(self.pan_x) * px_per_sample_x / scale).floor() as u32).min(iw - 1);
+            let sy = ((f64::from(self.pan_y) * px_per_sample_y / scale).floor() as u32).min(ih - 1);
+            let sw = ((f64::from(out_w) * px_per_sample_x / scale).ceil() as u32).saturating_add(1).min(iw - sx);
+            let sh = ((f64::from(out_h) * px_per_sample_y / scale).ceil() as u32).saturating_add(1).min(ih - sy);
             let crop = image::imageops::crop_imm(&self.pixels, sx, sy, sw, sh).to_image();
-            let result = if scale >= 1.0 && (scale - scale.round()).abs() < 0.001 {
+            // Filter choice follows samples per source pixel, not physical
+            // scale: a 2× supersampled payload at 1:1 magnifies each source
+            // pixel to exactly 2×2 samples and must stay nearest, while a
+            // quadrant canvas downsamples hard even at a large physical fit.
+            let sample_scale_x = scale / px_per_sample_x;
+            let sample_scale_y = scale / px_per_sample_y;
+            let integer_magnification = [sample_scale_x, sample_scale_y]
+                .iter()
+                .all(|s| *s >= 1.0 && (s - s.round()).abs() < 0.001);
+            let result = if integer_magnification {
                 image::imageops::resize(&crop, out_w, out_h, image::imageops::FilterType::Nearest)
             } else {
-                let source = if scale < 0.5 {
+                let source = if sample_scale_x.min(sample_scale_y) < 0.5 {
                     if self.mipmap.is_none() {
                         self.mipmap = Some(resize_premultiplied(&self.pixels,
                             (iw / 2).max(1), (ih / 2).max(1), image::imageops::FilterType::Triangle));
@@ -221,4 +289,67 @@ fn resize_premultiplied(image: &RgbaImage, width: u32, height: u32, filter: imag
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(width: u32, height: u32) -> ImageView {
+        ImageView {
+            pixels: RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
+            }),
+            original: Vec::new(),
+            format: "PNG".into(),
+            zoom: 0,
+            actual_pixels: false,
+            pan_x: 0,
+            pan_y: 0,
+            cache: None,
+            mipmap: None,
+        }
+    }
+
+    #[test]
+    fn quadrant_grid_doubles_horizontal_resolution_at_physical_aspect() {
+        // 100×30 cells of 10×20 px: a 1000×600 physical canvas. A square
+        // image fits by height at 600 physical px, which is 120 quadrant
+        // samples wide (5 physical px each) by 60 tall (10 each) — the
+        // samples are tall, the displayed image is not distorted.
+        let mut image = view(600, 600);
+        let (pixels, scale) = image.sample_cells(100, 30, (10, 20), (2, 2));
+        assert_eq!(pixels.dimensions(), (120, 60));
+        assert_eq!(scale, 1.0);
+        // Half-blocks sample the same fit at half the horizontal density.
+        let (pixels, _) = image.sample_cells(100, 30, (10, 20), (1, 2));
+        assert_eq!(pixels.dimensions(), (60, 60));
+    }
+
+    #[test]
+    fn actual_size_is_one_source_pixel_per_display_pixel_in_every_grid() {
+        let mut image = view(400, 200);
+        image.actual_size();
+        // Native payload supersampled 2×: grid 2000×1200 over a 1000×600
+        // placement holds the whole image at 2 samples per source pixel.
+        let (pixels, scale) = image.sample_grid(2000, 1200, 1000, 600);
+        assert_eq!((pixels.dimensions(), scale), ((800, 400), 1.0));
+        // Quadrant canvas: each sample covers 5×10 display pixels, so the
+        // same 1:1 image occupies 80×20 samples — physically identical.
+        let (pixels, scale) = image.sample_cells(100, 30, (10, 20), (2, 2));
+        assert_eq!((pixels.dimensions(), scale), ((80, 20), 1.0));
+    }
+
+    #[test]
+    fn supersampled_fit_keeps_the_physical_scale() {
+        // Fit scale is physical px per source px regardless of grid density,
+        // so the viewer's percentage does not double with the DPI scale.
+        let mut image = view(2000, 1000);
+        let (pixels, scale) = image.sample_grid(2000, 1200, 1000, 600);
+        assert_eq!(scale, 0.5);
+        assert_eq!(pixels.dimensions(), (2000, 1000));
+        let (pixels, scale) = image.sample_pixels(1000, 600);
+        assert_eq!(scale, 0.5);
+        assert_eq!(pixels.dimensions(), (1000, 500));
+    }
 }

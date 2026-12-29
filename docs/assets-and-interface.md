@@ -12,6 +12,26 @@
 | **Fit**, **1:1**, **−**, **+** | Click/tap viewer controls |
 | **Export…** / `Ctrl+Alt+S` | Export original image to file |
 
+### Rendering & DPI
+
+Images render at the highest density the terminal supports:
+
+- **Kitty / Ghostty / WezTerm / iTerm2**: native full-color placements,
+  supersampled at **2× DPI** by default (payload sampled at twice the
+  display size, downscaled by the terminal, bounded to 4 megapixels).
+  Change it with `--dpi <1.0–4.0>` or `TERMED_DPI`.
+- **Every other terminal** (Windows Terminal, conhost, …): **quadrant
+  blocks**, a 2×2 subpixel grid per cell with a least-error two-color
+  partition per cell — twice the horizontal resolution of half-blocks,
+  fitted against the real cell aspect ratio.
+- `1` (actual size) means one source pixel per display pixel in every
+  protocol; the footer percentage is physical display scale.
+- Overrides: `TERMED_IMAGE_PROTOCOL=kitty|iterm2|quadrant|half-block`
+  (half-block is the 1×2 grid, for fonts without quadrant glyphs) and
+  `TERMED_CELL_PIXELS=10x20` when the terminal reports a cell size that
+  does not match its font. Terminals that report no pixel size keep the
+  last known cell size instead of collapsing to 1×1.
+
 ## ZIP Files
 
 ### Browse as folder
