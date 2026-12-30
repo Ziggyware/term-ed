@@ -102,7 +102,8 @@ impl ChordDecoder {
         if !self.held.is_empty() || self.pressed.is_empty() {
             return None;
         }
-        let chord: Vec<String> = self.pressed.drain().collect();
+        // BTreeSet has no `drain`; take + into_iter keeps sorted order.
+        let chord: Vec<String> = std::mem::take(&mut self.pressed).into_iter().collect();
         let refs: Vec<&str> = chord.iter().map(|s| s.as_str()).collect();
         match self.layout.lookup(&refs) {
             Some(output) => {
