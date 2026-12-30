@@ -324,6 +324,9 @@ pub struct Agent {
     pub stall_after: Duration,
     /// Real-time AG-UI streaming hub.
     pub agui: crate::agui::AGUIHub,
+    /// AV-81 Agent Face Theatre troupe, synced from the transcript
+    /// snapshot by the agent panel on every frame.
+    pub faces: crate::avant::faces::Troupe,
 }
 
 impl Agent {
@@ -373,6 +376,7 @@ impl Agent {
             stall_noted: false,
             stall_after: Duration::from_secs(25),
             agui: crate::agui::AGUIHub::new(),
+            faces: crate::avant::faces::Troupe::new("agent"),
         }
     }
 
