@@ -403,6 +403,7 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
     let code_st = Style::default().fg(pal.match_fg);
     let code_bg = mix(panel_bg, Color::Black, 0.35);
     let mut in_fence = false;
+    let mut fence_no = 0usize;
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut li = 0usize;
     while li < raw_lines.len() {
@@ -411,6 +412,7 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
         let line = raw.trim_end();
         if line.trim_start().starts_with("```") {
             if !in_fence {
+                fence_no = 0;
                 let lang = line.trim_start().trim_start_matches('`').trim();
                 if !lang.is_empty() {
                     rows.push(Row {
@@ -427,9 +429,18 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
             continue;
         }
         if in_fence {
-            for c in chunk(line, w.saturating_sub(1)) {
+            fence_no += 1;
+            for (k, c) in chunk(line, w.saturating_sub(3)).into_iter().enumerate() {
+                let num = if k == 0 {
+                    format!("{fence_no:>2} ")
+                } else {
+                    "   ".to_string()
+                };
                 rows.push(Row {
-                    spans: vec![(format!(" {c}"), Style::default().fg(pal.fg))],
+                    spans: vec![
+                        (num, Style::default().fg(pal.popup_dim)),
+                        (c, Style::default().fg(pal.fg)),
+                    ],
                     bg: Some(code_bg),
                     ..Default::default()
                 });
@@ -460,9 +471,22 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
             }
             let aligned = align_table(&block, w);
             let multi = block.len() > 1;
+            let zebra_bg = mix(panel_bg, pal.fg, 0.045);
             for (ri, l) in aligned.into_iter().enumerate() {
+                let lw = usize::from(width(&l));
                 let st = if ri == 0 && multi { bold(base) } else { base };
-                rows.push(Row::text(l, st));
+                let bg = if ri % 2 == 1 { Some(zebra_bg) } else { None };
+                rows.push(Row {
+                    spans: vec![(l, st)],
+                    bg,
+                    ..Default::default()
+                });
+                if ri == 0 && multi {
+                    rows.push(Row::text(
+                        "─".repeat(lw.min(w)),
+                        Style::default().fg(pal.border),
+                    ));
+                }
             }
             continue;
         }
@@ -511,7 +535,10 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
                 ("• ".to_string(), b, base, "  ")
             }
         } else if let Some((num, rest)) = parse_ordered_list(trimmed) {
-            (num.to_string(), rest, base, "   ")
+            let digits = num.trim_end().trim_end_matches('.');
+            let p = format!("{:>2}. ", digits);
+            let ind = if p.len() >= 5 { "     " } else { "    " };
+            (p, rest, base, ind)
         } else if let Some(q) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>')) {
             ("▎ ".to_string(), q.trim_start(), dim.add_modifier(Modifier::ITALIC), "  ")
         } else {
@@ -613,6 +640,7 @@ fn entry_fingerprint(app: &App, i: usize, working: bool) -> u64 {
         Entry::User(t) => {
             0u8.hash(&mut hasher);
             t.hash(&mut hasher);
+            user_turn_ordinal(&a.entries, i).hash(&mut hasher);
         }
         Entry::Agent(t) => {
             1u8.hash(&mut hasher);
@@ -643,6 +671,13 @@ fn entry_fingerprint(app: &App, i: usize, working: bool) -> u64 {
             if matches!(t.status, ToolStatus::Pending | ToolStatus::Running) {
                 spinner().hash(&mut hasher);
             }
+            let prev_tool = i > 0 && matches!(a.entries[i - 1], Entry::Tool(_));
+            let next_tool = matches!(a.entries.get(i + 1), Some(Entry::Tool(_)));
+            prev_tool.hash(&mut hasher);
+            next_tool.hash(&mut hasher);
+            if is_delegate_card(t) {
+                delegate_lane(&a.entries, i).hash(&mut hasher);
+            }
         }
         Entry::Plan(items) => {
             4u8.hash(&mut hasher);
@@ -664,6 +699,7 @@ fn entry_fingerprint(app: &App, i: usize, working: bool) -> u64 {
             6u8.hash(&mut hasher);
             text.hash(&mut hasher);
             error.hash(&mut hasher);
+            notice_run(&a.entries, i).hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -768,6 +804,7 @@ struct TurnTotals {
     tools: usize,
     done: usize,
     failed: usize,
+    running: usize,
     files: usize,
     added: usize,
     removed: usize,
@@ -784,7 +821,7 @@ fn turn_totals(entries: &[Entry]) -> TurnTotals {
                 match t.status {
                     ToolStatus::Done => totals.done += 1,
                     ToolStatus::Failed => totals.failed += 1,
-                    _ => {}
+                    ToolStatus::Pending | ToolStatus::Running => totals.running += 1,
                 }
                 for d in &t.diffs {
                     let key = d.path.display().to_string();
@@ -817,6 +854,9 @@ fn tx_status_line(app: &App, w: usize, working: bool) -> Option<Row> {
         if totals.tools > 0 {
             parts.push(format!("{} tools", totals.tools));
         }
+        if totals.running >= 2 {
+            parts.push(format!("⧉ {} in parallel", totals.running));
+        }
         for e in a.entries.iter().rev() {
             if let Entry::Plan(items) = e {
                 if !items.is_empty() {
@@ -827,7 +867,9 @@ fn tx_status_line(app: &App, w: usize, working: bool) -> Option<Row> {
                 break;
             }
         }
-        let text = format!("{} {name} · {}", spinner(), parts.join(" · "));
+        // Steady ● anchor: the status line above carries the
+        // spinner; this line stays still so the eye can rest.
+        let text = format!("● {name} · {}", parts.join(" · "));
         Some(Row::text(
             ellipsize(&text, w),
             Style::default().fg(pal.accent),
@@ -856,6 +898,9 @@ fn tx_status_line(app: &App, w: usize, working: bool) -> Option<Row> {
                 s.push_str(&format!(" {}✗", totals.failed));
             }
             parts.push(s);
+        }
+        if totals.running > 0 {
+            parts.push(format!("⧉ {} running", totals.running));
         }
         if totals.files > 0 {
             parts.push(format!("{} files", totals.files));
@@ -889,11 +934,39 @@ fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
     if t.tools > 0 {
         parts.push(format!("{} tools", t.tools));
     }
+    if t.running > 0 {
+        parts.push(format!("⧉ {} running", t.running));
+    }
     if t.files > 0 {
         parts.push(format!("{} files", t.files));
     }
     if t.added + t.removed > 0 {
         parts.push(format!("+{} −{}", t.added, t.removed));
+    }
+    // Parallel supervision stays visible even with the AV-81
+    // stage off: live overwatch tasks, whatever their state.
+    {
+        use crate::supervision::Status as TaskStatus;
+        let live = app
+            .automation
+            .overwatch
+            .records
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.status,
+                    TaskStatus::Queued
+                        | TaskStatus::Running
+                        | TaskStatus::WaitingChild
+                        | TaskStatus::WaitingPermission
+                        | TaskStatus::Stalled
+                        | TaskStatus::Orphaned
+                )
+            })
+            .count();
+        if live > 0 {
+            parts.push(format!("◎ {live} live"));
+        }
     }
     Some(Row::text(
         ellipsize(&parts.join(" · "), w),
@@ -931,23 +1004,39 @@ fn entry_rows(
             // an envelope glyph heads only the slip's first row.
             let mut slip_open = paper_post;
             let mut first_row = true;
+            let turn_no = user_turn_ordinal(&a.entries, i);
+            let wrap_w = if paper_post {
+                w.saturating_sub(2)
+            } else {
+                w.saturating_sub(7)
+            };
             for line in t.lines() {
-                for l in wrap_text(line, w.saturating_sub(2)) {
-                    let mut spans = Vec::with_capacity(3);
+                for l in wrap_text(line, wrap_w) {
+                    let mut spans = Vec::with_capacity(4);
+                    let is_first = first_row;
                     if slip_open {
                         spans.push((
                             "✉ ".into(),
                             bold(Style::default().fg(pal.accent)),
                         ));
                         slip_open = false;
-                    } else if first_row {
+                    } else if is_first {
+                        spans.push((
+                            format!("{turn_no:02} "),
+                            Style::default().fg(pal.popup_dim),
+                        ));
                         spans.push((
                             "› ".into(),
                             bold(Style::default().fg(pal.accent)),
                         ));
                     }
                     first_row = false;
-                    spans.push(("▍ ".into(), Style::default().fg(pal.accent)));
+                    let bar_st = if is_first {
+                        Style::default().fg(pal.accent)
+                    } else {
+                        Style::default().fg(pal.popup_dim)
+                    };
+                    spans.push(("▍ ".into(), bar_st));
                     spans.push((l, bold(Style::default().fg(pal.tab_active_fg))));
                     rows.push(Row {
                         spans,
@@ -988,15 +1077,17 @@ fn entry_rows(
                 return rows;
             }
             if i == last && working {
-                for l in wrap_text(&format!("∴ {text}"), w)
+                let shown: Vec<String> = wrap_text(&format!("∴ {text}"), w.saturating_sub(2))
                     .into_iter()
                     .rev()
                     .take(3)
                     .collect::<Vec<_>>()
                     .into_iter()
                     .rev()
-                {
-                    rows.push(Row::text(l, st));
+                    .collect();
+                for (k, l) in shown.into_iter().enumerate() {
+                    let line = if k == 0 { l } else { format!("· {l}") };
+                    rows.push(Row::text(line, st));
                 }
             } else {
                 let first = text.lines().next().unwrap_or("");
@@ -1034,7 +1125,7 @@ fn entry_rows(
             };
             let title = ellipsize(
                 &format!("{} {title}", tool_icon(&t.kind)),
-                w.saturating_sub(3),
+                w.saturating_sub(if is_delegate_card(t) { 12 } else { 3 }),
             );
             let status_word = match t.status {
                 ToolStatus::Pending => "pending",
@@ -1047,12 +1138,55 @@ fn entry_rows(
                 ToolStatus::Running => Style::default().fg(pal.accent),
                 _ => Style::default().fg(pal.popup_dim),
             };
+            // Parallelism cues: a ┆ rail when this card sits in a
+            // run of adjacent tool cards, a ∥ lane tag (with a
+            // trailing ∥ bookend) on delegate cards, and a ⧉ size
+            // tag closing a batch. All neighbor-derived state is
+            // in the fingerprint, so cached rows stay correct.
+            let prev_tool = i > 0 && matches!(a.entries[i - 1], Entry::Tool(_));
+            let next_tool = matches!(a.entries.get(i + 1), Some(Entry::Tool(_)));
+            let in_batch = prev_tool || next_tool;
+            let delegate = is_delegate_card(t);
+            let lane = if delegate {
+                delegate_lane(&a.entries, i)
+            } else {
+                0
+            };
+            let batch_tag = if in_batch && !next_tool {
+                let mut len = 1usize;
+                let mut j = i;
+                while j > 0 && matches!(a.entries[j - 1], Entry::Tool(_)) {
+                    len += 1;
+                    j -= 1;
+                }
+                (len >= 2).then_some(len)
+            } else {
+                None
+            };
+            let mut title_spans: Vec<(String, Style)> = Vec::with_capacity(6);
+            if in_batch {
+                title_spans.push(("┆ ".into(), Style::default().fg(pal.popup_dim)));
+            }
+            title_spans.push((format!("{mark} "), mark_st));
+            if delegate {
+                title_spans.push((
+                    format!("∥{lane} "),
+                    Style::default().fg(pal.accent),
+                ));
+            }
+            title_spans.push((title, Style::default().fg(pal.fg)));
+            title_spans.push((format!(" · {status_word}"), status_st));
+            if delegate {
+                title_spans.push((" ∥".into(), Style::default().fg(pal.popup_dim)));
+            }
+            if let Some(len) = batch_tag {
+                title_spans.push((
+                    format!(" ⧉{len}"),
+                    Style::default().fg(pal.popup_dim),
+                ));
+            }
             rows.push(Row {
-                spans: vec![
-                    (format!("{mark} "), mark_st),
-                    (title, Style::default().fg(pal.fg)),
-                    (format!(" · {status_word}"), status_st),
-                ],
+                spans: title_spans,
                 target: loc.map(|(p, l)| AgentTarget::OpenFile(p, l)),
                 ..Default::default()
             });
@@ -1092,7 +1226,7 @@ fn entry_rows(
                     let rem = d.old.as_deref().map_or(0, |o| o.lines().count());
                     rows.push(Row {
                         spans: vec![(
-                            format!("  {rel} +{add} −{rem}"),
+                            format!("  {rel} +{add:>3} −{rem:>3}"),
                             Style::default().fg(pal.popup_dim),
                         )],
                         target: target.clone(),
@@ -1120,7 +1254,7 @@ fn entry_rows(
                     } else {
                         (mix(panel_bg, pal.diff_added, 0.28), pal.fg)
                     };
-                    let avail = w.saturating_sub(if paper_post { 7 } else { 4 });
+                    let avail = w.saturating_sub(if paper_post { 7 } else { 5 });
                     for (k, c) in chunk(text, avail).into_iter().enumerate() {
                         if paper_post {
                             let ruled = if li % 2 == 0 {
@@ -1167,9 +1301,9 @@ fn entry_rows(
                             });
                         } else {
                             let s = if k == 0 {
-                                format!("  {sign} {c}")
+                                format!("{:>2} {sign} {c}", li + 1)
                             } else {
-                                format!("    {c}")
+                                format!("{:>2}  {c}", li + 1)
                             };
                             rows.push(Row {
                                 spans: vec![(s, Style::default().fg(fgc))],
@@ -1219,8 +1353,9 @@ fn entry_rows(
                     add += d.new.lines().count();
                     rem += d.old.as_deref().map_or(0, |o| o.lines().count());
                 }
+                paths.sort();
                 let names = paths.join(", ");
-                let label = format!("  ↳ {names} · +{add} −{rem}");
+                let label = format!("  ↳ {names} · +{add:>3} −{rem:>3}");
                 rows.push(Row::text(ellipsize(&label, w), dim));
             }
             if t.diffs.is_empty()
@@ -1252,11 +1387,21 @@ fn entry_rows(
         }
         Entry::Plan(items) => {
             let done = items.iter().filter(|(_, s)| *s == PlanStatus::Done).count();
+            let running_n = items
+                .iter()
+                .filter(|(_, s)| *s == PlanStatus::Running)
+                .count();
+            let pct = if items.is_empty() {
+                0
+            } else {
+                done * 100 / items.len()
+            };
             let meter = crate::avant::faces::plan_meter(done, items.len(), 5);
-            rows.push(Row::text(
-                ellipsize(&format!("Plan {done}/{} {meter}", items.len()), w),
-                bold(dim),
-            ));
+            let mut head = format!("Plan {done}/{} · {pct:>3}% {meter}", items.len());
+            if running_n > 1 {
+                head.push_str(&format!(" ⧉×{running_n}"));
+            }
+            rows.push(Row::text(ellipsize(&head, w), bold(dim)));
             for (c, s) in items {
                 let (m, st) = match s {
                     PlanStatus::Pending => ("○", Style::default().fg(pal.fg)),
@@ -1335,9 +1480,20 @@ fn entry_rows(
             } else {
                 None
             };
-            for l in wrap_text(&format!("{glyph}{text}"), w) {
+            let run = notice_run(&a.entries, i);
+            let body = if run > 1 {
+                format!("{text} ×{run}")
+            } else {
+                text.clone()
+            };
+            for (k, l) in wrap_text(&body, w.saturating_sub(2)).into_iter().enumerate() {
+                let line = if k == 0 {
+                    format!("{glyph}{l}")
+                } else {
+                    format!("  {l}")
+                };
                 rows.push(Row {
-                    spans: vec![(l, st)],
+                    spans: vec![(line, st)],
                     bg,
                     ..Default::default()
                 });
@@ -1349,6 +1505,47 @@ fn entry_rows(
 
 
 /// AV-81: is this tool card a delegated sub-agent at work?
+/// 1-based ordinal of entry `i` among user turns (stable: user
+/// entries are append-only, so a turn's number never changes).
+fn user_turn_ordinal(entries: &[Entry], i: usize) -> usize {
+    entries[..=i]
+        .iter()
+        .filter(|e| matches!(e, Entry::User(_)))
+        .count()
+}
+
+/// Position of entry `i` within its run of identical consecutive
+/// notices (1 = first). Repeated system notices stack quietly
+/// instead of flooding the transcript.
+fn notice_run(entries: &[Entry], i: usize) -> usize {
+    let (text, error) = match &entries[i] {
+        Entry::Notice { text, error } => (text, *error),
+        _ => return 1,
+    };
+    let mut run = 1usize;
+    let mut j = i;
+    while j > 0 {
+        j -= 1;
+        match &entries[j] {
+            Entry::Notice { text: t2, error: e2 } if t2 == text && *e2 == error => {
+                run += 1;
+            }
+            _ => break,
+        }
+    }
+    run
+}
+
+/// 1-based lane number of the delegate card at `i` among all
+/// delegate cards up to and including it (append-only, hence
+/// stable for a card's whole life).
+fn delegate_lane(entries: &[Entry], i: usize) -> usize {
+    entries[..=i]
+        .iter()
+        .filter(|e| matches!(e, Entry::Tool(c) if is_delegate_card(c)))
+        .count()
+}
+
 fn is_delegate_card(t: &ToolCard) -> bool {
     t.title.to_ascii_lowercase().contains("delegate")
 }
@@ -2810,11 +3007,21 @@ mod tests {
                 diffs: vec![],
                 text: Some("boom".into()),
             }),
+            Entry::Tool(ToolCard {
+                id: "3".into(),
+                title: "Search".into(),
+                kind: "search".into(),
+                status: ToolStatus::Running,
+                locations: vec![],
+                diffs: vec![],
+                text: None,
+            }),
             Entry::User("again".into()),
         ];
         let t = turn_totals(&entries);
         assert_eq!(t.turns, 2);
-        assert_eq!(t.tools, 2);
+        assert_eq!(t.tools, 3);
+        assert_eq!(t.running, 1);
         assert_eq!(t.done, 1);
         assert_eq!(t.failed, 1);
         assert_eq!(t.files, 1);
@@ -2875,5 +3082,46 @@ mod tests {
         assert!(table_cells("no pipes here").is_none());
         assert!(is_table_separator("|---|---|"));
         assert!(!is_table_separator("| a | b |"));
+    }
+    #[test]
+    fn ordinals_and_notice_runs_are_stable() {
+        let entries = vec![
+            Entry::User("a".into()),
+            Entry::Notice { text: "x".into(), error: false },
+            Entry::Notice { text: "x".into(), error: false },
+            Entry::Notice { text: "x".into(), error: false },
+            Entry::Notice { text: "y".into(), error: true },
+            Entry::User("b".into()),
+        ];
+        assert_eq!(user_turn_ordinal(&entries, 0), 1);
+        assert_eq!(user_turn_ordinal(&entries, 4), 1);
+        assert_eq!(user_turn_ordinal(&entries, 5), 2);
+        assert_eq!(notice_run(&entries, 1), 1);
+        assert_eq!(notice_run(&entries, 2), 2);
+        assert_eq!(notice_run(&entries, 3), 3);
+        assert_eq!(notice_run(&entries, 4), 1);
+        assert_eq!(notice_run(&entries, 0), 1);
+    }
+
+    #[test]
+    fn delegate_lane_counts_only_delegate_cards() {
+        let card = |id: &str, title: &str| {
+            Entry::Tool(ToolCard {
+                id: id.into(),
+                title: title.into(),
+                kind: "execute".into(),
+                status: ToolStatus::Running,
+                locations: vec![],
+                diffs: vec![],
+                text: None,
+            })
+        };
+        let entries = vec![
+            card("1", "delegate_task"),
+            card("2", "Run tests"),
+            card("3", "Delegate a review"),
+        ];
+        assert_eq!(delegate_lane(&entries, 0), 1);
+        assert_eq!(delegate_lane(&entries, 2), 2);
     }
 }
