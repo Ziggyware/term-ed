@@ -973,6 +973,58 @@ impl AvantConfig {
     }
 }
 
+/// Ludicrous AI features (docs/ludicrous-ai.md): twenty command-driven
+/// capabilities built on the avant/ai cores. Every value is editable
+/// in Settings; features are individually disable-able by id
+/// (`L-01`..`L-20`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LudicrousConfig {
+    /// Master switch for the whole suite.
+    pub enabled: bool,
+    /// Feature ids (`"L-01"`..`"L-20"`) turned off individually.
+    pub disabled: Vec<String>,
+    /// Routing posture for cost/latency decisions:
+    /// `local-first`, `balanced` or `quality-first`.
+    pub routing: String,
+    /// Per-task budget cap in US cents for custom-model routing;
+    /// 0 = no cap. Default 100 ($1.00).
+    pub budget_cents: u64,
+    /// Parallel timelines for counterfactual branching (2..=4).
+    pub max_timelines: usize,
+    /// Memory Palace entries decay to zero weight over this many days.
+    pub memory_decay_days: u64,
+    /// Ghost-completion (telepathy) suggestions enabled.
+    pub ghost_completions: bool,
+    /// Log every ludicrous-feature invocation to the sovereignty log.
+    pub sovereignty_log: bool,
+    /// Self-healing build loop bound (1..=5 attempts).
+    pub heal_attempts: usize,
+}
+
+impl Default for LudicrousConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            disabled: Vec::new(),
+            routing: "balanced".into(),
+            budget_cents: 100,
+            max_timelines: 3,
+            memory_decay_days: 90,
+            ghost_completions: true,
+            sovereignty_log: true,
+            heal_attempts: 3,
+        }
+    }
+}
+
+impl LudicrousConfig {
+    /// Whether feature `id` (e.g. `"L-07"`) may act under this config.
+    pub fn allows(&self, id: &str) -> bool {
+        self.enabled && !self.disabled.iter().any(|d| d.as_str() == id)
+    }
+}
+
 /// LSP IntelliSense behaviour. Every value is editable in Settings;
 /// missing language servers fall back silently to the built-in
 /// regex code intelligence.
@@ -1052,6 +1104,7 @@ pub struct Preferences {
     pub disabled_skills: Vec<String>,
     pub autofix: AutofixConfig,
     pub avant: AvantConfig,
+    pub ludicrous: LudicrousConfig,
     pub intellisense: IntellisenseConfig,
     /// AG-UI streaming server port, started at launch when set.
     /// `--agui-port` / `TERMED_AGUI_PORT` override; empty = off.
@@ -1085,6 +1138,7 @@ impl Default for Preferences {
             disabled_skills: Vec::new(),
             autofix: AutofixConfig::default(),
             avant: AvantConfig::default(),
+            ludicrous: LudicrousConfig::default(),
             intellisense: IntellisenseConfig::default(),
             agui_port: None,
         }
@@ -1199,6 +1253,26 @@ impl Preferences {
         for id in &self.avant.disabled {
             if crate::avant::by_id(id).is_none() {
                 bail!("Unknown avant-garde feature id {id:?} (expected AV-01..AV-81)");
+            }
+        }
+        if !matches!(
+            self.ludicrous.routing.trim().to_ascii_lowercase().as_str(),
+            "local-first" | "balanced" | "quality-first"
+        ) {
+            bail!("Ludicrous routing must be local-first, balanced or quality-first");
+        }
+        if !(2..=4).contains(&self.ludicrous.max_timelines) {
+            bail!("Ludicrous max_timelines must be between 2 and 4");
+        }
+        if !(1..=5).contains(&self.ludicrous.heal_attempts) {
+            bail!("Ludicrous heal_attempts must be between 1 and 5");
+        }
+        if self.ludicrous.memory_decay_days > 3650 {
+            bail!("Ludicrous memory_decay_days must be at most 3650");
+        }
+        for id in &self.ludicrous.disabled {
+            if crate::ludicrous::by_id(id).is_none() {
+                bail!("Unknown ludicrous feature id {id:?} (expected L-01..L-20)");
             }
         }
         Ok(())

@@ -105,6 +105,27 @@ pub enum Command {
     ReopenClosedTab,
     SetupCheck,
     ModelManager,
+    // Ludicrous AI features L-01..L-20 (docs/ludicrous-ai.md).
+    IntentCompiler,
+    CounterfactualBranching,
+    ProofCarryingEdits,
+    SemanticTimeMachine,
+    LivingSpecification,
+    AdversarialTwin,
+    CostLatencyOracle,
+    MemoryPalace,
+    SkillForge,
+    WholeRepoRefactor,
+    BugOracle,
+    TestSynthesizer,
+    DependencySurgeon,
+    PerformanceProphet,
+    NaturalLanguageDebugger,
+    ArchitectureCartographer,
+    GhostTelepathy,
+    MeetingToCode,
+    SelfHealingBuild,
+    SovereigntyDashboard,
 }
 
 pub struct CommandInfo {
@@ -210,6 +231,26 @@ cmds! {
     ReopenClosedTab, "File: Reopen Closed Tab", "Ctrl+Shift+T";
     SetupCheck, "Help: Setup Check (Python, Models, Servers)", "";
     ModelManager, "AI: Model Manager", "";
+    IntentCompiler, "AI L-01: Intent Compiler (goal -> plan DAG)", "";
+    CounterfactualBranching, "AI L-02: Counterfactual Branching (parallel timelines)", "";
+    ProofCarryingEdits, "AI L-03: Proof-Carrying Edits (verify diff)", "";
+    SemanticTimeMachine, "AI L-04: Semantic Time Machine (search history)", "";
+    LivingSpecification, "AI L-05: Living Specification (invariant drift)", "";
+    AdversarialTwin, "AI L-06: Adversarial Twin (attack this code)", "";
+    CostLatencyOracle, "AI L-07: Cost/Latency Oracle (price a task)", "";
+    MemoryPalace, "AI L-08: Memory Palace (project memory)", "";
+    SkillForge, "AI L-09: Skill Forge (workflow -> skill)", "";
+    WholeRepoRefactor, "AI L-10: Whole-Repo Refactor (rename preview)", "";
+    BugOracle, "AI L-11: Bug Oracle (defect heatmap)", "";
+    TestSynthesizer, "AI L-12: Test Synthesizer (property/fuzz tests)", "";
+    DependencySurgeon, "AI L-13: Dependency Surgeon", "";
+    PerformanceProphet, "AI L-14: Performance Prophet (hot paths)", "";
+    NaturalLanguageDebugger, "AI L-15: Natural-Language Debugger", "";
+    ArchitectureCartographer, "AI L-16: Architecture Cartographer (blast radius)", "";
+    GhostTelepathy, "AI L-17: Pair-Programmer Telepathy (ghost completion)", "";
+    MeetingToCode, "AI L-18: Meeting-to-Code (transcript -> tasks)", "";
+    SelfHealingBuild, "AI L-19: Self-Healing Build (diagnose + fix)", "";
+    SovereigntyDashboard, "AI L-20: Sovereignty Dashboard (AI audit/wipe)", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

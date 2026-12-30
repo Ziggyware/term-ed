@@ -64,9 +64,12 @@ fn constrained_dfa_masks_illegal_continuations() {
 fn egraph_simplifies_and_unifies() {
     let mut g = EGraph::new();
     let (x, y, z) = (g.var("x"), g.var("y"), g.var("z"));
-    let expr = g.add(g.add(x, y), z);
-    let regrouped = g.add(z, g.add(y, x));
-    let with_zero = g.add(expr, g.constant(0));
+    let xy = g.add(x, y);
+    let expr = g.add(xy, z);
+    let yx = g.add(y, x);
+    let regrouped = g.add(z, yx);
+    let zero = g.constant(0);
+    let with_zero = g.add(expr, zero);
     g.saturate(20);
     assert!(g.same_class(expr, regrouped));
     assert_eq!(g.extract(with_zero), g.extract(expr));

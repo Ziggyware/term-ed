@@ -330,8 +330,10 @@ mod tests {
     fn commutativity_and_associativity_unify_classes() {
         let mut g = EGraph::new();
         let (x, y, z) = (g.var("x"), g.var("y"), g.var("z"));
-        let left = g.add(g.add(x, y), z);
-        let right = g.add(z, g.add(y, x));
+        let xy = g.add(x, y);
+        let left = g.add(xy, z);
+        let yx = g.add(y, x);
+        let right = g.add(z, yx);
         g.saturate(20);
         assert!(g.same_class(left, right));
         assert_eq!(g.extract(left), g.extract(right));
@@ -342,7 +344,8 @@ mod tests {
         let mut g = EGraph::new();
         let x = g.var("x");
         let zero = g.constant(0);
-        let nn = g.neg(g.neg(x));
+        let neg_x = g.neg(x);
+        let nn = g.neg(neg_x);
         let prod = g.mul(x, zero);
         g.saturate(10);
         assert_eq!(g.extract(nn).as_deref(), Some("x"));

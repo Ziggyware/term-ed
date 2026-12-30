@@ -1856,6 +1856,26 @@ impl App {
             }
             SetupCheck => self.setup_check(),
             ModelManager => self.model_manager(),
+            IntentCompiler => self.ludicrous("L-01"),
+            CounterfactualBranching => self.ludicrous("L-02"),
+            ProofCarryingEdits => self.ludicrous("L-03"),
+            SemanticTimeMachine => self.ludicrous("L-04"),
+            LivingSpecification => self.ludicrous("L-05"),
+            AdversarialTwin => self.ludicrous("L-06"),
+            CostLatencyOracle => self.ludicrous("L-07"),
+            MemoryPalace => self.ludicrous("L-08"),
+            SkillForge => self.ludicrous("L-09"),
+            WholeRepoRefactor => self.ludicrous("L-10"),
+            BugOracle => self.ludicrous("L-11"),
+            TestSynthesizer => self.ludicrous("L-12"),
+            DependencySurgeon => self.ludicrous("L-13"),
+            PerformanceProphet => self.ludicrous("L-14"),
+            NaturalLanguageDebugger => self.ludicrous("L-15"),
+            ArchitectureCartographer => self.ludicrous("L-16"),
+            GhostTelepathy => self.ludicrous("L-17"),
+            MeetingToCode => self.ludicrous("L-18"),
+            SelfHealingBuild => self.ludicrous("L-19"),
+            SovereigntyDashboard => self.ludicrous("L-20"),
             Completion => self.lsp_completion(true),
             Hover => self.lsp_hover(),
             SignatureHelp => self.lsp_signature_help(),
@@ -1974,7 +1994,13 @@ impl App {
             ReopenClosedTab | SetupCheck | ModelManager
             | Completion | Hover | SignatureHelp | CodeActions | FormatDocument
             | DocumentSymbols | WorkspaceSymbols | Problems | NextDiagnostic
-            | PrevDiagnostic | GotoTypeDefinition | GotoImplementation => self.run(cmd),
+            | PrevDiagnostic | GotoTypeDefinition | GotoImplementation
+            | IntentCompiler | CounterfactualBranching | ProofCarryingEdits
+            | SemanticTimeMachine | LivingSpecification | AdversarialTwin
+            | CostLatencyOracle | MemoryPalace | SkillForge | WholeRepoRefactor
+            | BugOracle | TestSynthesizer | DependencySurgeon | PerformanceProphet
+            | NaturalLanguageDebugger | ArchitectureCartographer | GhostTelepathy
+            | MeetingToCode | SelfHealingBuild | SovereigntyDashboard => self.run(cmd),
             _ => {}
         }
     }
@@ -6058,6 +6084,56 @@ impl App {
         if let Some(active) = body["active"].as_u64() {
             self.active = (active as usize).min(self.editors.len().saturating_sub(1));
         }
+    }
+
+    /// Ludicrous AI feature entry (L-01..L-20): prompt when the
+    /// feature needs input, otherwise run its bounded core now and
+    /// show the report as an info list.
+    pub(crate) fn ludicrous(&mut self, id: &str) {
+        let Some(feature) = crate::ludicrous::by_id(id) else {
+            return;
+        };
+        if !self.preferences.ludicrous.allows(id) {
+            self.toast(
+                format!("{} {} is disabled in Settings (ludicrous)", feature.id, feature.name),
+                ToastKind::Info,
+            );
+            return;
+        }
+        if feature.prompt.is_empty() {
+            self.ludicrous_run(id, "");
+            return;
+        }
+        self.management.edit = Some(crate::management::Edit {
+            title: format!("{} {}", feature.id, feature.name),
+            hint: feature.prompt.to_string(),
+            value: String::new(),
+            secret: false,
+            target: crate::management::EditTarget::Ludicrous(id.to_string()),
+        });
+        self.open_palette(PaletteMode::Input);
+    }
+
+    pub(crate) fn ludicrous_run(&mut self, id: &str, input: &str) {
+        let root = self.explorer.root.clone();
+        let active = self.editor().and_then(|e| {
+            e.doc.path.clone().map(|path| {
+                let text: String = e.doc.rope.to_string().chars().take(256 * 1024).collect();
+                (path, text)
+            })
+        });
+        let rows = crate::ludicrous::run(
+            id,
+            &root,
+            input,
+            active.as_ref().map(|(p, t)| (p.as_path(), t.as_str())),
+            self.preferences.ludicrous.sovereignty_log,
+        );
+        let title = crate::ludicrous::by_id(id)
+            .map(|f| format!("{} {}", f.id, f.name))
+            .unwrap_or_else(|| "Ludicrous AI".into());
+        self.open_info_list(&title, rows);
+        self.focus = Focus::Palette;
     }
 
     /// First-run / setup diagnostics: what is missing and the exact fix.

@@ -29,6 +29,15 @@ pub mod icons;
 pub mod image_view;
 pub mod dock;
 pub mod local_server;
+pub mod ludicrous;
+#[allow(clippy::all)]
+pub mod ludicrous_memory;
+#[allow(clippy::all)]
+pub mod ludicrous_ops;
+#[allow(clippy::all)]
+pub mod ludicrous_plan;
+#[allow(clippy::all)]
+pub mod ludicrous_repo;
 pub mod cargo_intel;
 pub mod intellisense;
 pub mod lsp;
