@@ -1,15 +1,22 @@
 //! Modern agentic runtime capabilities for term-ed.
 //!
 //! The module is intentionally split into deterministic planning/context,
-//! security, and model/runtime layers.  Model output is treated as a proposal;
-//! validation, authorization, evidence, and durable state remain under
-//! term-ed's control.  See `docs/ai-runtime.md` for the twenty capabilities.
+//! security, model/runtime layers, and model-backed cognition. Model output is
+//! treated as a proposal; validation, authorization, evidence, and durable
+//! state remain under term-ed's control. See `docs/ai-runtime.md` for the
+//! runtime capabilities and `docs/ai-cognition.md` for CX-01…CX-20.
 
+pub mod cognition;
+pub mod cognition_http;
 pub mod context;
 pub mod planning;
 pub mod runtime;
 pub mod security;
 
+pub use cognition::{
+    CognitionEngine, CognitionModel, CognitionOperation, CognitionResponse, Evidence, ModelRequest,
+};
+pub use cognition_http::HttpCognitionModel;
 pub use context::{
     Citation, ContextCompressor, InjectionSignal, ProvenanceLedger, QueryPlan, QueryPlanner,
     RedactReport, SourceRef, TrustBoundary, compact_messages, redact_text, redact_value,
