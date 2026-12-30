@@ -4,7 +4,9 @@ This document maps the twenty production-oriented AI improvements added to
 term-ed. They are distinct engineering capabilities, not a claim that term-ed
 has invented a research algorithm. Existing local ONNX inference, ACP agents,
 hybrid retrieval, delegation, risk permissions, AEP patches, and streamed
-response recovery remain separate features.
+response recovery remain separate features. A separate model-backed
+cognition suite, CX-01…CX-20, is documented in
+[ai-cognition.md](ai-cognition.md).
 
 ## Capability map
 

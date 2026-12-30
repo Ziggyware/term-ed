@@ -223,7 +223,18 @@ fn custom_models(http: &ureq::Agent, options: &AgentConfig) -> Result<Vec<(Strin
     Ok(models)
 }
 
+/// Whether a cognition endpoint is loopback-only. CX-15 inspects personal
+/// data, so a remote provider must never receive it implicitly. The transport
+/// owns the strict authority parser; this wrapper also protects model discovery.
+fn is_loopback_cognition_endpoint(endpoint: &str) -> bool {
+    crate::ai::cognition_http::is_loopback_cognition_endpoint(endpoint)
+}
+
 fn tools_schema(options: &AgentConfig) -> Value {
+    let cognition_operations = crate::ai::CognitionOperation::ALL
+        .iter()
+        .map(|operation| json!(operation.id()))
+        .collect::<Vec<_>>();
     let f = |name: &str, desc: &str, props: Value, req: &[&str]| {
         json!({"type":"function","function":{"name":name,"description":desc,
             "parameters":{"type":"object","properties":props,"required":req}}})
@@ -365,6 +376,18 @@ fn tools_schema(options: &AgentConfig) -> Value {
                 },"required":["passed","safety_passed","latency_ms","cost"]}}
             }),
             &["cases", "observations"],
+        ),
+        f(
+            "ai_cognition",
+            "Run one of twenty model-backed cognition operations (CX-01 through CX-20): semantic test oracles, clone detection, API migration, schema inference, changelogs, architecture explanations, natural-language queries, test cases, root-cause hypotheses, documentation, meeting action items, refactors, dependency impact, threat models, contextual PII findings, calibration, domain ontology, translation, issue triage, and regex synthesis. The inner model returns a validated JSON envelope; it cannot edit files or execute commands. File-backed evidence citations are verified by the host before the model call.",
+            json!({
+                "operation":{"type":"string","enum":cognition_operations,"description":"CX-01 through CX-20; see docs/ai-cognition.md"},
+                "input":{"type":"object","additionalProperties":true,"description":"Operation-specific JSON data. Do not put evidence here; use the evidence array."},
+                "evidence":{"type":"array","items":{"type":"object","properties":{
+                    "id":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"excerpt":{"type":"string"}
+                },"required":["id","path","line","excerpt"]},"description":"Optional host-verified workspace evidence. Required by operations whose prompt requests citations; each excerpt must occur on the cited line."}
+            }),
+            &["operation", "input"],
         ),
     ];
     tools.retain(|tool| {
@@ -2236,6 +2259,7 @@ impl Worker {
             "ai_consensus" => self.ai_consensus(id, a),
             "ai_compact" => self.ai_compact(id, a),
             "ai_evaluate" => self.ai_evaluate(id, a),
+            "ai_cognition" => self.ai_cognition(id, a),
             host if self
                 .cached_tools_schema()
                 .iter()
@@ -2750,6 +2774,157 @@ impl Worker {
                 })
             })?;
             Ok(json!(report))
+        })();
+        self.ai_json_tool(id, result)
+    }
+
+    /// Verify that a caller-supplied evidence record refers to an actual
+    /// workspace line. The returned excerpt is read from disk, not copied from
+    /// the model's claim, and the path is normalized back to a workspace-relative
+    /// path before entering the cognition engine.
+    fn verify_cognition_evidence(
+        &self,
+        value: &Value,
+    ) -> Result<Vec<crate::ai::Evidence>, String> {
+        let supplied: Vec<crate::ai::Evidence> = if value.is_null() {
+            Vec::new()
+        } else {
+            serde_json::from_value(value.clone())
+                .map_err(|error| format!("invalid cognition evidence: {error}"))?
+        };
+        if supplied.len() > 64 {
+            return Err("ai_cognition evidence is limited to 64 records".into());
+        }
+        let mut verified = Vec::with_capacity(supplied.len());
+        let mut excerpt_bytes = 0usize;
+        for candidate in supplied {
+            let path = self.resolve(&candidate.path)?;
+            self.runtime
+                .authorize("ai_cognition", Some(&path), &self.cwd)?;
+            let metadata = std::fs::metadata(&path)
+                .map_err(|error| format!("cannot read cognition evidence {}: {error}", candidate.path))?;
+            if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
+                return Err("cognition evidence must be a text file no larger than 2 MiB".into());
+            }
+            let (_, text) = read_text(&path)?;
+            let line_index = candidate
+                .line
+                .checked_sub(1)
+                .ok_or_else(|| "cognition evidence line must be positive".to_string())?;
+            let line = text
+                .lines()
+                .nth(line_index)
+                .ok_or_else(|| format!("cognition evidence line {} does not exist", candidate.line))?;
+            let excerpt = candidate.excerpt.trim();
+            if excerpt.is_empty() || !line.contains(excerpt) {
+                return Err(format!(
+                    "cognition evidence excerpt does not occur on {}:{}",
+                    candidate.path, candidate.line
+                ));
+            }
+            if line.len() > 8192 {
+                return Err("cognition evidence line exceeds 8192 bytes".into());
+            }
+            excerpt_bytes = excerpt_bytes.saturating_add(line.len());
+            if excerpt_bytes > 256 * 1024 {
+                return Err("cognition evidence excerpts exceed 256 KiB".into());
+            }
+            verified.push(crate::ai::Evidence {
+                id: candidate.id,
+                path: self.rel(&path),
+                line: candidate.line,
+                excerpt: line.to_string(),
+            });
+        }
+        Ok(verified)
+    }
+
+    /// Execute one model-backed cognition operation through the same provider
+    /// and credential policy as the ordinary agent turn. The inner request has
+    /// no tools and is non-streaming, so it cannot recurse into this tool.
+    fn ai_cognition(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Model-backed AI cognition", "other", None);
+        let result = (|| -> Result<Value, String> {
+            let operation_id = a
+                .get("operation")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "ai_cognition requires an operation id".to_string())?;
+            let operation = crate::ai::CognitionOperation::from_id(operation_id)
+                .ok_or_else(|| "unknown cognition operation".to_string())?;
+            let mut input = a
+                .get("input")
+                .cloned()
+                .ok_or_else(|| "ai_cognition requires an input object".to_string())?;
+            if !input.is_object() {
+                return Err("ai_cognition input must be a JSON object".into());
+            }
+            // Evidence in the operation payload is ignored. Only the separate
+            // evidence argument is eligible for host verification below.
+            if let Some(object) = input.as_object_mut() {
+                object.remove("evidence");
+            }
+            let supplied_evidence = a.get("evidence").unwrap_or(&Value::Null);
+            if operation == crate::ai::CognitionOperation::SemanticPiiDetection
+                && !supplied_evidence.is_null()
+                && !supplied_evidence
+                    .as_array()
+                    .is_some_and(|items| items.is_empty())
+            {
+                // Reject malformed evidence before deserialization can echo a
+                // caller-supplied value in an error for this sensitive operation.
+                return Err("CX-15 does not accept evidence records".into());
+            }
+            let evidence = self.verify_cognition_evidence(supplied_evidence)?;
+            if operation == crate::ai::CognitionOperation::SemanticPiiDetection
+                && !evidence.is_empty()
+            {
+                return Err("CX-15 does not accept evidence records".into());
+            }
+            input["evidence"] = serde_json::to_value(evidence)
+                .map_err(|error| format!("cannot encode cognition evidence: {error}"))?;
+
+            let endpoint = match &self.local {
+                Some(local) => local.endpoint.clone(),
+                None => crate::provider::endpoint(&self.options),
+            };
+            if operation == crate::ai::CognitionOperation::SemanticPiiDetection
+                && !is_loopback_cognition_endpoint(&endpoint)
+            {
+                return Err(
+                    "CX-15 requires loopback-only inference to protect personal data".into(),
+                );
+            }
+            if self.model.is_empty() && !self.options.uses_local() && self.local.is_none() {
+                self.models = custom_models(&self.http, &self.options).map_err(|step| {
+                    match step {
+                        Step::Cancelled => "cognition model discovery was cancelled".to_string(),
+                        Step::Failed(message, _) => message,
+                    }
+                })?;
+                self.model = self.models[0].0.clone();
+            }
+            let model = match &self.local {
+                Some(local) => local.model.clone(),
+                None => self.model.clone(),
+            };
+            // A local fallback never receives a custom provider's key, even
+            // when the original configuration is custom.
+            let key = if self.local.is_some() {
+                None
+            } else {
+                crate::provider::authorization(&self.options, &endpoint)?
+            };
+            let transport = crate::ai::HttpCognitionModel::new(
+                &self.http,
+                endpoint,
+                model,
+                key,
+            )
+            .with_timeout(Duration::from_secs(self.options.task_timeout_secs.max(1)));
+            let engine = crate::ai::CognitionEngine::new(transport);
+            let response = engine.execute(operation, input)?;
+            serde_json::to_value(response)
+                .map_err(|error| format!("cannot encode cognition response: {error}"))
         })();
         self.ai_json_tool(id, result)
     }
@@ -4169,6 +4344,117 @@ mod ai_tool_tests {
         assert!(!redacted.contains("supersecret123"), "{redacted}");
         assert!(!redacted.contains("abc12345"), "{redacted}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cognition_tool_is_registered_with_exactly_twenty_operations() {
+        let schemas = tools_schema(&AgentConfig::default());
+        let tool = schemas
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool.pointer("/function/name").and_then(Value::as_str) == Some("ai_cognition"))
+            .expect("ai_cognition schema");
+        let operations = tool
+            .pointer("/function/parameters/properties/operation/enum")
+            .and_then(Value::as_array)
+            .expect("cognition operation enum");
+        assert_eq!(operations.len(), 20);
+        assert!(operations.iter().any(|id| id.as_str() == Some("CX-01")));
+        assert!(operations.iter().any(|id| id.as_str() == Some("CX-20")));
+        assert!(!operations.iter().any(|id| id.as_str() == Some("CX-21")));
+    }
+
+    #[test]
+    fn cognition_respects_capability_policy() {
+        let mut worker = worker(Path::new("/tmp"));
+        worker
+            .runtime
+            .capabilities
+            .allowed_tools
+            .insert("read_file".into());
+        let denied = worker.run_tool(
+            "denied-cognition",
+            "ai_cognition",
+            &json!({"operation":"CX-20", "input":{}}),
+        );
+        assert!(
+            denied.contains("outside the granted capability set"),
+            "{denied}"
+        );
+    }
+
+    #[test]
+    fn cognition_evidence_must_match_a_workspace_line() {
+        let dir = std::env::temp_dir().join(format!("termed-cognition-evidence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn answer() { 42 }\n").unwrap();
+        let evidence_worker = worker(&dir);
+        let good = json!([{"id":"source","path":"a.rs","line":1,"excerpt":"answer"}]);
+        let verified = evidence_worker.verify_cognition_evidence(&good).unwrap();
+        assert_eq!(verified.len(), 1);
+        assert_eq!(verified[0].path, "a.rs");
+        assert_eq!(verified[0].excerpt, "fn answer() { 42 }");
+        let bad = json!([{"id":"source","path":"a.rs","line":1,"excerpt":"not present"}]);
+        assert!(evidence_worker.verify_cognition_evidence(&bad).is_err());
+        let outside = json!([{"id":"source","path":"../outside.rs","line":1,"excerpt":"x"}]);
+        assert!(evidence_worker.verify_cognition_evidence(&outside).is_err());
+        let mut rejecting = worker(&dir);
+        let unknown = rejecting.run_tool(
+            "unknown-cognition",
+            "ai_cognition",
+            &json!({"operation":"CX-21", "input":{}}),
+        );
+        assert!(unknown.contains("unknown cognition operation"), "{unknown}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cognition_pii_requires_loopback_transport() {
+        assert!(is_loopback_cognition_endpoint("http://127.0.0.1:8080/v1"));
+        assert!(is_loopback_cognition_endpoint("https://localhost/v1"));
+        assert!(is_loopback_cognition_endpoint("http://[::1]:8080/v1"));
+        assert!(is_loopback_cognition_endpoint("http://127.0.0.2:8080/v1"));
+        assert!(!is_loopback_cognition_endpoint("https://127.0.0.1.example.com/v1"));
+        assert!(!is_loopback_cognition_endpoint("https://example.com/v1"));
+        assert!(!is_loopback_cognition_endpoint(
+            "http://127.0.0.1:80@example.com/v1"
+        ));
+        assert!(!is_loopback_cognition_endpoint(
+            "http://localhost:80@example.com/v1"
+        ));
+        assert!(!is_loopback_cognition_endpoint(
+            "http://[::1]:80@example.com/v1"
+        ));
+        assert!(!is_loopback_cognition_endpoint("http://127.0.0.1:bad/v1"));
+        assert!(!is_loopback_cognition_endpoint("http://[::1]extra/v1"));
+
+        let mut worker = worker(Path::new("/tmp"));
+        worker.options.provider = "custom".into();
+        worker.options.endpoint = "https://example.com/v1".into();
+        worker.model = "fake".into();
+        let remote = worker.run_tool(
+            "remote-pii",
+            "ai_cognition",
+            &json!({"operation":"CX-15", "input":{"text":"a@example.com"}}),
+        );
+        assert!(remote.contains("loopback-only"), "{remote}");
+        assert!(!remote.contains("a@example.com"), "{remote}");
+        let malformed = worker.run_tool(
+            "malformed-pii-evidence",
+            "ai_cognition",
+            &json!({"operation":"CX-15", "input":{"text":"a@example.com"}, "evidence":"a@example.com"}),
+        );
+        assert!(malformed.contains("does not accept evidence"), "{malformed}");
+        assert!(!malformed.contains("a@example.com"), "{malformed}");
+        let unknown = worker.run_tool(
+            "unknown-pii-operation",
+            "ai_cognition",
+            &json!({"operation":"CX-21 a@example.com", "input":{"text":"a@example.com"}}),
+        );
+        assert!(unknown.contains("unknown cognition operation"), "{unknown}");
+        assert!(!unknown.contains("a@example.com"), "{unknown}");
     }
 
     #[test]
