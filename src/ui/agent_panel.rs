@@ -435,6 +435,372 @@ fn expand_icons_str(text: &str) -> String {
     out
 }
 
+/// Lightweight syntax highlighting for fenced code in chat:
+/// comments, strings, numbers, keywords, and types get palette
+/// colors. Block-comment state carries across fence lines.
+fn highlight_code_line(
+    line: &str,
+    pal: &Palette,
+    lang: &str,
+    in_block_comment: &mut bool,
+) -> Vec<(String, Style)> {
+    fn push_span(spans: &mut Vec<(String, Style)>, text: String, style: Style) {
+        if !text.is_empty() {
+            spans.push((text, style));
+        }
+    }
+    const KEYWORDS: [&str; 42] = [
+        "fn", "let", "mut", "pub", "struct", "enum", "trait", "impl", "for", "in", "if",
+        "else", "match", "return", "loop", "while", "break", "continue", "const", "static",
+        "use", "mod", "crate", "async", "await", "move", "ref", "type", "where", "as", "true",
+        "false", "class", "def", "import", "from", "function", "var", "func", "package", "go",
+        "echo",
+    ];
+    let base = Style::default().fg(pal.fg);
+    let kw_st = Style::default().fg(pal.accent);
+    let ty_st = Style::default().fg(pal.logo[0]);
+    let str_st = Style::default().fg(pal.success);
+    let num_st = Style::default().fg(pal.warning);
+    let com_st = Style::default()
+        .fg(pal.popup_dim)
+        .add_modifier(Modifier::ITALIC);
+    let hash_comment = ["python", "bash", "sh", "shell", "ruby", "perl", "yaml", "toml", "make"]
+        .iter()
+        .any(|l| lang.contains(l));
+    let chars: Vec<char> = line.chars().collect();
+    let mut spans: Vec<(String, Style)> = Vec::new();
+    let mut i = 0usize;
+    // Consume a block comment starting at i (chars[i..i+2] == "/*" or
+    // already inside one); updates the carried state.
+    let take_block = |chars: &[char], i: &mut usize, spans: &mut Vec<(String, Style)>| {
+        let start = *i;
+        while *i < chars.len() {
+            if chars[*i] == '*' && chars.get(*i + 1) == Some(&'/') {
+                *i += 2;
+                push_span(spans, chars[start..*i].iter().collect(), com_st);
+                return false;
+            }
+            *i += 1;
+        }
+        push_span(spans, chars[start..*i].iter().collect(), com_st);
+        true
+    };
+    if *in_block_comment {
+        *in_block_comment = take_block(&chars, &mut i, &mut spans);
+    }
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            push_span(&mut spans, chars[i..].iter().collect(), com_st);
+            break;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block_comment = take_block(&chars, &mut i, &mut spans);
+            continue;
+        }
+        if c == '#' && hash_comment {
+            push_span(&mut spans, chars[i..].iter().collect(), com_st);
+            break;
+        }
+        if c == '"' || c == '\'' || c == '`' {
+            let start = i;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i = (i + 2).min(chars.len());
+                } else if chars[i] == c {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            push_span(&mut spans, chars[start..i].iter().collect(), str_st);
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let start = i;
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+            {
+                i += 1;
+            }
+            push_span(&mut spans, chars[start..i].iter().collect(), num_st);
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' || c == '$' {
+            let start = i;
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '$')
+            {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            let st = if KEYWORDS.contains(&word.as_str()) {
+                kw_st
+            } else if word.chars().next().is_some_and(|f| f.is_ascii_uppercase()) {
+                ty_st
+            } else {
+                base
+            };
+            push_span(&mut spans, word, st);
+            continue;
+        }
+        push_span(&mut spans, c.to_string(), base);
+        i += 1;
+    }
+    spans
+}
+
+/// Guess a fence language from its first line when the model left
+/// the fence unlabeled, so highlighting and the ▣ label still work.
+fn guess_fence_lang(line: &str) -> Option<&'static str> {
+    let t = line.trim_start();
+    if let Some(shebang) = t.strip_prefix("#!") {
+        return Some(
+            if shebang.contains("python") {
+                "python"
+            } else if shebang.contains("node") {
+                "javascript"
+            } else {
+                "bash"
+            },
+        );
+    }
+    if t.starts_with('{') || t.starts_with('[') {
+        return Some("json");
+    }
+    if t.starts_with("<?xml") {
+        return Some("xml");
+    }
+    if t.starts_with("<?php") {
+        return Some("php");
+    }
+    if t.starts_with("fn ") || t.starts_with("pub fn") || t.starts_with("impl ") {
+        return Some("rust");
+    }
+    if t.starts_with("def ") || t.starts_with("import ") || t.starts_with("from ") {
+        return Some("python");
+    }
+    if t.starts_with("package ") || t.starts_with("func ") {
+        return Some("go");
+    }
+    if t.starts_with("function ") || t.starts_with("const ") || t.starts_with("let ") {
+        return Some("javascript");
+    }
+    None
+}
+
+/// Locate a clickable file reference in display text: first a
+/// `path:line` token whose file exists, else a bare path token
+/// (contains `/` or a short extension) that exists under `root`
+/// (or absolutely). Returns (byte range, absolute path, line).
+fn file_ref_span(
+    text: &str,
+    root: &std::path::Path,
+) -> Option<(usize, usize, std::path::PathBuf, Option<u32>)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut byte_of: Vec<usize> = Vec::with_capacity(chars.len() + 1);
+    let mut b = 0usize;
+    for c in &chars {
+        byte_of.push(b);
+        b += c.len_utf8();
+    }
+    byte_of.push(b);
+    let resolve = |token: &str| -> Option<std::path::PathBuf> {
+        let cand = if std::path::Path::new(token).is_absolute() {
+            std::path::PathBuf::from(token)
+        } else {
+            root.join(token)
+        };
+        cand.is_file().then_some(cand)
+    };
+    // Pass 1: path:line.
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == ':' && i > 0 {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 {
+                let mut s = i;
+                while s > 0
+                    && (chars[s - 1].is_ascii_alphanumeric()
+                        || matches!(chars[s - 1], '_' | '.' | '/' | '\\' | '-'))
+                {
+                    s -= 1;
+                }
+                let token: String = chars[s..i].iter().collect();
+                if token.contains('.') {
+                    let digits: String = chars[i + 1..j].iter().collect();
+                    if let Ok(line) = digits.parse::<u32>()
+                        && let Some(p) = resolve(&token)
+                    {
+                        return Some((byte_of[s], byte_of[j], p, Some(line)));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    // Pass 2: bare existing path.
+    let is_trim = |c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | ':'
+        )
+    };
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        let raw: String = chars[start..i].iter().collect();
+        let token = raw.trim_matches(is_trim);
+        if token.is_empty() || token.contains("://") {
+            continue;
+        }
+        let has_sep = token.contains('/');
+        let has_ext = token.rsplit('.').next().is_some_and(|e| {
+            !e.is_empty()
+                && e.len() <= 5
+                && e.bytes().all(|x| x.is_ascii_alphanumeric())
+                && token.contains('.')
+        });
+        if !has_sep && !has_ext {
+            continue;
+        }
+        if let Some(p) = resolve(token) {
+            let lo = byte_of[start] + raw.find(token).unwrap_or(0);
+            return Some((lo, lo + token.len(), p, None));
+        }
+    }
+    None
+}
+
+/// Declaration name introduced by a diff line (`fn foo`, `class Bar`),
+/// for semantic edit summaries. None for non-declarations.
+fn decl_name(line: &str) -> Option<String> {
+    let mut words = line.trim_start().split_whitespace();
+    let mut w = words.next()?;
+    loop {
+        match w {
+            "pub" | "pub(crate)" | "async" | "static" | "final" | "abstract" | "export"
+            | "default" | "override" | "virtual" => {
+                w = words.next()?;
+            }
+            _ => break,
+        }
+    }
+    if !matches!(
+        w,
+        "fn" | "struct"
+            | "enum"
+            | "trait"
+            | "impl"
+            | "class"
+            | "def"
+            | "function"
+            | "interface"
+            | "type"
+            | "func"
+    ) {
+        return None;
+    }
+    let name = words.next()?;
+    let ident: String = name
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if ident.is_empty() {
+        None
+    } else {
+        Some(ident)
+    }
+}
+
+/// (position, length) of entry `i` within its consecutive-Thought run.
+fn thought_span(entries: &[Entry], i: usize) -> (usize, usize) {
+    let is_thought = |e: &Entry| matches!(e, Entry::Thought(_));
+    if !is_thought(&entries[i]) {
+        return (1, 1);
+    }
+    let mut pos = 1usize;
+    let mut j = i;
+    while j > 0 && is_thought(&entries[j - 1]) {
+        pos += 1;
+        j -= 1;
+    }
+    let mut len = pos;
+    let mut k = i;
+    while k + 1 < entries.len() && is_thought(&entries[k + 1]) {
+        len += 1;
+        k += 1;
+    }
+    (pos, len)
+}
+
+/// Position of entry `i` within a run of identical consecutive
+/// agent messages (1 = first). Models sometimes repeat a reply
+/// verbatim after a retry; repeats collapse to one line.
+fn agent_repeat_pos(entries: &[Entry], i: usize) -> usize {
+    let cur = match &entries[i] {
+        Entry::Agent(t) => t.trim_matches('\n'),
+        _ => return 1,
+    };
+    let mut pos = 1usize;
+    let mut j = i;
+    while j > 0 {
+        match &entries[j - 1] {
+            Entry::Agent(p) if p.trim_matches('\n') == cur => {
+                pos += 1;
+                j -= 1;
+            }
+            _ => break,
+        }
+    }
+    pos
+}
+
+/// Tiny block sparkline of the last user-turn lengths (sqrt-scaled),
+/// for the session strip. None until there are enough turns.
+fn turn_sparkline(entries: &[Entry]) -> Option<String> {
+    let lens: Vec<f64> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::User(t) => Some((t.chars().count() as f64).sqrt()),
+            _ => None,
+        })
+        .collect();
+    if lens.len() < 4 {
+        return None;
+    }
+    let tail = &lens[lens.len().saturating_sub(12)..];
+    let (mut lo, mut hi) = (f64::MAX, 0.0f64);
+    for v in tail {
+        if *v < lo {
+            lo = *v;
+        }
+        if *v > hi {
+            hi = *v;
+        }
+    }
+    const BLOCKS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let mut s = String::new();
+    for v in tail {
+        let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+        let idx = ((t * 7.0).round() as usize).min(7);
+        s.push_str(BLOCKS[idx]);
+    }
+    Some(s)
+}
+
 /// Inline markdown: `code`, **bold**, *italic*. Links render
 /// as their label only, underlined — the URL stays out of the way.
 fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
@@ -599,16 +965,37 @@ fn align_table(rows: &[Vec<String>], w: usize) -> Vec<String> {
             .unwrap_or(0);
         widths[widest] = widths[widest].saturating_sub(1);
     }
+    // Columns whose data cells are all numeric right-align, so
+    // magnitudes line up digit-to-digit (header row 0 excluded).
+    let numeric_col: Vec<bool> = (0..cols)
+        .map(|ci| {
+            rows.iter().skip(1).all(|r| {
+                let c = r.get(ci).map(|s| s.trim()).unwrap_or("");
+                !c.is_empty()
+                    && c.bytes().all(|b| {
+                        b.is_ascii_digit()
+                            || matches!(b, b'.' | b',' | b'%' | b'-' | b'+' | b'$')
+                    })
+            })
+        })
+        .collect();
     rows.iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(ri, r)| {
             let cells: Vec<String> = (0..cols)
                 .map(|i| {
                     let c = r.get(i).map(|s| s.as_str()).unwrap_or("");
-                    let mut s = ellipsize(c, widths[i]);
-                    while usize::from(width(&s)) < widths[i] {
-                        s.push(' ');
+                    let s = ellipsize(c, widths[i]);
+                    let cw = usize::from(width(&s));
+                    if ri > 0 && numeric_col[i] && cw < widths[i] {
+                        format!("{}{s}", " ".repeat(widths[i] - cw))
+                    } else {
+                        let mut s = s;
+                        while usize::from(width(&s)) < widths[i] {
+                            s.push(' ');
+                        }
+                        s
                     }
-                    s
                 })
                 .collect();
             format!(" {} ", cells.join(" │ "))
@@ -629,13 +1016,25 @@ fn parse_ordered_list(trimmed: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec<Row>) {
+fn markdown(
+    text: &str,
+    w: usize,
+    pal: &Palette,
+    panel_bg: Color,
+    root: &std::path::Path,
+    rows: &mut Vec<Row>,
+) {
     let base = Style::default().fg(pal.fg);
     let dim = Style::default().fg(pal.popup_dim);
     let code_st = Style::default().fg(pal.match_fg);
     let code_bg = mix(panel_bg, Color::Black, 0.35);
     let mut in_fence = false;
     let mut fence_no = 0usize;
+    let mut fence_lang = String::new();
+    let mut fence_explicit = false;
+    let mut fence_labeled = false;
+    let mut fence_buf: Vec<String> = Vec::new();
+    let mut in_block_comment = false;
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut li = 0usize;
     while li < raw_lines.len() {
@@ -643,36 +1042,81 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
         li += 1;
         let line = raw.trim_end();
         if line.trim_start().starts_with("```") {
-            if !in_fence {
-                fence_no = 0;
-                let lang = line.trim_start().trim_start_matches('`').trim();
-                if !lang.is_empty() {
+            if in_fence {
+                // Closing fence: stamped footer with a copy chip
+                // that grabs the whole block in one click.
+                if !fence_buf.is_empty() {
+                    let head = format!("└ {} lines ", fence_buf.len());
+                    let hw = width(&head);
+                    let mut spans = vec![(head, Style::default().fg(pal.popup_dim))];
+                    spans.push(("⧉ copy".into(), Style::default().fg(pal.accent)));
                     rows.push(Row {
-                        spans: vec![(
-                            format!("▣ {lang}"),
-                            Style::default().fg(pal.popup_dim),
-                        )],
+                        spans,
                         bg: Some(code_bg),
+                        buttons: vec![(
+                            hw,
+                            width("⧉ copy"),
+                            AgentTarget::CopyFence(fence_buf.join("\n")),
+                        )],
                         ..Default::default()
                     });
                 }
+                fence_buf.clear();
+                fence_lang.clear();
+                fence_explicit = false;
+                fence_labeled = false;
+                in_block_comment = false;
+            } else {
+                fence_no = 0;
+                fence_lang = line
+                    .trim_start()
+                    .trim_start_matches('`')
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                fence_explicit = !fence_lang.is_empty();
+                fence_labeled = false;
             }
             in_fence = !in_fence;
             continue;
         }
         if in_fence {
+            if !fence_labeled {
+                if !fence_explicit
+                    && let Some(g) = guess_fence_lang(line)
+                {
+                    fence_lang = g.to_string();
+                }
+                if !fence_lang.is_empty() {
+                    let label = if fence_explicit {
+                        format!("▣ {fence_lang}")
+                    } else {
+                        format!("▣ {fence_lang} ·auto")
+                    };
+                    rows.push(Row {
+                        spans: vec![(label, Style::default().fg(pal.popup_dim))],
+                        bg: Some(code_bg),
+                        ..Default::default()
+                    });
+                }
+                fence_labeled = true;
+            }
             fence_no += 1;
-            for (k, c) in chunk(line, w.saturating_sub(3)).into_iter().enumerate() {
+            fence_buf.push(line.to_string());
+            let hl = highlight_code_line(line, pal, &fence_lang, &mut in_block_comment);
+            let wrapped = hard_wrap_spans(&hl, w.saturating_sub(3));
+            for (k, wsp) in wrapped.into_iter().enumerate() {
                 let num = if k == 0 {
                     format!("{fence_no:>2} ")
                 } else {
                     "   ".to_string()
                 };
+                let mut spans = vec![(num, Style::default().fg(pal.popup_dim))];
+                spans.extend(wsp);
                 rows.push(Row {
-                    spans: vec![
-                        (num, Style::default().fg(pal.popup_dim)),
-                        (c, Style::default().fg(pal.fg)),
-                    ],
+                    spans,
                     bg: Some(code_bg),
                     ..Default::default()
                 });
@@ -782,19 +1226,67 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
             segs.push((prefix, Style::default().fg(pal.accent)));
         }
         segs.extend(inline_md(body, st, code_st));
+        // H1 letters graduate accent -> secondary brand color; H2
+        // letters graduate accent -> chrome. Code spans inside a
+        // heading ride the same gradient.
+        if heading_level == 1 || heading_level == 2 {
+            let total: usize = segs.iter().map(|(t, _)| t.chars().count()).sum();
+            let mut idx = 0usize;
+            let mut grad: Vec<(String, Style)> = Vec::with_capacity(segs.len());
+            for (t, _old) in segs.drain(..) {
+                let mut run = String::new();
+                let mut run_st: Option<Style> = None;
+                for ch in t.chars() {
+                    let tt = if total > 1 {
+                        idx as f32 / (total - 1) as f32
+                    } else {
+                        0.0
+                    };
+                    let gst = if heading_level == 1 {
+                        bold(Style::default().fg(mix(pal.accent, pal.logo[1], tt)))
+                    } else {
+                        bold(Style::default().fg(mix(pal.accent, pal.fg, tt * 0.55)))
+                    };
+                    match run_st {
+                        Some(s) if s == gst => run.push(ch),
+                        Some(s) => {
+                            grad.push((std::mem::take(&mut run), s));
+                            run.push(ch);
+                            run_st = Some(gst);
+                        }
+                        None => {
+                            run.push(ch);
+                            run_st = Some(gst);
+                        }
+                    }
+                    idx += 1;
+                }
+                if let Some(s) = run_st
+                    && !run.is_empty()
+                {
+                    grad.push((run, s));
+                }
+            }
+            segs = grad;
+        }
         let quote_bg = mix(panel_bg, pal.fg, 0.05);
         for l in wrap_styled(&segs, w, indent) {
+            let l = swatch_spans(&l);
+            let (l, buttons) = linkify_spans(&l, root, pal);
             rows.push(Row {
                 spans: l,
                 bg: if is_quote { Some(quote_bg) } else { None },
+                buttons,
                 ..Default::default()
             });
         }
-        if heading_level == 1 {
-            rows.push(Row::text(
-                "─".repeat(w.min(48)),
-                Style::default().fg(pal.border),
-            ));
+        if heading_level == 1 || heading_level == 2 {
+            let (rw, rc) = if heading_level == 1 {
+                (w.min(48), pal.border)
+            } else {
+                (w.min(32), mix(pal.logo[1], panel_bg, 0.45))
+            };
+            rows.push(Row::text("─".repeat(rw), Style::default().fg(rc)));
         }
     }
 }
@@ -827,29 +1319,318 @@ fn verb(kind: &str) -> &'static str {
     }
 }
 
-/// Changed lines of a diff snippet: returns up to `limit` changed lines and the total changed count.
-fn diff_lines(old: Option<&str>, new: &str, limit: usize) -> (Vec<(char, String)>, usize) {
+/// Hard-wrap styled spans to `max_w` display columns, splitting
+/// at arbitrary character boundaries (code and diff lines never
+/// word-wrap). Always returns at least one (possibly empty) line.
+fn hard_wrap_spans(spans: &[(String, Style)], max_w: usize) -> Vec<Vec<(String, Style)>> {
+    let max_w = max_w.max(1);
+    let mut lines: Vec<Vec<(String, Style)>> = vec![Vec::new()];
+    let mut used = 0usize;
+    for (tok, st) in spans {
+        let mut cur = String::new();
+        for c in tok.chars() {
+            let c = if c == '\t' { ' ' } else { c };
+            if c.is_control() {
+                continue;
+            }
+            let cw = c.width().unwrap_or(0);
+            if used + cw > max_w && used > 0 {
+                if !cur.is_empty() {
+                    lines
+                        .last_mut()
+                        .unwrap()
+                        .push((std::mem::take(&mut cur), *st));
+                }
+                lines.push(Vec::new());
+                used = 0;
+            }
+            cur.push(c);
+            used += cw;
+        }
+        if !cur.is_empty() {
+            lines.last_mut().unwrap().push((cur, *st));
+        }
+    }
+    lines
+}
+
+/// Re-style the byte range [lo, hi) of the spans' joined text,
+/// splitting spans at the range boundaries. lo/hi must sit on
+/// char boundaries.
+fn restyle_range(
+    spans: &[(String, Style)],
+    lo: usize,
+    hi: usize,
+    style: Style,
+) -> Vec<(String, Style)> {
+    let mut out: Vec<(String, Style)> = Vec::with_capacity(spans.len() + 2);
+    let mut pos = 0usize;
+    for (tok, st) in spans {
+        let end = pos + tok.len();
+        let seg_lo = pos.max(lo);
+        let seg_hi = end.min(hi);
+        if seg_lo < seg_hi {
+            if pos < seg_lo {
+                out.push((tok[..seg_lo - pos].to_string(), *st));
+            }
+            out.push((tok[seg_lo - pos..seg_hi - pos].to_string(), style));
+            if seg_hi < end {
+                out.push((tok[seg_hi - pos..].to_string(), *st));
+            }
+        } else if !tok.is_empty() {
+            out.push((tok.clone(), *st));
+        }
+        pos = end;
+    }
+    out
+}
+
+/// Found `#rrggbb` / `#rgb` tokens: (byte lo, byte hi, r, g, b).
+/// `#` must begin a token, so refs like `issue#42` are ignored.
+fn color_tokens(text: &str) -> Vec<(usize, usize, u8, u8, u8)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let boundary = i == 0
+            || (bytes[i - 1] as char).is_whitespace()
+            || matches!(bytes[i - 1], b'(' | b'[' | b':' | b',' | b';');
+        if bytes[i] == b'#' && boundary {
+            let hex = |k: usize| -> bool {
+                k < bytes.len() && (bytes[k] as char).is_ascii_hexdigit()
+            };
+            let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(0);
+            if (1..=6).all(|k| hex(i + k)) && !hex(i + 7) {
+                let h = &text[i + 1..i + 7];
+                out.push((i, i + 7, parse(&h[0..2]), parse(&h[2..4]), parse(&h[4..6])));
+                i += 7;
+                continue;
+            }
+            if (1..=3).all(|k| hex(i + k)) && !hex(i + 4) {
+                let h = &text[i + 1..i + 4];
+                let (r, g, b) = (parse(&h[0..1]), parse(&h[1..2]), parse(&h[2..3]));
+                out.push((i, i + 4, r * 16 + r, g * 16 + g, b * 16 + b));
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Paint `#rrggbb` tokens as color swatches: the hex text itself
+/// on a block of its own color, with contrasting foreground.
+fn swatch_spans(spans: &[(String, Style)]) -> Vec<(String, Style)> {
+    let joined: String = spans.iter().map(|(t, _)| t.as_str()).collect();
+    let toks = color_tokens(&joined);
+    if toks.is_empty() {
+        return spans.to_vec();
+    }
+    let mut cur: Vec<(String, Style)> = spans.to_vec();
+    for &(lo, hi, r, g, b) in toks.iter().rev() {
+        let lum = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+        let fg = if lum > 0.62 { Color::Black } else { Color::White };
+        let st = Style::default()
+            .fg(fg)
+            .bg(Color::Rgb { r, g, b })
+            .add_modifier(Modifier::BOLD);
+        cur = restyle_range(&cur, lo, hi, st);
+    }
+    cur
+}
+
+/// Underline the first existing file reference in a row's spans
+/// and attach its click target. Returns the (possibly re-styled)
+/// spans plus button rects in display columns from the row start.
+fn linkify_spans(
+    spans: &[(String, Style)],
+    root: &std::path::Path,
+    pal: &Palette,
+) -> (Vec<(String, Style)>, Vec<(u16, u16, AgentTarget)>) {
+    let joined: String = spans.iter().map(|(t, _)| t.as_str()).collect();
+    match file_ref_span(&joined, root) {
+        Some((lo, hi, path, line)) => {
+            let st = Style::default()
+                .fg(pal.accent)
+                .add_modifier(Modifier::UNDERLINED);
+            let out = restyle_range(spans, lo, hi, st);
+            let x = width(&joined[..lo]);
+            let wdt = width(&joined[lo..hi]);
+            (out, vec![(x, wdt, AgentTarget::OpenFile(path, line))])
+        }
+        None => (spans.to_vec(), Vec::new()),
+    }
+}
+
+/// Byte ranges of the words that changed between a replaced
+/// old/new line pair: inserted words (in `line`) when `inserted`,
+/// else the deleted words (in `line`).
+fn word_marks(line: &str, other: &str, inserted: bool) -> Vec<(usize, usize)> {
+    let d = if inserted {
+        similar::TextDiff::from_words(other, line)
+    } else {
+        similar::TextDiff::from_words(line, other)
+    };
+    let mut ranges = Vec::new();
+    let mut pos = 0usize;
+    for change in d.iter_all_changes() {
+        let v = change.value();
+        let hit = if inserted {
+            change.tag() == similar::ChangeTag::Insert
+        } else {
+            change.tag() == similar::ChangeTag::Delete
+        };
+        if hit && !v.trim().is_empty() {
+            ranges.push((pos, pos + v.len()));
+        }
+        match change.tag() {
+            similar::ChangeTag::Equal => pos += v.len(),
+            similar::ChangeTag::Insert if inserted => pos += v.len(),
+            similar::ChangeTag::Delete if !inserted => pos += v.len(),
+            _ => {}
+        }
+    }
+    ranges
+}
+
+/// Split a diff line into base/changed-word spans (changed words
+/// bold and pulled toward the sign color).
+fn marked_spans(
+    text: &str,
+    marks: &[(usize, usize)],
+    base: Style,
+    pal: &Palette,
+    sign: char,
+) -> Vec<(String, Style)> {
+    if marks.is_empty() {
+        return vec![(text.to_string(), base)];
+    }
+    let hot = bold(Style::default().fg(mix(
+        pal.fg,
+        if sign == '-' {
+            pal.diff_deleted
+        } else {
+            pal.diff_added
+        },
+        0.6,
+    )));
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    for &(lo, hi) in marks {
+        if lo > pos && lo <= text.len() {
+            out.push((text[pos..lo].to_string(), base));
+        }
+        if hi <= text.len() && lo < hi {
+            out.push((text[lo..hi].to_string(), hot));
+        }
+        pos = pos.max(hi.min(text.len()));
+    }
+    if pos < text.len() {
+        out.push((text[pos..].to_string(), base));
+    }
+    out
+}
+
+/// Changed lines of a diff snippet with word-level marks: returns
+/// up to `limit` changed lines and the total changed count. Each
+/// line carries byte ranges of its changed words (empty outside
+/// replaced-line pairs). Paired -/+ lines sit adjacent.
+fn diff_lines(
+    old: Option<&str>,
+    new: &str,
+    limit: usize,
+) -> (Vec<(char, String, Vec<(usize, usize)>)>, usize) {
     let old = old.unwrap_or("");
     let d = similar::TextDiff::configure()
         .timeout(Duration::from_millis(20))
         .diff_lines(old, new);
-    let mut out = Vec::with_capacity(limit.min(16));
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new.lines().collect();
+    let clean = |s: &str| s.trim_end_matches(['\n', '\r']);
+    let mut out: Vec<(char, String, Vec<(usize, usize)>)> = Vec::with_capacity(limit.min(16));
     let mut total = 0usize;
-    for change in d.iter_all_changes() {
-        let sign = match change.tag() {
-            similar::ChangeTag::Delete => '-',
-            similar::ChangeTag::Insert => '+',
-            similar::ChangeTag::Equal => continue,
-        };
-        total += 1;
-        if out.len() < limit {
-            out.push((
-                sign,
-                change
-                    .value()
-                    .trim_end_matches(['\n', '\r'])
-                    .to_string(),
-            ));
+    for op in d.ops() {
+        match *op {
+            similar::DiffOp::Equal { .. } => {}
+            similar::DiffOp::Insert {
+                new_index,
+                new_len,
+            } => {
+                for k in 0..new_len {
+                    total += 1;
+                    if out.len() < limit {
+                        out.push((
+                            '+',
+                            clean(new_lines[new_index + k]).to_string(),
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+            similar::DiffOp::Delete {
+                old_index,
+                old_len,
+            } => {
+                for k in 0..old_len {
+                    total += 1;
+                    if out.len() < limit {
+                        out.push((
+                            '-',
+                            clean(old_lines[old_index + k]).to_string(),
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+            similar::DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                let paired = old_len.min(new_len);
+                for k in 0..old_len.max(new_len) {
+                    if k < old_len {
+                        total += 1;
+                        if out.len() < limit {
+                            let m = if k < paired {
+                                word_marks(
+                                    clean(old_lines[old_index + k]),
+                                    clean(new_lines[new_index + k]),
+                                    false,
+                                )
+                            } else {
+                                Vec::new()
+                            };
+                            out.push((
+                                '-',
+                                clean(old_lines[old_index + k]).to_string(),
+                                m,
+                            ));
+                        }
+                    }
+                    if k < new_len {
+                        total += 1;
+                        if out.len() < limit {
+                            let m = if k < paired {
+                                word_marks(
+                                    clean(new_lines[new_index + k]),
+                                    clean(old_lines[old_index + k]),
+                                    true,
+                                )
+                            } else {
+                                Vec::new()
+                            };
+                            out.push((
+                                '+',
+                                clean(new_lines[new_index + k]).to_string(),
+                                m,
+                            ));
+                        }
+                    }
+                }
+            }
         }
     }
     (out, total)
@@ -879,11 +1660,17 @@ fn entry_fingerprint(app: &App, i: usize, working: bool) -> u64 {
             t.hash(&mut hasher);
             (i > 0 && matches!(a.entries[i - 1], Entry::User(_))).hash(&mut hasher);
             (i + 1 == a.entries.len() && working).hash(&mut hasher);
+            a.entries[i + 1..]
+                .iter()
+                .any(|e| matches!(e, Entry::User(_)))
+                .hash(&mut hasher);
+            agent_repeat_pos(&a.entries, i).hash(&mut hasher);
         }
         Entry::Thought(t) => {
             2u8.hash(&mut hasher);
             t.hash(&mut hasher);
             (i + 1 == a.entries.len() && working).hash(&mut hasher);
+            thought_span(&a.entries, i).hash(&mut hasher);
         }
         Entry::Tool(t) => {
             3u8.hash(&mut hasher);
@@ -1175,6 +1962,9 @@ fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
     if t.added + t.removed > 0 {
         parts.push(format!("+{} −{}", t.added, t.removed));
     }
+    if let Some(spark) = turn_sparkline(&a.entries) {
+        parts.push(spark);
+    }
     // Parallel supervision stays visible even with the AV-81
     // stage off: live overwatch tasks, whatever their state.
     {
@@ -1271,9 +2061,12 @@ fn entry_rows(
                     };
                     spans.push(("▍ ".into(), bar_st));
                     spans.push((l, bold(Style::default().fg(pal.tab_active_fg))));
+                    let spans = swatch_spans(&spans);
+                    let (spans, buttons) = linkify_spans(&spans, &app.explorer.root, pal);
                     rows.push(Row {
                         spans,
                         bg: Some(tint),
+                        buttons,
                         ..Default::default()
                     });
                 }
@@ -1286,10 +2079,35 @@ fn entry_rows(
             if t.trim().is_empty() {
                 return rows;
             }
+            // Verbatim repeats (retry echoes) collapse to one line;
+            // the first occurrence already rendered in full.
+            let repeat_pos = agent_repeat_pos(&a.entries, i);
+            if repeat_pos > 1 {
+                rows.push(Row::text(
+                    format!("↻ repeated reply ×{repeat_pos}"),
+                    dim,
+                ));
+                return rows;
+            }
             if i > 0 && !matches!(a.entries[i - 1], Entry::User(_)) {
                 rows.push(Row::blank());
             }
-            markdown(t, w, pal, panel_bg, &mut rows);
+            markdown(t, w, pal, panel_bg, &app.explorer.root, &mut rows);
+            // Recency fade: once a newer user turn exists, this
+            // reply dims toward the chrome so the live edge reads
+            // brighter than history.
+            if a.entries[i + 1..]
+                .iter()
+                .any(|e| matches!(e, Entry::User(_)))
+            {
+                for row in rows.iter_mut() {
+                    for (_, s) in row.spans.iter_mut() {
+                        if let Some(fg) = s.fg {
+                            s.fg = Some(mix(fg, pal.popup_dim, 0.45));
+                        }
+                    }
+                }
+            }
             // Streaming caret while the reply is still arriving.
             if i == last
                 && working
@@ -1321,17 +2139,38 @@ fn entry_rows(
                     .collect();
                 for (k, l) in shown.into_iter().enumerate() {
                     let line = if k == 0 { l } else { format!("· {l}") };
-                    rows.push(Row::text(line, st));
+                    let sp = swatch_spans(&[(line, st)]);
+                    let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
+                    rows.push(Row {
+                        spans: sp,
+                        buttons,
+                        ..Default::default()
+                    });
                 }
             } else {
+                // A run of consecutive thoughts folds into its
+                // first card, badged with the run length; the rest
+                // of the run renders nothing.
+                let (pos, len) = thought_span(&a.entries, i);
+                if len > 1 && pos > 1 {
+                    return rows;
+                }
                 let first = text.lines().next().unwrap_or("");
                 let extra = text.lines().count().saturating_sub(1);
-                let label = if extra > 0 {
-                    format!("∴ {first} … +{extra} more lines")
-                } else {
-                    format!("∴ {first}")
-                };
-                rows.push(Row::text(ellipsize(&label, w), st));
+                let mut label = format!("∴ {first}");
+                if len > 1 {
+                    label.push_str(&format!(" ×{len}"));
+                }
+                if extra > 0 {
+                    label.push_str(&format!(" … +{extra} more lines"));
+                }
+                let sp = swatch_spans(&[(ellipsize(&label, w), st)]);
+                let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
+                rows.push(Row {
+                    spans: sp,
+                    buttons,
+                    ..Default::default()
+                });
             }
         }
         Entry::Tool(t) => {
@@ -1469,7 +2308,7 @@ fn entry_rows(
                 }
                 let mut added = 0usize;
                 let mut removed = 0usize;
-                for (li, (sign, text)) in lines.iter().enumerate() {
+                for (li, (sign, text, marks)) in lines.iter().enumerate() {
                     if *sign == '-' {
                         removed += 1;
                     } else {
@@ -1488,6 +2327,30 @@ fn entry_rows(
                     } else {
                         (mix(panel_bg, pal.diff_added, 0.28), pal.fg)
                     };
+                    if !paper_post {
+                        // Classic rows carry word-level marks: the
+                        // changed words stand out bold and tinted
+                        // toward the sign color.
+                        let body =
+                            marked_spans(text, marks, Style::default().fg(fgc), pal, *sign);
+                        let wrapped = hard_wrap_spans(&body, w.saturating_sub(5));
+                        for (k, wsp) in wrapped.into_iter().enumerate() {
+                            let pfx = if k == 0 {
+                                format!("{:>2} {sign} ", li + 1)
+                            } else {
+                                format!("{:>2}  ", li + 1)
+                            };
+                            let mut spans = vec![(pfx, Style::default().fg(fgc))];
+                            spans.extend(wsp);
+                            rows.push(Row {
+                                spans,
+                                bg: Some(bg),
+                                target: target.clone(),
+                                ..Default::default()
+                            });
+                        }
+                        continue;
+                    }
                     let avail = w.saturating_sub(if paper_post { 7 } else { 5 });
                     for (k, c) in chunk(text, avail).into_iter().enumerate() {
                         if paper_post {
@@ -1589,7 +2452,26 @@ fn entry_rows(
                 }
                 paths.sort();
                 let names = paths.join(", ");
-                let label = format!("  ↳ {names} · +{add:>3} −{rem:>3}");
+                let mut label = format!("  ↳ {names} · +{add:>3} −{rem:>3}");
+                // Semantic touch: name the declarations this edit
+                // introduced or rewrote.
+                let mut decls: Vec<String> = Vec::new();
+                for d in &t.diffs {
+                    for l in d.new.lines() {
+                        if let Some(nm) = decl_name(l)
+                            && !decls.contains(&nm)
+                        {
+                            decls.push(nm);
+                        }
+                    }
+                }
+                if !decls.is_empty() {
+                    let show = decls.len().min(3);
+                    label.push_str(&format!(" · {}", decls[..show].join(", ")));
+                    if decls.len() > 3 {
+                        label.push_str(&format!(" +{}", decls.len() - 3));
+                    }
+                }
                 rows.push(Row::text(ellipsize(&label, w), dim));
             }
             if t.diffs.is_empty()
@@ -1603,17 +2485,37 @@ fn entry_rows(
                     dim
                 };
                 let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-                for l in all.iter().take(4) {
+                // Runs of identical lines (progress spinners,
+                // repeated warnings) collapse to one ×n line.
+                let mut collapsed: Vec<(String, usize)> = Vec::new();
+                for l in &all {
+                    match collapsed.last_mut() {
+                        Some((prev, n)) if prev.as_str() == *l => *n += 1,
+                        _ => collapsed.push(((*l).to_string(), 1)),
+                    }
+                }
+                for (l, n) in collapsed.iter().take(4) {
                     let st = if l.to_ascii_lowercase().contains("error") {
                         Style::default().fg(pal.error)
                     } else {
                         line_st
                     };
-                    rows.push(Row::text(ellipsize(&format!("  │ {l}"), w), st));
+                    let body = if *n > 1 {
+                        format!("  │ {l} ×{n}")
+                    } else {
+                        format!("  │ {l}")
+                    };
+                    let sp = swatch_spans(&[(ellipsize(&body, w), st)]);
+                    let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
+                    rows.push(Row {
+                        spans: sp,
+                        buttons,
+                        ..Default::default()
+                    });
                 }
-                if all.len() > 4 {
+                if collapsed.len() > 4 {
                     rows.push(Row::text(
-                        format!("  │ … {} more lines", all.len() - 4),
+                        format!("  │ … {} more lines", collapsed.len() - 4),
                         dim,
                     ));
                 }
@@ -1632,6 +2534,13 @@ fn entry_rows(
             };
             let meter = crate::avant::faces::plan_meter(done, items.len(), 5);
             let mut head = format!("Plan {done}/{} · {pct:>3}% {meter}", items.len());
+            let pending_n = items
+                .iter()
+                .filter(|(_, s)| *s == PlanStatus::Pending)
+                .count();
+            if pending_n > 0 {
+                head.push_str(&format!(" · {pending_n} left"));
+            }
             if running_n > 1 {
                 head.push_str(&format!(" ⧉×{running_n}"));
             }
@@ -3418,4 +4327,220 @@ mod tests {
         assert_eq!(expand_icons_str("no icons here"), "no icons here");
         assert_eq!(expand_icons_str("$\\alpha$"), "α");
     }
+    #[test]
+    fn highlight_code_line_colors_keywords_strings_comments() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let mut bc = false;
+        let kw = highlight_code_line("fn main() {}", &pal, "rust", &mut bc);
+        assert!(kw.iter().any(|(t, s)| t == "fn" && s.fg == Some(pal.accent)));
+        let st = highlight_code_line("let x = \"hi\";", &pal, "rust", &mut bc);
+        assert!(st.iter().any(|(t, s)| t == "\"hi\"" && s.fg == Some(pal.success)));
+        let cm = highlight_code_line("// note", &pal, "rust", &mut bc);
+        assert!(cm.iter().all(|(_, s)| s.fg == Some(pal.popup_dim)));
+        // Block-comment state carries across fence lines.
+        let mut bc2 = false;
+        let _ = highlight_code_line("/* open", &pal, "rust", &mut bc2);
+        assert!(bc2);
+        let rest = highlight_code_line("still */ code", &pal, "rust", &mut bc2);
+        assert!(!bc2);
+        assert!(rest[0].0.contains("still"));
+    }
+
+    #[test]
+    fn guess_fence_lang_from_first_line() {
+        assert_eq!(guess_fence_lang("#!/usr/bin/env python3"), Some("python"));
+        assert_eq!(guess_fence_lang("{\"a\": 1}"), Some("json"));
+        assert_eq!(guess_fence_lang("def f():"), Some("python"));
+        assert_eq!(guess_fence_lang("pub fn main() {}"), Some("rust"));
+        assert_eq!(guess_fence_lang("just some prose"), None);
+    }
+
+    #[test]
+    fn file_ref_span_finds_path_line_and_bare_paths() {
+        let root =
+            std::env::temp_dir().join(format!("termed_linktest_{}", std::process::id()));
+        let dir = root.join("src");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x.rs"), "fn main() {}").unwrap();
+        let (lo, hi, p, line) = file_ref_span("see src/x.rs:42 ok", &root).expect("path:line");
+        assert_eq!(&"see src/x.rs:42 ok"[lo..hi], "src/x.rs:42");
+        assert_eq!(line, Some(42));
+        assert!(p.ends_with("x.rs"));
+        let (lo2, hi2, _, line2) =
+            file_ref_span("open src/x.rs please", &root).expect("bare path");
+        assert_eq!(&"open src/x.rs please"[lo2..hi2], "src/x.rs");
+        assert_eq!(line2, None);
+        assert!(file_ref_span("no file here", &root).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn color_tokens_parse_hex_tokens() {
+        assert_eq!(color_tokens("fill #ff8000 now"), vec![(5, 12, 255, 128, 0)]);
+        assert_eq!(color_tokens("#f80"), vec![(0, 4, 255, 136, 0)]);
+        assert!(color_tokens("issue#42 open").is_empty());
+        assert!(color_tokens("#1234567").is_empty());
+    }
+
+    #[test]
+    fn swatch_spans_paint_hex_tokens() {
+        let spans = vec![("paint #00ff00 lad".to_string(), Style::default())];
+        let out = swatch_spans(&spans);
+        assert!(out
+            .iter()
+            .any(|(t, s)| t == "#00ff00" && s.bg == Some(Color::Rgb { r: 0, g: 255, b: 0 })));
+    }
+
+    #[test]
+    fn decl_name_extracts_declarations() {
+        assert_eq!(decl_name("fn render_it() {").as_deref(), Some("render_it"));
+        assert_eq!(decl_name("pub struct Row {").as_deref(), Some("Row"));
+        assert_eq!(decl_name("    def handler(self):").as_deref(), Some("handler"));
+        assert_eq!(decl_name("let x = 1;"), None);
+        assert_eq!(decl_name("// fn fake()"), None);
+    }
+
+    #[test]
+    fn thought_span_and_repeat_positions() {
+        let es = vec![
+            Entry::User("u".to_string()),
+            Entry::Thought("a".to_string()),
+            Entry::Thought("b".to_string()),
+            Entry::Thought("c".to_string()),
+            Entry::Agent("same".to_string()),
+            Entry::Agent("same".to_string()),
+            Entry::Agent("diff".to_string()),
+        ];
+        assert_eq!(thought_span(&es, 1), (1, 3));
+        assert_eq!(thought_span(&es, 2), (2, 3));
+        assert_eq!(thought_span(&es, 3), (3, 3));
+        assert_eq!(agent_repeat_pos(&es, 4), 1);
+        assert_eq!(agent_repeat_pos(&es, 5), 2);
+        assert_eq!(agent_repeat_pos(&es, 6), 1);
+    }
+
+    #[test]
+    fn turn_sparkline_needs_four_turns() {
+        let few = vec![
+            Entry::User("a".to_string()),
+            Entry::User("bb".to_string()),
+            Entry::User("ccc".to_string()),
+        ];
+        assert!(turn_sparkline(&few).is_none());
+        let many: Vec<Entry> = (1..=6).map(|n| Entry::User("x".repeat(n * 10))).collect();
+        let spark = turn_sparkline(&many).expect("sparkline");
+        assert_eq!(spark.chars().count(), 6);
+    }
+
+    #[test]
+    fn diff_lines_marks_changed_words() {
+        let (lines, total) =
+            diff_lines(Some("fn old_name() {}\nkeep\n"), "fn new_name() {}\nkeep\n", 12);
+        assert_eq!(total, 2);
+        assert_eq!(lines.len(), 2);
+        let (s0, t0, m0) = &lines[0];
+        assert_eq!(*s0, '-');
+        assert!(!m0.is_empty());
+        let marked: String = m0.iter().map(|&(lo, hi)| &t0[lo..hi]).collect();
+        assert!(marked.contains("old_name"), "marked: {marked}");
+        let (s1, t1, m1) = &lines[1];
+        assert_eq!(*s1, '+');
+        assert!(!m1.is_empty());
+        let marked1: String = m1.iter().map(|&(lo, hi)| &t1[lo..hi]).collect();
+        assert!(marked1.contains("new_name"), "marked: {marked1}");
+    }
+
+    #[test]
+    fn hard_wrap_spans_splits_styled_text() {
+        let spans = vec![
+            ("hello".to_string(), Style::default()),
+            (" world".to_string(), Style::default().fg(Color::Red)),
+        ];
+        let wrapped = hard_wrap_spans(&spans, 5);
+        let joined: Vec<String> = wrapped
+            .iter()
+            .map(|l| l.iter().map(|(t, _)| t.as_str()).collect())
+            .collect();
+        assert_eq!(
+            joined,
+            vec![
+                "hello".to_string(),
+                " worl".to_string(),
+                "d".to_string()
+            ]
+        );
+        assert_eq!(hard_wrap_spans(&[], 5).len(), 1);
+    }
+
+    #[test]
+    fn linkify_spans_underlines_file_refs() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let root = std::env::temp_dir().join(format!("termed_linktest2_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/y.rs"), "").unwrap();
+        let spans = vec![("see src/y.rs:9 ok".to_string(), Style::default())];
+        let (out, buttons) = linkify_spans(&spans, &root, &pal);
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].0, 4);
+        assert!(out
+            .iter()
+            .any(|(t, s)| t == "src/y.rs:9" && s.add_modifier.contains(Modifier::UNDERLINED)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn align_table_right_aligns_numeric_columns() {
+        let rows = vec![
+            vec!["name".to_string(), "count".to_string()],
+            vec!["a".to_string(), "7".to_string()],
+            vec!["bb".to_string(), "123".to_string()],
+        ];
+        let out = align_table(&rows, 40);
+        assert!(out[1].contains("│     7"), "{out:?}");
+        assert!(out[2].trim_end().ends_with("123"), "{out:?}");
+        assert!(out[0].contains("count"), "{out:?}");
+    }
+
+    #[test]
+    fn markdown_fence_highlights_guesses_and_copies() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let root = std::env::temp_dir();
+        let mut rows = Vec::new();
+        markdown(
+            "```\nfn main() {}\n```",
+            40,
+            &pal,
+            Color::Black,
+            &root,
+            &mut rows,
+        );
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|r| r.spans.iter().map(|(t, _)| t.as_str()).collect())
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("▣ rust ·auto")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("└ 1 lines")), "{texts:?}");
+        assert!(rows.iter().any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
+            t,
+            AgentTarget::CopyFence(c) if c.as_str() == "fn main() {}"
+        ))));
+        assert!(rows
+            .iter()
+            .any(|r| r.spans.iter().any(|(t, s)| t == "fn" && s.fg == Some(pal.accent))));
+    }
+
+    #[test]
+    fn markdown_h1_uses_gradient_letters() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let mut rows = Vec::new();
+        markdown("# Title", 40, &pal, Color::Black, &std::env::temp_dir(), &mut rows);
+        let title_row = rows
+            .iter()
+            .find(|r| r.spans.iter().any(|(t, _)| t.contains('T')))
+            .expect("heading row");
+        let fgs: Vec<_> = title_row.spans.iter().filter_map(|(_, s)| s.fg).collect();
+        assert!(fgs.len() >= 2, "{fgs:?}");
+        assert_ne!(fgs[0], *fgs.last().unwrap(), "gradient should vary: {fgs:?}");
+    }
+
 }
