@@ -5,9 +5,13 @@ models using [ONNX Runtime](https://onnxruntime.ai): chat completions,
 document embeddings, and optional cross-encoder reranking. It is termed's
 default provider — termed starts it automatically, downloads the models on
 first use, and passes its `agent.onnx` runtime configuration as
-`--config-json`. You can also run it by hand.
+`--config-json`. Normal termed use needs no manual Python server and no
+manual package install: if the selected Python lacks the requirements,
+termed prepares `~/.config/termed/python-env/` itself (disable with
+`TERMED_NO_MANAGED_PYTHON=1`). The manual commands below are only for
+standalone development/debugging.
 
-## Setup
+## Setup (standalone/development only)
 
 ```sh
 pip install -r local_inference/requirements.txt
@@ -15,7 +19,7 @@ pip install -r local_inference/requirements.txt
 # instead of the plain onnxruntime wheel.
 ```
 
-## Run by hand
+## Run by hand (standalone/development only)
 
 ```sh
 python3 local_inference/onnx_server.py

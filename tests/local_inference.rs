@@ -269,3 +269,96 @@ fn provider_503_falls_back_to_local_onnx_inference() {
     );
     app.agent.stop();
 }
+
+#[test]
+fn local_provider_starts_the_embedded_server_automatically() {
+    if common::isolate("local_provider_starts_the_embedded_server_automatically") {
+        return;
+    }
+    if !have_python() || !have_onnx_runtime() {
+        eprintln!("skipping: python3 lacks onnxruntime/tokenizers (see local_inference/README.md)");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!(
+        "termed-local-onnx-auto-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(fixture_model(), "tiny ONNX fixture model is missing");
+    let model = manifest().join("tests/fixtures/tiny_onnx_model");
+
+    // Nothing is listening on this port and this test never spawns
+    // onnx_server.py by hand: a healthy answer afterwards can only come
+    // from termed starting its embedded server itself.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    assert!(!healthy(&port.to_string()), "port {port} should start free");
+
+    // SAFETY: this test runs isolated in its own process (see common::isolate).
+    unsafe {
+        std::env::set_var("TERMED_AGENT", "builtin");
+    }
+    let calc = root.join("calc.py");
+    std::fs::write(&calc, "def add(a, b):\n    return a - b\n").unwrap();
+    let mut app = App::new(root.clone(), vec![calc], "Visual Studio Dark", false);
+    let options = AgentConfig {
+        backend: "builtin".into(),
+        provider: "local".into(),
+        local_endpoint: format!("http://127.0.0.1:{port}/v1"),
+        model: model.to_string_lossy().into_owned(),
+        embedding_model: model.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    app.preferences.agent = options.clone();
+    app.agent.configure(options, String::new()).unwrap();
+    app.run(Cmd::AgentToggle);
+    for c in "hello local".chars() {
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char(c),
+            KeyModifiers::NONE,
+        )));
+    }
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
+    let t = Instant::now();
+    while app.agent.is_working() {
+        app.pump_agent();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            t.elapsed() < Duration::from_secs(120),
+            "the turn never finished: {:?}",
+            app.agent.entries
+        );
+    }
+    app.pump_agent();
+
+    let transcript = app
+        .agent
+        .entries
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        app.agent.entries.iter().any(
+            |e| matches!(e, Entry::Agent(t) if !t.trim().is_empty())
+        ),
+        "the auto-started local model should answer:\n{transcript}"
+    );
+    assert!(
+        healthy(&port.to_string()),
+        "termed should have started its embedded server on the free port"
+    );
+    assert!(
+        embedded_script().is_some_and(|p| p.exists()),
+        "the embedded server should be materialized next to settings"
+    );
+
+    shutdown(&port.to_string());
+    let stopped = wait_down(&port.to_string());
+    app.agent.stop();
+    assert!(stopped, "the auto-started server should stop on /admin/shutdown");
+}

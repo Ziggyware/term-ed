@@ -5,9 +5,13 @@
 //! that serves an OpenAI-compatible `/v1` API from an ONNX model via ONNX
 //! Runtime. This module materializes it into the user config directory and,
 //! when the local endpoint is on loopback and not yet serving, starts it
-//! with the system Python and waits for `/healthz`. A server that is already
-//! running (for example from a previous termed session) is reused; a stale
-//! one from an older termed version is asked to shut down first.
+//! itself and waits for `/healthz`. The user never has to launch or babysit
+//! a Python process: chat and embeddings share this one managed server.
+//! A server that is already running (for example from a previous termed
+//! session) is reused; a stale one from an older termed version is asked to
+//! shut down first. If the selected Python lacks ONNX Runtime, tokenizers,
+//! or NumPy, termed prepares a managed virtual environment under the user
+//! config directory and installs the embedded requirements there.
 //!
 //! The server is deliberately not tied to termed's lifetime: it keeps
 //! running after termed exits so the next launch reuses it. Stop it with
@@ -17,7 +21,8 @@ use std::io::Read;
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -26,6 +31,10 @@ use serde_json::Value;
 pub const SERVER_VERSION: &str = "2.1.0";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
 const MEMORY_HACKS_SOURCE: &str = include_str!("../local_inference/memory_hacks.py");
+const REQUIREMENTS_SOURCE: &str = include_str!("../local_inference/requirements.txt");
+/// Set to `1` to stop termed from preparing its managed Python environment
+/// automatically when the configured interpreter lacks the ONNX packages.
+pub const NO_MANAGED_PYTHON_ENV: &str = "TERMED_NO_MANAGED_PYTHON";
 /// Model downloaded on first use when none is configured: a code-tuned
 /// 0.5B instruct model with native tool-call formatting. The precision
 /// policy picks the weight variant (int8 on CPU, q4f16 on GPU).
@@ -74,10 +83,6 @@ pub fn log_path() -> PathBuf {
     crate::config::config_dir().join("onnx-server.log")
 }
 
-fn python() -> String {
-    python_with("")
-}
-
 /// Interpreter resolution: `TERMED_PYTHON` overrides the persisted
 /// `agent.python_command`, which overrides the platform default.
 fn python_with(configured: &str) -> String {
@@ -94,6 +99,205 @@ fn python_with(configured: &str) -> String {
     } else {
         "python3".into()
     }
+}
+
+/// The interpreter termed would use for the local server before any managed
+/// environment fallback: `TERMED_PYTHON`, then `agent.python_command`, then
+/// the platform default. Used by Setup Check so the row names the same
+/// Python the lifecycle will actually launch.
+pub fn configured_python(configured: &str) -> String {
+    python_with(configured)
+}
+
+fn requirements_path() -> PathBuf {
+    crate::config::config_dir().join("onnx-requirements.txt")
+}
+
+/// Interpreter inside termed's managed virtual environment.
+fn managed_python_path() -> PathBuf {
+    let env_dir = crate::config::config_dir().join("python-env");
+    if cfg!(windows) {
+        env_dir.join("Scripts").join("python.exe")
+    } else {
+        env_dir.join("bin").join("python")
+    }
+}
+
+fn auto_install_disabled_value(value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    let value = value.trim().to_ascii_lowercase();
+    !value.is_empty() && !matches!(value.as_str(), "0" | "false" | "no" | "off")
+}
+
+fn auto_python_install_disabled() -> bool {
+    auto_install_disabled_value(std::env::var(NO_MANAGED_PYTHON_ENV).ok().as_deref())
+}
+
+fn python_has_deps(program: &str) -> bool {
+    Command::new(program)
+        .args(["-c", "import onnxruntime, tokenizers, numpy"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn resolved_python_cache() -> &'static Mutex<Option<(String, String)>> {
+    static CACHE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn remember_resolved_python(base: &str, selected: &str) {
+    let mut guard = resolved_python_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = Some((base.to_string(), selected.to_string()));
+}
+
+/// Run a one-off Python-environment setup command (venv creation or pip
+/// install) with output appended to the server log, honouring cancellation
+/// and reporting progress every [`PROGRESS_INTERVAL`] so a long first-time
+/// package install does not look like a stalled turn.
+fn run_setup_command<F: Fn() -> bool, P: Fn(Duration)>(
+    mut command: Command,
+    label: &str,
+    cancelled: &F,
+    progress: &P,
+) -> Result<(), String> {
+    if cancelled() {
+        return Err(format!("{label} was cancelled"));
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+        .map_err(|e| format!("Cannot open {}: {e}", log_path().display()))?;
+    command
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+        .stderr(log);
+    crate::process_guard::configure(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{label}: {e}. See {}", log_path().display()))?;
+    let start = Instant::now();
+    let mut last_report = Duration::ZERO;
+    loop {
+        if cancelled() {
+            crate::process_guard::kill_group(&child);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{label} was cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{label} exited with {status}. See {}",
+                        log_path().display()
+                    ))
+                };
+            }
+            Ok(None) => {
+                let elapsed = start.elapsed();
+                if elapsed >= last_report + PROGRESS_INTERVAL {
+                    last_report = elapsed;
+                    progress(elapsed);
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Err(e) => {
+                crate::process_guard::kill_group(&child);
+                let _ = child.wait();
+                return Err(format!("{label}: {e}. See {}", log_path().display()));
+            }
+        }
+    }
+}
+
+/// Resolve the Python interpreter for the embedded server, preparing
+/// termed's managed virtual environment when the configured interpreter
+/// does not have the ONNX packages. System Python with the packages
+/// installed is always preferred, so existing setups (including GPU
+/// `onnxruntime-*` wheels) are untouched; the managed environment is only
+/// a fallback, and `TERMED_NO_MANAGED_PYTHON=1` disables it entirely.
+fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
+    configured: &str,
+    cancelled: &F,
+    progress: &P,
+) -> Result<String, String> {
+    let base = python_with(configured);
+    {
+        let guard = resolved_python_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_base, cached_selected)) = &*guard
+            && cached_base == &base
+            && (cached_selected == &base || PathBuf::from(cached_selected).exists())
+        {
+            return Ok(cached_selected.clone());
+        }
+    }
+    if python_has_deps(&base) {
+        remember_resolved_python(&base, &base);
+        return Ok(base);
+    }
+    if auto_python_install_disabled() {
+        return Err(format!(
+            "Python {base} does not have onnxruntime, tokenizers and numpy, and \
+             {NO_MANAGED_PYTHON_ENV} disables automatic setup. Install the packages \
+             for that interpreter or point agent.python_command at a Python that has them."
+        ));
+    }
+    let _ = materialize()?;
+    let venv_python = managed_python_path();
+    let venv_python_string = venv_python.to_string_lossy().into_owned();
+    if venv_python.exists() && python_has_deps(&venv_python_string) {
+        remember_resolved_python(&base, &venv_python_string);
+        return Ok(venv_python_string);
+    }
+    progress(Duration::ZERO);
+    if !venv_python.exists() {
+        let mut create = Command::new(&base);
+        create
+            .arg("-m")
+            .arg("venv")
+            .arg(crate::config::config_dir().join("python-env"));
+        run_setup_command(
+            create,
+            &format!("Could not create termed's managed Python environment with {base}"),
+            cancelled,
+            progress,
+        )?;
+    }
+    let mut install = Command::new(&venv_python_string);
+    install
+        .arg("-m")
+        .arg("pip")
+        .arg("install")
+        .arg("--disable-pip-version-check")
+        .arg("-r")
+        .arg(requirements_path());
+    run_setup_command(
+        install,
+        "Could not install termed's managed ONNX Python packages",
+        cancelled,
+        progress,
+    )?;
+    if !python_has_deps(&venv_python_string) {
+        return Err(format!(
+            "termed's managed Python environment still cannot import onnxruntime, \
+             tokenizers and numpy. See {}",
+            log_path().display()
+        ));
+    }
+    remember_resolved_python(&base, &venv_python_string);
+    Ok(venv_python_string)
 }
 
 /// Write the embedded server next to the user settings, replacing it when
@@ -114,6 +318,14 @@ fn materialize() -> Result<PathBuf, String> {
     if current != MEMORY_HACKS_SOURCE {
         std::fs::write(&hacks_path, MEMORY_HACKS_SOURCE)
             .map_err(|e| format!("Cannot write {}: {e}", hacks_path.display()))?;
+    }
+    // Embedded requirements for the managed-environment fallback: installed
+    // automatically on first use when the selected Python lacks the packages.
+    let requirements = requirements_path();
+    let current = std::fs::read_to_string(&requirements).unwrap_or_default();
+    if current != REQUIREMENTS_SOURCE {
+        std::fs::write(&requirements, REQUIREMENTS_SOURCE)
+            .map_err(|e| format!("Cannot write {}: {e}", requirements.display()))?;
     }
     Ok(path)
 }
@@ -436,8 +648,8 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
                 })
                 .unwrap_or_default();
             let hint = if log.contains("ModuleNotFoundError") || log.contains("No module named") {
-                " ONNX Runtime is not installed for this Python: run \
-                 pip install -r local_inference/requirements.txt."
+                " A Python package the local server needs is missing from the \
+                 selected interpreter."
             } else if log.contains("Address already in use") {
                 " That port is already serving something else; set another Local \
                  ONNX endpoint (default http://127.0.0.1:8080/v1)."
@@ -522,6 +734,73 @@ impl Ensured {
     }
 }
 
+/// Serializes server startup within this process: parallel sub-agents (and
+/// the background embedding warmup racing a chat failover) must not spawn
+/// two servers on the same port or install the managed Python environment
+/// twice. Other termed processes coordinate through `occupant` instead.
+fn startup_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Chat model for a background embeddings warmup: the configured local model
+/// when local inference is the provider, otherwise the built-in default.
+/// A custom provider's remote model id must never be read as an ONNX repo.
+fn warm_model_for(options: &crate::config::AgentConfig) -> String {
+    if options.uses_local() {
+        model_for(&options.model)
+    } else {
+        DEFAULT_MODEL.into()
+    }
+}
+
+fn warmup_handle() -> &'static Mutex<Option<std::thread::JoinHandle<()>>> {
+    static HANDLE: OnceLock<Mutex<Option<std::thread::JoinHandle<()>>>> = OnceLock::new();
+    HANDLE.get_or_init(|| Mutex::new(None))
+}
+
+/// Start (or attach to) the embedded server on a background thread so the
+/// embeddings endpoint is warm without the user — or the current turn —
+/// waiting on a cold model download. Used for embeddings while a custom
+/// chat provider is active: the first prompt proceeds with keyword context
+/// if needed, and later prompts get hybrid retrieval. Chat with the local
+/// provider needs no warmup because the first step ensures the server with
+/// visible progress. Duplicate calls while a warmup is in flight are no-ops.
+pub fn warm_in_background(options: &crate::config::AgentConfig, cancelled: Arc<AtomicBool>) {
+    if loopback_host_port(&crate::provider::local_endpoint(options)).is_none() {
+        return;
+    }
+    let mut slot = warmup_handle().lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_some_and(|handle| !handle.is_finished()) {
+        return;
+    }
+    let options = options.clone();
+    let handle = std::thread::Builder::new()
+        .name("termed-local-onnx-warmup".into())
+        .spawn(move || {
+            let http = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .new_agent();
+            let endpoint = crate::provider::local_endpoint(&options);
+            let model = warm_model_for(&options);
+            let _ = ensure_running(
+                &http,
+                &endpoint,
+                &model,
+                &options.embedding_model,
+                &options.onnx,
+                &options.python_command,
+                move || cancelled.load(Ordering::SeqCst),
+                |_| {},
+            );
+        });
+    match handle {
+        Ok(handle) => *slot = Some(handle),
+        Err(_) => *slot = None,
+    }
+}
+
 /// Ensure a local ONNX server answers at `endpoint`, starting one when it
 /// is a loopback endpoint and nothing is listening. When a foreign app
 /// already owns the configured loopback port, the server starts on the
@@ -532,6 +811,30 @@ impl Ensured {
 /// reported instead of looking like a stalled turn to the supervisor.
 #[allow(clippy::too_many_arguments)]
 pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
+    http: &ureq::Agent,
+    endpoint: &str,
+    model: &str,
+    embedding_model: &str,
+    onnx: &crate::config::OnnxConfig,
+    python_command: &str,
+    cancelled: F,
+    progress: P,
+) -> Result<Ensured, String> {
+    let _guard = startup_lock().lock().unwrap_or_else(|e| e.into_inner());
+    ensure_running_inner(
+        http,
+        endpoint,
+        model,
+        embedding_model,
+        onnx,
+        python_command,
+        cancelled,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_running_inner<F: Fn() -> bool, P: Fn(Duration)>(
     http: &ureq::Agent,
     endpoint: &str,
     model: &str,
@@ -569,7 +872,7 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
                 };
                 let shifted_endpoint = endpoint_with_port(endpoint, shifted)
                     .expect("loopback endpoint keeps its shape with a new port");
-                let mut ensured = ensure_running(
+                let mut ensured = ensure_running_inner(
                     http,
                     &shifted_endpoint,
                     &model,
@@ -654,18 +957,23 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     }
     let Some((host, port)) = loopback_host_port(endpoint) else {
         return Err(format!(
-            "Local ONNX server is not reachable at {endpoint}. Start it with: \
-             python3 local_inference/onnx_server.py --model {model} \
-             (see docs/local-inference.md)"
+            "Local ONNX server is not reachable at {endpoint}. termed starts its \
+             embedded server automatically for loopback HTTP endpoints only; point \
+             agent.local_endpoint at a loopback URL, or serve your own \
+             OpenAI-compatible server at {endpoint}."
         ));
     };
     let script = materialize()?;
+    // Prepare a managed Python environment if the selected interpreter lacks
+    // the ONNX packages — the user should never have to pip-install or launch
+    // the server by hand for the default local provider to work.
+    let python = managed_python(python_command, &cancelled, &progress)?;
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(log_path())
         .map_err(|e| format!("Cannot open {}: {e}", log_path().display()))?;
-    let mut server_cmd = Command::new(python_with(python_command));
+    let mut server_cmd = Command::new(&python);
     server_cmd
         .arg(&script)
         .arg("--model")
@@ -686,11 +994,10 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     crate::process_guard::configure(&mut server_cmd);
     let child = server_cmd.spawn().map_err(|e| {
         format!(
-            "Could not start the local ONNX server with {}: {e}. \
-                 Install its dependencies first: \
-                 pip install -r local_inference/requirements.txt \
-                 (see docs/local-inference.md)",
-            python_with(python_command)
+            "Could not start the local ONNX server with {python}: {e}. \
+             Check that Python 3.10+ is installed (or set agent.python_command / \
+             TERMED_PYTHON). See {}",
+            log_path().display()
         )
     })?;
     let model = wait_ready(http, endpoint, &model, Some(child), cancelled, progress)?;
@@ -749,10 +1056,18 @@ pub fn serve_foreground(
     python_command: &str,
 ) -> Result<(), String> {
     let script = materialize()?;
+    let cancelled = || false;
+    let progress = |elapsed: Duration| {
+        eprintln!(
+            "Preparing the managed local ONNX Python environment ({}s)...",
+            elapsed.as_secs()
+        );
+    };
+    let python = managed_python(python_command, &cancelled, &progress)?;
     let host = loopback_host_port(endpoint)
         .map(|(host, _)| host)
         .unwrap_or_else(|| "127.0.0.1".into());
-    let status = Command::new(python_with(python_command))
+    let status = Command::new(&python)
         .arg(&script)
         .arg("--model")
         .arg(model)
@@ -770,10 +1085,10 @@ pub fn serve_foreground(
         .status()
         .map_err(|e| {
             format!(
-                "Could not run the local ONNX server with {}: {e}. \
-                 Install its dependencies first: \
-                 pip install -r local_inference/requirements.txt",
-                python()
+                "Could not run the local ONNX server with {python}: {e}. \
+                 Check that Python 3.10+ is installed (or set agent.python_command / \
+                 TERMED_PYTHON). See {}",
+                log_path().display()
             )
         })?;
     if status.success() {
@@ -889,6 +1204,49 @@ mod tests {
         // Local directory paths and real repo ids pass through untouched.
         assert_eq!(model_for("~/models/qwen"), "~/models/qwen");
         assert_eq!(model_for(DEFAULT_MODEL), DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn managed_python_environment_lives_under_the_config_dir() {
+        let path = managed_python_path();
+        assert!(path.starts_with(crate::config::config_dir()), "{path:?}");
+        assert!(path.ends_with("python-env"), "{path:?}");
+        assert!(
+            path.ends_with("python") || path.ends_with("python.exe"),
+            "{path:?}"
+        );
+        assert_eq!(requirements_path().file_name().unwrap(), "onnx-requirements.txt");
+        assert!(REQUIREMENTS_SOURCE.contains("onnxruntime"));
+        assert!(REQUIREMENTS_SOURCE.contains("tokenizers"));
+        assert!(REQUIREMENTS_SOURCE.contains("numpy"));
+    }
+
+    #[test]
+    fn managed_python_opt_out_parses_common_spellings() {
+        for disabled in [Some("1"), Some("true"), Some("yes"), Some("on")] {
+            assert!(auto_install_disabled_value(disabled), "{disabled:?}");
+        }
+        for enabled in [None, Some(""), Some("0"), Some("false"), Some("no"), Some("off")] {
+            assert!(!auto_install_disabled_value(enabled), "{enabled:?}");
+        }
+    }
+
+    #[test]
+    fn background_warmup_uses_the_default_model_for_custom_providers() {
+        // Embeddings warmup must load the built-in chat model too (the
+        // server loads both), never a remote provider's model id.
+        let custom = crate::config::AgentConfig {
+            provider: "custom".into(),
+            model: "vendor/model:free".into(),
+            ..Default::default()
+        };
+        assert_eq!(warm_model_for(&custom), DEFAULT_MODEL);
+        let local = crate::config::AgentConfig {
+            provider: "local".into(),
+            model: "my-local-model".into(),
+            ..Default::default()
+        };
+        assert_eq!(warm_model_for(&local), "my-local-model");
     }
 
     /// Minimal HTTP responder: answers every request with `response`

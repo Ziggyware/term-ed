@@ -19,16 +19,29 @@ configuration → Remove Saved API Key**.
 
 ## Requirements
 
-- Python 3.9+ with ONNX Runtime:
+You do not run the Python server yourself. termed materializes its embedded
+server under `~/.config/termed/`, starts it on first chat or embedding use,
+reuses a healthy already-running server, restarts a stale/failed/config-
+mismatched one, and shifts to a nearby free loopback port if another app owns
+the configured port. The same embedded server provides chat completions,
+`/v1/embeddings`, and optional reranking.
 
-  ```sh
-  pip install -r local_inference/requirements.txt
-  ```
+The only prerequisite is Python 3.10+ (on `PATH`, or named by
+`agent.python_command` / `TERMED_PYTHON`). If that interpreter already has
+`onnxruntime`, `tokenizers`, and `numpy`, termed uses it directly. If it does
+not, termed automatically creates a managed virtual environment at
+`~/.config/termed/python-env/` and pip-installs the embedded requirements
+there on first use — no manual `pip install` and no manually started server.
+Set `TERMED_NO_MANAGED_PYTHON=1` to disable that fallback (termed then uses
+only the interpreter you selected). First-run progress appears in the agent
+panel; package/server output is appended to `~/.config/termed/onnx-server.log`.
 
 - GPU acceleration uses the execution provider your ONNX Runtime build
   ships: `onnxruntime-gpu` for CUDA, `onnxruntime-directml` for DirectML
-  on Windows, the standard wheel for CoreML on macOS. The CPU provider is
-  always available as the fallback.
+  on Windows, the standard wheel for CoreML on macOS. To use a GPU build,
+  point `agent.python_command` (or `TERMED_PYTHON`) at an environment that
+  has it installed; otherwise the managed environment installs the standard
+  CPU wheel. The CPU provider is always available as the fallback.
 
 ## Models
 
@@ -44,7 +57,8 @@ Only the weight variant your precision policy selects is fetched. Set
 `model.onnx` and `tokenizer.json`; set the embedding model in
 **Settings → Backends → Embeddings** or `--local-embedding-model`.
 `HF_ENDPOINT` overrides the Hub base URL (mirrors, corporate networks).
-Fetch everything ahead of time with `termed --local-prefetch`.
+Fetching ahead of time with `termed --local-prefetch` is optional; first use
+downloads automatically.
 
 Small on-device models emit `<tool_call>` text rather than schema tool
 calls; termed parses that (plus the other shapes providers produce), and
@@ -277,7 +291,12 @@ permanently, set `agent.local_endpoint` in Settings.
 Auto-context retrieval at the start of an agent turn is bounded to
 10 seconds total with per-phase status (scanning / indexing /
 retrieving); past the budget the turn proceeds with keyword snippets
-instead of waiting on a cold embedding server.
+instead of waiting on a cold embedding server. With a custom chat
+provider, termed still warms the embedded embeddings server in the
+background at agent-session start and on each turn, so later prompts get
+hybrid retrieval without any manually started Python process. With the
+local chat provider, the first step ensures the same server with visible
+progress before inference.
 
 ## Document embeddings and retrieval (`agent.retrieval`)
 
@@ -312,9 +331,9 @@ automatic retrieved context in agent prompts.
 
 ```sh
 termed --local                                # affirm the default for this launch
-termed --local-serve                          # run the server in the foreground
+termed --local-serve                          # advanced: foreground server (normal use never needs this)
 termed --local-serve --local-model <repo|dir> --local-port 9090
-termed --local-prefetch                       # download chat + embedding models
+termed --local-prefetch                       # optional: download chat + embedding models ahead of time
 termed --local-embedding-model <repo|dir>     # encoder override (env TERMED_EMBEDDING_MODEL)
 termed --onnx-providers directml,cpu          # env TERMED_ONNX_PROVIDERS
 termed --onnx-precision q4                    # env TERMED_ONNX_PRECISION

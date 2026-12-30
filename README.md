@@ -6,7 +6,7 @@ A terminal code editor that looks and feels like the Visual Studio C# editor, fo
 termed is a lightweight terminal-based code editor with a familiar VS C# look and feel, featuring:
 - Multiple language support with syntax highlighting and auto‑indentation.
 - Powerful find/replace, fuzzy file search, and ZIP‑as‑folder navigation.
-- Built‑in AI agent for natural‑language editing and commands, running on local ONNX inference by default (no API key, no network after the first model download).
+- Built‑in AI agent for natural‑language editing and commands, running on local ONNX inference by default (no API key, no network after the first model download; termed automatically starts and manages the embedded chat/embeddings server and its Python environment — nothing to launch by hand).
 - Cross‑platform: works on desktop terminals and phones (e.g., Termux, Blink).
 
 ## Install
@@ -50,6 +50,7 @@ cargo install --path .
 - **Plugins & AI**: custom commands, built‑in AI agent, host tool integration.
 - **Avant‑garde suite (AV‑01…AV‑20)**: counterfactual future tournaments, causal time‑travel history, an intent clarifier, a failure museum, idle‑time dreaming, trade‑off sliders, an interruption thermostat with flow‑state guard, apprenticeship scaffolding, serendipity, workspace prognostics, debt‑interest accrual, semantic skeleton reading, a documentation drift sentinel, cross‑project pollination, energy‑aware choreography, structure sonification, polyphonic lanes, presence ghosts, and dwell‑to‑invoke intent — see [docs/avant-garde.md](docs/avant-garde.md).
 - **Avant‑garde 2027 (AV‑21…AV‑40)**: paged KV‑cache allocation with copy‑on‑write forks, constrained‑decoding masks, an equality‑saturation engine, type‑directed synthesis, ddmin, invariant mining, interval interpretation, slicing/taint, an RGA CRDT, auction delegation, digital pheromones, Bradley–Terry preference harvest, conformal prediction sets, DPP selection, RFT trace harvesting, intent merge, move‑aware diffs, Ochiai spectrum localisation, mixed‑precision bit planning, and a federated zCDP accountant — see [docs/avant-garde-2027.md](docs/avant-garde-2027.md).
+- **Avant‑garde Everyday (AV‑41…AV‑60)**: a personal macro deck, a conflict-free keymap chord planner, direction-aware stroke commands, an opt-in reading lens, a voice command grammar, a smart clipboard ring, a snippet engine, anchored notes, [[wiki-link]] graphs, frecency ranking, plain-language error translation, spaced-recall cards, a capture inbox, focus sprints, a reading queue, collision-safe batch renames, release-note composition, named tabsets, a git worktree switchboard, and a context link harvester — see [docs/avant-garde-everyday.md](docs/avant-garde-everyday.md).
 - **Phone‑friendly layout**: adaptable to small terminals.
 
 ---

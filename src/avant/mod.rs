@@ -16,7 +16,10 @@
 //! AV-21..AV-40 (`docs/avant-garde-2027.md`) extend the suite with
 //! frontier-inference, program-science, collective-intelligence and
 //! guarantee machinery; the original twenty are catalogued in
-//! `docs/avant-garde.md`.
+//! `docs/avant-garde.md`. AV-41..AV-60
+//! (`docs/avant-garde-everyday.md`) turn the suite toward the user:
+//! macros, keymaps, gestures, reading and voice surfaces, captures,
+//! sprints, queues, renames, tabsets and worktrees.
 
 pub mod attention;
 pub mod debt;
@@ -37,6 +40,28 @@ pub mod sliders;
 pub mod sonify;
 pub mod speculation;
 pub mod time_travel;
+// AV-41..AV-60 — everyday utility & user empowerment
+// (see docs/avant-garde-everyday.md).
+pub mod anchored;
+pub mod clipboard_ring;
+pub mod errtranslate;
+pub mod focus;
+pub mod frecency;
+pub mod gestures;
+pub mod harvest;
+pub mod inbox;
+pub mod keymap;
+pub mod links;
+pub mod macros;
+pub mod reading;
+pub mod reading_queue;
+pub mod recall;
+pub mod releases;
+pub mod rename;
+pub mod snippets;
+pub mod tabsets;
+pub mod voice;
+pub mod worktrees;
 // AV-21..AV-40 — 2027 continuation (see docs/avant-garde-2027.md).
 pub mod auction;
 pub mod bitplan;
@@ -70,7 +95,7 @@ pub struct AvantFeature {
     pub nearest_in_flight: &'static str,
 }
 
-/// The forty avant-garde improvements, in AV-01..AV-40 order.
+/// The sixty avant-garde improvements, in AV-01..AV-60 order.
 pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-01", name: "Counterfactual Futures Tournament", suite: "Speculation & Time", summary: "Mutually exclusive candidate futures compete in a Pareto tournament before any of them is executed.", nearest_in_flight: "DAG planning" },
     AvantFeature { id: "AV-02", name: "Causal Time-Travel Graph", suite: "Speculation & Time", summary: "Branching edit-history graph: undo navigates time instead of destroying it; branches reunite at their LCA.", nearest_in_flight: "checkpoints" },
@@ -112,6 +137,26 @@ pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-38", name: "Spectrum Localizer (Ochiai)", suite: "Program Science", summary: "Ranks lines by execution-spectrum suspiciousness — the localisation instrument agents lack.", nearest_in_flight: "review/test feedback" },
     AvantFeature { id: "AV-39", name: "Mixed-Precision Bit Planner", suite: "Frontier Inference", summary: "Per-layer bit allocation under memory and quality budgets for on-device loads.", nearest_in_flight: "model routing" },
     AvantFeature { id: "AV-40", name: "Federated Exchange (zCDP Accountant)", suite: "Collective Intelligence", summary: "Differential-privacy budget accounting and clipping/noise helpers for cross-device learning.", nearest_in_flight: "redaction" },
+    AvantFeature { id: "AV-41", name: "Personal Macro Deck", suite: "Hands, Voice & Text", summary: "Recordable named command sequences with ${variable} holes, validation against known commands, and replay plans with repeats — workflows the user teaches once.", nearest_in_flight: "audited/idempotent tools" },
+    AvantFeature { id: "AV-42", name: "Keymap Chord Planner", suite: "Hands, Voice & Text", summary: "Canonicalises chord spellings and sequences, reports exact conflicts and prefix shadows, and suggests the cheapest unclaimed chord by finger-travel cost.", nearest_in_flight: "scoped permissions" },
+    AvantFeature { id: "AV-43", name: "Stroke Command Pad", suite: "Hands, Voice & Text", summary: "Direction-preserving $1-style recognition of user-drawn stroke templates for touch and trackpad command entry.", nearest_in_flight: "adaptive sampling" },
+    AvantFeature { id: "AV-44", name: "Reading Lens", suite: "Eyes & Reading", summary: "Opt-in emphasis-ratio and line-spacing profiles for text-heavy surfaces — a preference surface, with no medical claims attached.", nearest_in_flight: "adaptive context compaction" },
+    AvantFeature { id: "AV-45", name: "Voice Command Grammar", suite: "Hands, Voice & Text", summary: "Filler-tolerant spoken-command templates with slots and rest capture, matched by backtracking from any ASR transcript.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-46", name: "Smart Clipboard Ring", suite: "Hands, Voice & Text", summary: "Typed, deduplicated clipboard history (code/path/URL/numbers/text) with context-aware paste candidates and line transforms.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-47", name: "Snippet Engine", suite: "Hands, Voice & Text", summary: "User-owned snippet expansion with tabstops, defaults, mirrored stops, $0 final cursor, and host variables.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-48", name: "Anchored Notes", suite: "Notes & Memory", summary: "Margin notes whose line anchors follow inserts and deletes; covering deletions orphan explicitly instead of silently repointing.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-49", name: "Personal Knowledge Links", suite: "Notes & Memory", summary: "Parses [[wiki-links]] into a navigable graph with backlinks, broken-link detection, and orphan notes.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-50", name: "Frecency Ranker", suite: "Notes & Memory", summary: "Frequency × exponential-recency scoring floats habitual commands, searches, and files to the top of quick-open surfaces.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-51", name: "Error Translator", suite: "Help & Diagnosis", summary: "Translates rustc codes, cargo failures, permission/connection problems, and crashes into a plain summary, extracted code/location, and one concrete next action.", nearest_in_flight: "review/test feedback" },
+    AvantFeature { id: "AV-52", name: "Spaced Recall Deck", suite: "Notes & Memory", summary: "SM-2-style spaced-repetition cards for APIs, conventions, and codebase facts, with due queues and workload forecasts.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-53", name: "Capture Inbox", suite: "Capture & Focus", summary: "One-keystroke capture tray with shape-based kind/priority guesses, snooze, and priority-then-due triage order.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-54", name: "Focus Sprint", suite: "Capture & Focus", summary: "User-set work/break timeboxes with a phase state machine and verbatim distraction parking — the user's contract, not passive flow sensing.", nearest_in_flight: "run cancellation" },
+    AvantFeature { id: "AV-55", name: "Reading Queue", suite: "Eyes & Reading", summary: "A later-list for files, URLs, and books with reading-time estimates, progress tracking, and value-density suggestions.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-56", name: "Batch Rename Planner", suite: "Files & Projects", summary: "Collision-safe filesystem rename plans: chains ordered destination-first, cycles detoured via temporary names, conflicts reported before anything moves.", nearest_in_flight: "dry-run patches" },
+    AvantFeature { id: "AV-57", name: "Release Composer", suite: "Files & Projects", summary: "Conventional-commit subjects grouped into Markdown changelogs with a breaking-changes section and a suggested semver bump.", nearest_in_flight: "provenance" },
+    AvantFeature { id: "AV-58", name: "Named Tabsets", suite: "Workspace Contexts", summary: "Multiple named editor contexts (tabs, cursors, pins, active tab) with merge/replace restore plans and set diffs.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-59", name: "Worktree Switchboard", suite: "Files & Projects", summary: "Parses git worktree porcelain output, lists switchable trees, flags prune-safe candidates, and plans checked `worktree add` argv.", nearest_in_flight: "checkpoints" },
+    AvantFeature { id: "AV-60", name: "Context Link Harvester", suite: "Help & Diagnosis", summary: "Extracts URLs, file:line references, paths, and emails from logs and prose, deduplicated and frequency-ordered with first-occurrence locations.", nearest_in_flight: "query planning" },
 ];
 
 /// Look up a feature descriptor by `AV-NN` id.
@@ -152,12 +197,12 @@ mod tests {
     use crate::config::AvantConfig;
 
     #[test]
-    fn exactly_forty_unique_features() {
-        assert_eq!(FEATURES.len(), 40);
+    fn exactly_sixty_unique_features() {
+        assert_eq!(FEATURES.len(), 60);
         let mut ids: Vec<&str> = FEATURES.iter().map(|f| f.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 40);
+        assert_eq!(ids.len(), 60);
         for (index, feature) in FEATURES.iter().enumerate() {
             assert_eq!(feature.id, format!("AV-{:02}", index + 1));
         }
@@ -168,11 +213,13 @@ mod tests {
         assert_eq!(by_id("AV-07").unwrap().name, "Interruption Thermostat");
         assert_eq!(by_id("AV-21").unwrap().name, "Paged KV Cache Allocator");
         assert_eq!(by_id("AV-40").unwrap().name, "Federated Exchange (zCDP Accountant)");
-        assert!(by_id("AV-41").is_none());
+        assert_eq!(by_id("AV-41").unwrap().name, "Personal Macro Deck");
+        assert_eq!(by_id("AV-60").unwrap().name, "Context Link Harvester");
+        assert!(by_id("AV-61").is_none());
         let mut config = AvantConfig::default();
-        assert_eq!(enabled_features(&config).len(), 40);
+        assert_eq!(enabled_features(&config).len(), 60);
         config.disabled = vec!["AV-03".into(), "AV-17".into()];
-        assert_eq!(enabled_features(&config).len(), 38);
+        assert_eq!(enabled_features(&config).len(), 58);
         config.enabled = false;
         assert!(enabled_features(&config).is_empty());
     }
@@ -182,8 +229,8 @@ mod tests {
         let mut config = AvantConfig::default();
         config.disabled = vec!["AV-01".into()];
         let report = report(&config);
-        assert_eq!(report["total_count"], 40);
-        assert_eq!(report["enabled_count"], 39);
+        assert_eq!(report["total_count"], 60);
+        assert_eq!(report["enabled_count"], 59);
         assert_eq!(report["features"][0]["id"], "AV-02");
     }
 }
