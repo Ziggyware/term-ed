@@ -133,6 +133,7 @@ const SLEEP_AFTER_SECS: f64 = 25.0;
 /// Visible sub-agent performers; the rest collapse into `extra_subs`.
 const MAX_VISIBLE_SUBS: usize = 3;
 
+#[derive(Clone, Debug)]
 struct Performer {
     id: String,
     name: String,
