@@ -19,7 +19,12 @@
 //! `docs/avant-garde.md`. AV-41..AV-60
 //! (`docs/avant-garde-everyday.md`) turn the suite toward the user:
 //! macros, keymaps, gestures, reading and voice surfaces, captures,
-//! sprints, queues, renames, tabsets and worktrees.
+//! sprints, queues, renames, tabsets and worktrees. AV-61..AV-80
+//! (`docs/avant-garde-symbiotic.md`) reach for larger leverage:
+//! API-surface cartography, hermetic replay, review triage, change
+//! narration, edit mining, anomaly/capacity/commit/portfolio
+//! optimisers, event rules, selection algebra, pattern forging,
+//! version solving, chorded text, and transcript mining.
 
 pub mod attention;
 pub mod debt;
@@ -62,6 +67,28 @@ pub mod snippets;
 pub mod tabsets;
 pub mod voice;
 pub mod worktrees;
+// AV-61..AV-80 — symbiotic systems: larger leverage for coupled
+// human/agent/workspace loops (see docs/avant-garde-symbiotic.md).
+pub mod anomaly;
+pub mod api_surface;
+pub mod archaeology;
+pub mod build_replay;
+pub mod capacity;
+pub mod chorded_text;
+pub mod commit_splitter;
+pub mod event_rules;
+pub mod example_miner;
+pub mod glossary;
+pub mod log_timeline;
+pub mod narration;
+pub mod pattern_forge;
+pub mod refactor_portfolio;
+pub mod review_triage;
+pub mod search_rescue;
+pub mod selection_algebra;
+pub mod tour;
+pub mod transcript_tasks;
+pub mod version_matrix;
 // AV-21..AV-40 — 2027 continuation (see docs/avant-garde-2027.md).
 pub mod auction;
 pub mod bitplan;
@@ -95,7 +122,7 @@ pub struct AvantFeature {
     pub nearest_in_flight: &'static str,
 }
 
-/// The sixty avant-garde improvements, in AV-01..AV-60 order.
+/// The eighty avant-garde improvements, in AV-01..AV-80 order.
 pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-01", name: "Counterfactual Futures Tournament", suite: "Speculation & Time", summary: "Mutually exclusive candidate futures compete in a Pareto tournament before any of them is executed.", nearest_in_flight: "DAG planning" },
     AvantFeature { id: "AV-02", name: "Causal Time-Travel Graph", suite: "Speculation & Time", summary: "Branching edit-history graph: undo navigates time instead of destroying it; branches reunite at their LCA.", nearest_in_flight: "checkpoints" },
@@ -157,6 +184,26 @@ pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-58", name: "Named Tabsets", suite: "Workspace Contexts", summary: "Multiple named editor contexts (tabs, cursors, pins, active tab) with merge/replace restore plans and set diffs.", nearest_in_flight: "persistent conversations" },
     AvantFeature { id: "AV-59", name: "Worktree Switchboard", suite: "Files & Projects", summary: "Parses git worktree porcelain output, lists switchable trees, flags prune-safe candidates, and plans checked `worktree add` argv.", nearest_in_flight: "checkpoints" },
     AvantFeature { id: "AV-60", name: "Context Link Harvester", suite: "Help & Diagnosis", summary: "Extracts URLs, file:line references, paths, and emails from logs and prose, deduplicated and frequency-ordered with first-occurrence locations.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-61", name: "API Surface Cartographer", suite: "Program Science", summary: "Extracts normalised public declarations across Rust, TypeScript, and Python and diffs two surfaces to classify additions, removals, and breaking signature changes.", nearest_in_flight: "verification gates" },
+    AvantFeature { id: "AV-62", name: "Hermetic Build Replay Planner", suite: "Build & Release", summary: "Computes the affected build subgraph from changed inputs and emits a deterministic topological replay order, reporting cycles and missing dependencies instead of hanging.", nearest_in_flight: "DAG planning" },
+    AvantFeature { id: "AV-63", name: "Review Triage Heatmap", suite: "Review & Change", summary: "Scores changed files by churn, complexity swing, security sensitivity, and test coverage into explainable review bands, riskiest first.", nearest_in_flight: "review/test feedback" },
+    AvantFeature { id: "AV-64", name: "Diff Narration Director", suite: "Review & Change", summary: "Turns structured change events into timed headline, chapter, or detail narration scripts for review, handoff, and presentation.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-65", name: "Code Archaeology Excavator", suite: "Living Workspace", summary: "Reconstructs a symbol's biography — first/last touch, active days, intent mix, dormancy gaps — from dated history events.", nearest_in_flight: "checkpoints" },
+    AvantFeature { id: "AV-66", name: "Query-by-Example Edit Miner", suite: "Program Science", summary: "Generalises one before/after edit into a template and mines analogous sites, proposing the transferred edit with captures preserved.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-67", name: "Workspace Anomaly Sentinel", suite: "Living Workspace", summary: "Flags strange days in labelled metric series with median/MAD modified z-scores — robust to the outlier it is hunting.", nearest_in_flight: "evaluation" },
+    AvantFeature { id: "AV-68", name: "Capacity & Deadline Whittler", suite: "Capture & Focus", summary: "Packs whole tasks into per-day minute budgets earliest-deadline-first, reporting late and unschedulable work honestly.", nearest_in_flight: "DAG planning" },
+    AvantFeature { id: "AV-69", name: "Atomic Commit Splitter", suite: "Files & Projects", summary: "Partitions tangled hunks into concern-sized commits with tests riding along and foundations landing first.", nearest_in_flight: "dry-run patches" },
+    AvantFeature { id: "AV-70", name: "Refactor Portfolio Optimizer", suite: "Living Workspace", summary: "Exact knapsack selection of refactorings maximising value under cost and blast-radius budgets, with deterministic tie-breaking.", nearest_in_flight: "evaluation" },
+    AvantFeature { id: "AV-71", name: "Living Glossary Miner", suite: "Notes & Memory", summary: "Mines domain terms from identifiers and prose, folds camelCase/snake/plural variants into canonical entries with contexts.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-72", name: "Zero-Result Search Rescue", suite: "Help & Diagnosis", summary: "Repairs failed queries with ranked reformulations: stopword drops, identifier splits, singularisation, and prefix fallback.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-73", name: "Codebase Tour Director", suite: "Living Workspace", summary: "Directs a breadth-first onboarding tour from entry roots over the dependency graph, reporting missing and unreached stops.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-74", name: "Event Rule Daemon", suite: "Capture & Focus", summary: "User-authored automation over editor events with path prefixes and per-rule cooldowns; every match is explainable.", nearest_in_flight: "audited/idempotent tools" },
+    AvantFeature { id: "AV-75", name: "Selection Algebra", suite: "Hands, Voice & Text", summary: "Set operations — union, intersect, subtract, complement — over half-open character ranges for composable multi-cursor editing.", nearest_in_flight: "scoped permissions" },
+    AvantFeature { id: "AV-76", name: "Pattern-by-Example Forge", suite: "Program Science", summary: "Induces a variable-width string matcher from same-length examples: literal where they agree, character classes where they vary.", nearest_in_flight: "adaptive sampling" },
+    AvantFeature { id: "AV-77", name: "Incident Log Compressor", suite: "Help & Diagnosis", summary: "Compresses timestamped logs into minute-by-minute counted bursts by normalising digit runs in templates.", nearest_in_flight: "review/test feedback" },
+    AvantFeature { id: "AV-78", name: "Version Matrix Solver", suite: "Build & Release", summary: "Finds the highest-rank compatible assignment of component versions covering required capabilities, by branch-and-bound.", nearest_in_flight: "model routing" },
+    AvantFeature { id: "AV-79", name: "Chorded Text Engine", suite: "Hands, Voice & Text", summary: "Decodes simultaneous key chords into text with a live lift-to-emit decoder and explicit unmapped-chord reporting.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-80", name: "Transcript-to-Tasks Extractor", suite: "Notes & Memory", summary: "Classifies speaker lines into tasks, decisions, and questions while harvesting owners and due hints.", nearest_in_flight: "persistent conversations" },
 ];
 
 /// Look up a feature descriptor by `AV-NN` id.
@@ -197,12 +244,12 @@ mod tests {
     use crate::config::AvantConfig;
 
     #[test]
-    fn exactly_sixty_unique_features() {
-        assert_eq!(FEATURES.len(), 60);
+    fn exactly_eighty_unique_features() {
+        assert_eq!(FEATURES.len(), 80);
         let mut ids: Vec<&str> = FEATURES.iter().map(|f| f.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 60);
+        assert_eq!(ids.len(), 80);
         for (index, feature) in FEATURES.iter().enumerate() {
             assert_eq!(feature.id, format!("AV-{:02}", index + 1));
         }
@@ -215,11 +262,13 @@ mod tests {
         assert_eq!(by_id("AV-40").unwrap().name, "Federated Exchange (zCDP Accountant)");
         assert_eq!(by_id("AV-41").unwrap().name, "Personal Macro Deck");
         assert_eq!(by_id("AV-60").unwrap().name, "Context Link Harvester");
-        assert!(by_id("AV-61").is_none());
+        assert_eq!(by_id("AV-61").unwrap().name, "API Surface Cartographer");
+        assert_eq!(by_id("AV-80").unwrap().name, "Transcript-to-Tasks Extractor");
+        assert!(by_id("AV-81").is_none());
         let mut config = AvantConfig::default();
-        assert_eq!(enabled_features(&config).len(), 60);
+        assert_eq!(enabled_features(&config).len(), 80);
         config.disabled = vec!["AV-03".into(), "AV-17".into()];
-        assert_eq!(enabled_features(&config).len(), 58);
+        assert_eq!(enabled_features(&config).len(), 78);
         config.enabled = false;
         assert!(enabled_features(&config).is_empty());
     }
@@ -229,8 +278,8 @@ mod tests {
         let mut config = AvantConfig::default();
         config.disabled = vec!["AV-01".into()];
         let report = report(&config);
-        assert_eq!(report["total_count"], 60);
-        assert_eq!(report["enabled_count"], 59);
+        assert_eq!(report["total_count"], 80);
+        assert_eq!(report["enabled_count"], 79);
         assert_eq!(report["features"][0]["id"], "AV-02");
     }
 }

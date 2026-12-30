@@ -22,7 +22,7 @@ back to the person at the keyboard:
 Every feature is a pure, deterministic core in
 [`src/avant/`](../src/avant/) with unit tests, gated by the existing
 `avant.disabled` ids (no schema change), and registered in
-`src/avant/mod.rs` (`FEATURES` now spans AV-01…60).
+`src/avant/mod.rs` (`FEATURES` then spanned AV-01…60, now AV-01…80).
 
 ## Distinction from everything already counted
 
@@ -249,14 +249,14 @@ Host: "open target" menus and jump-to-definition from prose.
 
 No schema change: AV-41…60 obey the existing `avant` section —
 `enabled` master switch and `disabled: ["AV-41", …]` per-feature
-ids (validated against the registry, now AV-01…60). Numerical
+ids (validated against the registry, AV-01…80). Numerical
 parameters (reading rates, match thresholds, cycle lengths) are
 host-supplied per call, matching how the cores stay I/O-free.
 
 ## Status
 
 Implemented in this change: the twenty cores above with unit tests,
-registry extension to sixty features, public-API integration tests
+registry extension to eighty features, public-API integration tests
 (`tests/avant_garde_everyday.rs`), and count updates in the
 AV-01…20 and AV-21…40 suites. Host wiring (macro palette,
 keybinding settings, touch strokes, ASR hookup, clipboard ring UI,

@@ -930,9 +930,10 @@ impl Default for AutofixConfig {
     }
 }
 
-/// Avant-garde suite policy (see `avant` module, AV-01..AV-60;
+/// Avant-garde suite policy (see `avant` module, AV-01..AV-80;
 /// catalogues in `docs/avant-garde.md`, `docs/avant-garde-2027.md`,
-/// and `docs/avant-garde-everyday.md`). The cores are pure and inert until a host
+/// `docs/avant-garde-everyday.md`, and
+/// `docs/avant-garde-symbiotic.md`). The cores are pure and inert until a host
 /// calls them, so the suite ships enabled with sensible budgets;
 /// hosts consult this config before applying any avant-garde
 /// behaviour, and individual features can be turned off by id.
@@ -941,7 +942,7 @@ impl Default for AutofixConfig {
 pub struct AvantConfig {
     /// Master switch for the whole suite.
     pub enabled: bool,
-    /// Feature ids (`"AV-01"`..`"AV-60"`) turned off individually.
+    /// Feature ids (`"AV-01"`..`"AV-80"`) turned off individually.
     pub disabled: Vec<String>,
     /// Futures entered in the AV-01 tournament when no AV-06 slider
     /// posture overrides it. Bounded 1..=8.
@@ -1196,7 +1197,7 @@ impl Preferences {
         }
         for id in &self.avant.disabled {
             if crate::avant::by_id(id).is_none() {
-                bail!("Unknown avant-garde feature id {id:?} (expected AV-01..AV-60)");
+                bail!("Unknown avant-garde feature id {id:?} (expected AV-01..AV-80)");
             }
         }
         Ok(())
