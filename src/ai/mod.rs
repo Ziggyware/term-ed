@@ -19,7 +19,8 @@ pub use cognition::{
 pub use cognition_http::HttpCognitionModel;
 pub use context::{
     Citation, ContextCompressor, InjectionSignal, ProvenanceLedger, QueryPlan, QueryPlanner,
-    RedactReport, SourceRef, TrustBoundary, compact_messages, redact_text, redact_value,
+    RedactReport, SourceRef, TrustBoundary, compact_messages, elide_middle, redact_text,
+    redact_value,
 };
 pub use planning::{
     CheckResult, CheckpointStore, Confidence, Plan, PlanNode, RegressionCase, RegressionReport,

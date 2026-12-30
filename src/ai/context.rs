@@ -144,6 +144,44 @@ impl ContextCompressor {
     }
 }
 
+/// Head+tail elision: keep roughly the first two thirds and the
+/// last third of an oversized text, joined by an omission marker
+/// naming how many characters were dropped. Conclusions usually
+/// live at the tail (command output, worker reports), so a plain
+/// head-truncation loses exactly the part that matters.
+pub fn elide_middle(text: &str, cap: usize) -> String {
+    if text.len() <= cap {
+        return text.to_string();
+    }
+    if cap < 96 {
+        let mut end = cap;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return format!("{}…", &text[..end]);
+    }
+    let head_cap = cap * 2 / 3;
+    let mut head_end = head_cap;
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let tail_cap = cap.saturating_sub(head_end).saturating_sub(64);
+    let mut tail_start = text.len().saturating_sub(tail_cap);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if tail_start <= head_end {
+        tail_start = head_end;
+    }
+    let omitted = text[head_end..tail_start].chars().count();
+    format!(
+        "{}\n… [{} chars omitted] …\n{}",
+        &text[..head_end],
+        omitted,
+        &text[tail_start..]
+    )
+}
+
 fn message_len(message: &Value) -> usize {
     message.to_string().len()
 }
@@ -242,6 +280,57 @@ pub fn compact_messages(messages: &[Value], budget_bytes: usize, system_bytes: u
             if let Some(message) = retained_goal {
                 *message = with_omission_marker(message);
             }
+        }
+    }
+
+    // Shrink oversized payloads head+tail instead of dropping whole
+    // exchanges to fit one huge result. The newest tool result stays
+    // untouched (it usually drives the next step); the user goal is
+    // never shrunk here (role-filtered, and truncated explicitly
+    // below only when nothing else fits).
+    let last_tool = compacted.iter().rposition(|m| is_role(m, "tool"));
+    for (idx, message) in compacted.iter_mut().enumerate() {
+        let cap = match message.get("role").and_then(Value::as_str) {
+            Some("tool") if Some(idx) != last_tool => 32 * 1024,
+            Some("assistant") => 64 * 1024,
+            _ => continue,
+        };
+        if let Some(content) = message.get("content").and_then(Value::as_str)
+            && content.len() > cap
+        {
+            let shrunk = elide_middle(content, cap);
+            message["content"] = json!(shrunk);
+        }
+    }
+    // Dedupe identical kept tool results (repeated reads of the same
+    // file are common): later copies become a back-reference to the
+    // first kept occurrence, whose content is still in context.
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for message in compacted.iter_mut() {
+        if !is_role(message, "tool") {
+            continue;
+        }
+        let Some(content) = message
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if content.len() < 512 {
+            continue;
+        }
+        if let Some((_, first_id)) = seen.iter().find(|(seen_content, _)| *seen_content == content) {
+            message["content"] = json!(format!(
+                "[duplicate of tool result {first_id} above — identical content omitted to save context]"
+            ));
+        } else {
+            let id = message
+                .get("tool_call_id")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            seen.push((content, id));
         }
     }
 
@@ -557,5 +646,50 @@ mod tests {
         assert!(!TrustBoundary::inspect(text).is_empty());
         assert!(TrustBoundary::quarantine(text).starts_with("[QUARANTINED"));
         assert!(TrustBoundary::wrap("a.rs", "let x = 1;").contains("untrusted_workspace_context"));
+    }
+
+    #[test]
+    fn elide_middle_keeps_head_and_tail() {
+        let text = format!("{}MID{}", "a".repeat(100), "z".repeat(100));
+        let out = elide_middle(&text, 120);
+        assert!(out.starts_with("aaaa"), "{out}");
+        assert!(out.ends_with("zzzz"), "{out}");
+        assert!(out.contains("chars omitted"), "{out}");
+        assert!(out.len() <= 120 + 32, "len {} > cap slack", out.len());
+        // Short text untouched.
+        assert_eq!(elide_middle("short", 120), "short");
+        // Unicode boundaries never split.
+        let wide = "é".repeat(200);
+        let out = elide_middle(&wide, 100);
+        assert!(out.starts_with('é'));
+        assert!(out.ends_with('é'));
+    }
+
+    #[test]
+    fn compaction_shrinks_and_dedupes_tool_results() {
+        let big = "x".repeat(40_000);
+        let messages = vec![
+            json!({"role": "user", "content": "goal"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "a"}]}),
+            json!({"role": "tool", "tool_call_id": "a", "content": big}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "b"}]}),
+            json!({"role": "tool", "tool_call_id": "b", "content": big}),
+        ];
+        // Budget far below the raw size forces the shrink/dedupe path.
+        let out = compact_messages(&messages, 90_000, 0);
+        let tool_contents: Vec<&str> = out
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .filter_map(|m| m["content"].as_str())
+            .collect();
+        assert!(!tool_contents.is_empty());
+        for c in &tool_contents {
+            assert!(c.len() <= 32 * 1024 + 64, "tool content not shrunk/deduped: {}", c.len());
+        }
+        // The duplicate became a back-reference.
+        assert!(
+            tool_contents.iter().any(|c| c.contains("duplicate of tool result")),
+            "{tool_contents:?}"
+        );
     }
 }
