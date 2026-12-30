@@ -46,7 +46,12 @@ AV-81 stage rows:
 The envelope `✉` travels leg by leg (post → each courier → lead,
 1.4 s per leg, looping) while any delegate is running; couriers
 that have finished leave the envelope resting at the lead —
-delivered. The row is built fresh every frame from the delegate
+delivered. Each courier wears a satchel glyph after their name
+(`▣` while carrying, `▢` once filed — `SATCHEL_CARRYING` /
+`SATCHEL_DONE`), and delivery bursts: on the final approach and
+while resting at the lead, twinkling `✦`/`✧` sparkles stamp into
+the ruled line around the envelope (separator chars only — stop
+labels are never overwritten). The row is built fresh every frame from the delegate
 cards (name + running state), so it animates with the panel tick
 and needs no cache. It appears independently of AV-81 and hides
 below 24 columns, on `NoAgent`/`Failed` states, and whenever

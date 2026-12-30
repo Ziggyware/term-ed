@@ -21,12 +21,18 @@ Gate: `avant.allows("AV-83")` (default on)
   character). Role cues (name · cue) ride a dimmed plasma field
   (`plasma_color`), and the lead trails a scrolling starfield
   suffix (`sparkle_suffix`, seeded by the lead's name).
+- **Courier route (AV-82)** — plasma-painted with the envelope in
+  bold gold, plus a vectorball wake: dotted trail glyphs (`·`,
+  then `.` — `trail_glyph`) fade behind the envelope over the
+  cells it just crossed (`vectorball_height` gives the bounce
+  phase for hosts that arc it).
+- **Raster divider** — a copper gradient rule (`─` in
+  `copper_color`) with a chrome `◆` heart closes the presentation
+  stack above the transcript, whenever stage/route rows showed.
 - **Paper sheet headers (AV-82)** — the punched-hole header is
   painted per character from the plasma ramp. The phase is seeded
   by the file path (static), so cached entry rows stay stable —
   the AV-83 toggle is hashed into the entry-row cache key.
-- **Courier route (AV-82)** — the route is plasma-painted and the
-  travelling envelope renders bold gold `(255, 214, 64)`.
 
 ## What stays semantic
 

@@ -22,6 +22,10 @@ pub const MARGIN_GLYPH: char = '║';
 pub const HOLES: &str = "○○○";
 /// The travelling envelope: user paper in transit to the lead.
 pub const ENVELOPE: char = '✉';
+/// Satchel glyph for a courier currently carrying the post.
+pub const SATCHEL_CARRYING: char = '▣';
+/// Satchel glyph for a courier whose delivery is filed.
+pub const SATCHEL_DONE: char = '▢';
 /// Seconds the envelope spends on each leg of the route.
 const LEG_SECS: f64 = 1.4;
 /// Separator drawn between route stops (label text sits between).
@@ -75,11 +79,14 @@ pub fn courier_route(
     let mut stops: Vec<String> = Vec::with_capacity(couriers.len() + 2);
     stops.push(format!("⌂ {app_label}"));
     for c in couriers {
-        stops.push(if c.name.is_empty() {
-            "helper".to_string()
+        let name = if c.name.is_empty() { "helper" } else { &c.name };
+        // Satchel: ▣ while carrying the post, ▢ once filed.
+        let glyph = if c.carrying {
+            SATCHEL_CARRYING
         } else {
-            c.name.clone()
-        });
+            SATCHEL_DONE
+        };
+        stops.push(format!("{name} {glyph}"));
     }
     stops.push(lead_label.to_string());
 
@@ -105,9 +112,16 @@ pub fn courier_route(
     let mut row: Vec<char> = stops.join(ARROW).chars().collect();
 
     let carrying = couriers.iter().any(|c| c.carrying);
-    let env_col = if !carrying {
-        // Delivered: resting in the gap just before the lead.
-        starts.last().copied().unwrap_or(0).saturating_sub(1)
+    let (env_col, mut burst_cols) = if !carrying {
+        // Delivered: resting in the gap just before the lead, with
+        // a delivery burst twinkling in the ruled line behind it.
+        let s = starts.last().copied().unwrap_or(0);
+        let mut cols = Vec::new();
+        if s >= 4 {
+            cols.push(s - 4);
+            cols.push(s - 3);
+        }
+        (s.saturating_sub(1), cols)
     } else {
         let legs = stops.len() - 1;
         let phase = if tick > 0.0 { tick / LEG_SECS } else { 0.0 };
@@ -115,11 +129,30 @@ pub fn courier_route(
         let frac = phase.fract();
         let from = ends[leg] as f64;
         let to = (starts[leg + 1] - 1) as f64;
-        (from + (to - from) * frac) as usize
+        let col = (from + (to - from) * frac) as usize;
+        // Final approach: sparkle burst ahead of the envelope.
+        let burst: Vec<usize> = if leg == legs - 1 && frac > 0.7 {
+            ((col + 1)..=(col + 2).min(starts[leg + 1] - 1)).collect()
+        } else {
+            Vec::new()
+        };
+        (col, burst)
     };
     let env_idx = env_col.min(row.len().saturating_sub(1));
     if let Some(slot) = row.get_mut(env_idx) {
         *slot = ENVELOPE;
+    }
+    // Delivery burst: twinkling sparkles stamped into separator
+    // chars around the envelope (labels never touched), cycling
+    // with the tick bucket.
+    let bucket = (tick.max(0.0) / 0.35) as u64;
+    for (i, col) in burst_cols.drain(..).enumerate() {
+        let glyph = ['✦', '·', '✧', ' '][((bucket * 2 + i as u64) % 4) as usize];
+        if let Some(slot) = row.get_mut(col)
+            && (*slot == '─' || *slot == ' ')
+        {
+            *slot = glyph;
+        }
     }
     Some(row.into_iter().collect())
 }
@@ -183,5 +216,38 @@ mod tests {
         let anon = [courier("", true)];
         let row = courier_route("post", &anon, "termed", 0.0).unwrap();
         assert!(row.contains("helper"), "{row}");
+    }
+
+    #[test]
+    fn couriers_wear_satchel_glyphs() {
+        let couriers = [courier("helper", true), courier("scout", false)];
+        let row = courier_route("post", &couriers, "termed", 0.5).unwrap();
+        assert!(row.contains("helper ▣"), "{row}");
+        assert!(row.contains("scout ▢"), "{row}");
+        assert_eq!(SATCHEL_CARRYING, '▣');
+        assert_eq!(SATCHEL_DONE, '▢');
+    }
+
+    #[test]
+    fn delivery_burst_twinkle() {
+        // Delivered: over a few seconds the resting envelope
+        // sparkles at least once in the ruled line behind it.
+        let done = [courier("helper", false)];
+        let any_burst = (0..20).any(|i| {
+            let row = courier_route("post", &done, "termed", i as f64 * 0.35).unwrap();
+            row.contains('✦') || row.contains('✧')
+        });
+        assert!(any_burst, "delivered envelope never sparkled");
+        // Labels survive every tick of the sweep, satchels included,
+        // and there is exactly one envelope on the route.
+        let couriers = [courier("helper", true), courier("scout", true)];
+        for i in 0..90 {
+            let row = courier_route("post", &couriers, "termed", i as f64 * 0.11).unwrap();
+            assert!(
+                row.contains("helper") && row.contains("scout") && row.contains("termed"),
+                "t={i}: {row}"
+            );
+            assert_eq!(row.chars().filter(|c| *c == ENVELOPE).count(), 1, "{row}");
+        }
     }
 }

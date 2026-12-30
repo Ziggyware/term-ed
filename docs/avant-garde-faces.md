@@ -51,7 +51,12 @@ permission — and each sub-agent is a character, not a counter.
 Shipped enabled like the rest of the suite; turn it off by adding
 `"AV-81"` to `avant.disabled` in AI settings — the usual
 per-feature gate, no new schema. On narrow
-panels the stage hides itself below 24 columns.
+panels (12–24 columns) a phone-width mini stage keeps the lead's
+face on one row; below 12 columns the stage hides. The troupe
+syncs at every width, so transitions stay correct across resizes.
+Under the stage, an overwatch strip counts live supervision
+tasks (running / queued / waiting / troubled) from
+`automation.overwatch` records.
 
 ## Verification
 

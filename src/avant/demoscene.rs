@@ -106,6 +106,22 @@ pub fn plasma_color(x: f64, y: f64, tick: f64) -> Rgb {
     gradient(&PLASMA_STOPS, plasma_value(x, y, tick))
 }
 
+/// Vectorball bounce height in 0..1 at `tick` (|sin| arc): the
+/// travelling envelope's hop phase for hosts that bounce it.
+pub fn vectorball_height(tick: f64) -> f64 {
+    (tick * 2.2).sin().abs()
+}
+
+/// Trail glyph `back` cells behind the vectorball envelope,
+/// fading from dotted to blank.
+pub fn trail_glyph(back: usize) -> char {
+    match back {
+        0 | 1 => '·',
+        2 => '.',
+        _ => ' ',
+    }
+}
+
 fn splitmix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -195,6 +211,22 @@ mod tests {
             .collect();
         assert!(sky.contains('✦'), "a starfield with no stars is just space");
         assert_eq!(sparkle_suffix(0, 1.0, 7), "");
+    }
+
+    #[test]
+    fn vectorball_bounces_with_a_fading_trail() {
+        for i in 0..50 {
+            let h = vectorball_height(i as f64 * 0.31);
+            assert!((0.0..=1.0).contains(&h), "{h}");
+        }
+        assert_ne!(vectorball_height(0.2), vectorball_height(1.1));
+        assert_eq!(trail_glyph(0), '·');
+        assert_eq!(trail_glyph(1), '·');
+        assert_eq!(trail_glyph(2), '.');
+        assert_eq!(trail_glyph(9), ' ');
+        // Raster profile: copper varies along a row at fixed tick.
+        let row: Vec<Rgb> = (0..16).map(|x| copper_color(1.0, x, 0)).collect();
+        assert!(row.windows(2).any(|w| w[0] != w[1]), "raster must shimmer");
     }
 
     #[test]
