@@ -217,6 +217,224 @@ fn chunk(s: &str, w: usize) -> Vec<String> {
     out
 }
 
+/// LaTeX-style icon names understood by the chat renderer, mapped
+/// to their Unicode glyphs. `$\rightarrow$` (or bare `\rightarrow`)
+/// renders as →. Unknown names stay literal, so currency ($5),
+/// paths, and escape sequences are never mangled.
+fn icon_glyph(name: &str) -> Option<&'static str> {
+    Some(match name {
+        // Arrows
+        "leftarrow" => "←",
+        "rightarrow" => "→",
+        "uparrow" => "↑",
+        "downarrow" => "↓",
+        "leftrightarrow" => "↔",
+        "Leftarrow" => "⇐",
+        "Rightarrow" => "⇒",
+        "Uparrow" => "⇑",
+        "Downarrow" => "⇓",
+        "Leftrightarrow" => "⇔",
+        "longleftarrow" => "⟵",
+        "longrightarrow" => "⟶",
+        "Longleftarrow" => "⟸",
+        "Longrightarrow" => "⟹",
+        "mapsto" => "↦",
+        "Mapsto" => "⟼",
+        "hookleftarrow" => "↩",
+        "hookrightarrow" => "↪",
+        "twoheadleftarrow" => "↢",
+        "twoheadrightarrow" => "↠",
+        "leftarrowtail" => "↢",
+        "rightarrowtail" => "↣",
+        "nearrow" => "↗",
+        "nwarrow" => "↖",
+        "searrow" => "↘",
+        "swarrow" => "↙",
+        "curvearrowleft" => "↶",
+        "curvearrowright" => "↷",
+        "updownarrow" => "↕",
+        "Updownarrow" => "⇕",
+        "leadsto" => "⇝",
+        "rightsquigarrow" => "⇝",
+        // Operators and relations
+        "pm" => "±",
+        "mp" => "∓",
+        "times" => "×",
+        "div" => "÷",
+        "cdot" => "·",
+        "ast" => "∗",
+        "star" => "★",
+        "bigstar" => "★",
+        "circ" => "∘",
+        "bullet" => "•",
+        "oplus" => "⊕",
+        "otimes" => "⊗",
+        "odot" => "⊙",
+        "dagger" => "†",
+        "ddagger" => "‡",
+        "leq" => "≤",
+        "geq" => "≥",
+        "neq" => "≠",
+        "equiv" => "≡",
+        "approx" => "≈",
+        "sim" => "∼",
+        "simeq" => "≃",
+        "propto" => "∝",
+        "in" => "∈",
+        "ni" => "∋",
+        "subset" => "⊂",
+        "supset" => "⊃",
+        "subseteq" => "⊆",
+        "supseteq" => "⊇",
+        "empty" => "∅",
+        "emptyset" => "∅",
+        "exists" => "∃",
+        "nexists" => "∄",
+        "forall" => "∀",
+        "neg" => "¬",
+        "land" => "∧",
+        "lor" => "∨",
+        "cap" => "∩",
+        "cup" => "∪",
+        "therefore" => "∴",
+        "because" => "∵",
+        // Big operators and misc math
+        "sum" => "∑",
+        "prod" => "∏",
+        "int" => "∫",
+        "oint" => "∮",
+        "sqrt" => "√",
+        "infty" => "∞",
+        "partial" => "∂",
+        "nabla" => "∇",
+        "aleph" => "ℵ",
+        "hbar" => "ℏ",
+        "ell" => "ℓ",
+        "Re" => "ℜ",
+        "Im" => "ℑ",
+        "prime" => "′",
+        "Prime" => "″",
+        "angle" => "∠",
+        "triangle" => "△",
+        // Greek letters
+        "alpha" => "α",
+        "beta" => "β",
+        "gamma" => "γ",
+        "delta" => "δ",
+        "epsilon" => "ε",
+        "zeta" => "ζ",
+        "eta" => "η",
+        "theta" => "θ",
+        "iota" => "ι",
+        "kappa" => "κ",
+        "lambda" => "λ",
+        "mu" => "μ",
+        "nu" => "ν",
+        "xi" => "ξ",
+        "pi" => "π",
+        "rho" => "ρ",
+        "sigma" => "σ",
+        "tau" => "τ",
+        "upsilon" => "υ",
+        "phi" => "φ",
+        "chi" => "χ",
+        "psi" => "ψ",
+        "omega" => "ω",
+        "Gamma" => "Γ",
+        "Delta" => "Δ",
+        "Theta" => "Θ",
+        "Lambda" => "Λ",
+        "Xi" => "Ξ",
+        "Pi" => "Π",
+        "Sigma" => "Σ",
+        "Phi" => "Φ",
+        "Psi" => "Ψ",
+        "Omega" => "Ω",
+        // Shapes and UI icons
+        "heart" => "♥",
+        "diamond" => "◆",
+        "lozenge" => "◊",
+        "square" => "■",
+        "blacksquare" => "■",
+        "whitecircle" => "○",
+        "blackcircle" => "●",
+        "circle" => "●",
+        "checkmark" => "✓",
+        "tick" => "✓",
+        "cross" => "✗",
+        "ballotbox" => "☐",
+        "ballotcheck" => "☑",
+        "gear" => "⚙",
+        "scissors" => "✂",
+        "pencil" => "✎",
+        "warning" => "⚠",
+        "info" => "ℹ",
+        "section" => "§",
+        "paragraph" => "¶",
+        "degree" => "°",
+        "permille" => "‰",
+        "copyright" => "©",
+        "registered" => "®",
+        "trademark" => "™",
+        _ => return None,
+    })
+}
+
+/// Scan an icon escape at `chars[start]`: either the documented
+/// `$\name$` form or a bare `\name`. Returns the glyph and the
+/// number of chars consumed. Unknown names yield None so the
+/// text stays literal.
+fn icon_at(chars: &[char], start: usize) -> Option<(&'static str, usize)> {
+    let mut i = start;
+    let wrapped = chars.get(i) == Some(&'$');
+    if wrapped {
+        i += 1;
+    }
+    if chars.get(i) != Some(&'\\') {
+        return None;
+    }
+    i += 1;
+    let name_start = i;
+    while chars.get(i).is_some_and(|c| c.is_ascii_alphabetic()) {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let name: String = chars[name_start..i].iter().collect();
+    let glyph = icon_glyph(&name)?;
+    if wrapped {
+        if chars.get(i) != Some(&'$') {
+            return None;
+        }
+        i += 1;
+    }
+    Some((glyph, i - start))
+}
+
+/// Expand icon escapes in plain (non-markdown) chat text: user
+/// messages, thoughts, notices, and plan items.
+fn expand_icons_str(text: &str) -> String {
+    if !text.contains('$') && !text.contains('\\') {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if (chars[i] == '$' || chars[i] == '\\')
+            && let Some((glyph, len)) = icon_at(&chars, i)
+        {
+            out.push_str(glyph);
+            i += len;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Inline markdown: `code`, **bold**, *italic*. Links render
 /// as their label only, underlined — the URL stays out of the way.
 fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
@@ -298,12 +516,26 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
                     }
                     let link_st =
                         style(false, in_bold, in_italic).add_modifier(Modifier::UNDERLINED);
-                    out.push((label, link_st));
+                    out.push((expand_icons_str(&label), link_st));
                     idx = k + 1;
                     linked = true;
                 }
             }
             if !linked {
+                cur.push(c);
+            }
+        } else if (c == '$' || c == '\\') && !in_code {
+            // Icon: `$
+ame$` or bare `
+ame` (see icon_glyph).
+            // Unknown names and stray $/\ stay literal.
+            if let Some((glyph, len)) = icon_at(&chars, idx - 1) {
+                if !cur.is_empty() {
+                    out.push((std::mem::take(&mut cur), style(in_code, in_bold, in_italic)));
+                }
+                out.push((glyph.to_string(), style(false, in_bold, in_italic)));
+                idx += len - 1;
+            } else {
                 cur.push(c);
             }
         } else {
@@ -1011,7 +1243,8 @@ fn entry_rows(
                 w.saturating_sub(7)
             };
             for line in t.lines() {
-                for l in wrap_text(line, wrap_w) {
+                let expanded = expand_icons_str(line);
+                for l in wrap_text(&expanded, wrap_w) {
                     let mut spans = Vec::with_capacity(4);
                     let is_first = first_row;
                     if slip_open {
@@ -1072,7 +1305,8 @@ fn entry_rows(
             let st = Style::default()
                 .fg(pal.popup_dim)
                 .add_modifier(Modifier::ITALIC);
-            let text = t.trim();
+            let expanded = expand_icons_str(t.trim());
+            let text = expanded.trim();
             if text.is_empty() {
                 return rows;
             }
@@ -1408,7 +1642,8 @@ fn entry_rows(
                     PlanStatus::Running => ("◐", Style::default().fg(pal.accent)),
                     PlanStatus::Done => ("✓", Style::default().fg(pal.popup_dim)),
                 };
-                for (k, l) in wrap_text(c, w.saturating_sub(2)).into_iter().enumerate() {
+                let expanded = expand_icons_str(c);
+                for (k, l) in wrap_text(&expanded, w.saturating_sub(2)).into_iter().enumerate() {
                     let p = if k == 0 { format!("{m} ") } else { "  ".into() };
                     let pst = if k == 0 { st } else { Style::default() };
                     rows.push(Row {
@@ -1486,6 +1721,7 @@ fn entry_rows(
             } else {
                 text.clone()
             };
+            let body = expand_icons_str(&body);
             for (k, l) in wrap_text(&body, w.saturating_sub(2)).into_iter().enumerate() {
                 let line = if k == 0 {
                     format!("{glyph}{l}")
@@ -3123,5 +3359,63 @@ mod tests {
         ];
         assert_eq!(delegate_lane(&entries, 0), 1);
         assert_eq!(delegate_lane(&entries, 2), 2);
+    }
+    #[test]
+    fn inline_md_renders_icon_syntax() {
+        let base = Style::default();
+        // Documented wrapped form: $\rightarrow$ -> arrow glyph.
+        let spans = inline_md("go $\\rightarrow$ now", base, Style::default());
+        assert!(spans.iter().any(|(s, _)| s == "→"), "{spans:?}");
+        assert!(
+            spans.iter().all(|(s, _)| !s.contains("rightarrow")),
+            "{spans:?}"
+        );
+        // Bare form renders too.
+        let spans = inline_md("up \\uparrow!", base, Style::default());
+        assert!(spans.iter().any(|(s, _)| s == "↑"), "{spans:?}");
+        // Icons keep the surrounding text style (bold carries over).
+        let spans = inline_md("**$\\star$**", base, Style::default());
+        assert!(
+            spans
+                .iter()
+                .any(|(s, st)| s == "★" && st.add_modifier == Modifier::BOLD),
+            "{spans:?}"
+        );
+        // Currency and unknown names stay literal.
+        let joined: String = inline_md(
+            "costs $5 and $\\foobar$ here",
+            base,
+            Style::default(),
+        )
+        .iter()
+        .map(|(s, _)| s.as_str())
+        .collect();
+        assert!(joined.contains("$5"), "{joined}");
+        assert!(joined.contains("\\foobar"), "{joined}");
+        // Inside code spans, icons stay literal text.
+        let code = Style::default().fg(Color::Cyan);
+        let spans = inline_md("`$\\rightarrow$`", base, code);
+        assert!(
+            spans
+                .iter()
+                .any(|(s, st)| s == "$\\rightarrow$" && *st == code),
+            "{spans:?}"
+        );
+        // Unclosed wrapped form: the $ stays literal and the bare
+        // \name still renders (bare form is supported syntax).
+        let joined: String = inline_md("a $\\rightarrow b", base, Style::default())
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect();
+        assert!(joined.starts_with("a $"), "{joined}");
+        assert!(joined.contains('→'), "{joined}");
+    }
+
+    #[test]
+    fn expand_icons_str_handles_plain_chat_text() {
+        assert_eq!(expand_icons_str("a $\\geq$ b \\star"), "a ≥ b ★");
+        assert_eq!(expand_icons_str("C:\\users\\test"), "C:\\users\\test");
+        assert_eq!(expand_icons_str("no icons here"), "no icons here");
+        assert_eq!(expand_icons_str("$\\alpha$"), "α");
     }
 }
