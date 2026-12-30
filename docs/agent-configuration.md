@@ -36,6 +36,8 @@
 | ONNX prefix KV cache | Reuse KV cache for shared prompt prefixes across turns |
 | Local temperature / top-p / top-k / min-p | Local sampling controls |
 | ONNX draft model | Optional draft model for speculative decoding |
+| ONNX admin memory hacks | Opt-in for admin-gated memory hacks (large locks, large pages); off = never attempted, status `skipped: admin opt-in off` |
+| ONNX shared-memory IPC | Embeddings/rerank over a shared-memory segment instead of HTTP; HTTP fallback, chat streaming stays HTTP |
 | Embedding pooling | `auto` (per-family preset), `mean`, `cls`, `last` |
 | Hybrid retrieval | Fuse BM25 lexical ranking with dense vectors |
 | Retrieved context in prompts | Inject hybrid-retrieved workspace chunks automatically |
@@ -59,9 +61,51 @@ Full runtime reference: [local-inference.md](local-inference.md).
     "onnx": {
       "execution_providers": ["directml", "cpu"],
       "precision": "auto",
-      "temperature": 0.2
+      "temperature": 0.2,
+      "memory": {
+        "admin_opt_in": false,
+        "lock_weights": true,
+        "large_pages": true,
+        "mmap_weights": true,
+        "shared_memory_ipc": true,
+        "p_core_pinning": true,
+        "priority_boost": true,
+        "timer_resolution_ms": 1,
+        "numa_aware": true,
+        "gpu_pinned_memory": true,
+        "prefetch": true,
+        "protect_index_and_cache": true,
+        "max_locked_mb": 0
+      }
     },
     "retrieval": { "hybrid": true, "agent_context": true }
   }
 }
 ```
+
+## ONNX Memory Hacks (`agent.onnx.memory`)
+
+Ten best-effort OS memory/scheduling optimizations for the local server.
+Safe hacks default on; admin-gated hacks are only attempted when
+`admin_opt_in` is `true` and otherwise report
+`skipped: admin opt-in off`. Per-hack `requested`/`effective`/`detail`
+status, `locked_bytes`, and the `shm_segment` path are reported in
+`/healthz` under `memory_hacks`. Full description, the one-time Windows
+"Lock pages in memory" grant, risks, and limits:
+[local-inference.md](local-inference.md#memory-hacks-agentonnxmemory).
+
+| Setting | Meaning |
+|---|---|
+| `admin_opt_in` | Default `false`. Allow admin-gated hacks (large locks, large pages, POSIX `nice`) to attempt privileged calls; also set by `--onnx-admin-hacks` / `TERMED_ONNX_ADMIN_HACKS` and the Settings toggle |
+| `lock_weights` | Default `true`. Lock weight + KV pages in RAM (`VirtualLock`/`mlock`); large locks admin-gated, capped by `max_locked_mb` |
+| `large_pages` | Default `true`. Large-page arena for weight bytes + cache buffers (`MEM_LARGE_PAGES`/`MAP_HUGETLB`); admin-gated, falls back to normal pages; runtime-internal allocations are not in the arena |
+| `mmap_weights` | Default `true`. Zero-copy mmap of single-file model weights; external-data sidecars path-loaded and mapped/prefetched/locked |
+| `shared_memory_ipc` | Default `true`. Embeddings/rerank over a file-backed shared-memory segment (user-private cache dir, random name); HTTP fallback, chat streaming stays HTTP; also a Settings toggle |
+| `p_core_pinning` | Default `true`. Pin inference threads to performance cores via CPU sets (efficiency class, SMT siblings excluded); no admin needed |
+| `priority_boost` | Default `true`. `HIGH` priority ceiling (never realtime), EcoQoS/power-throttling opt-out; POSIX `nice` only with admin opt-in |
+| `timer_resolution_ms` | Default `1`. Timer resolution requested with `priority_boost` (`timeBeginPeriod` on Windows) |
+| `numa_aware` | Default `true`. NUMA-aware arena placement and affinity; single-node machines report not applicable |
+| `gpu_pinned_memory` | Default `true`. Pinned host staging for GPU transfers (`cudaHostAlloc` when the CUDA runtime is present); DirectML is residency only, not pinned |
+| `prefetch` | Default `true`. Prefetch/standby warming of weight pages (`PrefetchVirtualMemory` / `madvise(MADV_WILLNEED)`) |
+| `protect_index_and_cache` | Default `true`. Working-set protection for the index + prefix cache; prefix cache persists to disk with dirty-page tracking, keyed by model + config hash, corrupt cache ignored |
+| `max_locked_mb` | Default `0` = automatic cap as a fraction of installed RAM; otherwise the megabyte cap on locked memory |

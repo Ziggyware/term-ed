@@ -235,7 +235,11 @@ fn menus_render_at_desktop_and_phone_sizes_and_have_click_targets() {
             // The title bar's clickable chrome is the agent toggle, quick
             // open, and the command palette (⋯); Settings/Plugins live in
             // the palette, exercised by the second loop below.
-            for cmd in [Command::AgentToggle, Command::QuickOpen, Command::CommandPalette] {
+            for cmd in [
+                Command::AgentToggle,
+                Command::QuickOpen,
+                Command::CommandPalette,
+            ] {
                 assert!(
                     a.layout
                         .click_items
@@ -459,6 +463,14 @@ fn local_onnx_controls_and_overwatch_are_accessible() {
         a.agent.options.onnx.execution_providers,
         vec!["directml".to_string(), "cpu".to_string()]
     );
+    // Memory hacks: admin opt-in defaults off and toggles on; the safe
+    // shared-memory IPC hack defaults on and toggles off.
+    assert!(!a.agent.options.onnx.memory.admin_opt_in);
+    choose(&mut a, "ONNX admin memory hacks (opt-in):");
+    assert!(a.agent.options.onnx.memory.admin_opt_in);
+    assert!(a.agent.options.onnx.memory.shared_memory_ipc);
+    choose(&mut a, "ONNX shared-memory IPC:");
+    assert!(!a.agent.options.onnx.memory.shared_memory_ipc);
     choose(&mut a, "Hybrid retrieval");
     assert!(!a.agent.options.retrieval.hybrid);
     choose(&mut a, "Maximum agent depth:");
@@ -468,8 +480,14 @@ fn local_onnx_controls_and_overwatch_are_accessible() {
     assert!(!a.agent.options.generated_tools);
     // Settings persist the nested runtime config; no credential material.
     let settings = std::fs::read_to_string(user_settings_path()).unwrap();
-    assert!(settings.contains("\"precision\": \"q4\"") || settings.contains("\"precision\":\"q4\""), "{settings}");
-    assert!(!settings.contains("api_key\": \"") || settings.contains("api_key_env"), "{settings}");
+    assert!(
+        settings.contains("\"precision\": \"q4\"") || settings.contains("\"precision\":\"q4\""),
+        "{settings}"
+    );
+    assert!(
+        !settings.contains("api_key\": \"") || settings.contains("api_key_env"),
+        "{settings}"
+    );
     choose(&mut a, "Show Agent Overwatch");
     assert!(a.show_agent);
     assert!(a.agent.entries.iter().any(
@@ -493,16 +511,18 @@ fn saved_key_file_from_earlier_version_can_be_removed() {
     a.run(Command::AgentSettings);
     choose(&mut a, "Remove Saved API Key");
     assert!(!key_path.exists());
-    assert!(a
-        .toasts
-        .iter()
-        .any(|toast| toast.text.contains("Saved API key removed")));
+    assert!(
+        a.toasts
+            .iter()
+            .any(|toast| toast.text.contains("Saved API key removed"))
+    );
 }
 
 #[test]
 fn builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment() {
-    if common::isolate("builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment")
-    {
+    if common::isolate(
+        "builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment",
+    ) {
         return;
     }
     if let Some(root) = std::env::var_os("TERMED_DEFAULT_LOCAL_CHILD") {
@@ -667,11 +687,9 @@ fn custom_endpoint_selection_keeps_named_key_env() {
     assert!(!a.agent.options.uses_local());
     // A named-but-unset key variable is an honest error at request time,
     // never a silent unauthenticated request.
-    let error = termed::provider::authorization(
-        &a.agent.options,
-        "https://another-provider.invalid/v1",
-    )
-    .unwrap_err();
+    let error =
+        termed::provider::authorization(&a.agent.options, "https://another-provider.invalid/v1")
+            .unwrap_err();
     assert!(error.contains("TERMED_TEST_CUSTOM_KEY"), "{error}");
     let b = app(&project("custom-next-folder"));
     assert_eq!(b.agent.options.provider, "custom");
@@ -857,9 +875,7 @@ fn dirty_legacy_settings_are_not_silently_migrated() {
 
 #[test]
 fn provider_field_edit_normalizes_aliases_and_related_fields() {
-    if common::isolate(
-        "provider_field_edit_normalizes_aliases_and_related_fields",
-    ) {
+    if common::isolate("provider_field_edit_normalizes_aliases_and_related_fields") {
         return;
     }
     let root = project("provider-field-edit");

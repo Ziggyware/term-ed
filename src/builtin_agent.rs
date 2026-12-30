@@ -2979,8 +2979,11 @@ impl Worker {
                             .get("runtime")
                             .map(|r| format!(" runtime={r}"))
                             .unwrap_or_default();
+                        let memory = crate::local_server::memory_hacks_summary(&info)
+                            .map(|s| format!(" {s}"))
+                            .unwrap_or_default();
                         format!(
-                            "Local ONNX server at {endpoint}: status {status} (model {loaded}){detail}{runtime}"
+                            "Local ONNX server at {endpoint}: status {status} (model {loaded}){detail}{runtime}{memory}"
                         )
                     }
                     None => format!(

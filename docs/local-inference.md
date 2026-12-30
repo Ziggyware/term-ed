@@ -95,6 +95,169 @@ server reports a config hash in `/healthz` and termed compares it.
 | `embedding_max_length` | `512` | Encoder truncation length. |
 | `rerank_model` | `""` | Optional cross-encoder repo/directory; when set, retrieval hits are reranked via `/v1/rerank`. |
 
+## Memory hacks (`agent.onnx.memory`)
+
+The local server (version 2.1.0) can apply ten operating-system memory
+and scheduling optimizations ("hacks") around the model: locking weights
+in RAM, large pages, zero-copy mapping, shared-memory IPC, core pinning,
+priority, NUMA placement, GPU pinned staging, prefetch, and working-set
+protection for the index and prefix cache.
+
+Two rules govern all ten:
+
+- **Safe hacks are on by default.** Anything that needs administrator
+  rights or a special OS privilege is **admin-gated**: it is only
+  attempted when `admin_opt_in` is `true`. With the opt-in off, gated
+  hacks never make a privileged call; their status reads
+  `skipped: admin opt-in off`.
+- **Everything is best-effort.** A hack that cannot apply — privilege
+  not held, no large pages free, single NUMA node, no CUDA runtime —
+  degrades to normal behavior with a status detail explaining why. No
+  hack failure crashes the server or blocks inference.
+
+| # | Hack | What it does | Admin needed | Status key |
+|---|---|---|---|---|
+| 1 | Lock weights + KV in RAM | Pins weight and KV-cache pages so they are never paged out (`VirtualLock` + working-set sizing on Windows, `mlock` on POSIX), capped by `max_locked_mb`. Large locks are admin-gated. | For large locks | `lock_weights` |
+| 2 | Large-page arena | Allocates the weight/cache arena from large pages (`MEM_LARGE_PAGES` on Windows, `MAP_HUGETLB` on Linux) to cut TLB misses; falls back to normal pages when large pages are unavailable or fragmented. | Yes | `large_pages` |
+| 3 | mmap weights, zero-copy | Maps single-file model weights directly from disk instead of copying them into RAM; the OS page cache is shared with anything else mapping the file. Models with external-data sidecars are path-loaded, and the sidecar bytes are mapped, prefetched, and locked where possible. | No | `mmap_weights` |
+| 4 | Shared-memory IPC | Embeddings and rerank requests travel through a file-backed shared-memory segment instead of HTTP, removing socket and serialization overhead from retrieval. Chat streaming stays on HTTP. HTTP is the automatic fallback if the segment cannot be created. | No | `shared_memory_ipc` |
+| 5 | P-core pinning | Pins inference threads to performance cores via CPU sets, using each core's efficiency class and excluding SMT siblings, so decode does not land on efficiency cores. | No | `p_core_pinning` |
+| 6 | Priority boost | Raises the server to `HIGH` priority class — never realtime — opts out of EcoQoS / power throttling, and requests finer timer resolution (`timeBeginPeriod`, `timer_resolution_ms`). On POSIX, `nice` is only touched with admin opt-in. | POSIX `nice` only | `priority_boost` |
+| 7 | NUMA-aware placement | Places the arena and thread affinity on the NUMA node closest to the work. On a single-node machine this reports not applicable. | No | `numa_aware` |
+| 8 | GPU pinned staging | Stages host-to-device transfers through pinned host memory (`cudaHostAlloc`) when the CUDA runtime is present. DirectML has no pinned-host-memory equivalent; there it is residency management only, not pinning. | No | `gpu_pinned_memory` |
+| 9 | Prefetch / standby warming | Asks the OS to page weights in ahead of use (`PrefetchVirtualMemory` on Windows, `madvise(MADV_WILLNEED)` on POSIX) so first-token latency does not pay page-in costs. | No | `prefetch` |
+| 10 | Index + prefix-cache protection | Protects the workspace index and prefix cache in the working set, and persists the prefix cache to disk with dirty-page tracking (write-watch / hash-diff) so unchanged pages are not rewritten. The persisted cache is keyed by model + config hash; a corrupt cache file is ignored, never fatal. | No | `protect_index_and_cache` |
+
+### Configuration
+
+Defaults — every hack requested, admin opt-in off, so gated hacks report
+`skipped: admin opt-in off` until you opt in:
+
+```json
+{
+  "agent": {
+    "onnx": {
+      "memory": {
+        "admin_opt_in": false,
+        "lock_weights": true,
+        "large_pages": true,
+        "mmap_weights": true,
+        "shared_memory_ipc": true,
+        "p_core_pinning": true,
+        "priority_boost": true,
+        "timer_resolution_ms": 1,
+        "numa_aware": true,
+        "gpu_pinned_memory": true,
+        "prefetch": true,
+        "protect_index_and_cache": true,
+        "max_locked_mb": 0
+      }
+    }
+  }
+}
+```
+
+`max_locked_mb` caps hack 1 (and the locked portion of hack 10); `0`
+means an automatic cap set as a fraction of installed RAM (see Risks).
+`timer_resolution_ms` is the timer period requested with hack 6.
+
+Ways to enable the admin-gated hacks:
+
+- **Settings UI:** **Settings → AI agent configuration** has management
+  toggles for the admin opt-in and for shared-memory IPC. The remaining
+  fields are settings-JSON only.
+- **Settings JSON:** set `"admin_opt_in": true` in the block above.
+- **CLI / environment:** `termed --onnx-admin-hacks` (or
+  `TERMED_ONNX_ADMIN_HACKS=1`) sets `admin_opt_in` for the launch.
+
+Like every `agent.onnx` knob, changing these restarts the local server
+with the new configuration on the next prompt.
+
+### Status: `/healthz`
+
+`GET /healthz` gains a `memory_hacks` object: the `admin_opt_in` state,
+`locked_bytes` (bytes currently locked in RAM), and one entry per hack
+with `requested` (config asked for it), `effective` (it actually
+applied), and `detail` (why not, when it did not — for example
+`skipped: admin opt-in off`). It also reports `shm_segment`, the path of
+the shared-memory segment when hack 4 is effective, or `null` when IPC
+is off or fell back to HTTP.
+
+### One-time Windows grant (lock pages / large pages)
+
+Hacks 1 (large locks) and 2 need the **Lock pages in memory** privilege.
+Grant it to your user account once:
+
+1. Press `Win+R`, run `secpol.msc` (Local Security Policy; approve the
+   elevation prompt if one appears).
+2. Go to **Local Policies → User Rights Assignment**.
+3. Open **Lock pages in memory**.
+4. Click **Add User or Group…**, add your Windows user account, and
+   confirm with **OK**.
+5. **Sign out and back in** (or restart) so your session picks up the
+   new privilege.
+
+Large pages need this same privilege — there is no separate grant.
+After the grant, running termed elevated is **not required**, and it is
+not recommended as a substitute: elevation gives the whole editor admin
+rights to satisfy one memory call, while the grant gives your account
+exactly the one privilege the hacks check for. On Linux, large pages
+additionally need reserved huge pages (`vm.nr_hugepages`); with none
+reserved, hack 2 falls back to normal pages and says so in its detail.
+
+### Risks and caps
+
+- **Locked memory is unreclaimable.** Pages locked by hack 1 cannot be
+  paged out under memory pressure; the OS pages out other applications
+  instead, and enough locked memory can starve the editor, browser, or
+  build running next to termed. That is why `max_locked_mb: 0` caps
+  locking at a fraction of installed RAM rather than the whole model:
+  the cap leaves headroom for the OS and everything else. Do not lock a
+  huge model on a small-RAM machine — lower `max_locked_mb`, or set
+  `lock_weights: false`, when the model is a large share of your RAM.
+- **Priority ceiling is `HIGH`, never realtime.** Realtime priority can
+  starve input, audio, and OS threads and make the machine appear hung;
+  `HIGH` plus the EcoQoS opt-out gets the scheduling win without that
+  risk.
+- **Shared-memory segment privacy.** The segment is a file-backed
+  mapping in your user-private cache directory with a random name, so
+  other users cannot read it under normal filesystem permissions. Its
+  contents are embedding/rerank payloads derived from your project —
+  treat it with the same care as the workspace index. If that is not
+  acceptable, set `shared_memory_ipc: false`; retrieval falls back to
+  HTTP with no other change.
+
+### Honest limits
+
+- **ONNX Runtime's internal allocations are not in the arena.** The
+  large-page arena holds the weight bytes and cache buffers termed
+  allocates itself; buffers the runtime allocates internally (activations,
+  provider workspaces) use ordinary pages and are not locked or
+  large-paged by these hacks.
+- **DirectML pinning is unavailable.** Hack 8 is real pinned staging
+  only on CUDA (`cudaHostAlloc` when the CUDA runtime is present). On
+  DirectML it manages residency only — the status detail says so rather
+  than claiming pinning.
+- **Zero-copy has edges.** Hack 3 is fully zero-copy for single-file
+  models. External-data sidecars are mapped, prefetched, and locked, but
+  the runtime may still copy some tensors during session creation.
+- **Windows paths are unverified in the Linux sandbox.** The Windows
+  implementations call Win32 through ctypes/FFI and were not exercised
+  on a real Windows machine during development. Verify on your machine
+  before trusting them:
+
+  1. Enable the opt-in (toggle, JSON, or `--onnx-admin-hacks`) and, on
+     Windows, complete the one-time grant above and sign back in.
+  2. Send a prompt so the server restarts with the new configuration.
+  3. `curl http://127.0.0.1:8080/healthz` (adjust the port if you
+     changed the local endpoint) and read `memory_hacks`: each hack's
+     `effective` flag and `detail`, `locked_bytes` greater than zero
+     when locking applied, and `shm_segment` set when IPC is live.
+  4. A `detail` of `skipped: admin opt-in off` means the opt-in did not
+     reach the server; a privilege error after opting in usually means
+     the grant was made but the session has not been refreshed by
+     signing out and back in.
+
 ## Document embeddings and retrieval (`agent.retrieval`)
 
 The encoder loads alongside the chat model — embeddings are a default
@@ -135,11 +298,13 @@ termed --local-embedding-model <repo|dir>     # encoder override (env TERMED_EMB
 termed --onnx-providers directml,cpu          # env TERMED_ONNX_PROVIDERS
 termed --onnx-precision q4                    # env TERMED_ONNX_PRECISION
 termed --onnx-threads 8                       # env TERMED_ONNX_THREADS
+termed --onnx-admin-hacks                     # env TERMED_ONNX_ADMIN_HACKS; sets memory.admin_opt_in
 termed --local-endpoint http://127.0.0.1:9090/v1
 ```
 
-`GET /healthz` on the server reports status, models, the config hash, and
-live runtime state: providers actually in use, weight variant, threads,
-prefix-cache hits/tokens saved, tokens/second, and speculative
-acceptance. The agent's `local_inference` tool (`status` / `download` /
+`GET /healthz` on the server (version 2.1.0) reports status, models, the
+config hash, and live runtime state: providers actually in use, weight
+variant, threads, prefix-cache hits/tokens saved, tokens/second,
+speculative acceptance, and the `memory_hacks` status plus `shm_segment`
+path described above. The agent's `local_inference` tool (`status` / `download` /
 `start`) surfaces the same information in-session.

@@ -200,6 +200,99 @@ pub struct OnnxConfig {
     /// Optional cross-encoder model for reranking retrieval candidates.
     /// Empty = no reranker (no extra download).
     pub rerank_model: String,
+    /// Memory-system optimizations for weights, index and IPC. Safe hacks
+    /// run by default; privilege-requiring ones stay off until
+    /// `memory.admin_opt_in` is set (see [`MemoryHacksConfig`]).
+    #[serde(default)]
+    pub memory: MemoryHacksConfig,
+}
+
+/// Memory hacks for the local ONNX server: page locking, large pages,
+/// memory-mapped weights, shared-memory IPC, core pinning, priority and
+/// timer tuning, NUMA placement, pinned GPU buffers, prefetching and
+/// index/cache protection.
+///
+/// Gating semantics: `admin_opt_in` is the master gate for the
+/// privilege-requiring hacks (locking pages, large pages, priority
+/// boost). Those run only when it is `true` *and* the one-time OS grant
+/// they need is in place; without either, the server skips them and
+/// loads normally. The safe hacks (mmap, shared-memory IPC, pinning
+/// where the OS permits, NUMA, pinned buffers, prefetch, protection)
+/// run by default with no opt-in. Every hack can be disabled
+/// individually, a hack that fails degrades to the plain path instead
+/// of blocking the load, and the server reports per-hack status in the
+/// `memory_hacks` object of its `/healthz` body.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryHacksConfig {
+    /// Master opt-in for privilege-requiring hacks (lock pages, large
+    /// pages, priority boost). Default off: they also need a one-time OS
+    /// grant (e.g. the lock-pages privilege / raised memlock limit), so
+    /// they never engage silently. Safe hacks ignore this flag.
+    pub admin_opt_in: bool,
+    /// Lock weight pages in RAM so they are never paged out.
+    /// Privilege-requiring: needs `admin_opt_in` plus the OS grant.
+    pub lock_weights: bool,
+    /// Back weights with large (2 MiB) pages to cut TLB misses.
+    /// Privilege-requiring: needs `admin_opt_in` plus the OS grant.
+    pub large_pages: bool,
+    /// Memory-map weight files instead of reading them into heap copies,
+    /// so the OS page cache is the single shared copy. Safe: on by
+    /// default, no opt-in needed.
+    pub mmap_weights: bool,
+    /// Share weights/index with the editor and embedding session through
+    /// shared memory instead of per-process copies. Safe: on by default,
+    /// falls back to copies when shared memory is unavailable.
+    pub shared_memory_ipc: bool,
+    /// Pin inference threads to performance cores on hybrid CPUs, where
+    /// the OS permits affinity without extra privilege. Safe: on by
+    /// default, silently skipped where unsupported.
+    pub p_core_pinning: bool,
+    /// Raise server process/thread scheduling priority so decode is not
+    /// preempted by background work. Privilege-requiring: needs
+    /// `admin_opt_in` plus the OS grant.
+    pub priority_boost: bool,
+    /// Requested OS timer resolution in milliseconds (1 = finest usual
+    /// setting, 0 = leave the OS default). Capped at 15, the coarsest
+    /// common default. Safe: on by default where supported.
+    pub timer_resolution_ms: u32,
+    /// Place weights and thread pools on the NUMA node that runs them.
+    /// Safe: on by default, a no-op on single-node machines.
+    pub numa_aware: bool,
+    /// Page-locked host buffers for GPU transfers (faster, truly async
+    /// copies). Safe: on by default, falls back to pageable buffers.
+    pub gpu_pinned_memory: bool,
+    /// Prefetch/pre-fault weight and index pages at load so first-token
+    /// latency does not pay page-in costs. Safe: on by default.
+    pub prefetch: bool,
+    /// Mark the loaded index/cache pages read-only/protected where the
+    /// OS supports it, so stray writes fault instead of corrupting.
+    /// Safe: on by default, skipped where unsupported.
+    pub protect_index_and_cache: bool,
+    /// Cap on locked memory in MiB when `lock_weights` engages.
+    /// 0 = the server chooses its default bound from the loaded weights
+    /// and index. Sanity-capped at 1 TiB by validation.
+    pub max_locked_mb: u64,
+}
+
+impl Default for MemoryHacksConfig {
+    fn default() -> Self {
+        Self {
+            admin_opt_in: false,
+            lock_weights: true,
+            large_pages: true,
+            mmap_weights: true,
+            shared_memory_ipc: true,
+            p_core_pinning: true,
+            priority_boost: true,
+            timer_resolution_ms: 1,
+            numa_aware: true,
+            gpu_pinned_memory: true,
+            prefetch: true,
+            protect_index_and_cache: true,
+            max_locked_mb: 0,
+        }
+    }
 }
 
 impl Default for OnnxConfig {
@@ -245,19 +338,29 @@ impl Default for OnnxConfig {
             embedding_batch_tokens: 8192,
             embedding_max_length: 512,
             rerank_model: String::new(),
+            memory: MemoryHacksConfig::default(),
         }
     }
 }
 
 impl OnnxConfig {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.graph_optimization.as_str(), "all" | "extended" | "basic" | "disabled") {
+        if !matches!(
+            self.graph_optimization.as_str(),
+            "all" | "extended" | "basic" | "disabled"
+        ) {
             bail!("ONNX graph_optimization must be all, extended, basic or disabled");
         }
-        if !matches!(self.precision.as_str(), "auto" | "q4" | "q4f16" | "int8" | "q8" | "fp16" | "fp32") {
+        if !matches!(
+            self.precision.as_str(),
+            "auto" | "q4" | "q4f16" | "int8" | "q8" | "fp16" | "fp32"
+        ) {
             bail!("ONNX precision must be auto, q4, q4f16, int8, q8, fp16 or fp32");
         }
-        if !matches!(self.embedding_pooling.as_str(), "auto" | "mean" | "cls" | "last") {
+        if !matches!(
+            self.embedding_pooling.as_str(),
+            "auto" | "mean" | "cls" | "last"
+        ) {
             bail!("ONNX embedding_pooling must be auto, mean, cls or last");
         }
         if self.intra_threads > 256 || self.inter_threads > 256 {
@@ -279,7 +382,9 @@ impl OnnxConfig {
             || !(-2.0..=2.0).contains(&self.frequency_penalty)
             || !(-2.0..=2.0).contains(&self.presence_penalty)
         {
-            bail!("ONNX sampling values out of range (temperature 0–2, top_p/min_p 0–1, penalties bounded)");
+            bail!(
+                "ONNX sampling values out of range (temperature 0–2, top_p/min_p 0–1, penalties bounded)"
+            );
         }
         if self.top_k > 100_000 || self.speculative_tokens > 32 {
             bail!("ONNX top_k/speculative_tokens too large");
@@ -289,6 +394,16 @@ impl OnnxConfig {
             || !(16..=8192).contains(&self.embedding_max_length)
         {
             bail!("ONNX embedding dimensions/batch/max-length out of range");
+        }
+        if self.memory.timer_resolution_ms > 15 {
+            bail!(
+                "ONNX memory.timer_resolution_ms must be at most 15 (0 = OS default, 1 = finest)"
+            );
+        }
+        if self.memory.max_locked_mb > 1_048_576 {
+            bail!(
+                "ONNX memory.max_locked_mb must be at most 1048576 MiB (1 TiB; 0 = server-chosen bound)"
+            );
         }
         for ep in &self.execution_providers {
             if ep.trim().is_empty() || ep.len() > 64 {
@@ -420,9 +535,7 @@ impl AgentConfig {
     /// repo ids and must never reach the local model loader.
     pub fn remote_model_id(model: &str) -> bool {
         let model = model.trim();
-        model.starts_with("free:")
-            || model.ends_with(":free")
-            || model.ends_with("/free")
+        model.starts_with("free:") || model.ends_with(":free") || model.ends_with("/free")
     }
 
     /// Fields that move with the provider. Switching to local scrubs remote
@@ -543,7 +656,9 @@ impl AgentConfig {
         if self.backend == "custom" && crate::plugin::split_command(&self.command).is_empty() {
             bail!("A custom ACP agent needs a command");
         }
-        if !(self.endpoint.is_empty() || self.endpoint.starts_with("https://") || self.endpoint.starts_with("http://"))
+        if !(self.endpoint.is_empty()
+            || self.endpoint.starts_with("https://")
+            || self.endpoint.starts_with("http://"))
         {
             bail!("The API endpoint must start with http:// or https://");
         }
@@ -594,9 +709,7 @@ impl AgentConfig {
         }
         if !parent.allowed_plugins.is_empty() {
             if child.allowed_plugins.is_empty() {
-                child
-                    .allowed_plugins
-                    .clone_from(&parent.allowed_plugins);
+                child.allowed_plugins.clone_from(&parent.allowed_plugins);
             } else {
                 child.allowed_plugins = child
                     .allowed_plugins
@@ -646,9 +759,7 @@ impl AgentConfig {
         // A parent that narrowed groups keeps the child inside the same set.
         if !parent.toolkit_groups.is_empty() {
             if child.toolkit_groups.is_empty() {
-                child
-                    .toolkit_groups
-                    .clone_from(&parent.toolkit_groups);
+                child.toolkit_groups.clone_from(&parent.toolkit_groups);
             } else {
                 child.toolkit_groups = child
                     .toolkit_groups
@@ -746,7 +857,10 @@ pub struct SearchConfig {
 }
 impl Default for SearchConfig {
     fn default() -> Self {
-        Self { max_results: crate::search::DEFAULT_RESULT_LIMIT, ignore_binary: true }
+        Self {
+            max_results: crate::search::DEFAULT_RESULT_LIMIT,
+            ignore_binary: true,
+        }
     }
 }
 
@@ -890,10 +1004,7 @@ impl Preferences {
             legacy_schema = overlay
                 .get("version")
                 .is_none_or(|version| version.as_u64() == Some(1));
-            file_version = overlay
-                .get("version")
-                .and_then(Value::as_u64)
-                .unwrap_or(1) as u32;
+            file_version = overlay.get("version").and_then(Value::as_u64).unwrap_or(1) as u32;
             selected_in_file = overlay
                 .get("agent")
                 .and_then(Value::as_object)
@@ -981,7 +1092,8 @@ impl Preferences {
         // preserves the previous file on errors and avoids cross-process clashes.
         let result = (|| -> Result<()> {
             let mut file = options.open(&tmp).context("Cannot create user settings")?;
-            serde_json::to_writer_pretty(&mut file, &prefs).context("Cannot write user settings")?;
+            serde_json::to_writer_pretty(&mut file, &prefs)
+                .context("Cannot write user settings")?;
             file.write_all(b"\n")?;
             file.sync_all()?;
             drop(file);
@@ -1192,7 +1304,11 @@ mod command_policy_tests {
         );
 
         assert!(AgentConfig::default().set_provider("bogus").is_err());
-        assert!(AgentConfig::default().set_provider("legacy-remote").is_err());
+        assert!(
+            AgentConfig::default()
+                .set_provider("legacy-remote")
+                .is_err()
+        );
     }
 
     #[test]
@@ -1270,6 +1386,56 @@ mod command_policy_tests {
         let back: AgentConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back.onnx, agent.onnx);
         assert_eq!(back.retrieval, agent.retrieval);
+    }
+
+    #[test]
+    fn memory_hacks_default_safe_on_admin_off_and_roundtrip() {
+        let memory = MemoryHacksConfig::default();
+        // Privilege-requiring hacks stay gated until the explicit opt-in;
+        // every individual hack defaults on so opting in engages them.
+        assert!(!memory.admin_opt_in);
+        assert!(memory.lock_weights && memory.large_pages && memory.priority_boost);
+        // Safe hacks run by default.
+        assert!(memory.mmap_weights && memory.shared_memory_ipc && memory.p_core_pinning);
+        assert!(memory.numa_aware && memory.gpu_pinned_memory && memory.prefetch);
+        assert!(memory.protect_index_and_cache);
+        assert_eq!(memory.timer_resolution_ms, 1);
+        assert_eq!(memory.max_locked_mb, 0);
+        assert_eq!(OnnxConfig::default().memory, memory);
+        OnnxConfig::default().validate().unwrap();
+        // Nested under `memory` in the serialized ONNX config.
+        let text = serde_json::to_string(&OnnxConfig::default()).unwrap();
+        assert!(
+            text.contains("\"memory\":{\"admin_opt_in\":false"),
+            "{text}"
+        );
+        let back: OnnxConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.memory, memory);
+        // Settings written before the memory block existed load defaults,
+        // and a partial block fills the rest from defaults.
+        let old: OnnxConfig = serde_json::from_str(r#"{"precision":"q4"}"#).unwrap();
+        assert_eq!(old.memory, memory);
+        let partial: OnnxConfig =
+            serde_json::from_str(r#"{"memory":{"admin_opt_in":true}}"#).unwrap();
+        assert!(partial.memory.admin_opt_in);
+        assert!(partial.memory.mmap_weights);
+        assert_eq!(partial.memory.timer_resolution_ms, 1);
+    }
+
+    #[test]
+    fn memory_hacks_validation_bounds_timer_and_locked_cap() {
+        let mut bad = OnnxConfig::default();
+        bad.memory.timer_resolution_ms = 16;
+        assert!(bad.validate().is_err());
+        let mut bad = OnnxConfig::default();
+        bad.memory.max_locked_mb = 1_048_577;
+        assert!(bad.validate().is_err());
+        let mut edge = OnnxConfig::default();
+        edge.memory.timer_resolution_ms = 15;
+        edge.memory.max_locked_mb = 1_048_576;
+        edge.validate().unwrap();
+        edge.memory.timer_resolution_ms = 0;
+        edge.validate().unwrap();
     }
 
     #[test]

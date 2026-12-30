@@ -59,6 +59,11 @@ struct Args {
     /// ONNX intra-op threads (0 = physical core count).
     #[arg(long, env = "TERMED_ONNX_THREADS")]
     onnx_threads: Option<usize>,
+    /// Enable privilege-requiring ONNX memory hacks (lock pages, large
+    /// pages, priority boost). Requires a one-time OS grant; safe memory
+    /// hacks run by default without this flag.
+    #[arg(long, env = "TERMED_ONNX_ADMIN_HACKS")]
+    onnx_admin_hacks: bool,
     /// Color theme (see --list-themes).
     #[arg(
         short,
@@ -111,6 +116,9 @@ fn apply_onnx_cli(args: &Args, onnx: &mut termed::config::OnnxConfig) {
     }
     if let Some(threads) = args.onnx_threads {
         onnx.intra_threads = threads;
+    }
+    if args.onnx_admin_hacks {
+        onnx.memory.admin_opt_in = true;
     }
 }
 
@@ -244,7 +252,10 @@ fn main() -> Result<()> {
         app.preferences.agent.embedding_model = model.clone();
     }
     apply_onnx_cli(&args, &mut app.preferences.agent.onnx);
-    app.preferences.agent.validate().map_err(anyhow::Error::msg)?;
+    app.preferences
+        .agent
+        .validate()
+        .map_err(anyhow::Error::msg)?;
     app.agent
         .configure(app.preferences.agent.clone(), String::new())
         .map_err(anyhow::Error::msg)?;
@@ -275,7 +286,12 @@ fn main() -> Result<()> {
     let mut terminal = ratatui::init();
     if let Ok(size) = ratatui::crossterm::terminal::window_size() {
         app.image_cell_pixels = termed::graphics::cell_pixels(
-            size.width, size.height, size.columns, size.rows, app.image_cell_pixels);
+            size.width,
+            size.height,
+            size.columns,
+            size.rows,
+            app.image_cell_pixels,
+        );
     }
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     let mut out = stdout();
@@ -324,7 +340,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
             let mut graphics_failed = false;
             if let Err(e) = app.graphics.present(&mut stdout()) {
                 app.graphics.protocol = termed::graphics::Protocol::Quadrant;
-                app.toast(format!("Native graphics unavailable ({e}); using quadrant blocks"), termed::app::ToastKind::Info);
+                app.toast(
+                    format!("Native graphics unavailable ({e}); using quadrant blocks"),
+                    termed::app::ToastKind::Info,
+                );
                 graphics_failed = true;
             }
             dirty = graphics_failed;
@@ -349,7 +368,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
                 // cell size instead of collapsing it to 1×1.
                 if let Ok(size) = ratatui::crossterm::terminal::window_size() {
                     app.image_cell_pixels = termed::graphics::cell_pixels(
-                        size.width, size.height, size.columns, size.rows, app.image_cell_pixels);
+                        size.width,
+                        size.height,
+                        size.columns,
+                        size.rows,
+                        app.image_cell_pixels,
+                    );
                 }
                 app.graphics.last_resize();
             }
@@ -377,5 +401,26 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
             let changed = app.pump_search();
             dirty |= changed;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onnx_admin_hacks_flag_opts_in_without_clearing_settings() {
+        let args = Args::try_parse_from(["termed", "--onnx-admin-hacks"]).unwrap();
+        assert!(args.onnx_admin_hacks);
+        let mut onnx = termed::config::OnnxConfig::default();
+        assert!(!onnx.memory.admin_opt_in);
+        apply_onnx_cli(&args, &mut onnx);
+        assert!(onnx.memory.admin_opt_in);
+
+        // Absent flag leaves a settings-file opt-in untouched.
+        let args = Args::try_parse_from(["termed"]).unwrap();
+        assert!(!args.onnx_admin_hacks);
+        apply_onnx_cli(&args, &mut onnx);
+        assert!(onnx.memory.admin_opt_in);
     }
 }

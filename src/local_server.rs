@@ -1,6 +1,7 @@
 //! On-device ONNX inference server lifecycle.
 //!
-//! termed embeds a single-file Python server (`local_inference/onnx_server.py`)
+//! termed embeds a Python server (`local_inference/onnx_server.py` plus its
+//! `local_inference/memory_hacks.py` platform layer)
 //! that serves an OpenAI-compatible `/v1` API from an ONNX model via ONNX
 //! Runtime. This module materializes it into the user config directory and,
 //! when the local endpoint is on loopback and not yet serving, starts it
@@ -20,8 +21,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 /// Must match `__version__` in `local_inference/onnx_server.py`.
-pub const SERVER_VERSION: &str = "2.0.0";
+pub const SERVER_VERSION: &str = "2.1.0";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
+const MEMORY_HACKS_SOURCE: &str = include_str!("../local_inference/memory_hacks.py");
 /// Model downloaded on first use when none is configured: a code-tuned
 /// 0.5B instruct model with native tool-call formatting. The precision
 /// policy picks the weight variant (int8 on CPU, q4f16 on GPU).
@@ -88,11 +90,19 @@ fn python() -> String {
 fn materialize() -> Result<PathBuf, String> {
     let path = script_path();
     let parent = path.parent().ok_or("User settings path has no parent")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     let current = std::fs::read_to_string(&path).unwrap_or_default();
     if current != SERVER_SOURCE {
         std::fs::write(&path, SERVER_SOURCE)
             .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    }
+    // The server imports memory_hacks from its own directory.
+    let hacks_path = parent.join("memory_hacks.py");
+    let current = std::fs::read_to_string(&hacks_path).unwrap_or_default();
+    if current != MEMORY_HACKS_SOURCE {
+        std::fs::write(&hacks_path, MEMORY_HACKS_SOURCE)
+            .map_err(|e| format!("Cannot write {}: {e}", hacks_path.display()))?;
     }
     Ok(path)
 }
@@ -100,7 +110,11 @@ fn materialize() -> Result<PathBuf, String> {
 /// `(host, port)` for a loopback `http://` endpoint with an explicit port.
 /// Anything else (remote host, HTTPS, no port) is never auto-started.
 fn loopback_host_port(endpoint: &str) -> Option<(String, u16)> {
-    let authority = endpoint.strip_prefix("http://")?.split('/').next().unwrap_or("");
+    let authority = endpoint
+        .strip_prefix("http://")?
+        .split('/')
+        .next()
+        .unwrap_or("");
     let (host, port) = authority.rsplit_once(':')?;
     let port: u16 = port.parse().ok()?;
     let host = host.trim_matches(['[', ']']);
@@ -138,13 +152,62 @@ pub fn probe(http: &ureq::Agent, endpoint: &str) -> Option<serde_json::Value> {
     health(http, endpoint)
 }
 
+/// One-line summary of the per-hack status the server reports in the
+/// `memory_hacks` object of its `/healthz` body, e.g.
+/// `memory hacks: lock_weights=on, large_pages=skipped, ...`.
+/// Each hack reports `{requested, effective, detail}`; only the known
+/// hack keys are rendered (the object also carries config/platform
+/// metadata). `None` when the server reports nothing (older server, or
+/// hacks not yet applied), so callers can omit the line.
+pub fn memory_hacks_summary(info: &Value) -> Option<String> {
+    const HACKS: [&str; 11] = [
+        "lock_weights",
+        "large_pages",
+        "mmap_weights",
+        "shared_memory_ipc",
+        "p_core_pinning",
+        "priority_boost",
+        "timer_resolution",
+        "numa_aware",
+        "gpu_pinned_memory",
+        "prefetch",
+        "protect_index_and_cache",
+    ];
+    let hacks = info.get("memory_hacks")?.as_object()?;
+    let parts: Vec<String> = HACKS
+        .iter()
+        .filter_map(|name| {
+            let fields = hacks.get(*name)?.as_object()?;
+            let requested = fields.get("requested").and_then(Value::as_bool).unwrap_or(false);
+            let effective = fields.get("effective").and_then(Value::as_bool).unwrap_or(false);
+            let detail = fields.get("detail").and_then(Value::as_str).unwrap_or("");
+            let state = if effective {
+                "on"
+            } else if !requested {
+                "off"
+            } else if detail.contains("skipped") {
+                "skipped"
+            } else {
+                "unavailable"
+            };
+            Some(format!("{name}={state}"))
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!("memory hacks: {}", parts.join(", ")))
+}
+
 /// Port of a loopback `http://` endpoint, for `--local-serve`.
 pub fn endpoint_port(endpoint: &str) -> Option<u16> {
     loopback_host_port(endpoint).map(|(_, port)| port)
 }
 
 fn ready_error(info: &Value) -> Option<String> {
-    info.get("error").and_then(Value::as_str).map(str::to_string)
+    info.get("error")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// The model id advertised by `/v1/models`, without a trailing `/v1` some
@@ -406,17 +469,15 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     // Own process group (Unix) so the stop paths can take the whole tree
     // down with kill_group, not just the interpreter process.
     crate::process_guard::configure(&mut server_cmd);
-    let child = server_cmd
-        .spawn()
-        .map_err(|e| {
-            format!(
-                "Could not start the local ONNX server with {}: {e}. \
+    let child = server_cmd.spawn().map_err(|e| {
+        format!(
+            "Could not start the local ONNX server with {}: {e}. \
                  Install its dependencies first: \
                  pip install -r local_inference/requirements.txt \
                  (see docs/local-inference.md)",
-                python()
-            )
-        })?;
+            python()
+        )
+    })?;
     wait_ready(http, endpoint, &model, Some(child), cancelled, progress)
 }
 
@@ -430,7 +491,10 @@ pub fn prefetch(
 ) -> Result<(), String> {
     let script = materialize()?;
     // The cache is shared by every endpoint, so only the models matter here.
-    eprintln!("Fetching {model} and {} ...", embedding_model_for(embedding_model));
+    eprintln!(
+        "Fetching {model} and {} ...",
+        embedding_model_for(embedding_model)
+    );
     let status = Command::new(python())
         .arg(&script)
         .arg("--model")
@@ -543,6 +607,50 @@ mod tests {
         assert_ne!(config_hash("{}"), config_hash("{ }"));
         let json = config_json(&crate::config::OnnxConfig::default());
         assert!(json.contains("\"precision\":\"auto\""));
+        // The whole OnnxConfig serializes, memory hacks included, so the
+        // server sees the admin gate and a settings change rehashes.
+        assert!(
+            json.contains("\"memory\":{\"admin_opt_in\":false"),
+            "{json}"
+        );
+        assert!(json.contains("\"shared_memory_ipc\":true"), "{json}");
+        assert!(json.contains("\"timer_resolution_ms\":1"), "{json}");
+        let mut opted_in = crate::config::OnnxConfig::default();
+        opted_in.memory.admin_opt_in = true;
+        assert_ne!(config_hash(&json), config_hash(&config_json(&opted_in)));
+    }
+
+    #[test]
+    fn memory_hacks_summary_renders_healthz_status() {
+        let info = serde_json::json!({
+            "status": "ok",
+            "memory_hacks": {
+                "admin_opt_in": false,
+                "config": {"admin_opt_in": false},
+                "mmap_weights": {"requested": true, "effective": true, "detail": "mmap"},
+                "large_pages": {"requested": true, "effective": false,
+                                "detail": "skipped: admin opt-in off"},
+                "prefetch": {"requested": false, "effective": false, "detail": ""},
+                "numa_aware": {"requested": true, "effective": false,
+                               "detail": "not applicable: single NUMA node"}
+            }
+        });
+        let line = memory_hacks_summary(&info).unwrap();
+        assert!(line.starts_with("memory hacks: "), "{line}");
+        assert!(line.contains("mmap_weights=on"), "{line}");
+        assert!(line.contains("large_pages=skipped"), "{line}");
+        assert!(line.contains("prefetch=off"), "{line}");
+        assert!(line.contains("numa_aware=unavailable"), "{line}");
+        assert!(!line.contains("config="), "{line}");
+        // Older servers report nothing: no line, not an empty one.
+        assert_eq!(
+            memory_hacks_summary(&serde_json::json!({"status": "ok"})),
+            None
+        );
+        assert_eq!(
+            memory_hacks_summary(&serde_json::json!({"memory_hacks": {}})),
+            None
+        );
     }
 
     #[test]

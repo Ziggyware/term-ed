@@ -24,7 +24,12 @@ threading/spinning/affinity, graph optimization + optimized-graph cache,
 EP context cache, weight-variant (precision) policy, chunked prefill,
 prefix KV-cache reuse across turns, speculative decoding with an optional
 draft model, modern sampling (top-k/min-p/penalties/seed), and embedding
-pooling/prefix/Matryoshka options. See docs/local-inference.md.
+pooling/prefix/Matryoshka options. The nested ``memory`` config drives the
+opt-in memory hacks in memory_hacks.py (locked/mmap/large-page weights,
+prefetch, priority/affinity/timer, GPU pinned staging, protected prefix
+cache persisted across restarts, and a shared-memory segment serving
+embeddings/rerank beside HTTP; chat streaming stays HTTP). Admin-only
+hacks need ``memory.admin_opt_in``. See docs/local-inference.md.
 
 The model is loaded in a background thread: /healthz reports "loading"
 until the model is ready, then "ok" (or "failed" with the error). Chat
@@ -41,6 +46,7 @@ onnxruntime-gpu.
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import hashlib
 import json
@@ -55,7 +61,23 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "2.0.0"
+try:
+    from memory_hacks import (
+        MemoryHacks,
+        ShmSegment,
+        load_prefix_cache,
+        save_prefix_cache,
+    )
+except ImportError:  # imported from outside local_inference/: sibling module
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from memory_hacks import (  # noqa: E402
+        MemoryHacks,
+        ShmSegment,
+        load_prefix_cache,
+        save_prefix_cache,
+    )
+
+__version__ = "2.1.0"
 DEFAULT_MODEL = "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
 # Small retrieval-grade encoder for /v1/embeddings. ~34 MB quantised, CLS
 # pooling with a query instruction (see EMBEDDING_PRESETS).
@@ -159,6 +181,9 @@ class RuntimeConfig:
     embedding_batch_tokens: int = 8192
     embedding_max_length: int = 512
     rerank_model: str = ""
+    # Nested memory-hack settings (see memory_hacks.py); defaults are
+    # merged inside MemoryHacks, so {} means "canonical defaults".
+    memory: dict = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, text: str) -> "RuntimeConfig":
@@ -384,10 +409,144 @@ def session_options(ort, config: RuntimeConfig, model_path: str,
     return opts
 
 
-def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str):
-    """Create a session on the best available EP chain, dropping providers
-    that fail (driver/op-coverage problems) until one works. Returns
-    (session, providers_actually_used)."""
+def _external_data_sidecars(model_path: str) -> list[str]:
+    """External-data files belonging to `model_path` (model.onnx.data,
+    model.onnx_data, model.data, ...). Their presence means the graph
+    references weights by relative path, so the session must load by path;
+    loading from bytes would break those references."""
+    directory = os.path.dirname(os.path.abspath(model_path))
+    base = os.path.basename(model_path)
+    stem = base[:-5] if base.endswith(".onnx") else base
+    wanted = {base + ".data", base + "_data", stem + ".data", stem + "_data"}
+    sidecars = []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return sidecars
+    for name in sorted(names):
+        if name == base:
+            continue
+        if name in wanted or name.startswith(base + "."):
+            path = os.path.join(directory, name)
+            if os.path.isfile(path):
+                sidecars.append(path)
+    return sidecars
+
+
+def _explicitly_off(memory, key: str) -> bool:
+    """True only when the config dict explicitly disables a hack;
+    absent keys mean canonical defaults (merged in MemoryHacks)."""
+    return isinstance(memory, dict) and memory.get(key) is False
+
+
+def _prepare_weight_source(model_path: str, hacks, label: str,
+                           memory=None):
+    """Pick how ORT receives the weights, applying the memory hacks.
+
+    Precedence (one path only, so weights are never held twice by us):
+    large-page arena when large pages are actually effective, else mmap,
+    else plain path. External-data models always load by path (relative
+    weight references), with mmap/prefetch/lock applied to the files.
+    ORT accepts only a path or bytes, so arena/mmap buffers are copied by
+    ORT at load; the arena/mmap copy stays resident (locked/protected per
+    config) for the session's lifetime via the returned keepalive list.
+    Returns (source, keepalive, detail)."""
+    if hacks is None:
+        return model_path, [], "path load (memory hacks not configured)"
+
+    def call(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as exc:  # noqa: BLE001 - hacks never block loading
+            log(f"memory hack failed for {label} ({exc}); continuing")
+            return None
+
+    sidecars = _external_data_sidecars(model_path)
+    if not _explicitly_off(memory, "prefetch"):
+        for path in [model_path, *sidecars]:
+            call(hacks.prefetch_path, path)
+    try:
+        size = os.path.getsize(model_path)
+    except OSError:
+        size = 0
+    protect = label == "embedding" and not _explicitly_off(
+        memory, "protect_index_and_cache"
+    )  # server-side index protection (hack 10)
+    lock = not _explicitly_off(memory, "lock_weights")
+
+    if sidecars:
+        keepalive = []
+        for path in [model_path, *sidecars]:
+            mapped = call(hacks.mmap_file, path)
+            if mapped is not None:
+                keepalive.append(mapped)
+                if lock:
+                    call(hacks.lock_buffer, mapped, label)
+                if protect:
+                    call(hacks.protect_buffers, [mapped], label)
+        return model_path, keepalive, (
+            "external-data model: path load; mmap+prefetch+lock on model "
+            "and sidecars, ORT reads the weights itself"
+        )
+
+    mapped = (
+        call(hacks.mmap_file, model_path)
+        if size and not _explicitly_off(memory, "mmap_weights") else None
+    )
+    # Large pages are admin-gated; without opt-in an arena would be a
+    # normal-page duplicate of the mmap, so don't allocate one at all.
+    admin = isinstance(memory, dict) and memory.get("admin_opt_in") is True
+    arena = (
+        call(hacks.arena_alloc, size, label)
+        if size and admin and not _explicitly_off(memory, "large_pages")
+        else None
+    )
+    if arena is not None and getattr(arena, "large_pages", False):
+        try:
+            import numpy as np
+
+            view = arena.numpy_view("uint8")
+            if mapped is not None:
+                view[:size] = np.frombuffer(mapped, dtype=np.uint8)[:size]
+            else:
+                with open(model_path, "rb") as fh:
+                    view[:size] = np.frombuffer(fh.read(), dtype=np.uint8)[:size]
+            source = bytes(view[:size])
+            if lock:
+                call(hacks.lock_buffer, view[:size], label)
+            if protect:
+                call(hacks.protect_buffers, [view[:size]], label)
+            keepalive = [arena] + ([mapped] if mapped is not None else [])
+            return source, keepalive, (
+                "large-page arena holds the weight bytes (prefetched via "
+                "mmap, locked per config); ORT copies from bytes, its "
+                "internal allocations are not in the arena"
+            )
+        except Exception as exc:  # noqa: BLE001 - fall through to mmap
+            log(f"arena weight load failed for {label} ({exc}); using mmap")
+            call(arena.close)
+            arena = None
+    elif arena is not None:
+        # Large pages not effective (no admin opt-in / unsupported): an
+        # ordinary arena copy would just duplicate the mmap, so drop it.
+        call(arena.close)
+
+    if mapped is not None:
+        if lock:
+            call(hacks.lock_buffer, mapped, label)
+        if protect:
+            call(hacks.protect_buffers, [mapped], label)
+        return bytes(mapped), [mapped], (
+            "mmap+prefetch+lock; ORT copies from bytes(mmap), the mapping "
+            "stays resident for the session lifetime"
+        )
+    return model_path, [], "path load (mmap unavailable or disabled); prefetch attempted"
+
+
+def _try_create_session(ort, source, model_path: str,
+                        config: RuntimeConfig, cache_dir: str):
+    """Create a session from `source` (path or bytes) on the best available
+    EP chain, dropping providers that fail until one works."""
     available = list(ort.get_available_providers())
     chain = ep_chain(config, available)
     last_error: Exception | None = None
@@ -399,7 +558,7 @@ def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str):
         try:
             opts = session_options(ort, config, model_path, chain, cache_dir)
             session = ort.InferenceSession(
-                model_path, sess_options=opts, providers=providers
+                source, sess_options=opts, providers=providers
             )
             used = list(session.get_providers())
             log(f"session ready on {used} ({os.path.basename(model_path)})")
@@ -414,7 +573,7 @@ def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str):
                     os.remove(optimized)
                     opts = session_options(ort, config, model_path, chain, cache_dir)
                     session = ort.InferenceSession(
-                        model_path, sess_options=opts, providers=providers
+                        source, sess_options=opts, providers=providers
                     )
                     used = list(session.get_providers())
                     log(f"session ready on {used} (optimized cache rebuilt)")
@@ -426,6 +585,32 @@ def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str):
             log(f"execution provider {chain[0]} failed ({exc}); falling back")
             chain = chain[1:]
     raise RuntimeError(f"could not create ONNX session for {model_path}: {last_error}")
+
+
+def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str,
+                   hacks=None, label: str = "model"):
+    """Create a session (see _try_create_session), applying the memory
+    hacks to the weights first. Returns (session, providers_used,
+    weight_source) where weight_source carries the honest load detail and
+    the buffers that must stay alive with the session. A byte-source load
+    that fails (e.g. external references the sidecar check missed) falls
+    back to a plain path load."""
+    source, keepalive, detail = _prepare_weight_source(
+        model_path, hacks, label, memory=config.memory
+    )
+    try:
+        session, used = _try_create_session(
+            ort, source, model_path, config, cache_dir
+        )
+    except Exception as exc:  # noqa: BLE001
+        if source == model_path:
+            raise
+        log(f"byte-source load failed for {label} ({exc}); falling back to path")
+        detail += "; byte-source load failed, fell back to path load"
+        session, used = _try_create_session(
+            ort, model_path, model_path, config, cache_dir
+        )
+    return session, used, {"detail": detail, "keepalive": keepalive, "label": label}
 
 
 # --------------------------------------------------------------------------
@@ -1018,14 +1203,31 @@ def past_bytes(past: dict) -> int:
 class PrefixCache:
     """Radix-style KV reuse across turns: cached (token ids, KV) entries are
     matched by longest common prefix and sliced to the shared length, so a
-    follow-up turn re-prefills only what changed. Byte-capped LRU."""
+    follow-up turn re-prefills only what changed. Byte-capped LRU.
 
-    def __init__(self, max_entries: int, max_mb: int):
+    With `persist_path` set, entries survive restarts: loaded at startup
+    (keyed by model id + config hash, corrupt/mismatched files ignored)
+    and saved on insert (throttled) and on shutdown. KV buffers are
+    handed to the memory hacks for protection when entries land."""
+
+    PERSIST_INTERVAL_S = 5.0
+
+    def __init__(self, max_entries: int, max_mb: int, hacks=None,
+                 persist_path: str | None = None, model_id: str = "",
+                 config_hash: str = ""):
         self.max_entries = max(0, max_entries)
         self.max_bytes = max(0, max_mb) * 1024 * 1024
         self.entries: OrderedDict[tuple, dict] = OrderedDict()
         self.hits = 0
         self.tokens_saved = 0
+        self.hacks = hacks
+        self.persist_path = persist_path
+        self.model_id = model_id
+        self.config_hash = config_hash
+        self._dirty = 0
+        self._last_persist = 0.0
+        if persist_path and self.max_entries:
+            self._load_persisted()
 
     def lookup(self, ids: list[int]):
         if not self.max_entries or not self.entries:
@@ -1045,18 +1247,108 @@ class PrefixCache:
         self.tokens_saved += best_len
         return slice_past(self.entries[best_key], best_len), best_len
 
-    def store(self, ids: list[int], past: dict) -> None:
-        if not self.max_entries or not past or len(ids) < 16:
-            return
-        key = tuple(ids)
-        self.entries[key] = slice_past(past, len(ids))
-        self.entries.move_to_end(key)
+    def _evict(self) -> None:
         while len(self.entries) > self.max_entries or (
             self.max_bytes
             and sum(past_bytes(p) for p in self.entries.values()) > self.max_bytes
             and len(self.entries) > 1
         ):
             self.entries.popitem(last=False)
+
+    def _protect(self, past: dict) -> None:
+        if self.hacks is None:
+            return
+        try:
+            self.hacks.protect_buffers(list(past.values()), "prefix-cache")
+        except Exception as exc:  # noqa: BLE001 - protection is best-effort
+            log(f"prefix-cache protection failed ({exc}); continuing")
+
+    def store(self, ids: list[int], past: dict) -> None:
+        if not self.max_entries or not past or len(ids) < 16:
+            return
+        key = tuple(ids)
+        self.entries[key] = slice_past(past, len(ids))
+        self.entries.move_to_end(key)
+        self._evict()
+        if key in self.entries:
+            self._protect(self.entries[key])
+        self._dirty += 1
+        self.persist()
+
+    # -- persistence --------------------------------------------------------
+    def _serialized(self) -> list[dict]:
+        entries = []
+        for ids, past in self.entries.items():
+            tensors = {}
+            for name, tensor in past.items():
+                tensors[name] = {
+                    "shape": [int(d) for d in tensor.shape],
+                    "dtype": str(tensor.dtype),
+                    "data": tensor.tobytes(),
+                }
+            entries.append({"ids": [int(i) for i in ids], "tensors": tensors})
+        return entries
+
+    def persist(self, force: bool = False) -> None:
+        """Save entries to disk when dirty; throttled on insert, forced on
+        shutdown. Failures never affect the in-memory cache."""
+        if not self.persist_path or not self.max_entries:
+            return
+        if not force and (
+            not self._dirty
+            or time.monotonic() - self._last_persist < self.PERSIST_INTERVAL_S
+        ):
+            return
+        try:
+            os.makedirs(os.path.dirname(self.persist_path), exist_ok=True)
+            save_prefix_cache(
+                self.persist_path,
+                self._serialized(),
+                self.model_id,
+                self.config_hash,
+                self.max_bytes,  # 0 = unlimited, matching store()
+            )
+            self._dirty = 0
+            self._last_persist = time.monotonic()
+        except Exception as exc:  # noqa: BLE001
+            log(f"prefix-cache persist failed ({exc}); continuing in memory")
+
+    def _load_persisted(self) -> None:
+        try:
+            import numpy as np
+
+            if self.hacks is not None and os.path.exists(self.persist_path):
+                try:
+                    self.hacks.prefetch_path(self.persist_path)
+                except Exception:  # noqa: BLE001
+                    pass
+            loaded = load_prefix_cache(
+                self.persist_path,
+                self.model_id,
+                self.config_hash,
+                self.max_bytes,
+            )
+            if not loaded:
+                return
+            for entry in loaded:
+                ids = [int(i) for i in entry["ids"]]
+                past = {}
+                for name, tensor in entry["tensors"].items():
+                    array = np.frombuffer(
+                        tensor["data"], dtype=np.dtype(tensor["dtype"])
+                    ).reshape(tensor["shape"]).copy()
+                    past[name] = array
+                if len(ids) >= 16 and past:
+                    self.entries[tuple(ids)] = past
+            self._evict()
+            for past in self.entries.values():
+                self._protect(past)
+            if self.entries:
+                log(f"prefix cache restored {len(self.entries)} entries "
+                    f"from {self.persist_path}")
+        except Exception as exc:  # noqa: BLE001 - corrupt cache is ignored
+            log(f"persisted prefix cache ignored ({exc})")
+            self.entries.clear()
 
     def stats(self) -> dict:
         return {
@@ -1072,7 +1364,9 @@ class OnnxEngine:
     cache, optional speculative decoding via a draft engine."""
 
     def __init__(self, model_dir: str, config: RuntimeConfig | None = None,
-                 cache_dir: str | None = None, model_id: str = ""):
+                 cache_dir: str | None = None, model_id: str = "",
+                 hacks=None, config_hash: str = "",
+                 persist_prefix_cache: bool = False, label: str = "chat"):
         import numpy as np
         import onnxruntime as ort
         self.np = np
@@ -1080,6 +1374,7 @@ class OnnxEngine:
         self.cache_dir = cache_dir or default_cache_dir()
         self.model_id = model_id or model_dir
         self.model_dir = model_dir
+        self.hacks = hacks
         model_path = find_onnx_file(
             model_dir, self.config.precision, gpu_available(self.config)
         )
@@ -1087,15 +1382,21 @@ class OnnxEngine:
             raise RuntimeError(f"no .onnx file in {model_dir}")
         self.model_path = model_path
         self.variant = os.path.basename(model_path)
-        self.session, self.providers = create_session(
-            ort, model_path, self.config, self.cache_dir
-        )
         tokenizer_path = os.path.join(model_dir, "tokenizer.json")
         if not os.path.isfile(tokenizer_path):
             # Variant subdirectories (onnx/) keep the tokenizer at the root;
             # a direct .onnx path may keep it beside the weights.
             alt = os.path.join(os.path.dirname(model_path), "tokenizer.json")
             tokenizer_path = alt if os.path.isfile(alt) else tokenizer_path
+        if hacks is not None and os.path.isfile(tokenizer_path):
+            try:
+                hacks.prefetch_path(tokenizer_path)
+            except Exception:  # noqa: BLE001 - prefetch is best-effort
+                pass
+        self.session, self.providers, self.weight_source = create_session(
+            ort, model_path, self.config, self.cache_dir,
+            hacks=hacks, label=label,
+        )
         if not os.path.isfile(tokenizer_path):
             raise RuntimeError(f"no tokenizer.json in {model_dir}")
         self.tokenizer = load_tokenizer(tokenizer_path)
@@ -1109,6 +1410,15 @@ class OnnxEngine:
         self.prefix_cache = PrefixCache(
             self.config.prefix_cache_entries if self.config.prefix_cache else 0,
             self.config.prefix_cache_mb,
+            hacks=hacks,
+            # Only the main chat engine owns the persisted file; a draft
+            # engine keyed by a different model id must not overwrite it.
+            persist_path=(
+                os.path.join(self.cache_dir, "prefix-cache.bin")
+                if persist_prefix_cache else None
+            ),
+            model_id=self.model_id,
+            config_hash=config_hash,
         )
         self.stats = {
             "requests": 0,
@@ -1462,6 +1772,7 @@ class OnnxEngine:
         return {
             "providers": self.providers,
             "variant": self.variant,
+            "weight_source": self.weight_source["detail"],
             "threads": self.config.intra_threads or physical_cores(),
             "graph_optimization": self.config.graph_optimization,
             "kv_cache": self.has_cache,
@@ -1526,7 +1837,8 @@ class EmbeddingEngine:
     Matryoshka truncation, L2-normalized output."""
 
     def __init__(self, model_dir: str, config: RuntimeConfig | None = None,
-                 cache_dir: str | None = None, model_id: str = ""):
+                 cache_dir: str | None = None, model_id: str = "",
+                 hacks=None):
         import numpy as np
         import onnxruntime as ort
 
@@ -1534,16 +1846,25 @@ class EmbeddingEngine:
         self.config = config or RuntimeConfig()
         self.cache_dir = cache_dir or default_cache_dir()
         self.model_id = model_id or model_dir
+        self.hacks = hacks
+        self.pinned_staging = False
         model_path = find_onnx_file(
             model_dir, self.config.precision, gpu_available(self.config)
         )
         if model_path is None:
             raise RuntimeError(f"no .onnx file in {model_dir}")
         self.variant = os.path.basename(model_path)
-        self.session, self.providers = create_session(
-            ort, model_path, self.config, self.cache_dir
-        )
         tokenizer_path = os.path.join(model_dir, "tokenizer.json")
+        if hacks is not None and os.path.isfile(tokenizer_path):
+            try:
+                hacks.prefetch_path(tokenizer_path)
+            except Exception:  # noqa: BLE001 - prefetch is best-effort
+                pass
+        # label="embedding": weights get protect_buffers (index protection).
+        self.session, self.providers, self.weight_source = create_session(
+            ort, model_path, self.config, self.cache_dir,
+            hacks=hacks, label="embedding",
+        )
         if not os.path.isfile(tokenizer_path):
             raise RuntimeError(f"no tokenizer.json in {model_dir}")
         self.tokenizer = load_tokenizer(tokenizer_path)
@@ -1584,7 +1905,15 @@ class EmbeddingEngine:
                 )
             else:
                 raise RuntimeError(f"unsupported embedding model input {name!r}")
-        outputs = self.session.run(None, feeds)
+        feeds, pinned = self._stage_pinned(feeds)
+        try:
+            outputs = self.session.run(None, feeds)
+        finally:
+            if pinned is not None:
+                try:
+                    pinned.close()
+                except Exception:  # noqa: BLE001
+                    pass
         names = [o.name for o in self.session.get_outputs()]
         hidden = None
         for preferred in ("last_hidden_state", "sentence_embedding",
@@ -1608,6 +1937,54 @@ class EmbeddingEngine:
                 mask.sum(axis=1), 1e-9
             )
         return pooled
+
+    def _stage_pinned(self, feeds: dict):
+        """Copy CUDA inputs through a GPU pinned staging buffer so the
+        host->device transfer is DMA-able. Other providers (DirectML,
+        CPU, ...) keep the session resident and feed plain arrays; the
+        pinned hack's status detail says so. Returns (feeds, buffer)."""
+        np = self.np
+        if self.hacks is None or "CUDAExecutionProvider" not in self.providers:
+            return feeds, None
+        if _explicitly_off(self.config.memory, "gpu_pinned_memory"):
+            return feeds, None
+        arrays = [(k, v) for k, v in feeds.items() if hasattr(v, "nbytes")]
+        total = sum(v.nbytes for _, v in arrays)
+        if not total:
+            return feeds, None
+        try:
+            pinned = self.hacks.gpu_pinned_alloc(total)
+        except Exception as exc:  # noqa: BLE001
+            log(f"gpu pinned alloc failed ({exc}); feeding plain arrays")
+            return feeds, None
+        if pinned is None or not hasattr(pinned, "numpy_view"):
+            # No staging view: holding pinned memory we cannot feed
+            # through would be pure waste, so release it.
+            if pinned is not None:
+                try:
+                    pinned.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            return feeds, None
+        try:
+            view = pinned.numpy_view("uint8")
+            staged = dict(feeds)
+            offset = 0
+            for name, array in arrays:
+                chunk = view[offset:offset + array.nbytes]
+                offset += array.nbytes
+                target = chunk.view(array.dtype).reshape(array.shape)
+                target[...] = array
+                staged[name] = target
+            self.pinned_staging = True
+            return staged, pinned
+        except Exception as exc:  # noqa: BLE001
+            log(f"gpu pinned staging failed ({exc}); feeding plain arrays")
+            try:
+                pinned.close()
+            except Exception:  # noqa: BLE001
+                pass
+            return feeds, None
 
     def embed(self, texts: list[str], kind: str = "passage",
               dimensions: int = 0):
@@ -1651,8 +2028,14 @@ class EmbeddingEngine:
         return {
             "providers": self.providers,
             "variant": self.variant,
+            "weight_source": self.weight_source["detail"],
             "pooling": self.pooling,
             "dimensions": self.dimensions,
+            # The session stays loaded for the process lifetime (residency
+            # on DirectML/other EPs); CUDA additionally stages inputs
+            # through pinned memory when the hack is effective.
+            "resident_session": True,
+            "pinned_staging": self.pinned_staging,
         }
 
 
@@ -1660,24 +2043,29 @@ class RerankEngine:
     """Cross-encoder scoring for /v1/rerank (query, document) pairs."""
 
     def __init__(self, model_dir: str, config: RuntimeConfig,
-                 cache_dir: str, model_id: str = ""):
+                 cache_dir: str, model_id: str = "", hacks=None):
         import numpy as np
         import onnxruntime as ort
 
         self.np = np
         self.config = config
         self.model_id = model_id or model_dir
+        self.hacks = hacks
         model_path = find_onnx_file(
             model_dir, config.precision, gpu_available(config)
         )
         if model_path is None:
             raise RuntimeError(f"no .onnx file in {model_dir}")
-        self.session, self.providers = create_session(
-            ort, model_path, config, cache_dir
+        tokenizer_path = os.path.join(model_dir, "tokenizer.json")
+        if hacks is not None and os.path.isfile(tokenizer_path):
+            try:
+                hacks.prefetch_path(tokenizer_path)
+            except Exception:  # noqa: BLE001 - prefetch is best-effort
+                pass
+        self.session, self.providers, self.weight_source = create_session(
+            ort, model_path, config, cache_dir, hacks=hacks, label="rerank"
         )
-        self.tokenizer = load_tokenizer(
-            os.path.join(model_dir, "tokenizer.json")
-        )
+        self.tokenizer = load_tokenizer(tokenizer_path)
         self.input_names = [i.name for i in self.session.get_inputs()]
 
     def score(self, query: str, documents: list[str]) -> list[float]:
@@ -1715,7 +2103,8 @@ class RerankEngine:
 
 class State:
     def __init__(self, model_id: str, embedding_id: str | None = None,
-                 config: RuntimeConfig | None = None, cfg_hash: str = ""):
+                 config: RuntimeConfig | None = None, cfg_hash: str = "",
+                 cache_dir: str | None = None, hacks=None):
         self.model_id = model_id
         self.embedding_id = embedding_id
         self.config = config or RuntimeConfig()
@@ -1729,9 +2118,31 @@ class State:
         self.embedding_error: str | None = None
         self.rerank: RerankEngine | None = None
         self.rerank_error: str | None = None
-        self.cache_dir = default_cache_dir()
+        self.cache_dir = cache_dir or default_cache_dir()
+        # Memory hacks + shared-memory segment (set at server startup;
+        # None in unit tests that construct State directly).
+        self.hacks = hacks
+        self.shm_segment = None
+        self.shm_path: str | None = None
+        self.shm_stop = threading.Event()
+        self._memory_shutdown_done = False
         # Generation is serialized: one KV cache, one request at a time.
         self.gen_lock = threading.Lock()
+
+    def shutdown_memory(self) -> None:
+        """Persist the prefix cache and release the memory hacks.
+        Idempotent: /admin/shutdown and atexit both call it."""
+        if self._memory_shutdown_done:
+            return
+        self._memory_shutdown_done = True
+        self.shm_stop.set()
+        if self.engine is not None:
+            self.engine.prefix_cache.persist(force=True)
+        if self.hacks is not None:
+            try:
+                self.hacks.shutdown()
+            except Exception as exc:  # noqa: BLE001
+                log(f"memory hacks shutdown failed ({exc})")
 
     @property
     def status(self) -> str:
@@ -1748,7 +2159,11 @@ STATE: State | None = None
 def load_model(state: State, model: str, cache_dir: str) -> None:
     try:
         model_dir = resolve_model_dir(model, cache_dir, state.config)
-        state.engine = OnnxEngine(model_dir, state.config, cache_dir, model)
+        state.engine = OnnxEngine(
+            model_dir, state.config, cache_dir, model,
+            hacks=state.hacks, config_hash=state.config_hash,
+            persist_prefix_cache=True, label="chat",
+        )
         log(f"model ready: {model}")
     except Exception as exc:  # noqa: BLE001 - reported via /healthz
         state.error = str(exc)
@@ -1763,7 +2178,8 @@ def load_draft(state: State, cache_dir: str) -> None:
             state.config.draft_model, cache_dir, state.config
         )
         state.draft = OnnxEngine(
-            draft_dir, state.config, cache_dir, state.config.draft_model
+            draft_dir, state.config, cache_dir, state.config.draft_model,
+            hacks=state.hacks, label="draft",
         )
         log(f"draft model ready: {state.config.draft_model} (speculative decoding on)")
     except Exception as exc:  # noqa: BLE001 - speculation is optional
@@ -1774,7 +2190,9 @@ def load_draft(state: State, cache_dir: str) -> None:
 def load_embeddings(state: State, model: str, cache_dir: str) -> None:
     try:
         model_dir = resolve_model_dir(model, cache_dir, state.config)
-        state.embeddings = EmbeddingEngine(model_dir, state.config, cache_dir, model)
+        state.embeddings = EmbeddingEngine(
+            model_dir, state.config, cache_dir, model, hacks=state.hacks
+        )
         log(f"embedding model ready: {model}")
     except Exception as exc:  # noqa: BLE001 - chat keeps working
         state.embedding_error = str(exc)
@@ -1789,7 +2207,8 @@ def load_rerank(state: State, cache_dir: str) -> None:
             state.config.rerank_model, cache_dir, state.config
         )
         state.rerank = RerankEngine(
-            model_dir, state.config, cache_dir, state.config.rerank_model
+            model_dir, state.config, cache_dir, state.config.rerank_model,
+            hacks=state.hacks,
         )
         log(f"rerank model ready: {state.config.rerank_model}")
     except Exception as exc:  # noqa: BLE001 - rerank is optional
@@ -1834,6 +2253,177 @@ class IncrementalDecoder:
         delta = full[len(self.emitted):] if full.startswith(self.emitted) else ""
         self.emitted = full
         return delta
+
+
+def _error_payload(message: str) -> dict:
+    return {"error": {"message": message, "type": "server_error"}}
+
+
+def embeddings_payload(state: State, req: dict):
+    """POST /v1/embeddings logic, shared by HTTP and the shared-memory
+    segment. Returns (status, payload)."""
+    if not state.embedding_id:
+        return 503, _error_payload(
+            "no embedding model configured; start the server with "
+            "--embedding-model (termed does this automatically)"
+        )
+    if state.embeddings is None:
+        return 503, _error_payload(
+            state.embedding_error
+            or "embedding model is still loading; retry shortly"
+        )
+    raw = req.get("input")
+    if isinstance(raw, str):
+        texts = [raw]
+    elif isinstance(raw, list) and raw and all(
+        isinstance(t, str) for t in raw
+    ):
+        texts = raw
+    else:
+        return 400, _error_payload("input must be a string or array of strings")
+    kind = req.get("input_type") or req.get("kind") or "passage"
+    if kind not in ("query", "passage"):
+        return 400, _error_payload("input_type must be 'query' or 'passage'")
+    dimensions = req.get("dimensions") or 0
+    try:
+        dimensions = int(dimensions)
+    except (TypeError, ValueError):
+        return 400, _error_payload("dimensions must be an integer")
+    encoding = req.get("encoding_format") or "float"
+    if encoding not in ("float", "base64", "int8", "binary"):
+        return 400, _error_payload(
+            "encoding_format must be float, base64, int8 or binary"
+        )
+    try:
+        matrix = state.embeddings.embed(texts, kind=kind, dimensions=dimensions)
+    except Exception as exc:  # noqa: BLE001
+        return 500, _error_payload(f"embedding failed: {exc}")
+    data = []
+    for index, vector in enumerate(matrix):
+        if encoding == "float":
+            value = [float(v) for v in vector]
+        elif encoding == "base64":
+            value = base64.b64encode(
+                vector.astype("<f4").tobytes()
+            ).decode("ascii")
+        elif encoding == "int8":
+            quantized = (vector * 127.0).round().clip(-127, 127).astype("int8")
+            value = base64.b64encode(quantized.tobytes()).decode("ascii")
+        else:  # binary: sign bits, 32x smaller than float32
+            packed = state.embeddings.np.packbits(vector > 0)
+            value = base64.b64encode(packed.tobytes()).decode("ascii")
+        data.append({
+            "object": "embedding", "index": index, "embedding": value,
+        })
+    return 200, {
+        "object": "list",
+        "model": state.embedding_id,
+        "data": data,
+        "usage": {"prompt_tokens": 0, "total_tokens": 0},
+    }
+
+
+def rerank_payload(state: State, req: dict):
+    """POST /v1/rerank logic, shared by HTTP and shared memory.
+    Returns (status, payload)."""
+    if not state.config.rerank_model:
+        return 503, _error_payload(
+            "no rerank model configured; set agent.onnx.rerank_model"
+        )
+    if state.rerank is None:
+        return 503, _error_payload(
+            state.rerank_error or "rerank model is still loading"
+        )
+    query = req.get("query")
+    documents = req.get("documents")
+    if not isinstance(query, str) or not isinstance(documents, list) or not all(
+        isinstance(d, str) for d in documents
+    ):
+        return 400, _error_payload(
+            "query (string) and documents (string array) required"
+        )
+    try:
+        scores = state.rerank.score(query, documents)
+    except Exception as exc:  # noqa: BLE001
+        return 500, _error_payload(f"rerank failed: {exc}")
+    ranked = sorted(
+        ({"index": i, "relevance_score": s} for i, s in enumerate(scores)),
+        key=lambda item: -item["relevance_score"],
+    )
+    top_n = req.get("top_n")
+    if isinstance(top_n, int) and top_n > 0:
+        ranked = ranked[:top_n]
+    return 200, {
+        "model": state.config.rerank_model,
+        "results": ranked,
+    }
+
+
+# Shared-memory request kinds (see memory_hacks.ShmSegment).
+SHM_KIND_EMBEDDINGS = 1
+SHM_KIND_RERANK = 2
+
+
+def shm_dispatch(state: State, kind: int, payload: dict) -> dict:
+    """Serve one shared-memory request through the same code path as the
+    HTTP endpoints. Raises on error; the segment turns that into an
+    {"error": ...} response. Chat streaming stays HTTP-only."""
+    if not isinstance(payload, dict):
+        raise ValueError("shared-memory payload must be an object")
+    if kind == SHM_KIND_EMBEDDINGS:
+        status, body = embeddings_payload(state, payload)
+    elif kind == SHM_KIND_RERANK:
+        status, body = rerank_payload(state, payload)
+    else:
+        raise ValueError(f"unknown shared-memory request kind {kind}")
+    if status != 200:
+        raise RuntimeError(body["error"]["message"])
+    return body
+
+
+def start_shm_server(state: State) -> bool:
+    """Publish a shared-memory segment for embeddings/rerank when the
+    hack is requested. The segment path is reported in /healthz."""
+    if state.hacks is None:
+        return False
+    if _explicitly_off(state.config.memory, "shared_memory_ipc"):
+        return False
+    try:
+        requested = state.hacks.status_dict().get("shared_memory_ipc", {})
+        if isinstance(requested, dict) and not requested.get("requested", True):
+            return False
+    except Exception:  # noqa: BLE001 - status is advisory here
+        pass
+    try:
+        # Prefer the hacks-owned constructor: it tracks the segment for
+        # shutdown (close + unlink) and marks the hack effective.
+        create = getattr(state.hacks, "create_shm_segment", None)
+        segment = create() if create is not None else ShmSegment.create(
+            state.cache_dir
+        )
+    except Exception as exc:  # noqa: BLE001 - HTTP keeps working
+        log(f"shared-memory segment unavailable ({exc}); HTTP only")
+        return False
+    if segment is None:
+        return False
+    state.shm_segment = segment
+    state.shm_path = segment.path
+
+    def serve() -> None:
+        while not state.shm_stop.is_set():
+            try:
+                segment.serve_once(
+                    lambda kind, payload: shm_dispatch(state, kind, payload),
+                    timeout_s=1.0,
+                )
+            except Exception as exc:  # noqa: BLE001
+                if not state.shm_stop.is_set():
+                    log(f"shared-memory serve error ({exc})")
+                    time.sleep(0.1)
+
+    threading.Thread(target=serve, daemon=True, name="shm-server").start()
+    log(f"shared-memory segment ready: {state.shm_path}")
+    return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1884,6 +2474,10 @@ class Handler(BaseHTTPRequestHandler):
                 "model": state.model_id,
                 "embedding_model": state.embedding_id,
                 "config_hash": state.config_hash,
+                "memory_hacks": (
+                    state.hacks.status_dict() if state.hacks is not None else {}
+                ),
+                "shm_segment": state.shm_path,
             }
             if state.error:
                 payload["error"] = state.error
@@ -1927,6 +2521,7 @@ class Handler(BaseHTTPRequestHandler):
         assert state is not None
         if self.route in ("/admin/shutdown", "/v1/admin/shutdown"):
             self._send_json(200, {"status": "shutting_down"})
+            state.shutdown_memory()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if self.route in ("/v1/chat/completions", "/chat/completions"):
@@ -2119,118 +2714,20 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             log(f"streaming generation failed: {exc}")
 
-    # -- embeddings ---------------------------------------------------------
+    # -- embeddings / rerank (shared with shared memory) -------------------
     def _embeddings(self, state: State) -> None:
         req = self._read_json()
         if req is None:
             return
-        if not state.embedding_id:
-            self._error(
-                503,
-                "no embedding model configured; start the server with "
-                "--embedding-model (termed does this automatically)",
-            )
-            return
-        if state.embeddings is None:
-            self._error(
-                503,
-                state.embedding_error
-                or "embedding model is still loading; retry shortly",
-            )
-            return
-        raw = req.get("input")
-        if isinstance(raw, str):
-            texts = [raw]
-        elif isinstance(raw, list) and raw and all(
-            isinstance(t, str) for t in raw
-        ):
-            texts = raw
-        else:
-            self._error(400, "input must be a string or array of strings")
-            return
-        kind = req.get("input_type") or req.get("kind") or "passage"
-        if kind not in ("query", "passage"):
-            self._error(400, "input_type must be 'query' or 'passage'")
-            return
-        dimensions = req.get("dimensions") or 0
-        try:
-            dimensions = int(dimensions)
-        except (TypeError, ValueError):
-            self._error(400, "dimensions must be an integer")
-            return
-        encoding = req.get("encoding_format") or "float"
-        if encoding not in ("float", "base64", "int8", "binary"):
-            self._error(400, "encoding_format must be float, base64, int8 or binary")
-            return
-        try:
-            matrix = state.embeddings.embed(texts, kind=kind, dimensions=dimensions)
-        except Exception as exc:  # noqa: BLE001
-            self._error(500, f"embedding failed: {exc}")
-            return
-        data = []
-        for index, vector in enumerate(matrix):
-            if encoding == "float":
-                value = [float(v) for v in vector]
-            elif encoding == "base64":
-                value = base64.b64encode(
-                    vector.astype("<f4").tobytes()
-                ).decode("ascii")
-            elif encoding == "int8":
-                quantized = (vector * 127.0).round().clip(-127, 127).astype("int8")
-                value = base64.b64encode(quantized.tobytes()).decode("ascii")
-            else:  # binary: sign bits, 32x smaller than float32
-                packed = state.embeddings.np.packbits(vector > 0)
-                value = base64.b64encode(packed.tobytes()).decode("ascii")
-            data.append({
-                "object": "embedding", "index": index, "embedding": value,
-            })
-        self._send_json(200, {
-            "object": "list",
-            "model": state.embedding_id,
-            "data": data,
-            "usage": {"prompt_tokens": 0, "total_tokens": 0},
-        })
+        status, payload = embeddings_payload(state, req)
+        self._send_json(status, payload)
 
-    # -- rerank -------------------------------------------------------------
     def _rerank(self, state: State) -> None:
         req = self._read_json()
         if req is None:
             return
-        if not state.config.rerank_model:
-            self._error(
-                503,
-                "no rerank model configured; set agent.onnx.rerank_model",
-            )
-            return
-        if state.rerank is None:
-            self._error(
-                503,
-                state.rerank_error or "rerank model is still loading",
-            )
-            return
-        query = req.get("query")
-        documents = req.get("documents")
-        if not isinstance(query, str) or not isinstance(documents, list) or not all(
-            isinstance(d, str) for d in documents
-        ):
-            self._error(400, "query (string) and documents (string array) required")
-            return
-        try:
-            scores = state.rerank.score(query, documents)
-        except Exception as exc:  # noqa: BLE001
-            self._error(500, f"rerank failed: {exc}")
-            return
-        ranked = sorted(
-            ({"index": i, "relevance_score": s} for i, s in enumerate(scores)),
-            key=lambda item: -item["relevance_score"],
-        )
-        top_n = req.get("top_n")
-        if isinstance(top_n, int) and top_n > 0:
-            ranked = ranked[:top_n]
-        self._send_json(200, {
-            "model": state.config.rerank_model,
-            "results": ranked,
-        })
+        status, payload = rerank_payload(state, req)
+        self._send_json(status, payload)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2266,14 +2763,29 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
+    # Memory hacks first: process-level hacks (priority, affinity, timer
+    # resolution, ...) must land before any session loads. The cache dir
+    # is the same family the optimized-graph cache uses.
+    hacks = MemoryHacks(
+        config.memory if isinstance(config.memory, dict) else None,
+        cache_dir=args.cache_dir,
+    )
+    try:
+        hacks.apply_process_hacks()
+    except Exception as exc:  # noqa: BLE001 - hacks never block startup
+        log(f"apply_process_hacks failed ({exc}); continuing")
+
     global STATE
     STATE = State(
         args.model,
         args.embedding_model or None,
         config,
         config_hash(args.config_json),
+        cache_dir=args.cache_dir,
+        hacks=hacks,
     )
-    STATE.cache_dir = args.cache_dir
+    atexit.register(STATE.shutdown_memory)
+    start_shm_server(STATE)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     # Bound port on stdout (matters when --port 0 picks a free one);
     # termed redirects stdout to its log file, so this is harmless there.
@@ -2299,6 +2811,7 @@ def main(argv: list[str] | None = None) -> int:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    STATE.shutdown_memory()
     return 0
 
 

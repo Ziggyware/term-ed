@@ -43,7 +43,12 @@ pub(crate) enum EditTarget {
     CreateSub,
     CreateSkill,
     /// Rename the symbol under the caret (from the editor context menu).
-    RenameSymbol { word: String, from: usize, to: usize, line: usize },
+    RenameSymbol {
+        word: String,
+        from: usize,
+        to: usize,
+        line: usize,
+    },
     JevKey,
     JevUrl,
     EmbeddingModel,
@@ -81,6 +86,8 @@ enum Field {
     OnnxThreads,
     OnnxContext,
     OnnxPrefixCache,
+    OnnxAdminHacks,
+    OnnxSharedMemoryIpc,
     OnnxTemperature,
     OnnxTopP,
     OnnxTopK,
@@ -122,6 +129,8 @@ const FIELDS: &[(Field, &str)] = &[
     (Field::OnnxThreads, "ONNX intra-op threads"),
     (Field::OnnxContext, "ONNX context length"),
     (Field::OnnxPrefixCache, "ONNX prefix KV cache"),
+    (Field::OnnxAdminHacks, "ONNX admin memory hacks (opt-in)"),
+    (Field::OnnxSharedMemoryIpc, "ONNX shared-memory IPC"),
     (Field::OnnxTemperature, "Local temperature"),
     (Field::OnnxTopP, "Local top-p"),
     (Field::OnnxTopK, "Local top-k"),
@@ -200,6 +209,8 @@ fn value(field: Field, a: &AgentConfig) -> String {
         Field::OnnxThreads => a.onnx.intra_threads.to_string(),
         Field::OnnxContext => a.onnx.context_length.to_string(),
         Field::OnnxPrefixCache => on(a.onnx.prefix_cache).into(),
+        Field::OnnxAdminHacks => on(a.onnx.memory.admin_opt_in).into(),
+        Field::OnnxSharedMemoryIpc => on(a.onnx.memory.shared_memory_ipc).into(),
         Field::OnnxTemperature => a.onnx.temperature.to_string(),
         Field::OnnxTopP => a.onnx.top_p.to_string(),
         Field::OnnxTopK => a.onnx.top_k.to_string(),
@@ -294,14 +305,16 @@ fn hint(field: Field) -> &'static str {
         Field::OnnxPrecision => {
             "Weight variant: auto (GPU q4f16/fp16, CPU int8), q4, q4f16, int8, q8, fp16 or fp32; only the chosen variant downloads"
         }
-        Field::OnnxThreads => {
-            "Intra-op threads for ONNX sessions; 0 = physical core count"
-        }
-        Field::OnnxContext => {
-            "Prompt+output token budget for local inference; 0 = model maximum"
-        }
+        Field::OnnxThreads => "Intra-op threads for ONNX sessions; 0 = physical core count",
+        Field::OnnxContext => "Prompt+output token budget for local inference; 0 = model maximum",
         Field::OnnxPrefixCache => {
             "Reuse KV cache for shared prompt prefixes across turns (system prompt + history)"
+        }
+        Field::OnnxAdminHacks => {
+            "Master opt-in for privilege-requiring memory hacks (lock pages, large pages, priority boost); needs a one-time OS grant, safe hacks run regardless"
+        }
+        Field::OnnxSharedMemoryIpc => {
+            "Share weights/index with the local server via shared memory instead of copies; falls back when unavailable"
         }
         Field::OnnxTemperature => "Local sampling temperature, 0–2 (0 = greedy)",
         Field::OnnxTopP => "Local nucleus sampling mass, 0–1",
@@ -523,10 +536,9 @@ impl App {
                     let v = value(field, config);
                     let display = if !sub && v.is_empty() && config.uses_local() {
                         match field {
-                            Field::LocalEndpoint => format!(
-                                "{} (default)",
-                                crate::provider::LOCAL_ENDPOINT
-                            ),
+                            Field::LocalEndpoint => {
+                                format!("{} (default)", crate::provider::LOCAL_ENDPOINT)
+                            }
                             Field::Model => format!(
                                 "{} (first model the local server loads)",
                                 crate::provider::LOCAL_MODEL
@@ -794,6 +806,8 @@ impl App {
                 | Field::AutoContext
                 | Field::Commands
                 | Field::OnnxPrefixCache
+                | Field::OnnxAdminHacks
+                | Field::OnnxSharedMemoryIpc
                 | Field::RetrievalHybrid
                 | Field::RetrievalAgentContext
         );
@@ -817,6 +831,12 @@ impl App {
                 Field::Toolkit => config.toolkit = !config.toolkit,
                 Field::AutoContext => config.auto_context = !config.auto_context,
                 Field::OnnxPrefixCache => config.onnx.prefix_cache = !config.onnx.prefix_cache,
+                Field::OnnxAdminHacks => {
+                    config.onnx.memory.admin_opt_in = !config.onnx.memory.admin_opt_in
+                }
+                Field::OnnxSharedMemoryIpc => {
+                    config.onnx.memory.shared_memory_ipc = !config.onnx.memory.shared_memory_ipc
+                }
                 Field::RetrievalHybrid => config.retrieval.hybrid = !config.retrieval.hybrid,
                 Field::RetrievalAgentContext => {
                     config.retrieval.agent_context = !config.retrieval.agent_context
@@ -870,9 +890,9 @@ impl App {
             Some(EditTarget::CreateSub) => Some(PaletteMode::SubAgents),
             Some(EditTarget::Main(_)) => Some(PaletteMode::AgentSettings),
             Some(EditTarget::RenameSymbol { .. }) => None,
-            Some(EditTarget::JevKey) | Some(EditTarget::JevUrl) | Some(EditTarget::EmbeddingModel) => {
-                Some(PaletteMode::Backends)
-            }
+            Some(EditTarget::JevKey)
+            | Some(EditTarget::JevUrl)
+            | Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
             Some(_) => Some(PaletteMode::SubAgentSettings),
             None => return,
         };
@@ -1090,7 +1110,10 @@ impl App {
                 // Environment-only: the key never enters the settings file.
                 self.management.edit = None;
                 if input.is_empty() {
-                    self.toast("No key entered; Jev stays on the local heuristic", ToastKind::Info);
+                    self.toast(
+                        "No key entered; Jev stays on the local heuristic",
+                        ToastKind::Info,
+                    );
                 } else {
                     self.toast(
                         "Set TERMED_JEV_API_KEY in your shell (the key is not written to settings)",
@@ -1120,11 +1143,7 @@ impl App {
                 self.toast(
                     format!(
                         "Semantic search model: {}",
-                        if input.is_empty() {
-                            "default"
-                        } else {
-                            input
-                        }
+                        if input.is_empty() { "default" } else { input }
                     ),
                     ToastKind::Success,
                 );
@@ -1153,7 +1172,9 @@ impl App {
                 let mut prefs = self.preferences.clone();
                 let mode = match target {
                     EditTarget::CreateSub => {
-                        if !config::valid_id(input) || prefs.sub_agents.iter().any(|p| p.id == input) {
+                        if !config::valid_id(input)
+                            || prefs.sub_agents.iter().any(|p| p.id == input)
+                        {
                             bail!("Use a unique ID containing letters, digits, '-' or '_'");
                         }
                         prefs.sub_agents.push(SubAgentConfig {

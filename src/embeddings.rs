@@ -24,6 +24,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -197,6 +200,755 @@ fn parse_embedding(value: &Value) -> Option<Vec<f32>> {
     None
 }
 
+// --------------------------------------------------------------------------
+// Shared-memory IPC + index memory protection
+// --------------------------------------------------------------------------
+//
+// The local server publishes a file-backed shared-memory segment for the
+// two request/response shapes that are pure data shuffling: embeddings and
+// rerank. Chat stays on HTTP (streaming). Every shared-memory failure —
+// discovery, open, timeout, malformed or error response — falls back to
+// the HTTP path, so this is strictly an optimization: a server without a
+// segment (older build, segment disabled) behaves exactly as before,
+// apart from one cached `/healthz` probe per endpoint.
+//
+// Wire format (must match the Python server exactly): an 8 MiB
+// file-backed mapping, a 64-byte little-endian header, then a UTF-8 JSON
+// payload using the same body/response shapes as the HTTP endpoints.
+//
+//   offset  size  field
+//   0       u32   magic 0x544D5348
+//   4       u32   version (= 1)
+//   8       u32   state: 0 idle, 1 request, 2 response, 3 error
+//   12      u32   kind: 1 embeddings, 2 rerank
+//   16      u64   sequence (client-chosen, echoed by the server)
+//   24      u32   payload_len
+//   28      u32   capacity (segment length - 64)
+//   32      u32   reserved
+//   36      ..    padding to 64
+//   64      ..    payload JSON
+//
+// The client writes payload + header fields, fences, and stores
+// state=request last; the server answers by writing its payload and
+// storing state=response/error with the same sequence. There is no
+// cross-process lock in the protocol: one client process is assumed
+// (concurrent callers in this process serialize on a mutex), a request
+// already in flight is waited out until the timeout, and a stale
+// response/error left by a crashed client is simply overwritten.
+
+const SHM_MAGIC: u32 = 0x544D_5348;
+const SHM_VERSION: u32 = 1;
+const SHM_HEADER_LEN: usize = 64;
+const SHM_SEGMENT_LEN: usize = 8 * 1024 * 1024;
+const SHM_STATE_IDLE: u32 = 0;
+const SHM_STATE_REQUEST: u32 = 1;
+const SHM_STATE_RESPONSE: u32 = 2;
+const SHM_STATE_ERROR: u32 = 3;
+const SHM_KIND_EMBEDDINGS: u32 = 1;
+const SHM_KIND_RERANK: u32 = 2;
+/// Whole-transaction budget (waiting for idle + waiting for the response)
+/// for one embeddings batch or rerank call before falling back to HTTP.
+/// Generous next to a warm local encoder, short enough that a wedged
+/// segment cannot stall a turn for long before HTTP takes over.
+const SHM_TIMEOUT: Duration = Duration::from_secs(5);
+const SHM_POLL_INTERVAL: Duration = Duration::from_micros(250);
+const SHM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+/// A negative discovery (no segment advertised) is retried after this
+/// long, so a server that starts or restarts with a segment after the
+/// first probe is picked up without restarting termed. Positive entries
+/// never expire on their own; they are evicted when a transaction fails.
+const SHM_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
+/// Cap on index vector bytes `protect_index_memory` will try to lock.
+const MAX_PROTECTED_INDEX_BYTES: usize = 512 * 1024 * 1024;
+
+// Header field offsets (see wire-format table above).
+const SHM_OFF_MAGIC: usize = 0;
+const SHM_OFF_VERSION: usize = 4;
+const SHM_OFF_STATE: usize = 8;
+const SHM_OFF_KIND: usize = 12;
+const SHM_OFF_SEQUENCE: usize = 16;
+const SHM_OFF_PAYLOAD_LEN: usize = 24;
+const SHM_OFF_CAPACITY: usize = 28;
+const SHM_OFF_RESERVED: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShmHeader {
+    magic: u32,
+    version: u32,
+    state: u32,
+    kind: u32,
+    sequence: u64,
+    payload_len: u32,
+    capacity: u32,
+    reserved: u32,
+}
+
+impl ShmHeader {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < SHM_HEADER_LEN {
+            return None;
+        }
+        let u32_at = |offset: usize| {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        let mut sequence = [0u8; 8];
+        sequence.copy_from_slice(&bytes[SHM_OFF_SEQUENCE..SHM_OFF_SEQUENCE + 8]);
+        Some(Self {
+            magic: u32_at(SHM_OFF_MAGIC),
+            version: u32_at(SHM_OFF_VERSION),
+            state: u32_at(SHM_OFF_STATE),
+            kind: u32_at(SHM_OFF_KIND),
+            sequence: u64::from_le_bytes(sequence),
+            payload_len: u32_at(SHM_OFF_PAYLOAD_LEN),
+            capacity: u32_at(SHM_OFF_CAPACITY),
+            reserved: u32_at(SHM_OFF_RESERVED),
+        })
+    }
+
+    /// Inverse of `decode`; the client writes fields in place, so this
+    /// exists for tests (fake-server segment setup, round-trip checks).
+    #[cfg(test)]
+    fn encode(&self) -> [u8; SHM_HEADER_LEN] {
+        fn put_u32(bytes: &mut [u8; SHM_HEADER_LEN], offset: usize, value: u32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = [0u8; SHM_HEADER_LEN];
+        put_u32(&mut bytes, SHM_OFF_MAGIC, self.magic);
+        put_u32(&mut bytes, SHM_OFF_VERSION, self.version);
+        put_u32(&mut bytes, SHM_OFF_STATE, self.state);
+        put_u32(&mut bytes, SHM_OFF_KIND, self.kind);
+        bytes[SHM_OFF_SEQUENCE..SHM_OFF_SEQUENCE + 8].copy_from_slice(&self.sequence.to_le_bytes());
+        put_u32(&mut bytes, SHM_OFF_PAYLOAD_LEN, self.payload_len);
+        put_u32(&mut bytes, SHM_OFF_CAPACITY, self.capacity);
+        put_u32(&mut bytes, SHM_OFF_RESERVED, self.reserved);
+        bytes
+    }
+}
+
+// Direct FFI: no mmap/locking crates are in Cargo.toml, and the surface
+// needed here is six calls. Signatures follow POSIX / Win32 exactly.
+#[cfg(unix)]
+unsafe extern "C" {
+    fn mmap(
+        addr: *mut std::ffi::c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: i64,
+    ) -> *mut std::ffi::c_void;
+    fn munmap(addr: *mut std::ffi::c_void, len: usize) -> i32;
+    fn msync(addr: *mut std::ffi::c_void, len: usize, flags: i32) -> i32;
+    fn mlock(addr: *const std::ffi::c_void, len: usize) -> i32;
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn CreateFileMappingW(
+        file: *mut std::ffi::c_void,
+        attributes: *mut std::ffi::c_void,
+        protect: u32,
+        max_size_high: u32,
+        max_size_low: u32,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn MapViewOfFile(
+        mapping: *mut std::ffi::c_void,
+        access: u32,
+        offset_high: u32,
+        offset_low: u32,
+        bytes: usize,
+    ) -> *mut std::ffi::c_void;
+    fn UnmapViewOfFile(base: *const std::ffi::c_void) -> i32;
+    fn FlushViewOfFile(base: *const std::ffi::c_void, bytes: usize) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    fn VirtualLock(addr: *mut std::ffi::c_void, len: usize) -> i32;
+}
+
+/// RAII file-backed shared mapping. Header fields are accessed with
+/// volatile byte reads/writes so the compiler can neither cache the state
+/// word across polls nor reorder/merge the little-endian encoding.
+struct ShmMapping {
+    ptr: *mut u8,
+    len: usize,
+    _file: std::fs::File,
+    #[cfg(windows)]
+    handle: *mut std::ffi::c_void,
+}
+
+impl ShmMapping {
+    fn open(path: &Path) -> Result<Self, String> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("shared-memory segment {} unreadable: {e}", path.display()))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| format!("shared-memory segment {} unstatable: {e}", path.display()))?
+            .len();
+        if file_len <= SHM_HEADER_LEN as u64 {
+            return Err(format!(
+                "shared-memory segment {} too small ({file_len} bytes)",
+                path.display()
+            ));
+        }
+        let len = usize::try_from(file_len.min(SHM_SEGMENT_LEN as u64)).unwrap_or(SHM_SEGMENT_LEN);
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // PROT_READ | PROT_WRITE, MAP_SHARED: writes are visible to
+            // the server process mapping the same file.
+            let ptr = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    0x1 | 0x2,
+                    0x01,
+                    file.as_raw_fd(),
+                    0,
+                )
+            };
+            if ptr.is_null() || ptr as isize == -1 {
+                return Err(format!(
+                    "shared-memory segment {} mmap failed: {}",
+                    path.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+            Ok(Self {
+                ptr: ptr.cast::<u8>(),
+                len,
+                _file: file,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            // PAGE_READWRITE over the existing file; size 0/0 keeps the
+            // file's current length. A null name = unnamed mapping backed
+            // by the file itself, which is what the server publishes.
+            let handle = unsafe {
+                CreateFileMappingW(
+                    file.as_raw_handle().cast::<std::ffi::c_void>(),
+                    std::ptr::null_mut(),
+                    0x04,
+                    0,
+                    0,
+                    std::ptr::null(),
+                )
+            };
+            if handle.is_null() {
+                return Err(format!(
+                    "shared-memory segment {} CreateFileMapping failed: {}",
+                    path.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+            // FILE_MAP_WRITE | FILE_MAP_READ.
+            let ptr = unsafe { MapViewOfFile(handle, 0x0002 | 0x0004, 0, 0, len) };
+            if ptr.is_null() {
+                let error = std::io::Error::last_os_error();
+                unsafe { CloseHandle(handle) };
+                return Err(format!(
+                    "shared-memory segment {} MapViewOfFile failed: {error}",
+                    path.display()
+                ));
+            }
+            Ok(Self {
+                ptr: ptr.cast::<u8>(),
+                len,
+                _file: file,
+                handle,
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (file, len);
+            Err("shared memory is unsupported on this platform".to_string())
+        }
+    }
+
+    fn read_u32(&self, offset: usize) -> u32 {
+        let mut bytes = [0u8; 4];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            // SAFETY: offset+4 is within the header, hence within the
+            // mapping (open guarantees len > header).
+            *byte = unsafe { std::ptr::read_volatile(self.ptr.add(offset + i)) };
+        }
+        u32::from_le_bytes(bytes)
+    }
+
+    fn read_u64(&self, offset: usize) -> u64 {
+        let mut bytes = [0u8; 8];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            // SAFETY: as read_u32; sequence field ends at offset 24.
+            *byte = unsafe { std::ptr::read_volatile(self.ptr.add(offset + i)) };
+        }
+        u64::from_le_bytes(bytes)
+    }
+
+    fn write_u32(&self, offset: usize, value: u32) {
+        for (i, byte) in value.to_le_bytes().iter().enumerate() {
+            // SAFETY: as read_u32.
+            unsafe { std::ptr::write_volatile(self.ptr.add(offset + i), *byte) };
+        }
+    }
+
+    fn write_u64(&self, offset: usize, value: u64) {
+        for (i, byte) in value.to_le_bytes().iter().enumerate() {
+            // SAFETY: as read_u64.
+            unsafe { std::ptr::write_volatile(self.ptr.add(offset + i), *byte) };
+        }
+    }
+
+    fn header(&self) -> ShmHeader {
+        let mut bytes = [0u8; SHM_HEADER_LEN];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            // SAFETY: header fits in the mapping (open guarantees
+            // len > header).
+            *byte = unsafe { std::ptr::read_volatile(self.ptr.add(i)) };
+        }
+        ShmHeader::decode(&bytes).expect("64-byte header always decodes")
+    }
+
+    fn write_payload(&self, payload: &[u8]) {
+        debug_assert!(payload.len() <= self.len - SHM_HEADER_LEN);
+        // SAFETY: caller bounded payload by capacity <= len - header;
+        // source and mapping do not overlap.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                payload.as_ptr(),
+                self.ptr.add(SHM_HEADER_LEN),
+                payload.len(),
+            );
+        }
+    }
+
+    fn read_payload(&self, len: usize) -> Vec<u8> {
+        debug_assert!(len <= self.len - SHM_HEADER_LEN);
+        let mut out = vec![0u8; len];
+        // SAFETY: caller bounded len by capacity; destination is fresh.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.ptr.add(SHM_HEADER_LEN), out.as_mut_ptr(), len);
+        }
+        out
+    }
+
+    /// Best-effort flush toward the backing file. Coherence between
+    /// processes mapping the same file does not depend on this; it only
+    /// nudges writeback, so failure is ignored.
+    fn flush(&self) {
+        #[cfg(unix)]
+        unsafe {
+            // MS_ASYNC (= 1 on Linux and Darwin).
+            msync(self.ptr.cast::<std::ffi::c_void>(), self.len, 1);
+        }
+        #[cfg(windows)]
+        unsafe {
+            FlushViewOfFile(self.ptr.cast::<std::ffi::c_void>(), self.len);
+        }
+    }
+}
+
+impl Drop for ShmMapping {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        unsafe {
+            munmap(self.ptr.cast::<std::ffi::c_void>(), self.len);
+        }
+        #[cfg(windows)]
+        unsafe {
+            UnmapViewOfFile(self.ptr.cast::<std::ffi::c_void>());
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+/// Why a shared-memory transaction failed. `evict` tells discovery to
+/// drop the cached segment path so the next call re-probes `/healthz`
+/// (server may have restarted onto a new segment); an oversize payload
+/// says nothing about the segment's health, so it does not evict.
+struct ShmFailure {
+    /// Retained for tests/diagnostics; production fallback is silent,
+    /// matching the HTTP path's failure handling.
+    #[allow(dead_code)]
+    message: String,
+    evict: bool,
+}
+
+impl ShmFailure {
+    fn new(message: String) -> Self {
+        Self {
+            message,
+            evict: true,
+        }
+    }
+}
+
+static SHM_SEQUENCE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Unique-enough request sequence: wall-clock nanos mixed with pid and a
+/// per-process counter, so a stale response from an earlier client (or an
+/// earlier request of ours) never matches by accident.
+fn next_shm_sequence() -> u64 {
+    let counter = SHM_SEQUENCE_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let sequence =
+        nanos ^ (u64::from(std::process::id()) << 32) ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    if sequence == 0 { 1 } else { sequence }
+}
+
+/// One shared-memory transaction. Concurrent callers in this process
+/// serialize on a static mutex; `timeout` bounds the whole exchange
+/// (waiting for idle plus waiting for the response).
+fn shm_request(
+    path: &Path,
+    kind: u32,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value, ShmFailure> {
+    static TRANSACTION: Mutex<()> = Mutex::new(());
+    let _guard = TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
+    shm_request_locked(path, kind, body, timeout)
+}
+
+fn shm_request_locked(
+    path: &Path,
+    kind: u32,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value, ShmFailure> {
+    let payload = serde_json::to_vec(body)
+        .map_err(|e| ShmFailure::new(format!("shared-memory request unserializable: {e}")))?;
+    let deadline = Instant::now() + timeout;
+    let mapping = ShmMapping::open(path).map_err(ShmFailure::new)?;
+    let header = mapping.header();
+    if header.magic != SHM_MAGIC || header.version != SHM_VERSION {
+        return Err(ShmFailure::new(format!(
+            "shared-memory segment {} has magic {:#010x} version {}, expected {SHM_MAGIC:#010x} v{SHM_VERSION}",
+            path.display(),
+            header.magic,
+            header.version
+        )));
+    }
+    let capacity = (header.capacity as usize).min(mapping.len - SHM_HEADER_LEN);
+    if capacity == 0 {
+        return Err(ShmFailure::new(format!(
+            "shared-memory segment {} advertises zero capacity",
+            path.display()
+        )));
+    }
+    if payload.len() > capacity {
+        return Err(ShmFailure {
+            message: format!(
+                "shared-memory payload of {} bytes exceeds segment capacity {capacity}",
+                payload.len()
+            ),
+            evict: false,
+        });
+    }
+    // Wait out a request already in flight. Idle, or a stale
+    // response/error nobody collected, can be overwritten immediately.
+    loop {
+        match mapping.read_u32(SHM_OFF_STATE) {
+            SHM_STATE_IDLE | SHM_STATE_RESPONSE | SHM_STATE_ERROR => break,
+            SHM_STATE_REQUEST => {
+                if Instant::now() >= deadline {
+                    return Err(ShmFailure::new(
+                        "shared-memory segment stayed busy until timeout".to_string(),
+                    ));
+                }
+                std::thread::sleep(SHM_POLL_INTERVAL);
+            }
+            other => {
+                return Err(ShmFailure::new(format!(
+                    "shared-memory segment {} has unknown state {other}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    let sequence = next_shm_sequence();
+    mapping.write_payload(&payload);
+    mapping.write_u32(SHM_OFF_KIND, kind);
+    mapping.write_u64(SHM_OFF_SEQUENCE, sequence);
+    mapping.write_u32(SHM_OFF_PAYLOAD_LEN, payload.len() as u32);
+    // Payload and header must be visible before the state store that
+    // hands the segment to the server.
+    fence(Ordering::SeqCst);
+    mapping.write_u32(SHM_OFF_STATE, SHM_STATE_REQUEST);
+    fence(Ordering::SeqCst);
+    mapping.flush();
+    loop {
+        let state = mapping.read_u32(SHM_OFF_STATE);
+        if (state == SHM_STATE_RESPONSE || state == SHM_STATE_ERROR)
+            && mapping.read_u64(SHM_OFF_SEQUENCE) == sequence
+        {
+            fence(Ordering::SeqCst);
+            let payload_len = mapping.read_u32(SHM_OFF_PAYLOAD_LEN) as usize;
+            if payload_len > capacity {
+                mapping.write_u32(SHM_OFF_STATE, SHM_STATE_IDLE);
+                return Err(ShmFailure::new(format!(
+                    "shared-memory response payload_len {payload_len} exceeds capacity {capacity}"
+                )));
+            }
+            let bytes = mapping.read_payload(payload_len);
+            // Free the segment before parsing; the payload is copied out.
+            mapping.write_u32(SHM_OFF_STATE, SHM_STATE_IDLE);
+            fence(Ordering::SeqCst);
+            mapping.flush();
+            if state == SHM_STATE_ERROR {
+                let detail = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_else(|| String::from_utf8_lossy(&bytes).chars().take(200).collect());
+                return Err(ShmFailure::new(format!(
+                    "shared-memory server error: {detail}"
+                )));
+            }
+            return serde_json::from_slice::<Value>(&bytes).map_err(|e| {
+                ShmFailure::new(format!("shared-memory response malformed JSON: {e}"))
+            });
+        }
+        // Still in flight, or a response/error carrying someone else's
+        // (stale) sequence: keep waiting until the deadline, then fall
+        // back. The segment is left untouched on timeout — an in-flight
+        // request completes into a stale response the next caller
+        // overwrites.
+        if Instant::now() >= deadline {
+            return Err(ShmFailure::new(
+                "shared-memory request timed out waiting for response".to_string(),
+            ));
+        }
+        std::thread::sleep(SHM_POLL_INTERVAL);
+    }
+}
+
+/// Segment path advertised by a `/healthz` body, if any.
+fn parse_shm_segment(health: &Value) -> Option<PathBuf> {
+    health
+        .get("shm_segment")?
+        .as_str()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Only a loopback server can share memory with us; never probe (or trust
+/// a segment path from) a remote endpoint.
+fn is_loopback_endpoint(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(authority)
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+struct ShmDiscovery {
+    segment: Option<PathBuf>,
+    discovered_at: Instant,
+}
+
+fn shm_discovery_cache() -> &'static Mutex<HashMap<String, ShmDiscovery>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, ShmDiscovery>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Cached `/healthz` discovery of the server's segment for `endpoint`.
+/// Negative results expire after `SHM_NEGATIVE_CACHE_TTL`; positive ones
+/// are evicted by `try_shm_request` when a transaction fails.
+fn discover_shm_segment(http: &ureq::Agent, endpoint: &str) -> Option<PathBuf> {
+    if !is_loopback_endpoint(endpoint) {
+        return None;
+    }
+    let key = endpoint.trim_end_matches('/').to_string();
+    {
+        let cache = shm_discovery_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(&key)
+            && (entry.segment.is_some() || entry.discovered_at.elapsed() < SHM_NEGATIVE_CACHE_TTL)
+        {
+            return entry.segment.clone();
+        }
+    }
+    let segment = (|| {
+        use std::io::Read;
+        let response = http
+            .get(format!("{key}/healthz"))
+            .config()
+            .timeout_per_call(Some(SHM_DISCOVERY_TIMEOUT))
+            .build()
+            .call()
+            .ok()?;
+        let mut text = String::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(64 * 1024)
+            .read_to_string(&mut text)
+            .ok()?;
+        let health: Value = serde_json::from_str(&text).ok()?;
+        parse_shm_segment(&health)
+    })();
+    shm_discovery_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            key,
+            ShmDiscovery {
+                segment: segment.clone(),
+                discovered_at: Instant::now(),
+            },
+        );
+    segment
+}
+
+/// Best-effort shared-memory request: `Some(payload)` on success, `None`
+/// on any failure (caller falls back to HTTP). A failed transaction
+/// evicts the cached segment so the next call re-discovers.
+fn try_shm_request(http: &ureq::Agent, endpoint: &str, kind: u32, body: &Value) -> Option<Value> {
+    let segment = discover_shm_segment(http, endpoint)?;
+    match shm_request(&segment, kind, body, SHM_TIMEOUT) {
+        Ok(payload) => Some(payload),
+        Err(failure) => {
+            if failure.evict {
+                let key = endpoint.trim_end_matches('/');
+                let mut cache = shm_discovery_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if cache
+                    .get(key)
+                    .is_some_and(|entry| entry.segment.as_deref() == Some(segment.as_path()))
+                {
+                    cache.remove(key);
+                }
+            }
+            None
+        }
+    }
+}
+
+fn should_lock_index_bytes(total: usize) -> bool {
+    total > 0 && total <= MAX_PROTECTED_INDEX_BYTES
+}
+
+fn lock_memory(ptr: *const u8, len: usize) -> bool {
+    if ptr.is_null() || len == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: ptr/len describe a live allocation owned by the caller;
+        // mlock only pins its pages and reports failure via -1.
+        unsafe { mlock(ptr.cast::<std::ffi::c_void>(), len) == 0 }
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: as above; VirtualLock returns nonzero on success.
+        unsafe { VirtualLock(ptr.cast_mut().cast::<std::ffi::c_void>(), len) != 0 }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+/// Best-effort pin of the index's vector storage in RAM (mlock /
+/// VirtualLock) so dense search does not page-fault its way through a
+/// cold index. Returns true only when every non-empty vector buffer was
+/// locked; partial success still locks what it could and returns false.
+///
+/// One-way by design: there is no unlock counterpart, and freed heap
+/// pages can stay locked until process exit, so call this once on a
+/// long-lived index — not on every rebuild. Failure is normal (memlock
+/// rlimit, working-set quota) and must never block retrieval. Vector
+/// buffers are per-chunk allocations, so page rounding makes the locked
+/// footprint larger than the vector bytes; the 512 MiB cap is on vector
+/// bytes. Not called anywhere yet; the coordinator wires it.
+pub fn protect_index_memory(index: &Index) -> bool {
+    let total: usize = index
+        .vectors
+        .iter()
+        .map(|vector| vector.len() * std::mem::size_of::<f32>())
+        .sum();
+    if !should_lock_index_bytes(total) {
+        return false;
+    }
+    let mut any = false;
+    let mut all = true;
+    for vector in &index.vectors {
+        if vector.is_empty() {
+            continue;
+        }
+        any = true;
+        if !lock_memory(
+            vector.as_ptr().cast::<u8>(),
+            vector.len() * std::mem::size_of::<f32>(),
+        ) {
+            all = false;
+        }
+    }
+    any && all
+}
+
+/// Parse an embeddings response body (shared by the HTTP and
+/// shared-memory transports, which return identical shapes).
+fn parse_embeddings_payload(payload: &Value) -> Result<Vec<Vec<f32>>, String> {
+    let data = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or("embedding response has no data array")?;
+    let mut indexed: Vec<(usize, Vec<f32>)> = Vec::new();
+    for item in data {
+        let index = item.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let vector = item
+            .get("embedding")
+            .and_then(parse_embedding)
+            .ok_or("embedding response has a malformed vector")?;
+        indexed.push((index as usize, vector));
+    }
+    indexed.sort_by_key(|(index, _)| *index);
+    Ok(indexed.into_iter().map(|(_, v)| v).collect())
+}
+
+/// Parse a rerank response body into a hit order (shared by both
+/// transports). `None` on any shape mismatch; caller keeps fused order.
+fn parse_rerank_order(payload: &Value, hits_len: usize) -> Option<Vec<usize>> {
+    let results = payload.get("results").and_then(Value::as_array)?;
+    let mut order: Vec<usize> = results
+        .iter()
+        .filter_map(|item| item.get("index").and_then(Value::as_u64))
+        .map(|index| index as usize)
+        .filter(|index| *index < hits_len)
+        .collect();
+    if order.len() != hits_len {
+        return None;
+    }
+    order.dedup();
+    if order.len() != hits_len {
+        return None;
+    }
+    Some(order)
+}
+
 /// Embed texts with the local server. `kind` is "query" or "passage" so the
 /// server can apply the model's asymmetric instruction prefixes. Vectors
 /// come back L2-normalized (renormalized here defensively).
@@ -219,28 +971,26 @@ pub fn embed_texts(
         ];
         let mut last_error = String::new();
         let mut batch_vectors: Option<Vec<Vec<f32>>> = None;
+        // Shared memory first, with the same body as the first HTTP
+        // attempt; any failure (including a malformed or short response)
+        // falls through to HTTP below.
+        if let Some(payload) = try_shm_request(http, endpoint, SHM_KIND_EMBEDDINGS, &attempts[0])
+            && let Ok(vectors) = parse_embeddings_payload(&payload)
+            && vectors.len() == batch.len()
+        {
+            batch_vectors = Some(vectors);
+        }
         for (attempt, body) in attempts.iter().enumerate() {
+            if batch_vectors.is_some() {
+                break;
+            }
             match http.post(&url).send_json(body) {
                 Ok(mut response) => {
                     let payload: Value = response
                         .body_mut()
                         .read_json()
                         .map_err(|e| format!("embedding response unreadable: {e}"))?;
-                    let data = payload
-                        .get("data")
-                        .and_then(Value::as_array)
-                        .ok_or("embedding response has no data array")?;
-                    let mut indexed: Vec<(usize, Vec<f32>)> = Vec::new();
-                    for item in data {
-                        let index = item.get("index").and_then(Value::as_u64).unwrap_or(0);
-                        let vector = item
-                            .get("embedding")
-                            .and_then(parse_embedding)
-                            .ok_or("embedding response has a malformed vector")?;
-                        indexed.push((index as usize, vector));
-                    }
-                    indexed.sort_by_key(|(index, _)| *index);
-                    batch_vectors = Some(indexed.into_iter().map(|(_, v)| v).collect());
+                    batch_vectors = Some(parse_embeddings_payload(&payload)?);
                     break;
                 }
                 Err(ureq::Error::StatusCode(400)) if attempt == 0 => {
@@ -687,28 +1437,19 @@ pub fn maybe_rerank(
     let documents: Vec<String> = hits.iter().map(|hit| hit.chunk.embed_text()).collect();
     let url = format!("{}/rerank", endpoint.trim_end_matches('/'));
     let body = json!({"query": query, "documents": documents});
-    let Ok(mut response) = http.post(&url).send_json(&body) else {
+    // Shared memory first, same body/response shape as HTTP; any failure
+    // falls through to the HTTP call, and any failure there keeps the
+    // fused order, exactly as before.
+    let order = try_shm_request(http, endpoint, SHM_KIND_RERANK, &body)
+        .and_then(|payload| parse_rerank_order(&payload, hits.len()))
+        .or_else(|| {
+            let mut response = http.post(&url).send_json(&body).ok()?;
+            let payload = response.body_mut().read_json::<Value>().ok()?;
+            parse_rerank_order(&payload, hits.len())
+        });
+    let Some(order) = order else {
         return hits;
     };
-    let Ok(payload) = response.body_mut().read_json::<Value>() else {
-        return hits;
-    };
-    let Some(results) = payload.get("results").and_then(Value::as_array) else {
-        return hits;
-    };
-    let mut order: Vec<usize> = results
-        .iter()
-        .filter_map(|item| item.get("index").and_then(Value::as_u64))
-        .map(|index| index as usize)
-        .filter(|index| *index < hits.len())
-        .collect();
-    if order.len() != hits.len() {
-        return hits;
-    }
-    order.dedup();
-    if order.len() != hits.len() {
-        return hits;
-    }
     let mut ranked = Vec::with_capacity(hits.len());
     for index in order {
         ranked.push(hits[index].clone());
@@ -914,6 +1655,11 @@ pub fn context_snippets_cached(
             ) else {
                 return Vec::new();
             };
+            if options.onnx.memory.protect_index_and_cache {
+                // Long-lived cached index: lock its vectors in RAM
+                // (best-effort, capped; see protect_index_memory).
+                let _ = protect_index_memory(&built);
+            }
             let built = std::sync::Arc::new(built);
             *cache = Some((fingerprint, built.clone()));
             built
@@ -1086,5 +1832,223 @@ mod tests {
         assert_eq!(parsed, vec![1.0]);
         let parsed = parse_embedding(&json!([0.5, -0.5])).unwrap();
         assert_eq!(parsed, vec![0.5, -0.5]);
+    }
+
+    // -- shared-memory IPC ------------------------------------------------
+
+    fn temp_segment(name: &str, len: usize) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "termed-shm-{name}-{}-{unique}.segment",
+            std::process::id()
+        ));
+        let header = ShmHeader {
+            magic: SHM_MAGIC,
+            version: SHM_VERSION,
+            state: SHM_STATE_IDLE,
+            kind: 0,
+            sequence: 0,
+            payload_len: 0,
+            capacity: (len - SHM_HEADER_LEN) as u32,
+            reserved: 0,
+        };
+        use std::io::Write;
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.set_len(len as u64).unwrap();
+        file.write_all(&header.encode()).unwrap();
+        path
+    }
+
+    #[test]
+    fn shm_header_encode_decode_round_trips() {
+        let header = ShmHeader {
+            magic: SHM_MAGIC,
+            version: SHM_VERSION,
+            state: SHM_STATE_REQUEST,
+            kind: SHM_KIND_RERANK,
+            sequence: 0x0123_4567_89AB_CDEF,
+            payload_len: 1234,
+            capacity: (SHM_SEGMENT_LEN - SHM_HEADER_LEN) as u32,
+            reserved: 7,
+        };
+        let bytes = header.encode();
+        // Little-endian spot checks against the wire format.
+        assert_eq!(&bytes[0..4], &SHM_MAGIC.to_le_bytes());
+        assert_eq!(bytes[8], SHM_STATE_REQUEST as u8);
+        assert_eq!(bytes[12], SHM_KIND_RERANK as u8);
+        assert_eq!(&bytes[16..24], &header.sequence.to_le_bytes());
+        assert!(bytes[36..].iter().all(|byte| *byte == 0), "padding zeroed");
+        assert_eq!(ShmHeader::decode(&bytes), Some(header));
+        assert_eq!(ShmHeader::decode(&bytes[..32]), None);
+    }
+
+    #[test]
+    fn shm_discovery_parses_healthz() {
+        assert_eq!(
+            parse_shm_segment(&json!({"status": "ok", "shm_segment": "/tmp/seg.bin"})),
+            Some(PathBuf::from("/tmp/seg.bin"))
+        );
+        assert_eq!(parse_shm_segment(&json!({"shm_segment": null})), None);
+        assert_eq!(parse_shm_segment(&json!({"status": "ok"})), None);
+        assert_eq!(parse_shm_segment(&json!({"shm_segment": "  "})), None);
+        assert!(is_loopback_endpoint("http://127.0.0.1:9090/v1"));
+        assert!(is_loopback_endpoint("http://localhost:9090/v1"));
+        assert!(is_loopback_endpoint("http://[::1]:9090/v1"));
+        assert!(!is_loopback_endpoint("https://127.0.0.1:9090/v1"));
+        assert!(!is_loopback_endpoint("http://example.com:9090/v1"));
+    }
+
+    #[test]
+    fn shm_client_round_trips_with_fake_server() {
+        let path = temp_segment("roundtrip", SHM_SEGMENT_LEN);
+        let server_path = path.clone();
+        let server = std::thread::spawn(move || {
+            let mapping = ShmMapping::open(&server_path).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                assert!(Instant::now() < deadline, "fake server saw no request");
+                if mapping.read_u32(SHM_OFF_STATE) == SHM_STATE_REQUEST {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            fence(Ordering::SeqCst);
+            assert_eq!(mapping.read_u32(SHM_OFF_KIND), SHM_KIND_EMBEDDINGS);
+            let sequence = mapping.read_u64(SHM_OFF_SEQUENCE);
+            assert_ne!(sequence, 0);
+            let payload_len = mapping.read_u32(SHM_OFF_PAYLOAD_LEN) as usize;
+            let request: Value =
+                serde_json::from_slice(&mapping.read_payload(payload_len)).unwrap();
+            let inputs = request["input"].as_array().unwrap();
+            assert_eq!(request["encoding_format"], "base64");
+            let data: Vec<Value> = inputs
+                .iter()
+                .enumerate()
+                .map(|(index, _)| json!({"index": index, "embedding": [0.6, 0.8]}))
+                .collect();
+            let response = serde_json::to_vec(&json!({"data": data})).unwrap();
+            mapping.write_payload(&response);
+            mapping.write_u64(SHM_OFF_SEQUENCE, sequence);
+            mapping.write_u32(SHM_OFF_PAYLOAD_LEN, response.len() as u32);
+            fence(Ordering::SeqCst);
+            mapping.write_u32(SHM_OFF_STATE, SHM_STATE_RESPONSE);
+            fence(Ordering::SeqCst);
+            mapping.flush();
+        });
+        let body = json!({
+            "model": "test-encoder",
+            "input": ["alpha", "beta"],
+            "input_type": "passage",
+            "encoding_format": "base64",
+        });
+        let payload = shm_request(&path, SHM_KIND_EMBEDDINGS, &body, SHM_TIMEOUT)
+            .unwrap_or_else(|failure| panic!("shm roundtrip failed: {}", failure.message));
+        server.join().unwrap();
+        let vectors = parse_embeddings_payload(&payload).unwrap();
+        assert_eq!(vectors, vec![vec![0.6, 0.8], vec![0.6, 0.8]]);
+        // Client reset the segment to idle for the next caller.
+        let mapping = ShmMapping::open(&path).unwrap();
+        assert_eq!(mapping.read_u32(SHM_OFF_STATE), SHM_STATE_IDLE);
+        drop(mapping);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn shm_stale_sequence_response_times_out() {
+        let path = temp_segment("stale", 64 * 1024);
+        let server_path = path.clone();
+        let server = std::thread::spawn(move || {
+            let mapping = ShmMapping::open(&server_path).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                assert!(Instant::now() < deadline, "fake server saw no request");
+                if mapping.read_u32(SHM_OFF_STATE) == SHM_STATE_REQUEST {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            // Answer with somebody else's sequence: the client must
+            // ignore it and time out (then fall back to HTTP), never
+            // accept the stale payload.
+            let response = serde_json::to_vec(&json!({"data": []})).unwrap();
+            mapping.write_payload(&response);
+            mapping.write_u64(
+                SHM_OFF_SEQUENCE,
+                mapping.read_u64(SHM_OFF_SEQUENCE).wrapping_add(999),
+            );
+            mapping.write_u32(SHM_OFF_PAYLOAD_LEN, response.len() as u32);
+            fence(Ordering::SeqCst);
+            mapping.write_u32(SHM_OFF_STATE, SHM_STATE_RESPONSE);
+        });
+        let started = Instant::now();
+        let result = shm_request(
+            &path,
+            SHM_KIND_EMBEDDINGS,
+            &json!({"model": "m", "input": ["alpha"]}),
+            Duration::from_millis(200),
+        );
+        server.join().unwrap();
+        let failure = result.expect_err("stale sequence must not be accepted");
+        assert!(
+            failure.message.contains("timed out"),
+            "unexpected failure: {}",
+            failure.message
+        );
+        assert!(failure.evict, "timeout evicts the discovery cache entry");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "timeout path must stay bounded"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn shm_oversize_payload_is_rejected_without_touching_segment() {
+        // 4 KiB segment => 4032 bytes of payload capacity.
+        let path = temp_segment("oversize", 4096);
+        let body = json!({"model": "m", "input": ["x".repeat(8192)]});
+        let failure = shm_request(&path, SHM_KIND_EMBEDDINGS, &body, SHM_TIMEOUT)
+            .expect_err("oversize payload must be rejected");
+        assert!(
+            failure.message.contains("exceeds segment capacity"),
+            "unexpected failure: {}",
+            failure.message
+        );
+        assert!(!failure.evict, "oversize says nothing about segment health");
+        let mapping = ShmMapping::open(&path).unwrap();
+        assert_eq!(
+            mapping.read_u32(SHM_OFF_STATE),
+            SHM_STATE_IDLE,
+            "rejected request never claimed the segment"
+        );
+        drop(mapping);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn protect_index_memory_is_best_effort_and_capped() {
+        assert!(!should_lock_index_bytes(0));
+        assert!(should_lock_index_bytes(1));
+        assert!(should_lock_index_bytes(MAX_PROTECTED_INDEX_BYTES));
+        assert!(!should_lock_index_bytes(MAX_PROTECTED_INDEX_BYTES + 1));
+        let chunks = vec![chunk("a.rs", "alpha"), chunk("b.rs", "beta")];
+        let index = Index {
+            bm25: Bm25::build(&chunks),
+            chunks,
+            vectors: vec![vec![1.0, 0.0], vec![0.0, 1.0]],
+            config: RetrievalConfig::default(),
+        };
+        // Result depends on the host's memlock rlimit / working-set
+        // quota; the contract is only that it never panics or blocks.
+        let locked = protect_index_memory(&index);
+        println!("protect_index_memory small index: {locked}");
+        let empty = Index {
+            chunks: Vec::new(),
+            vectors: Vec::new(),
+            bm25: Bm25::build(&[]),
+            config: RetrievalConfig::default(),
+        };
+        assert!(!protect_index_memory(&empty));
     }
 }

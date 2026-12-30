@@ -1127,5 +1127,181 @@ class EmbeddingFormatTests(unittest.TestCase):
                 onnx_server.STATE = saved
 
 
+class MemoryHackTests(unittest.TestCase):
+    """Memory-hack integration: config, healthz, shared memory, prefix
+    cache persistence, and weight loading through mmap/arena."""
+
+    def test_memory_config_from_json_roundtrip(self):
+        cfg = onnx_server.RuntimeConfig.from_json(json.dumps({
+            "memory": {
+                "admin_opt_in": True,
+                "lock_weights": False,
+                "timer_resolution_ms": 1,
+                "max_locked_mb": 512,
+            },
+        }))
+        self.assertEqual(cfg.memory["admin_opt_in"], True)
+        self.assertEqual(cfg.memory["lock_weights"], False)
+        self.assertEqual(cfg.memory["max_locked_mb"], 512)
+        self.assertEqual(onnx_server.RuntimeConfig().memory, {})
+        self.assertEqual(
+            onnx_server.RuntimeConfig.from_json("{}").memory, {}
+        )
+
+    def test_healthz_reports_memory_hacks_and_shm_segment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hacks = onnx_server.MemoryHacks({}, cache_dir=tmp)
+            hacks.apply_process_hacks()
+            state = onnx_server.State(
+                "chat", "tiny-encoder", cache_dir=tmp, hacks=hacks
+            )
+            self.assertTrue(onnx_server.start_shm_server(state))
+            saved = onnx_server.STATE
+            onnx_server.STATE = state
+            server, port = start_server(state)
+            try:
+                status, body = request(port, "GET", "/healthz")
+                payload = json.loads(body)
+                self.assertEqual(payload["version"], "2.1.0")
+                self.assertIn("memory_hacks", payload)
+                self.assertIn("shm_segment", payload)
+                self.assertEqual(payload["shm_segment"], state.shm_path)
+                self.assertTrue(payload["shm_segment"])
+                for key in (
+                    "lock_weights", "large_pages", "mmap_weights",
+                    "shared_memory_ipc", "p_core_pinning", "priority_boost",
+                    "timer_resolution", "numa_aware", "gpu_pinned_memory",
+                    "prefetch", "protect_index_and_cache",
+                ):
+                    self.assertIn(key, payload["memory_hacks"])
+                    self.assertIn("requested", payload["memory_hacks"][key])
+                    self.assertIn("effective", payload["memory_hacks"][key])
+                    self.assertIn("detail", payload["memory_hacks"][key])
+            finally:
+                server.shutdown()
+                server.server_close()
+                onnx_server.STATE = saved
+                state.shutdown_memory()
+
+    def test_healthz_keys_present_without_hacks(self):
+        state = onnx_server.State("chat")
+        saved = onnx_server.STATE
+        onnx_server.STATE = state
+        server, port = start_server(state)
+        try:
+            _, body = request(port, "GET", "/healthz")
+            payload = json.loads(body)
+            self.assertEqual(payload["memory_hacks"], {})
+            self.assertIsNone(payload["shm_segment"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            onnx_server.STATE = saved
+
+    def test_shm_dispatch_embeddings_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hacks = onnx_server.MemoryHacks({}, cache_dir=tmp)
+            state = onnx_server.State(
+                "chat", "tiny-encoder", cache_dir=tmp, hacks=hacks
+            )
+            state.embeddings = onnx_server.EmbeddingEngine(
+                build_tiny_embedder(os.path.join(tmp, "emb")),
+                cache_dir=tmp, hacks=hacks,
+            )
+            body = onnx_server.shm_dispatch(
+                state, 1, {"input": ["alpha beta", "gamma"]}
+            )
+            self.assertEqual(len(body["data"]), 2)
+            self.assertEqual(body["model"], "tiny-encoder")
+            with self.assertRaises(ValueError):
+                onnx_server.shm_dispatch(state, 99, {})
+            with self.assertRaises(RuntimeError):
+                # Rerank not configured: same error as the HTTP route.
+                onnx_server.shm_dispatch(
+                    state, 2, {"query": "a", "documents": ["b"]}
+                )
+            # Full segment roundtrip through the serve thread.
+            self.assertTrue(onnx_server.start_shm_server(state))
+            try:
+                client = onnx_server.ShmSegment.open(state.shm_path)
+                response = client.request(
+                    1, {"input": "alpha beta"}, timeout_s=10.0
+                )
+                self.assertEqual(len(response["data"]), 1)
+                self.assertTrue(response["data"][0]["embedding"])
+            finally:
+                state.shutdown_memory()
+
+    def test_prefix_cache_persists_restores_and_ignores_corrupt(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hacks = onnx_server.MemoryHacks({}, cache_dir=tmp)
+            path = os.path.join(tmp, "prefix-cache.bin")
+            ids = list(range(20))
+            past = {
+                "past_key_values.0.key": np.arange(
+                    1 * 2 * 20 * 4, dtype=np.float32
+                ).reshape(1, 2, 20, 4),
+            }
+            cache = onnx_server.PrefixCache(
+                4, 16, hacks=hacks, persist_path=path,
+                model_id="tiny", config_hash="abc123",
+            )
+            cache.store(ids, past)
+            self.assertTrue(os.path.isfile(path))
+            restored = onnx_server.PrefixCache(
+                4, 16, hacks=hacks, persist_path=path,
+                model_id="tiny", config_hash="abc123",
+            )
+            hit, reused = restored.lookup(ids + [999])
+            self.assertIsNotNone(hit)
+            self.assertEqual(reused, 20)
+            self.assertTrue(np.array_equal(
+                hit["past_key_values.0.key"], past["past_key_values.0.key"]
+            ))
+            # Wrong config hash: keyed out, starts empty.
+            mismatched = onnx_server.PrefixCache(
+                4, 16, hacks=hacks, persist_path=path,
+                model_id="tiny", config_hash="different",
+            )
+            self.assertEqual(mismatched.stats()["entries"], 0)
+            # Corrupt file: ignored, never raises.
+            with open(path, "wb") as fh:
+                fh.write(b"not a prefix cache")
+            corrupt = onnx_server.PrefixCache(
+                4, 16, hacks=hacks, persist_path=path,
+                model_id="tiny", config_hash="abc123",
+            )
+            self.assertEqual(corrupt.stats()["entries"], 0)
+
+    def test_weight_loading_via_mmap_and_external_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = build_tiny_model(os.path.join(tmp, "model"))
+            config = onnx_server.RuntimeConfig(warmup=False)
+            # Large pages requested but no admin opt-in: arena is not
+            # effective, so weights come through the mmap instead.
+            hacks = onnx_server.MemoryHacks(
+                {"large_pages": True, "admin_opt_in": False}, cache_dir=tmp
+            )
+            engine = onnx_server.OnnxEngine(
+                model_dir, config, tmp, "tiny", hacks=hacks
+            )
+            self.assertIn("mmap", engine.weight_source["detail"])
+            tokens = list(engine.generate_tokens(
+                engine.encode("hello world"), 2,
+                onnx_server.Sampling(temperature=0.0),
+            ))
+            self.assertEqual(len(tokens), 2)
+            # External-data sidecar present: path load, files still
+            # mmap/prefetch/locked.
+            with open(os.path.join(model_dir, "model.onnx.data"), "wb") as fh:
+                fh.write(b"sidecar")
+            engine2 = onnx_server.OnnxEngine(
+                model_dir, config, tmp, "tiny", hacks=hacks
+            )
+            self.assertIn("external-data", engine2.weight_source["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()
