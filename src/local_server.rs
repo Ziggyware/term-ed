@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 /// Must match `__version__` in `local_inference/onnx_server.py`.
-pub const SERVER_VERSION: &str = "2.1.1";
+pub const SERVER_VERSION: &str = "2.1.2";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
 const MEMORY_HACKS_SOURCE: &str = include_str!("../local_inference/memory_hacks.py");
 const REQUIREMENTS_SOURCE: &str = include_str!("../local_inference/requirements.txt");
@@ -2005,7 +2005,7 @@ mod tests {
             Occupant::OpenAiCompatible
         );
         assert!(is_our_health(&serde_json::json!({
-            "status": "loading", "version": "2.1.1"
+            "status": "loading", "version": "2.1.2"
         })));
         assert!(!is_our_health(&serde_json::json!({"status": "ok"})));
         assert!(!is_our_health(&serde_json::json!({"hello": "there"})));

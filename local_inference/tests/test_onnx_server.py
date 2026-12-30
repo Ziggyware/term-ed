@@ -1089,6 +1089,91 @@ class KvEngineTests(unittest.TestCase):
             engine.stats["speculative_proposed"],
         )
 
+    def test_expand_rejecting_graph_falls_back(self):
+        # onnx-community Qwen2.5 int8 graph: attn_mask_reformat Expand
+        # rejects multi-token input on a KV past (chunked prefill chunk
+        # 2+, prefix-cache suffix, speculative verify). Simulate that
+        # session behavior and assert generation still matches plain.
+        def wrap(engine):
+            real = engine.session
+
+            class ExpandRejecting:
+                def run(self, outputs, feeds):
+                    seq = feeds["input_ids"].shape[1]
+                    past = feeds.get("past_key_values.0.key")
+                    if seq > 1 and past is not None and past.shape[2] > 0:
+                        raise RuntimeError(
+                            "Non-zero status code returned while running "
+                            "Expand node. Name:'/model/attn_mask_reformat/"
+                            "input_ids_subgraph/Expand' Status Message: "
+                            "invalid expand shape"
+                        )
+                    return real.run(outputs, feeds)
+
+                def get_inputs(self):
+                    return real.get_inputs()
+
+                def get_outputs(self):
+                    return real.get_outputs()
+
+            engine.session = ExpandRejecting()
+            return engine
+
+        prompt_text = (
+            "<|im_start|>system " + "hello world " * 12
+            + "<|im_end|> user hello world"
+        )
+        sampling = onnx_server.Sampling(temperature=0.0, repetition_penalty=1.0)
+        plain_engine = onnx_server.OnnxEngine(
+            self.model_dir, self.config, self.tmp.name, "tiny-kv"
+        )
+        self.addCleanup(plain_engine.close)
+        prompt = plain_engine.encode(prompt_text)
+        self.assertGreater(len(prompt), 8)  # spans multiple 4-token chunks
+        plain = list(plain_engine.generate_tokens(prompt, 6, sampling))
+
+        engine = wrap(onnx_server.OnnxEngine(
+            self.model_dir, self.config, self.tmp.name, "tiny-kv"
+        ))
+        self.addCleanup(engine.close)
+        first = list(engine.generate_tokens(prompt, 6, sampling))
+        self.assertEqual(first, plain)
+        self.assertFalse(engine.multi_token_past_supported)
+        # Second turn: prefix reuse/chunking now skipped up front.
+        second = list(engine.generate_tokens(prompt, 6, sampling))
+        self.assertEqual(second, plain)
+
+    def test_stream_generation_error_terminates_with_sse_error(self):
+        import io
+
+        class FakeEngine:
+            eos_ids = set()
+
+            def generate_tokens(self, *_args, **_kwargs):
+                raise RuntimeError("invalid expand shape")
+                yield  # pragma: no cover
+
+            def decode(self, ids):
+                return ""
+
+        state = onnx_server.State("fake")
+        state.engine = FakeEngine()
+        handler = onnx_server.Handler.__new__(onnx_server.Handler)
+        handler.wfile = io.BytesIO()
+        handler.close_connection = False
+        handler.send_response = lambda *_a, **_k: None
+        handler.send_header = lambda *_a, **_k: None
+        handler.end_headers = lambda: None
+        handler._chat_stream(
+            state, [1, 2], 8,
+            onnx_server.Sampling(temperature=0.0, top_p=1.0), [], False,
+        )
+        body = handler.wfile.getvalue().decode()
+        self.assertIn('"error"', body)
+        self.assertIn("invalid expand shape", body)
+        self.assertTrue(body.rstrip().endswith("data: [DONE]"), body)
+        self.assertTrue(handler.close_connection)
+
 
 class EmbeddingFormatTests(unittest.TestCase):
     def test_dimensions_and_encoding_formats(self):
@@ -1172,7 +1257,7 @@ class MemoryHackTests(unittest.TestCase):
             try:
                 status, body = request(port, "GET", "/healthz")
                 payload = json.loads(body)
-                self.assertEqual(payload["version"], "2.1.1")
+                self.assertEqual(payload["version"], "2.1.2")
                 self.assertIn("memory_hacks", payload)
                 self.assertIn("shm_segment", payload)
                 self.assertEqual(payload["shm_segment"], state.shm_path)

@@ -78,7 +78,7 @@ except ImportError:  # imported from outside local_inference/: sibling module
         save_prefix_cache,
     )
 
-__version__ = "2.1.1"
+__version__ = "2.1.2"
 DEFAULT_MODEL = "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
 # Small retrieval-grade encoder for /v1/embeddings. ~34 MB quantised, CLS
 # pooling with a query instruction (see EMBEDDING_PRESETS).
@@ -1421,6 +1421,14 @@ class OnnxEngine:
             model_id=self.model_id,
             config_hash=config_hash,
         )
+        # Some exports (onnx-community Qwen2.5 int8: attn_mask_reformat
+        # Expand) only accept multi-token input when it is the whole
+        # sequence (prefill) or a single decode token; a multi-token
+        # chunk on top of a KV past fails with "invalid expand shape"
+        # because the mask Expand cannot broadcast chunk_len -> total.
+        # Detected on first failure, then chunked prefill / prefix reuse
+        # / speculative verify fall back (see forward()).
+        self.multi_token_past_supported = True
         self.stats = {
             "requests": 0,
             "prompt_tokens": 0,
@@ -1534,6 +1542,62 @@ class OnnxEngine:
 
     def forward(self, prefix_ids: list[int], chunk_ids: list[int], past: dict,
                 past_len: int, want_logits: bool = True):
+        """Run `chunk_ids` after `prefix_ids`, with the multi-token-on-past
+        fallback for graphs whose mask Expand rejects it (see __init__)."""
+        if (
+            self.has_cache and past_len > 0 and len(chunk_ids) > 1
+            and not self.multi_token_past_supported
+        ):
+            return self._forward_fallback(
+                prefix_ids, chunk_ids, past, past_len, want_logits
+            )
+        try:
+            return self._forward_once(
+                prefix_ids, chunk_ids, past, past_len, want_logits
+            )
+        except Exception as exc:  # noqa: BLE001 - re-raised unless known shape bug
+            if not (
+                self.has_cache and past_len > 0 and len(chunk_ids) > 1
+                and "expand" in str(exc).lower()
+            ):
+                raise
+            self.multi_token_past_supported = False
+            log(
+                "graph rejects multi-token input on a KV past "
+                f"({exc}); disabling chunked prefill/prefix reuse for "
+                "this model and falling back"
+            )
+            return self._forward_fallback(
+                prefix_ids, chunk_ids, past, past_len, want_logits
+            )
+
+    def _forward_fallback(self, prefix_ids, chunk_ids, past, past_len,
+                          want_logits):
+        # Large chunk = prefill continuation: one single-shot re-prefill
+        # of prefix+chunk (seq == total, which the graph accepts) beats
+        # hundreds of decode steps. Small chunk = speculative verify:
+        # feed token by token, collecting every row.
+        if len(chunk_ids) >= 32 and len(prefix_ids) == past_len:
+            rows, new_past = self._forward_once(
+                [], prefix_ids + chunk_ids, {}, 0, want_logits
+            )
+            if rows is not None:
+                rows = rows[past_len:past_len + len(chunk_ids)]
+            return rows, new_past
+        rows = []
+        for i, token in enumerate(chunk_ids):
+            row, past = self._forward_once(
+                prefix_ids + chunk_ids[:i], [token], past, past_len + i,
+                want_logits,
+            )
+            if row is not None:
+                rows.append(row[-1])
+        if not want_logits:
+            return None, past
+        return self.np.asarray(rows, dtype=self.np.float32), past
+
+    def _forward_once(self, prefix_ids: list[int], chunk_ids: list[int],
+                      past: dict, past_len: int, want_logits: bool = True):
         """Run `chunk_ids` after `prefix_ids` (already in `past` when the
         model has a KV cache). Returns (logits rows for chunk positions or
         None, new past). Non-final prefill chunks skip the logits output so
@@ -1621,12 +1685,14 @@ class OnnxEngine:
 
         past: dict = {}
         fed = 0
-        if self.has_cache and self.config.prefix_cache:
+        if (self.has_cache and self.config.prefix_cache
+                and self.multi_token_past_supported):
             cached, reused = self.prefix_cache.lookup(ids)
             if cached is not None:
                 past, fed = cached, reused
         # Chunked prefill; only the last chunk needs logits.
-        chunk_size = self.config.chunked_prefill_tokens or len(ids)
+        chunk_size = (self.config.chunked_prefill_tokens
+                      if self.multi_token_past_supported else 0) or len(ids)
         pending = None
         while fed < len(ids):
             chunk = ids[fed:fed + chunk_size]
@@ -1691,7 +1757,8 @@ class OnnxEngine:
         """(past, pending_logits) for this engine over `ids`, for draft use."""
         past: dict = {}
         fed = 0
-        chunk_size = self.config.chunked_prefill_tokens or len(ids)
+        chunk_size = (self.config.chunked_prefill_tokens
+                      if self.multi_token_past_supported else 0) or len(ids)
         pending = None
         while fed < len(ids):
             chunk = ids[fed:fed + chunk_size]
@@ -2752,6 +2819,21 @@ class Handler(BaseHTTPRequestHandler):
             log("client disconnected mid-stream; generation stopped")
         except Exception as exc:  # noqa: BLE001
             log(f"streaming generation failed: {exc}")
+            # Terminate the stream NOW with an SSE error + [DONE]. The
+            # response has no Content-Length (chunked SSE on a keep-alive
+            # connection), so just returning leaves the client waiting
+            # until its stall timeout (observed: 150s hang after an
+            # Expand shape failure during generation).
+            try:
+                send({"error": {
+                    "message": f"generation failed: {exc}",
+                    "type": "server_error",
+                }})
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ClientGone):
+                pass
+            self.close_connection = True
 
     # -- embeddings / rerank (shared with shared memory) -------------------
     def _embeddings(self, state: State) -> None:

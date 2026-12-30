@@ -134,7 +134,7 @@ server reports a config hash in `/healthz` and termed compares it.
 
 ## Memory hacks (`agent.onnx.memory`)
 
-The local server (version 2.1.1) can apply ten operating-system memory
+The local server (version 2.1.2) can apply ten operating-system memory
 and scheduling optimizations ("hacks") around the model: locking weights
 in RAM, large pages, zero-copy mapping, shared-memory IPC, core pinning,
 priority, NUMA placement, GPU pinned staging, prefetch, and working-set
@@ -364,7 +364,7 @@ termed --onnx-admin-hacks                     # env TERMED_ONNX_ADMIN_HACKS; set
 termed --local-endpoint http://127.0.0.1:9090/v1
 ```
 
-`GET /healthz` on the server (version 2.1.1) reports status, models, the
+`GET /healthz` on the server (version 2.1.2) reports status, models, the
 config hash, and live runtime state: providers actually in use, weight
 variant, threads, prefix-cache hits/tokens saved, tokens/second,
 speculative acceptance, and the `memory_hacks` status plus `shm_segment`
