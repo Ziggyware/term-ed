@@ -812,7 +812,7 @@ fn hint(field: Field) -> &'static str {
             "Custom provider only: your own OpenAI-compatible server, e.g. http://127.0.0.1:11434; a bare host gets /v1, other paths are used as written."
         }
         Field::LocalEndpoint => {
-            "On-device ONNX server (the default provider). Empty = http://127.0.0.1:8080/v1; loopback servers start automatically when Python has onnxruntime."
+            "On-device ONNX server (the default provider). Empty = http://127.0.0.1:8080/v1; loopback servers are started and managed automatically (including a managed Python environment if the selected Python lacks the ONNX packages)."
         }
         Field::ApiKeyEnv => {
             "Environment variable NAME only (e.g. OPENAI_API_KEY). Never paste a secret here"
@@ -904,7 +904,7 @@ fn hint(field: Field) -> &'static str {
         Field::AutoAllowThreshold => "Shell commands scoring below this risk (0–1) run without asking; 0 = always ask. TERMED_AUTO_ALLOW=0 forces 0",
         Field::BlockThreshold => "Shell commands scoring at or above this risk (0–1) are blocked outright",
         Field::ShellCommand => "Shell program plus leading arguments, e.g. bash -c; empty = detect. TERMED_SHELL overrides",
-        Field::PythonCommand => "Python interpreter for the local ONNX server; empty = python3 (python on Windows). TERMED_PYTHON overrides",
+        Field::PythonCommand => "Python interpreter for the local ONNX server; empty = python3 (python on Windows). TERMED_PYTHON overrides. If it lacks onnxruntime/tokenizers/numpy, termed prepares ~/.config/termed/python-env automatically (TERMED_NO_MANAGED_PYTHON=1 disables)",
         Field::JevUrl => "Jev decision endpoint; empty = default. The key stays environment-only (TERMED_JEV_API_KEY); TERMED_JEV_URL overrides",
         Field::DeniedPlugins => "Comma-separated plugin names the AI may never run; also toggled per plugin in the Plugins menu",
         Field::EmbeddingModel => "Encoder model for semantic search, e.g. Xenova/bge-small-en-v1.5: Hugging Face repo id or local directory; empty = built-in default. Chat models belong in Model, not here. TERMED_EMBEDDING_MODEL overrides",
@@ -1849,7 +1849,7 @@ impl App {
                             let mut prefs=self.preferences.clone();
                             prefs.agent.use_local();
                             self.save_preferences(prefs)?;
-                            self.toast("Local ONNX inference selected; the server starts on the first prompt",ToastKind::Success);
+                            self.toast("Local ONNX inference selected; the server starts automatically when chat or embeddings are first used",ToastKind::Success);
                             self.open_palette(mode);
                         }
                         1 => {

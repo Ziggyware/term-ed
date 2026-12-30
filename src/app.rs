@@ -6063,7 +6063,9 @@ impl App {
     /// First-run / setup diagnostics: what is missing and the exact fix.
     pub(crate) fn setup_check(&mut self) {
         let mut rows: Vec<(String, String)> = Vec::new();
-        let python = crate::plugin::which_program(if cfg!(windows) { "python" } else { "python3" });
+        let configured_python =
+            crate::local_server::configured_python(&self.preferences.agent.python_command);
+        let python = crate::plugin::which_program(&configured_python);
         rows.push((
             format!(
                 "Python: {}",
@@ -6073,9 +6075,9 @@ impl App {
                     .unwrap_or_else(|| "NOT FOUND".into())
             ),
             if python.is_some() {
-                "Local inference server can start".into()
+                "termed manages the local server automatically (managed Python packages if needed)".into()
             } else {
-                "Install Python 3.10+ and put it on PATH (Windows: winget install Python.Python.3.12)".into()
+                "Install Python 3.10+ and put it on PATH (Windows: winget install Python.Python.3.12); termed then manages the server and its packages itself".into()
             },
         ));
         let endpoint = crate::provider::local_endpoint(&self.preferences.agent);
@@ -6087,7 +6089,7 @@ impl App {
         rows.push((
             format!(
                 "Local inference server ({endpoint}): {}",
-                if health.is_some() { "responding" } else { "not running" }
+                if health.is_some() { "responding" } else { "not started yet" }
             ),
             match &health {
                 Some(body) => format!(
@@ -6096,7 +6098,7 @@ impl App {
                     body["precision"].as_str().unwrap_or("?"),
                     body["context_length"].as_u64().unwrap_or(0),
                 ),
-                None => "Starts on first prompt; first run downloads the model (progress in agent panel)".into(),
+                None => "Starts automatically on first chat or embedding use; first run downloads the model (progress in agent panel)".into(),
             },
         ));
         for language in ["rust", "typescript", "python", "go", "c", "csharp", "toml", "json", "yaml"] {

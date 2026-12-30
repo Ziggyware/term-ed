@@ -1094,8 +1094,9 @@ pub fn embed_texts_bounded(
                 Err(e) => {
                     return Err(format!(
                         "local ONNX embeddings unavailable at {endpoint} ({e}). \
-                         The server starts automatically with termed; fetch the \
-                         models ahead of time with `termed --local-prefetch`."
+                         termed manages the embedded server itself; details are in \
+                         the server log at {}",
+                        crate::local_server::log_path().display()
                     ));
                 }
             }

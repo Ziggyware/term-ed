@@ -100,7 +100,9 @@ UI edits. Process-mode flags (`--local-serve`, `--local-prefetch`,
 `--local-model`, `--local-port`, `--list-themes`, `--list-languages`)
 select what a single invocation does rather than configuring the app,
 so they stay CLI-only; the in-app equivalents are the local endpoint,
-model and embedding-model settings.
+model and embedding-model settings. Normal chat/embedding use never needs
+`--local-serve`: termed starts and manages the embedded server (and, when
+needed, its managed Python environment) itself.
 
 ## Minimal Example
 

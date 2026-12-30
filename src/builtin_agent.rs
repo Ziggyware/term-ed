@@ -640,6 +640,16 @@ impl Worker {
                 self.local = None;
                 self.saved_custom = None;
                 self.local_sticky = false;
+                // With a custom chat provider the embedded server is still
+                // the embeddings backend: warm it in the background now so
+                // retrieval needs no manual Python process later. Local
+                // sessions ensure it synchronously below / on first step.
+                if !self.options.uses_local() && self.options.retrieval.agent_context {
+                    crate::local_server::warm_in_background(
+                        &self.options,
+                        self.cancel.clone(),
+                    );
+                }
                 if self.models.is_empty() {
                     self.models = if self.options.uses_local() {
                         // On-device inference (the default): start or attach
@@ -1014,7 +1024,7 @@ impl Worker {
         let capabilities = if self.options.read_only {
             "\n\n<capabilities>\n- Inspection only: you cannot create or modify files, run commands or invoke plugins. Inspect with list_files/read_file/search and report evidence; never claim an action ran.\n</capabilities>"
         } else {
-            "\n\n<capabilities>\n- Whole programs & arbitrary code: you can create files, folders and entire programs (any language, multi-file projects included) with write_file, and execute arbitrary scripts or code directly with run_code (`python`, `powershell`, `pwsh`, `node`, `bash`, `sh`, or `cmd`) or shell/CLI commands with run_command.\n- Software on the user's machine: you run on the user's real machine with its installed software (e.g. `ffmpeg`, `ffprobe`, `python`, `cargo`, `npx`). Locate software first (`which <tool>`, `where <tool>`, `command -v <tool>`) and run it via run_command or run_code. Absolute paths and PATH-resolved executables both work.\n- On-device ONNX AI: if the user asks to use the local/on-device ONNX model (no network, no API key), use the local_inference tool. action=status checks it, action=download fetches the model into ~/.config/termed/onnx-models/, action=start serves it and switches this session to on-device inference. On failure, say so and name the fix (`pip install -r local_inference/requirements.txt` for missing dependencies, see ~/.config/termed/onnx-server.log or run termed --local-serve).\n</capabilities>"
+            "\n\n<capabilities>\n- Whole programs & arbitrary code: you can create files, folders and entire programs (any language, multi-file projects included) with write_file, and execute arbitrary scripts or code directly with run_code (`python`, `powershell`, `pwsh`, `node`, `bash`, `sh`, or `cmd`) or shell/CLI commands with run_command.\n- Software on the user's machine: you run on the user's real machine with its installed software (e.g. `ffmpeg`, `ffprobe`, `python`, `cargo`, `npx`). Locate software first (`which <tool>`, `where <tool>`, `command -v <tool>`) and run it via run_command or run_code. Absolute paths and PATH-resolved executables both work.\n- On-device ONNX AI: termed starts and manages the embedded local server itself for chat and embeddings (including preparing its Python environment and downloading models on first use) — never tell the user to launch a Python server or install its packages by hand. If the user asks to use the local/on-device ONNX model (no network, no API key), use the local_inference tool. action=status checks it, action=download fetches the model into ~/.config/termed/onnx-models/, action=start serves it and switches this session to on-device inference. On failure, say so and point to ~/.config/termed/onnx-server.log.\n</capabilities>"
         };
         let mode_rules = if self.options.read_only {
             "- Read-Only Mode: Do NOT modify files, create files, run shell commands, or invoke mutating plugins. Focus strictly on inspection, analysis, and evidence-backed reporting."
@@ -1116,7 +1126,13 @@ impl Worker {
             // fallback when the embedding server is unavailable. The
             // retrieval phase is deadline-bounded and reports its own
             // phase (scanning / indexing / retrieving) so it never sits
-            // silently under one label.
+            // silently under one label. For a custom chat provider, make
+            // sure the embedded embeddings server is warming in the
+            // background; a local-provider turn ensures it below with
+            // visible progress instead of blocking this bounded phase.
+            if !self.options.uses_local() && self.options.retrieval.agent_context {
+                crate::local_server::warm_in_background(&self.options, self.cancel.clone());
+            }
             let out = self.out.clone();
             let retrieved = crate::embeddings::context_snippets_cached(
                 &mut self.retrieval_cache,
@@ -1233,7 +1249,7 @@ impl Worker {
                         self.local = None;
                         self.notice(
                             &format!(
-                                "Local ONNX inference failed ({msg}). Check the server log at {} or run termed --local-serve.",
+                                "Local ONNX inference failed ({msg}). termed manages the server itself; details are in the server log at {}.",
                                 crate::local_server::log_path().display()
                             ),
                             true,
@@ -1258,16 +1274,18 @@ impl Worker {
                     if local_failed
                         && (status.is_none() || matches!(status, Some(401 | 403 | 500..=599))) =>
                 {
-                    self.notice(
-                        &format!(
-                            "{}", if local_load_failure(&msg) {
-                                "The provider and local ONNX inference both failed ({msg}). Check the network connection (or set HF_ENDPOINT to a reachable mirror), pass --model with a local directory, or run termed --local-prefetch first."
-                            } else {
-                                "The provider and local ONNX inference both failed ({msg}). Check the connection, then run termed --local-serve or pip install -r local_inference/requirements.txt."
-                            }
-                        ),
-                        true,
-                    );
+                    let both_failed = if local_load_failure(&msg) {
+                        format!(
+                            "The provider and local ONNX inference both failed ({msg}). Check the network connection (or set HF_ENDPOINT to a reachable mirror), or pass --model with a local directory. Details are in {}",
+                            crate::local_server::log_path().display()
+                        )
+                    } else {
+                        format!(
+                            "The provider and local ONNX inference both failed ({msg}). Check the connection; details are in {}",
+                            crate::local_server::log_path().display()
+                        )
+                    };
+                    self.notice(&both_failed, true);
                     return "end_turn";
                 }
                 // A reset before any response is transport noise, not a busy
@@ -1402,10 +1420,10 @@ impl Worker {
                                     "The provider rate limit was reached. Wait before trying again."
                                 }
                                 _ if self.options.uses_local() && local_load_failure(&msg) => {
-                                    "The local ONNX model could not be fetched or loaded (the error in parentheses is the concrete cause). Check the network connection, set HF_ENDPOINT to a reachable mirror, pass --model with a local directory, or run termed --local-prefetch first."
+                                    "The local ONNX model could not be fetched or loaded (the error in parentheses is the concrete cause). Check the network connection, set HF_ENDPOINT to a reachable mirror, or pass --model with a local directory."
                                 }
                                 _ if self.options.uses_local() => {
-                                    "Local ONNX inference is not running. Install its dependencies with pip install -r local_inference/requirements.txt, or run termed --local-serve, then retry."
+                                    "Local ONNX inference could not be started automatically. Check the server log, then retry."
                                 }
                                 _ => {
                                     "Provider request failed. Check the connection, context size and provider configuration."
@@ -3473,8 +3491,10 @@ impl Worker {
                         )
                     }
                     None => format!(
-                        "Local ONNX server is not running (nothing answers at {endpoint}). \
-                         Use action 'download' to fetch the model and action 'start' to run it."
+                        "Local ONNX server is not started yet (nothing answers at \
+                         {endpoint}). termed starts and manages it automatically on \
+                         first chat or embedding use; action 'start' forces it now, \
+                         and action 'download' only pre-fetches the model."
                     ),
                 };
                 self.tool_end(id, true, vec![Self::text_block(&out)]);
@@ -3495,7 +3515,8 @@ impl Worker {
                         let name = crate::local_server::model_for(&requested);
                         let out = format!(
                             "Downloaded {name} to ~/.config/termed/onnx-models/. \
-                             Use action 'start' to run the local ONNX AI."
+                             termed will start the local ONNX AI automatically on \
+                             first use."
                         );
                         self.tool_end(id, true, vec![Self::text_block(&out)]);
                         Ok(out)

@@ -1,6 +1,7 @@
 # Avant-Garde Improvements (AV-01 … AV-20)
 
-> Continued by [docs/avant-garde-2027.md](avant-garde-2027.md) (AV-21…40).
+> Continued by [docs/avant-garde-2027.md](avant-garde-2027.md) (AV-21…40)
+> and [docs/avant-garde-everyday.md](avant-garde-everyday.md) (AV-41…60).
 
 Twenty improvements that sit **deliberately outside** the safety/planning
 programme currently being implemented — DAG planning, checkpoints,
@@ -202,7 +203,7 @@ ranks the inference first. Built for touch-first phones.
 ```jsonc
 "avant": {
   "enabled": true,               // master switch
-  "disabled": ["AV-17"],         // per-feature ids, AV-01..AV-20
+  "disabled": ["AV-17"],         // per-feature ids, AV-01..AV-60
   "speculation_branches": 3,     // AV-01 default entrants (1..=8)
   "dream_idle_secs": 120,        // AV-05 idle threshold (<= 86400)
   "energy_guard": true           // AV-16 respect battery/thermal limits
