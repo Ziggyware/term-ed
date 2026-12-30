@@ -37,7 +37,9 @@ pub fn put_char(buf: &mut Buffer, x: u16, y: u16, c: char, style: Style, max_x: 
 }
 
 pub fn width(s: &str) -> u16 {
-    UnicodeWidthStr::width(s) as u16
+    // Layout coordinates are u16. Saturate instead of wrapping a very long
+    // label into a small, plausible-looking width.
+    UnicodeWidthStr::width(s).min(usize::from(u16::MAX)) as u16
 }
 
 pub fn fg(c: Color) -> Style {

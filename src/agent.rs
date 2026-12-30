@@ -404,10 +404,16 @@ impl Agent {
             "builtin" => Some(builtin_spec()),
             "custom" => {
                 let argv = crate::plugin::split_command(&options.command);
+                let Some(program) = argv
+                    .first()
+                    .filter(|program| !program.trim().is_empty())
+                else {
+                    return Err("A custom ACP agent needs a non-empty command".into());
+                };
                 Some(AgentSpec {
-                    name: base_name(&argv[0]),
-                    program: argv[0].clone(),
-                    args: argv[1..].to_vec(),
+                    name: base_name(program),
+                    program: program.to_string(),
+                    args: argv.iter().skip(1).cloned().collect(),
                     free: false,
                     builtin: false,
                 })
@@ -1570,6 +1576,19 @@ mod tests {
         a.session_id = Some("s1".into());
         a.state = State::Working;
         a
+    }
+
+    #[test]
+    fn custom_agent_rejects_an_empty_program() {
+        let mut a = Agent::new(PathBuf::from("/tmp"));
+        for command in ["", "   ", "\"\"", "\"unterminated"] {
+            let options = AgentConfig {
+                backend: "custom".into(),
+                command: command.into(),
+                ..Default::default()
+            };
+            assert!(a.configure(options, String::new()).is_err(), "{command}");
+        }
     }
 
     #[test]

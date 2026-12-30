@@ -11,6 +11,8 @@ use std::thread;
 use std::time::Instant;
 
 use ratatui::layout::Rect;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::neon::{Creature, CreatureKind};
 
@@ -74,7 +76,7 @@ impl Terminal {
         // A trailing newline terminates the last line rather than opening an empty one.
         let inner_w = self.inner_rect().width as usize;
         for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
-            let wrapped = if inner_w > 0 && line.chars().count() > inner_w {
+            let wrapped = if inner_w > 0 && UnicodeWidthStr::width(line) > inner_w {
                 wrap(line, inner_w)
             } else {
                 vec![line.to_string()]
@@ -112,7 +114,7 @@ impl Terminal {
                 }
                 if !o.status.success() {
                     self.write(&format!(
-                        "[exit code: {}\n",
+                        "[exit code: {}]\n",
                         o.status.code().unwrap_or(-1)
                     ));
                 }
@@ -128,14 +130,42 @@ impl Terminal {
         self.write("> ");
     }
 
+    fn cursor_boundary(input: &str, cursor: usize) -> usize {
+        let mut cursor = cursor.min(input.len());
+        while !input.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
+        cursor
+    }
+
+    /// Keep the byte cursor on a UTF-8 boundary even if a caller or a
+    /// restored session supplied an invalid offset.
+    fn normalize_cursor(&mut self) {
+        self.input_cursor = Self::cursor_boundary(&self.input, self.input_cursor);
+    }
+
+    /// Insert text without allowing a stale byte cursor to panic the editor.
+    pub fn insert_text(&mut self, text: &str) {
+        self.normalize_cursor();
+        self.input.insert_str(self.input_cursor, text);
+        self.input_cursor += text.len();
+    }
+
+    /// Return a safe byte offset for rendering the input prefix.
+    pub fn cursor_byte(&self) -> usize {
+        Self::cursor_boundary(&self.input, self.input_cursor)
+    }
+
     /// Handle a typed character.
     pub fn type_char(&mut self, c: char) {
+        self.normalize_cursor();
         self.last_activity = Instant::now();
         self.input.insert(self.input_cursor, c);
         self.input_cursor += c.len_utf8();
     }
 
     pub fn backspace(&mut self) {
+        self.normalize_cursor();
         if let Some(c) = self.input[..self.input_cursor].chars().next_back() {
             self.input_cursor -= c.len_utf8();
             self.input.remove(self.input_cursor);
@@ -144,6 +174,7 @@ impl Terminal {
     }
 
     pub fn delete_forward(&mut self) {
+        self.normalize_cursor();
         if self.input_cursor < self.input.len() {
             self.input.remove(self.input_cursor);
             self.last_activity = Instant::now();
@@ -151,12 +182,14 @@ impl Terminal {
     }
 
     pub fn move_left(&mut self) {
+        self.normalize_cursor();
         if let Some(c) = self.input[..self.input_cursor].chars().next_back() {
             self.input_cursor -= c.len_utf8();
         }
     }
 
     pub fn move_right(&mut self) {
+        self.normalize_cursor();
         if let Some(c) = self.input[self.input_cursor..].chars().next() {
             self.input_cursor += c.len_utf8();
         }
@@ -223,22 +256,31 @@ impl Default for Terminal {
     }
 }
 
-/// Wrap `line` to at most `width` characters per visual row.
+/// Wrap `line` to at most `width` terminal display columns per visual row.
+/// Grapheme clusters stay intact, including combining sequences and emoji.
 fn wrap(line: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut out = Vec::new();
     let mut cur = String::new();
-    let mut n = 0;
-    for ch in line.chars() {
-        if n == width {
+    let mut used = 0usize;
+    for grapheme in line.graphemes(true) {
+        let grapheme_width = UnicodeWidthStr::width(grapheme);
+        if used > 0 && used.saturating_add(grapheme_width) > width {
             out.push(std::mem::take(&mut cur));
-            n = 0;
+            used = 0;
         }
-        cur.push(ch);
-        n += 1;
+        cur.push_str(grapheme);
+        used = used.saturating_add(grapheme_width);
+        if used >= width {
+            out.push(std::mem::take(&mut cur));
+            used = 0;
+        }
     }
     if !cur.is_empty() {
         out.push(cur);
+    }
+    if out.is_empty() {
+        out.push(String::new());
     }
     out
 }
@@ -361,6 +403,36 @@ mod tests {
         assert_eq!(t.input, "a界!");
         t.write("x\ny\n");
         assert_eq!(t.visible_lines(), ["x", "y"]);
+    }
+
+    #[test]
+    fn wrapping_uses_display_columns_and_preserves_graphemes() {
+        assert_eq!(wrap("界界", 2), vec!["界".to_string(), "界".to_string()]);
+        let combining = "e\u{301}";
+        assert_eq!(
+            wrap(&format!("{combining}x"), 1),
+            vec![combining.to_string(), "x".to_string()]
+        );
+
+        let mut t = Terminal::new(4, Rect::new(0, 0, 4, 5));
+        t.write("界界\n");
+        assert_eq!(t.lines, vec!["界".to_string(), "界".to_string()]);
+    }
+
+    #[test]
+    fn invalid_input_cursor_is_repaired_before_editing() {
+        let mut t = Terminal::new(5, Rect::new(0, 0, 20, 5));
+        t.input = "é".into();
+        t.input_cursor = 1; // not a UTF-8 boundary
+        t.type_char('x');
+        assert_eq!(t.input, "xé");
+        assert_eq!(t.input_cursor, 1);
+
+        t.input = "é".into();
+        t.input_cursor = 1;
+        t.insert_text("!");
+        assert_eq!(t.input, "!é");
+        assert_eq!(t.cursor_byte(), 1);
     }
 
     #[test]

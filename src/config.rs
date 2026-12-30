@@ -674,8 +674,14 @@ impl AgentConfig {
                 "OpenCode integration has been removed; choose the built-in or another ACP agent"
             );
         }
-        if self.backend == "custom" && crate::plugin::split_command(&self.command).is_empty() {
-            bail!("A custom ACP agent needs a command");
+        if self.backend == "custom" {
+            let argv = crate::plugin::split_command(&self.command);
+            if argv
+                .first()
+                .is_none_or(|program| program.trim().is_empty())
+            {
+                bail!("A custom ACP agent needs a non-empty command");
+            }
         }
         if !(self.endpoint.is_empty()
             || self.endpoint.starts_with("https://")

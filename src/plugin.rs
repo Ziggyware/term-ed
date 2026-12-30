@@ -456,22 +456,58 @@ fn config_file() -> PathBuf {
 }
 
 /// Names listed in `plugins.json` as disabled.
-fn load_disabled(path: &Path) -> HashSet<String> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return HashSet::new();
+///
+/// A missing file is the normal first-run case. Existing but unreadable or
+/// malformed settings are reported instead of being mistaken for an empty
+/// disabled list, which could silently re-enable a plugin the user turned off.
+fn load_disabled(path: &Path) -> Result<HashSet<String>, std::io::Error> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(HashSet::new());
+        }
+        Err(err) => return Err(err),
     };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return HashSet::new();
+    let v: Value = serde_json::from_str(&text).map_err(|err| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid plugin settings in {}: {err}", path.display()),
+        )
+    })?;
+    let object = v.as_object().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("plugin settings in {} must be a JSON object", path.display()),
+        )
+    })?;
+    let Some(value) = object.get("disabled") else {
+        return Ok(HashSet::new());
     };
-    v.get("disabled")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
+    if value.is_null() {
+        return Ok(HashSet::new());
+    }
+    let disabled = value.as_array().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("plugin settings in {} have an invalid disabled field", path.display()),
+        )
+    })?;
+    disabled
+        .iter()
+        .map(|entry| {
+            entry.as_str().map(str::to_string).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("plugin settings in {} contain a non-string disabled entry", path.display()),
+                )
+            })
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Persist the disabled list, keeping the file human-editable.
@@ -649,7 +685,10 @@ impl Host {
         self.pending_counts.clear();
         while self.rx.try_recv().is_ok() {}
         self.start_errors.clear();
-        let disabled = load_disabled(&self.config_path);
+        let (disabled, settings_error) = match load_disabled(&self.config_path) {
+            Ok(disabled) => (disabled, None),
+            Err(err) => (HashSet::new(), Some(err.to_string())),
+        };
         let mut seen = HashSet::new();
         let mut dirs = search_dirs(&self.root);
         if let Ok(bundled) = install_bundled() {
@@ -673,9 +712,19 @@ impl Host {
                 if !seen.insert(plugin.name.clone()) {
                     continue;
                 }
-                plugin.enabled =
-                    !disabled.contains(&plugin.name) && !disabled.contains(&slug(&plugin.name));
+                // If the saved policy cannot be read, fail closed: do not run
+                // third-party code merely because the settings were damaged.
+                plugin.enabled = settings_error.is_none()
+                    && !disabled.contains(&plugin.name)
+                    && !disabled.contains(&slug(&plugin.name));
+                let pi = self.plugins.len();
                 self.plugins.push(plugin);
+                if let Some(error) = &settings_error {
+                    self.start_errors.insert(
+                        pi,
+                        format!("Plugin settings unavailable; plugin disabled: {error}"),
+                    );
+                }
                 if self.plugins.len() >= MAX_PLUGINS {
                     break 'outer;
                 }
@@ -1007,9 +1056,14 @@ impl Host {
         }
     }
 
-    /// Enable/disable a plugin and remember the choice.
+    /// Enable/disable a plugin and remember the choice. Keep the legacy
+    /// unit-returning API, but surface persistence failures to the UI instead
+    /// of silently dropping them.
     pub fn set_enabled(&mut self, pi: usize, enabled: bool) {
-        let _ = self.try_set_enabled(pi, enabled);
+        if let Err(err) = self.try_set_enabled(pi, enabled) {
+            self.start_errors
+                .insert(pi, format!("Could not save plugin preference: {err}"));
+        }
     }
 
     pub fn try_set_enabled(&mut self, pi: usize, enabled: bool) -> std::io::Result<()> {
@@ -1019,7 +1073,12 @@ impl Host {
                 "Plugin not found",
             ));
         };
-        let mut disabled = load_disabled(&self.config_path);
+        let mut disabled = load_disabled(&self.config_path).map_err(|err| {
+            std::io::Error::new(
+                err.kind(),
+                format!("Cannot read plugin preferences: {err}"),
+            )
+        })?;
         let key = slug(&p.name);
         if enabled {
             disabled.remove(&key);
@@ -1090,6 +1149,28 @@ mod tests {
         format!(
             r#"{{"name":"{name}","version":"1.0.0","description":"d","command":["sh","-c","cat"],"commands":[{{"id":"a","title":"Do A","keys":"ctrl+alt+a"}}]{extra}}}"#
         )
+    }
+
+    #[test]
+    fn damaged_disabled_settings_are_not_silently_ignored() {
+        let path = std::env::temp_dir().join(format!(
+            "termed-damaged-plugin-settings-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_disabled(&path).is_err());
+
+        std::fs::write(&path, r#"{"disabled":["ok", 7]}"#).unwrap();
+        assert!(load_disabled(&path).is_err());
+
+        std::fs::write(&path, "[]").unwrap();
+        assert!(load_disabled(&path).is_err());
+
+        std::fs::write(&path, r#"{"disabled":["ok"]}"#).unwrap();
+        let disabled = load_disabled(&path).unwrap();
+        assert!(disabled.contains("ok"));
+        assert_eq!(disabled.len(), 1);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

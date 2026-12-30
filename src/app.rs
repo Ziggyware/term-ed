@@ -790,6 +790,10 @@ impl App {
 
     /// Give keyboard focus to terminal `id` and raise its window.
     fn focus_terminal(&mut self, id: u64) {
+        if !self.terminals.iter().any(|t| t.id == id) {
+            self.dock.focused = None;
+            return;
+        }
         for t in &mut self.terminals {
             t.focused = t.id == id;
         }
@@ -958,8 +962,7 @@ impl App {
             if line.contains('\n') {
                 self.toast("Paste one command at a time into the terminal", ToastKind::Info);
             } else if let Some(term) = self.terminals.iter_mut().find(|t| t.focused) {
-                term.input.insert_str(term.input_cursor, line);
-                term.input_cursor += line.len();
+                term.insert_text(line);
             }
             return;
         }
@@ -1598,20 +1601,30 @@ impl App {
             }
             Save => self.save_active(),
             SaveAll => {
-                let mut n = 0;
-                let mut saved = Vec::new();
-                for e in &mut self.editors {
-                    if e.doc.is_dirty() && e.doc.path.is_some() && e.doc.save().is_ok() {
-                        n += 1;
-                        if let Some(p) = &e.doc.path {
-                            saved.push(p.clone());
-                        }
-                    }
+                let (saved, errors, untitled) = self.save_dirty_documents();
+                let had_errors = !errors.is_empty();
+                let mut problems = errors;
+                if untitled > 0 {
+                    problems.push(format!(
+                        "{untitled} untitled buffer(s) still need Save As"
+                    ));
                 }
-                self.toast(format!("Saved {n} file(s)"), ToastKind::Success);
-                for path in saved {
-                    self.plugins
-                        .broadcast("save", json!({ "path": path.to_string_lossy() }));
+                if !problems.is_empty() {
+                    self.toast(
+                        format!(
+                            "Save All: {saved} file(s) saved; {}",
+                            problems.join("; ")
+                        ),
+                        if had_errors {
+                            ToastKind::Error
+                        } else {
+                            ToastKind::Info
+                        },
+                    );
+                } else if saved > 0 {
+                    self.toast(format!("Saved {saved} file(s)"), ToastKind::Success);
+                } else {
+                    self.toast("No unsaved files to save", ToastKind::Info);
                 }
             }
             CloseTab => self.request_close(PendingClose::Tab(self.active)),
@@ -1885,6 +1898,8 @@ impl App {
         if self.editors.is_empty() {
             return;
         }
+        // Keep the active index valid even after external tab/plugin updates.
+        self.active = self.active.min(self.editors.len() - 1);
         if cmd == Paste {
             let text = self.clipboard.get();
             let text = crate::clipboard::paste_text(&text);
@@ -2705,6 +2720,45 @@ impl App {
             }
             Err(err) => self.toast(format!("Save failed: {err:#}"), ToastKind::Error),
         }
+    }
+
+    /// Save all dirty, path-backed documents without hiding individual
+    /// failures. Returns the saved count, error messages, and the number of
+    /// untitled buffers that still need an explicit Save As.
+    fn save_dirty_documents(&mut self) -> (usize, Vec<String>, usize) {
+        let mut saved = 0;
+        let mut paths = Vec::new();
+        let mut errors = Vec::new();
+        let mut untitled = 0;
+        for e in &mut self.editors {
+            if !e.doc.is_dirty() {
+                continue;
+            }
+            let name = e.doc.name();
+            let Some(path) = e.doc.path.clone() else {
+                untitled += 1;
+                continue;
+            };
+            match e.doc.save() {
+                Ok(()) => {
+                    saved += 1;
+                    paths.push(path);
+                }
+                Err(err) => errors.push(format!("{name}: {err:#}")),
+            }
+        }
+        if saved > 0 {
+            self.project_files = None;
+        }
+        // Match the single-file save path: notify LSP clients as well as
+        // plugins after every successful write, including Save All and agent
+        // handoff. The editor borrow has ended before these &mut self calls.
+        for path in &paths {
+            self.lsp_did_save(path);
+            self.plugins
+                .broadcast("save", json!({ "path": path.to_string_lossy() }));
+        }
+        (saved, errors, untitled)
     }
 
     fn request_close(&mut self, what: PendingClose) {
@@ -5522,8 +5576,12 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        // Cursor positions in the agent input are character offsets, not
+        // UTF-8 byte offsets. Keep that invariant on every error path so a
+        // restored non-ASCII prompt remains editable.
+        let input_chars = text.chars().count();
         if text.len() > 32 * 1024 {
-            self.agent.cursor = text.len();
+            self.agent.cursor = input_chars;
             self.agent.input = text;
             self.toast("Task text exceeds 32 KiB; split the goal or reference files so descendants receive the full goal",ToastKind::Error);
             return;
@@ -5533,20 +5591,35 @@ impl App {
             match crate::skills::required_context(&self.skills, &self.agent.options.skills) {
                 Ok(context) => context,
                 Err(e) => {
-                    self.agent.cursor = text.len();
+                    self.agent.cursor = input_chars;
                     self.agent.input = text;
                     self.toast(format!("Cannot start agent: {e:#}"), ToastKind::Error);
                     return;
                 }
             };
-        self.setup_bridge();
-        // The agent reads files from disk: save your work first.
-        let mut saved = 0;
-        for e in &mut self.editors {
-            if e.doc.is_dirty() && e.doc.path.is_some() && e.doc.save().is_ok() {
-                saved += 1;
+        // The agent reads files from disk: save your work first. If any write
+        // fails, or a dirty buffer has no path, restore the prompt and stop
+        // instead of starting with stale or incomplete on-disk contents.
+        let (saved, errors, untitled) = self.save_dirty_documents();
+        if !errors.is_empty() || untitled > 0 {
+            self.agent.cursor = input_chars;
+            self.agent.input = text.clone();
+            let mut reasons = errors;
+            if untitled > 0 {
+                reasons.push(format!(
+                    "{untitled} untitled buffer(s) require Save As"
+                ));
             }
+            self.toast(
+                format!(
+                    "Cannot start agent until files are saved: {}",
+                    reasons.join("; ")
+                ),
+                ToastKind::Error,
+            );
+            return;
         }
+        self.setup_bridge();
         if saved > 0 {
             self.toast(
                 format!("Saved {saved} file(s) so the agent sees them"),
@@ -5871,16 +5944,26 @@ fn git_branch(root: &Path) -> Option<String> {
 
 impl App {
     pub(crate) fn save_all_dirty(&mut self) {
-        let mut saved = Vec::new();
-        for e in &mut self.editors {
-            if e.doc.is_dirty() && e.doc.path.is_some() && e.doc.save().is_ok() {
-                if let Some(p) = &e.doc.path {
-                    saved.push(p.clone());
-                }
-            }
+        let (saved, errors, untitled) = self.save_dirty_documents();
+        let had_errors = !errors.is_empty();
+        let mut problems = errors;
+        if untitled > 0 {
+            problems.push(format!(
+                "{untitled} untitled buffer(s) still need Save As"
+            ));
         }
-        for path in saved {
-            self.lsp_did_save(&path);
+        if !problems.is_empty() {
+            self.toast(
+                format!(
+                    "Autosave: {saved} file(s) saved; {}",
+                    problems.join("; ")
+                ),
+                if had_errors {
+                    ToastKind::Error
+                } else {
+                    ToastKind::Info
+                },
+            );
         }
     }
 

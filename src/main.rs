@@ -127,6 +127,15 @@ fn main() -> Result<()> {
     if let Some(address) = &args.mcp_bridge {
         return termed::tool_bridge::run_stdio(address);
     }
+    // Reject invalid display options before opening files, starting plugins,
+    // or launching a local inference service.
+    let dpi_scale = args
+        .dpi
+        .map(|dpi| {
+            termed::graphics::clamp_dpi_scale(dpi)
+                .ok_or_else(|| anyhow::anyhow!("--dpi must be a positive number (1.0–4.0)"))
+        })
+        .transpose()?;
     // ONNX runtime configuration: settings defaults plus CLI overrides.
     let mut onnx = termed::config::OnnxConfig::default();
     apply_onnx_cli(&args, &mut onnx);
@@ -228,24 +237,11 @@ fn main() -> Result<()> {
     // Warm up the grammar set so the first frame is instant.
     let _ = highlight::syntax_set();
     let mut app = App::new(root, files, &args.theme, args.nerd_font);
-    if app.preferences.agent.read_only
-        || app.preferences.agent.commands == termed::config::CommandPolicy::Deny
-    {
-        app.preferences.agent.read_only = false;
-        if app.preferences.agent.commands == termed::config::CommandPolicy::Deny {
-            app.preferences.agent.commands = termed::config::CommandPolicy::Ask;
-        }
-        let _ = app.agent.configure(
-            app.preferences.agent.clone(),
-            termed::skills::context(&app.skills, &app.preferences.agent.skills),
-        );
-        let _ = app.preferences.save(&app.explorer.root);
-    }
+    // Saved read-only and command policies are security boundaries, not
+    // startup compatibility switches. Apply CLI overrides without weakening
+    // them, and configure once with the discovered skill context intact.
     if args.local {
         app.preferences.agent.use_local();
-        app.agent
-            .configure(app.preferences.agent.clone(), String::new())
-            .map_err(anyhow::Error::msg)?;
     }
     if let Some(endpoint) = &args.local_endpoint {
         app.preferences.agent.local_endpoint = endpoint.clone();
@@ -258,8 +254,9 @@ fn main() -> Result<()> {
         .agent
         .validate()
         .map_err(anyhow::Error::msg)?;
+    let skill_context = termed::skills::context(&app.skills, &app.preferences.agent.skills);
     app.agent
-        .configure(app.preferences.agent.clone(), String::new())
+        .configure(app.preferences.agent.clone(), skill_context)
         .map_err(anyhow::Error::msg)?;
 
     if let Some(port) = args.agui_port.or(app.preferences.agui_port) {
@@ -285,10 +282,9 @@ fn main() -> Result<()> {
     if args.no_toolbar {
         app.settings.toolbar = Some(false);
     }
-    if let Some(dpi) = args.dpi {
-        app.graphics.dpi_scale = termed::graphics::clamp_dpi_scale(dpi)
-            .ok_or_else(|| anyhow::anyhow!("--dpi must be a positive number (1.0–4.0)"))?;
-        app.preferences.editor.dpi_scale = app.graphics.dpi_scale;
+    if let Some(dpi) = dpi_scale {
+        app.graphics.dpi_scale = dpi;
+        app.preferences.editor.dpi_scale = dpi;
     }
 
     let mut terminal = ratatui::init();

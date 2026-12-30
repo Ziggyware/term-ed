@@ -119,9 +119,37 @@ pub fn hex(s: &str) -> Color {
 }
 
 fn hex_rgb(s: &str) -> (u8, u8, u8) {
-    let s = s.trim_start_matches('#');
-    let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0);
-    (p(0), p(2), p(4))
+    // Parse bytes rather than slicing at arbitrary UTF-8 offsets. Theme and
+    // icon strings are data too: malformed or non-ASCII input must not panic
+    // the editor while it is deriving a palette.
+    let s = s.trim().trim_start_matches('#');
+    let digits = s.as_bytes();
+    let nibble = |byte: u8| -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    };
+    let pair = |offset: usize| -> Option<u8> {
+        let high = nibble(*digits.get(offset)?)?;
+        let low = nibble(*digits.get(offset + 1)?)?;
+        Some((high << 4) | low)
+    };
+    let parse = || -> Option<(u8, u8, u8)> {
+        match digits.len() {
+            3 => {
+                let r = nibble(digits[0])?;
+                let g = nibble(digits[1])?;
+                let b = nibble(digits[2])?;
+                Some(((r << 4) | r, (g << 4) | g, (b << 4) | b))
+            }
+            6 | 8 => Some((pair(0)?, pair(2)?, pair(4)?)),
+            _ => None,
+        }
+    };
+    parse().unwrap_or((0, 0, 0))
 }
 
 fn shex(s: &str) -> SColor {
@@ -616,6 +644,19 @@ fn derive_palette(theme: &Theme) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_hex_colors_fall_back_without_panicking() {
+        assert_eq!(hex_rgb("#fff"), (255, 255, 255));
+        assert_eq!(hex_rgb("  #12abEF80 "), (0x12, 0xab, 0xef));
+        assert_eq!(hex_rgb("#12"), (0, 0, 0));
+        assert_eq!(hex_rgb("#gg0000"), (0, 0, 0));
+        assert_eq!(hex_rgb("é12345"), (0, 0, 0));
+        assert_eq!(
+            hex("#00ff00"),
+            ratatui::style::Color::Rgb(0, 255, 0)
+        );
+    }
 
     #[test]
     fn every_theme_loads() {
