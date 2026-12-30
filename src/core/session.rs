@@ -38,13 +38,26 @@ pub struct ExplorerRow {
     pub is_archive: bool,
     pub expanded: bool,
     pub selected: bool,
+    /// Open in a tab with unsaved changes.
+    pub dirty: bool,
+    /// The active editor's file.
+    pub active: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct PaletteView {
     pub mode: PaletteMode,
     pub title: &'static str,
+    /// Display input, already masked when `secret` (never the raw secret).
     pub input: String,
+    pub cursor: usize,
+    pub input_selected: bool,
+    pub secret: bool,
+    pub placeholder: &'static str,
+    /// Selected row's hint, shown as a footer in managed modes.
+    pub footer_hint: String,
+    /// Managed modes suppress inline hints (footer carries them).
+    pub managed: bool,
     pub items: Vec<PaletteItem>,
     pub selected: usize,
 }
@@ -56,6 +69,70 @@ pub struct PaletteItem {
     pub label: String,
     pub hint: String,
     pub selected: bool,
+    /// Char positions in `label` that matched the query.
+    pub match_positions: Vec<usize>,
+}
+
+/// One flattened row of the search-in-files results tree.
+#[derive(Clone, Debug)]
+pub struct SearchRow {
+    pub is_file: bool,
+    pub rel: String,
+    pub path: PathBuf,
+    pub file_index: usize,
+    pub match_index: usize,
+    pub line: usize,
+    pub text: String,
+    pub hit_start: usize,
+    pub hit_end: usize,
+    pub count: usize,
+    pub collapsed: bool,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchView {
+    pub visible: bool,
+    pub replace: bool,
+    pub query: String,
+    pub replacement: String,
+    pub root: String,
+    pub dirs: String,
+    pub filter: String,
+    pub limit: String,
+    /// Focused field name: query/replace/root/dirs/filter/limit.
+    pub field: &'static str,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+    pub error: bool,
+    pub status: String,
+    pub rows: Vec<SearchRow>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TerminalView {
+    pub id: u64,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub input: String,
+    pub input_cursor: usize,
+    pub focused: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CompletionView {
+    pub items: Vec<(String, String)>,
+    pub selected: usize,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct IntelliView {
+    pub completion: Option<CompletionView>,
+    pub hover: Option<String>,
+    pub signature: Option<String>,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -77,6 +154,10 @@ pub struct FindView {
 pub struct AgentLine {
     pub kind: &'static str,
     pub text: String,
+    /// Transcript entry index (permission buttons answer by entry).
+    pub entry: usize,
+    /// Permission options (option id, label, chosen).
+    pub options: Vec<(String, String, bool)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -88,7 +169,11 @@ pub struct AgentView {
     pub model_label: Option<String>,
     pub context_label: Option<String>,
     pub input: String,
+    pub input_cursor: usize,
     pub lines: Vec<AgentLine>,
+    /// Seconds the current turn has run / been silent (stall visibility).
+    pub turn_secs: Option<u64>,
+    pub idle_secs: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +225,13 @@ pub struct LineView {
     pub spans: Vec<SpanView>,
     pub is_cursor_line: bool,
     pub bookmark: bool,
+    /// Worst diagnostic severity on this line (1=error, 2=warning, 0=none).
+    pub diag_severity: u8,
+    /// Diagnostic char ranges on this line.
+    pub diag_ranges: Vec<(usize, usize, u8)>,
+    /// Bracket chars on this line: (char col, nesting depth) for
+    /// desktop bracket-pair colorization (UE-30; TUI already paints it).
+    pub brackets: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -169,6 +261,23 @@ pub struct SessionView {
     pub reduced_motion: bool,
     pub zoom: f32,
     pub bookmark_count: usize,
+    /// UE round 2 view toggles, shared by both surfaces.
+    pub cursor_line_highlight: bool,
+    pub relative_line_numbers: bool,
+    pub bracket_pair_highlight: bool,
+    /// Matching bracket pair ((line,col),(line,col)) for the caret.
+    pub bracket_pair: Option<((usize, usize), (usize, usize))>,
+    pub search: SearchView,
+    pub terminals: Vec<TerminalView>,
+    pub intelli: IntelliView,
+    pub minimap: bool,
+    pub word_wrap: bool,
+    pub line_numbers: bool,
+    pub recent_files: Vec<String>,
+    /// Active editor is an image/archive preview (kind label), if any.
+    pub preview: Option<String>,
+    /// Breadcrumb segments with the path each segment reveals.
+    pub crumb_paths: Vec<(String, PathBuf)>,
 }
 
 fn palette_title(mode: PaletteMode) -> &'static str {
@@ -240,20 +349,11 @@ fn encoding_label(encoding: TextEncoding) -> &'static str {
 /// content and order come from here.
 fn agent_lines(app: &App) -> Vec<AgentLine> {
     let mut out = Vec::new();
-    for entry in &app.agent.entries {
-        match entry {
-            Entry::User(text) => out.push(AgentLine {
-                kind: "user",
-                text: text.clone(),
-            }),
-            Entry::Agent(text) => out.push(AgentLine {
-                kind: "agent",
-                text: text.clone(),
-            }),
-            Entry::Thought(text) => out.push(AgentLine {
-                kind: "thought",
-                text: text.clone(),
-            }),
+    for (entry_idx, entry) in app.agent.entries.iter().enumerate() {
+        let (kind, text, options) = match entry {
+            Entry::User(text) => ("user", text.clone(), Vec::new()),
+            Entry::Agent(text) => ("agent", text.clone(), Vec::new()),
+            Entry::Thought(text) => ("thought", text.clone(), Vec::new()),
             Entry::Tool(card) => {
                 let mut text = format!("{} — {:?}", card.title, card.status);
                 if let Some(body) = &card.text {
@@ -262,35 +362,89 @@ fn agent_lines(app: &App) -> Vec<AgentLine> {
                         text.push_str(body);
                     }
                 }
-                out.push(AgentLine { kind: "tool", text });
+                ("tool", text, Vec::new())
             }
-            Entry::Plan(items) => {
-                let text = items
+            Entry::Plan(items) => (
+                "plan",
+                items
                     .iter()
                     .map(|(title, status)| format!("{status:?}  {title}"))
                     .collect::<Vec<_>>()
-                    .join("\n");
-                out.push(AgentLine { kind: "plan", text });
-            }
-            Entry::Permission(card) => {
-                let options = card
-                    .options
+                    .join("\n"),
+                Vec::new(),
+            ),
+            Entry::Permission(card) => (
+                "permission",
+                card.title.clone(),
+                card.options
                     .iter()
-                    .map(|(_, label, _)| label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" / ");
-                out.push(AgentLine {
-                    kind: "permission",
-                    text: format!("{}\n{options}", card.title),
-                });
-            }
-            Entry::Notice { text, error } => out.push(AgentLine {
-                kind: if *error { "error" } else { "notice" },
-                text: text.clone(),
-            }),
-        }
+                    .map(|(id, label, _)| {
+                        (
+                            id.clone(),
+                            label.clone(),
+                            card.chosen.as_deref() == Some(id.as_str()),
+                        )
+                    })
+                    .collect(),
+            ),
+            Entry::Notice { text, error } => (
+                if *error { "error" } else { "notice" },
+                text.clone(),
+                Vec::new(),
+            ),
+        };
+        out.push(AgentLine {
+            kind,
+            text,
+            entry: entry_idx,
+            options,
+        });
     }
     out
+}
+
+fn palette_placeholder(mode: PaletteMode) -> &'static str {
+    match mode {
+        PaletteMode::Commands => "Type a command",
+        PaletteMode::Files => "Search files by name (fuzzy)",
+        PaletteMode::GotoLine => "line[:column]",
+        PaletteMode::Themes => "Select a color theme (up/down to preview)",
+        PaletteMode::Languages => "Select language mode",
+        PaletteMode::AgentModels => "Choose a model (free ones first)",
+        PaletteMode::AgentPicker => "Choose an AI agent",
+        PaletteMode::SaveAs => "path/relative/to/project",
+        PaletteMode::Input => "Enter a value; empty restores the default",
+        PaletteMode::ContextMenu => "Filter actions",
+        PaletteMode::Locations => "Filter references",
+        PaletteMode::Inspect => "Enter to close",
+        PaletteMode::Backends => "Enter to change",
+        PaletteMode::Review => "Enter to open; every change needs approval",
+        PaletteMode::LspList => "Filter results",
+        PaletteMode::OptionPicker => "Choose an option",
+        _ => "Filter options",
+    }
+}
+
+fn palette_managed(mode: PaletteMode) -> bool {
+    matches!(
+        mode,
+        PaletteMode::Settings
+            | PaletteMode::AgentSettings
+            | PaletteMode::SubAgents
+            | PaletteMode::SubAgentSettings
+            | PaletteMode::Skills
+            | PaletteMode::SkillActions
+            | PaletteMode::PluginActions
+            | PaletteMode::Plugins
+            | PaletteMode::ContextMenu
+            | PaletteMode::Locations
+            | PaletteMode::Inspect
+            | PaletteMode::Backends
+            | PaletteMode::Review
+            | PaletteMode::LspList
+            | PaletteMode::OptionPicker
+            | PaletteMode::Keybindings
+    )
 }
 
 /// Snapshot the whole session for one frame.
@@ -324,25 +478,51 @@ pub fn snapshot(app: &App) -> SessionView {
             is_archive: e.is_archive,
             expanded: app.explorer.expanded.contains(&e.path),
             selected: index == app.explorer.selected,
+            dirty: app
+                .editors
+                .iter()
+                .any(|ed| ed.doc.path.as_deref() == Some(e.path.as_path()) && ed.doc.is_dirty()),
+            active: app.editor().and_then(|ed| ed.doc.path.as_deref()) == Some(e.path.as_path()),
         })
         .collect();
 
-    let palette = app.palette.as_ref().map(|p| PaletteView {
-        mode: p.mode,
-        title: palette_title(p.mode),
-        input: p.input.clone(),
-        selected: p.selected,
-        items: p
+    let palette = app.palette.as_ref().map(|p| {
+        let secret =
+            p.mode == PaletteMode::Input && app.management.edit.as_ref().is_some_and(|e| e.secret);
+        let footer_hint = p
             .filtered
-            .iter()
-            .enumerate()
-            .map(|(position, scored)| PaletteItem {
-                position,
-                label: p.items.get(scored.index).cloned().unwrap_or_default(),
-                hint: p.hints.get(scored.index).cloned().unwrap_or_default(),
-                selected: position == p.selected,
-            })
-            .collect(),
+            .get(p.selected)
+            .and_then(|scored| p.hints.get(scored.index))
+            .cloned()
+            .unwrap_or_default();
+        PaletteView {
+            mode: p.mode,
+            title: palette_title(p.mode),
+            input: if secret {
+                "\u{2022}".repeat(p.input.chars().count())
+            } else {
+                p.input.clone()
+            },
+            cursor: p.cursor,
+            input_selected: p.input_selected,
+            secret,
+            placeholder: palette_placeholder(p.mode),
+            footer_hint,
+            managed: palette_managed(p.mode),
+            selected: p.selected,
+            items: p
+                .filtered
+                .iter()
+                .enumerate()
+                .map(|(position, scored)| PaletteItem {
+                    position,
+                    label: p.items.get(scored.index).cloned().unwrap_or_default(),
+                    hint: p.hints.get(scored.index).cloned().unwrap_or_default(),
+                    selected: position == p.selected,
+                    match_positions: scored.positions.clone(),
+                })
+                .collect(),
+        }
     });
 
     let (cursor, selection, line_count, breadcrumbs) = match app.editor() {
@@ -430,7 +610,10 @@ pub fn snapshot(app: &App) -> SessionView {
             model_label: app.agent.model_label(),
             context_label: app.agent_context_label(),
             input: app.agent.input.clone(),
+            input_cursor: app.agent.cursor,
             lines: agent_lines(app),
+            turn_secs: app.agent.turn_started.map(|t| t.elapsed().as_secs()),
+            idle_secs: app.agent.idle_for().as_secs(),
         },
         dialog: app.dialog.as_ref().map(|d| DialogView {
             title: d.title.clone(),
@@ -456,6 +639,165 @@ pub fn snapshot(app: &App) -> SessionView {
         reduced_motion: app.reduced_motion,
         zoom: app.zoom,
         bookmark_count: app.bookmarks.len(),
+        cursor_line_highlight: app.cursor_line_highlight,
+        relative_line_numbers: app.relative_line_numbers,
+        bracket_pair_highlight: app.bracket_pair_highlight,
+        bracket_pair: if app.bracket_pair_highlight {
+            app.editor().and_then(|e| e.bracket_pair())
+        } else {
+            None
+        },
+        search: search_view(app),
+        terminals: app
+            .terminals
+            .iter()
+            .map(|t| TerminalView {
+                id: t.id,
+                title: t.title.clone(),
+                lines: t.lines.clone(),
+                input: t.input.clone(),
+                input_cursor: t.input_cursor,
+                focused: t.focused,
+            })
+            .collect(),
+        intelli: IntelliView {
+            completion: app.lsp.completion.as_ref().map(|c| CompletionView {
+                items: c
+                    .filtered
+                    .iter()
+                    .filter_map(|i| c.items.get(*i))
+                    .map(|item| (item.label.clone(), item.detail.clone()))
+                    .collect(),
+                selected: c.selected,
+                detail: c
+                    .filtered
+                    .get(c.selected)
+                    .and_then(|i| c.items.get(*i))
+                    .map(|item| {
+                        if item.documentation.is_empty() {
+                            item.detail.clone()
+                        } else {
+                            item.documentation.clone()
+                        }
+                    })
+                    .unwrap_or_default(),
+            }),
+            hover: app.lsp.hover.as_ref().map(|h| h.text.clone()),
+            signature: app.lsp.signature.clone(),
+            status: app.lsp.status.clone(),
+        },
+        minimap: app.settings.minimap,
+        word_wrap: app.word_wrap(),
+        line_numbers: app.settings.line_numbers,
+        recent_files: app.recent_files.clone(),
+        preview: app.editor().and_then(|e| match &e.doc.preview {
+            Some(crate::document::Preview::Image(_)) => Some("image".to_owned()),
+            Some(crate::document::Preview::Archive(_)) => Some("archive".to_owned()),
+            Some(crate::document::Preview::Text(_)) => Some("preview".to_owned()),
+            None => None,
+        }),
+        crumb_paths: crumb_paths(app),
+    }
+}
+
+fn crumb_paths(app: &App) -> Vec<(String, PathBuf)> {
+    let Some(path) = app.editor().and_then(|e| e.doc.path.clone()) else {
+        return Vec::new();
+    };
+    let rel = path.strip_prefix(&app.explorer.root).unwrap_or(&path);
+    let mut cur = app.explorer.root.clone();
+    let mut out = vec![(app.explorer.root_name(), cur.clone())];
+    for c in rel.components() {
+        cur = cur.join(c);
+        out.push((c.as_os_str().to_string_lossy().into_owned(), cur.clone()));
+    }
+    out
+}
+
+fn search_view(app: &App) -> SearchView {
+    use crate::app::SearchField;
+    let s = &app.search;
+    let mut rows = Vec::new();
+    for (fi, file) in s.results.files.iter().enumerate() {
+        let collapsed = s.collapsed.contains(&file.path);
+        rows.push(SearchRow {
+            is_file: true,
+            rel: file.rel.clone(),
+            path: file.path.clone(),
+            file_index: fi,
+            match_index: 0,
+            line: 0,
+            text: String::new(),
+            hit_start: 0,
+            hit_end: 0,
+            count: file.matches.len(),
+            collapsed,
+            selected: s.selected == Some((fi, usize::MAX)),
+        });
+        if !collapsed {
+            for (mi, hit) in file.matches.iter().enumerate() {
+                rows.push(SearchRow {
+                    is_file: false,
+                    rel: file.rel.clone(),
+                    path: file.path.clone(),
+                    file_index: fi,
+                    match_index: mi,
+                    line: hit.line,
+                    text: hit.text.clone(),
+                    hit_start: hit.start,
+                    hit_end: hit.end,
+                    count: 0,
+                    collapsed: false,
+                    selected: s.selected == Some((fi, mi)),
+                });
+            }
+        }
+    }
+    let status = if let Some(err) = &s.error_message {
+        err.clone()
+    } else if s.job.is_some() {
+        format!(
+            "Searching\u{2026} {} matches in {} files",
+            s.results.matches,
+            s.results.files.len()
+        )
+    } else if s.query.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} matches in {} files{}",
+            s.results.matches,
+            s.results.files.len(),
+            if s.results.truncated {
+                " (truncated)"
+            } else {
+                ""
+            }
+        )
+    };
+    SearchView {
+        visible: s.visible,
+        replace: s.replace,
+        query: s.query.clone(),
+        replacement: s.replacement.clone(),
+        root: s.root.clone(),
+        dirs: s.dirs.clone(),
+        filter: s.filter.clone(),
+        limit: s.limit_input.clone(),
+        field: match s.field {
+            SearchField::Query => "query",
+            SearchField::Replace => "replace",
+            SearchField::Root => "root",
+            SearchField::Dirs => "dirs",
+            SearchField::Filter => "filter",
+            SearchField::Limit => "limit",
+        },
+        case_sensitive: s.case_sensitive,
+        whole_word: s.whole_word,
+        regex: s.regex,
+        error: s.error,
+        status,
+        rows,
     }
 }
 
@@ -488,6 +830,18 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         Instant::now() + std::time::Duration::from_millis(8),
     );
     let cursor_line = editor.cursor().0;
+    let diags: Vec<(usize, usize, usize, u8)> = editor
+        .doc
+        .path
+        .as_deref()
+        .map(|path| {
+            app.lsp
+                .diagnostics_for(path)
+                .iter()
+                .map(|d| (d.line, d.col, d.end_col, d.severity))
+                .collect()
+        })
+        .unwrap_or_default();
     (top..=bottom)
         .map(|line| {
             let text = editor.doc.line_str(line);
@@ -514,6 +868,22 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                 spans,
                 is_cursor_line: line == cursor_line,
                 bookmark: bookmarked.contains(&line),
+                diag_severity: diags
+                    .iter()
+                    .filter(|d| d.0 == line)
+                    .map(|d| d.3)
+                    .min()
+                    .unwrap_or(0),
+                diag_ranges: diags
+                    .iter()
+                    .filter(|d| d.0 == line)
+                    .map(|d| (d.1, d.2.max(d.1 + 1), d.3))
+                    .collect(),
+                brackets: editor
+                    .hl
+                    .line(line)
+                    .map(|hl| hl.brackets.iter().map(|b| (b.col, b.depth)).collect())
+                    .unwrap_or_default(),
             }
         })
         .collect()

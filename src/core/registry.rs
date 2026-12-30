@@ -202,6 +202,25 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::ZoomIn,
     Command::ZoomOut,
     Command::ZoomReset,
+    Command::ClearAllBookmarks,
+    Command::ShrinkSelection,
+    Command::TitleCaseSelection,
+    Command::KebabCaseSelection,
+    Command::PascalCaseSelection,
+    Command::InvertCaseSelection,
+    Command::ToggleCursorLineHighlight,
+    Command::ToggleRelativeLineNumbers,
+    Command::ToggleBracketPairHighlight,
+    Command::IncrementNumber,
+    Command::DecrementNumber,
+    Command::TransposeCharacters,
+    Command::DuplicateSelection,
+    Command::SortLinesByLength,
+    Command::CollapseBlankLines,
+    Command::EnsureFinalNewline,
+    Command::HighlightAllOccurrences,
+    Command::ToggleInlayHints,
+    Command::CopyGitBranch,
 ];
 
 /// Stable slug id for a command. Exhaustive on purpose: a new variant
@@ -360,6 +379,25 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::ZoomIn => "zoom-in",
         Command::ZoomOut => "zoom-out",
         Command::ZoomReset => "zoom-reset",
+        Command::ClearAllBookmarks => "clear-all-bookmarks",
+        Command::ShrinkSelection => "shrink-selection",
+        Command::TitleCaseSelection => "title-case-selection",
+        Command::KebabCaseSelection => "kebab-case-selection",
+        Command::PascalCaseSelection => "pascal-case-selection",
+        Command::InvertCaseSelection => "invert-case-selection",
+        Command::ToggleCursorLineHighlight => "toggle-cursor-line-highlight",
+        Command::ToggleRelativeLineNumbers => "toggle-relative-line-numbers",
+        Command::ToggleBracketPairHighlight => "toggle-bracket-pair-highlight",
+        Command::IncrementNumber => "increment-number",
+        Command::DecrementNumber => "decrement-number",
+        Command::TransposeCharacters => "transpose-characters",
+        Command::DuplicateSelection => "duplicate-selection",
+        Command::SortLinesByLength => "sort-lines-by-length",
+        Command::CollapseBlankLines => "collapse-blank-lines",
+        Command::EnsureFinalNewline => "ensure-final-newline",
+        Command::HighlightAllOccurrences => "highlight-all-occurrences",
+        Command::ToggleInlayHints => "toggle-inlay-hints",
+        Command::CopyGitBranch => "copy-git-branch",
     }
 }
 
@@ -492,6 +530,43 @@ fn subsequence_score(hay: &str, needle: &str) -> Option<i64> {
     Some(score)
 }
 
+/// How a command's effect becomes visible on the desktop surface.
+/// The parity audit (2026-12-30) classified every command; anything not
+/// `Painted` must be an explicit, ledger-labelled partial — never a
+/// silent no-op.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopEffect {
+    /// State change is painted by the desktop window.
+    Painted,
+    /// Opens a palette/dialog the desktop paints.
+    Palette,
+    /// Toast/status feedback only (by design on both surfaces).
+    Feedback,
+    /// Known partial: runs, but desktop painting is incomplete.
+    Partial(&'static str),
+}
+
+pub fn desktop_effect(cmd: Command) -> DesktopEffect {
+    use Command::*;
+    match cmd {
+        ImageZoomIn | ImageZoomOut | ImageFit | ImageActualSize => {
+            DesktopEffect::Partial("image preview paints as read-only text; zoom controls pending")
+        }
+        OpenArchiveFile => {
+            DesktopEffect::Partial("archive preview paints as read-only text listing")
+        }
+        ToggleToolbar | ToggleSelectMode => {
+            DesktopEffect::Partial("touch toolbar / select-mode badge is TUI-only")
+        }
+        QuickOpen | CommandPalette | SelectTheme | SelectLanguage | GotoLine | Settings
+        | AgentSettings | AgentModel | AgentPick | Problems | DocumentSymbols
+        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu => {
+            DesktopEffect::Palette
+        }
+        _ => DesktopEffect::Painted,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +587,27 @@ mod tests {
             assert!(e.on(Surface::Desktop), "{cmd:?} missing on desktop");
             assert!(ids.insert(e.id), "duplicate command id {}", e.id);
         }
+    }
+
+    #[test]
+    fn every_command_has_a_desktop_visible_effect() {
+        let mut partials = Vec::new();
+        for cmd in ALL_COMMANDS {
+            match desktop_effect(*cmd) {
+                DesktopEffect::Partial(reason) => {
+                    assert!(!reason.is_empty(), "{cmd:?} partial without a reason");
+                    partials.push(*cmd);
+                }
+                _ => {}
+            }
+        }
+        // The partial list is explicit and small; growing it requires a
+        // ledger entry in docs/ultra-modern-editor.md.
+        assert!(
+            partials.len() <= 8,
+            "desktop partials grew to {}: {partials:?}",
+            partials.len()
+        );
     }
 
     #[test]

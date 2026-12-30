@@ -605,6 +605,11 @@ pub struct App {
     pub command_usage: std::collections::HashMap<&'static str, u32>,
     nav_history: Vec<(PathBuf, usize, usize)>,
     nav_index: Option<usize>,
+    /// UE round 2 shared state.
+    pub cursor_line_highlight: bool,
+    pub relative_line_numbers: bool,
+    pub bracket_pair_highlight: bool,
+    selection_stack: Vec<(u64, usize, usize)>,
 }
 
 impl App {
@@ -719,6 +724,10 @@ impl App {
             recent_files: Vec::new(),
             command_usage: std::collections::HashMap::new(),
             nav_history: Vec::new(),
+            cursor_line_highlight: true,
+            relative_line_numbers: false,
+            bracket_pair_highlight: true,
+            selection_stack: Vec::new(),
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -2210,6 +2219,162 @@ impl App {
                     ToastKind::Info,
                 );
             }
+            // ---- UE round 2 (UE-21..UE-40) ----
+            ClearAllBookmarks => {
+                let n = self.bookmarks.len();
+                self.bookmarks.clear();
+                self.toast(format!("Cleared {n} bookmark(s)"), ToastKind::Info);
+            }
+            ShrinkSelection => self.shrink_selection(),
+            TitleCaseSelection => self.transform_selection_text("Title Case", |t| {
+                t.split_inclusive(|c: char| !c.is_alphanumeric())
+                    .map(|w| {
+                        let mut cs = w.chars();
+                        match cs.next() {
+                            Some(f) => {
+                                f.to_uppercase().collect::<String>() + &cs.as_str().to_lowercase()
+                            }
+                            None => String::new(),
+                        }
+                    })
+                    .collect()
+            }),
+            KebabCaseSelection => self.transform_selection_text("kebab-case", |t| {
+                let mut out = String::new();
+                let mut prev_lower = false;
+                for c in t.chars() {
+                    if c.is_alphanumeric() {
+                        if c.is_uppercase() && prev_lower && !out.ends_with('-') {
+                            out.push('-');
+                        }
+                        out.extend(c.to_lowercase());
+                        prev_lower = c.is_lowercase() || c.is_numeric();
+                    } else {
+                        if !out.is_empty() && !out.ends_with('-') {
+                            out.push('-');
+                        }
+                        prev_lower = false;
+                    }
+                }
+                out.trim_matches('-').to_owned()
+            }),
+            PascalCaseSelection => self.transform_selection_text("PascalCase", |t| {
+                let mut out = String::new();
+                let mut upper_next = true;
+                for c in t.chars() {
+                    if c.is_alphanumeric() {
+                        if upper_next {
+                            out.extend(c.to_uppercase());
+                        } else {
+                            out.extend(c.to_lowercase());
+                        }
+                        upper_next = false;
+                    } else {
+                        upper_next = true;
+                    }
+                }
+                out
+            }),
+            InvertCaseSelection => self.transform_selection_text("Invert case", |t| {
+                t.chars()
+                    .flat_map(|c| {
+                        if c.is_uppercase() {
+                            c.to_lowercase().collect::<Vec<_>>()
+                        } else {
+                            c.to_uppercase().collect::<Vec<_>>()
+                        }
+                    })
+                    .collect()
+            }),
+            ToggleCursorLineHighlight => {
+                self.cursor_line_highlight = !self.cursor_line_highlight;
+                self.toast(
+                    format!(
+                        "Cursor line highlight {}",
+                        if self.cursor_line_highlight {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    ToastKind::Info,
+                );
+            }
+            ToggleRelativeLineNumbers => {
+                self.relative_line_numbers = !self.relative_line_numbers;
+                self.toast(
+                    format!(
+                        "Relative line numbers {}",
+                        if self.relative_line_numbers {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    ToastKind::Info,
+                );
+            }
+            ToggleBracketPairHighlight => {
+                self.bracket_pair_highlight = !self.bracket_pair_highlight;
+                self.toast(
+                    format!(
+                        "Bracket pair highlight {}",
+                        if self.bracket_pair_highlight {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    ToastKind::Info,
+                );
+            }
+            IncrementNumber => self.adjust_number(1),
+            DecrementNumber => self.adjust_number(-1),
+            TransposeCharacters => self.transpose_characters(),
+            DuplicateSelection => self.duplicate_selection(),
+            SortLinesByLength => {
+                self.transform_selected_lines("Sorted lines by length", |mut lines| {
+                    lines.sort_by_key(|l| l.chars().count());
+                    lines
+                })
+            }
+            CollapseBlankLines => self.transform_selected_lines("Collapsed blank lines", |lines| {
+                let mut out: Vec<String> = Vec::new();
+                let mut prev_blank = false;
+                for l in lines {
+                    let blank = l.trim().is_empty();
+                    if blank && prev_blank {
+                        continue;
+                    }
+                    prev_blank = blank;
+                    out.push(l);
+                }
+                out
+            }),
+            EnsureFinalNewline => self.ensure_final_newline(),
+            HighlightAllOccurrences => self.highlight_all_occurrences(),
+            ToggleInlayHints => {
+                self.preferences.intellisense.inlay_hints =
+                    !self.preferences.intellisense.inlay_hints;
+                self.toast(
+                    format!(
+                        "Inlay hints {}",
+                        if self.preferences.intellisense.inlay_hints {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    ToastKind::Info,
+                );
+            }
+            CopyGitBranch => match self.git_branch.clone() {
+                Some(b) => {
+                    self.clipboard.set(b.clone(), false);
+                    self.toast(format!("Copied branch {b}"), ToastKind::Success);
+                }
+                None => self.toast("No git branch for this workspace", ToastKind::Info),
+            },
         }
         if matches!(
             cmd,
@@ -3248,6 +3413,17 @@ impl App {
     }
 
     fn expand_selection(&mut self) {
+        // Remember the pre-expand selection so Shrink Selection (UE-22)
+        // can walk back down the same ladder.
+        if let Some(e) = self.editor() {
+            let entry = (e.doc.id, e.sel.anchor, e.sel.head);
+            if self.selection_stack.last() != Some(&entry) {
+                self.selection_stack.push(entry);
+                if self.selection_stack.len() > 64 {
+                    self.selection_stack.remove(0);
+                }
+            }
+        }
         let Some(e) = self.editor_mut() else { return };
         let total = e.doc.rope.len_chars();
         if e.sel.is_empty() {
@@ -3419,6 +3595,163 @@ impl App {
                 })
                 .collect()
         });
+    }
+
+    // ---- UE round 2 helpers ----
+    fn shrink_selection(&mut self) {
+        let Some(id) = self.editor().map(|e| e.doc.id) else {
+            return;
+        };
+        while let Some((doc, anchor, head)) = self.selection_stack.pop() {
+            if doc == id {
+                if let Some(e) = self.editor_mut() {
+                    let total = e.doc.rope.len_chars();
+                    e.sel = Selection::new(anchor.min(total), head.min(total));
+                }
+                return;
+            }
+        }
+        self.toast(
+            "Nothing to shrink — expand the selection first",
+            ToastKind::Info,
+        );
+    }
+
+    fn adjust_number(&mut self, delta: i64) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let text = e.doc.rope.to_string();
+        let chars: Vec<char> = text.chars().collect();
+        let head = e.sel.head.min(chars.len());
+        // Find the integer token touching the caret (digits, optional '-').
+        let mut start = head;
+        while start > 0 && chars[start - 1].is_ascii_digit() {
+            start -= 1;
+        }
+        let mut end = head;
+        while end < chars.len() && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        if start == end {
+            self.toast("Put the cursor on a number first", ToastKind::Info);
+            return;
+        }
+        let neg = start > 0
+            && chars[start - 1] == '-'
+            && (start < 2 || !chars[start - 2].is_alphanumeric());
+        let tok_start = if neg { start - 1 } else { start };
+        let raw: String = chars[tok_start..end].iter().collect();
+        let Ok(value) = raw.parse::<i64>() else {
+            self.toast("Number is too large to adjust", ToastKind::Info);
+            return;
+        };
+        let width = end - start;
+        let next = value + delta;
+        let rendered = if next >= 0 && raw.starts_with('0') && width > 1 {
+            format!("{next:0width$}")
+        } else {
+            next.to_string()
+        };
+        e.replace_range(tok_start, end, &rendered);
+        e.sel = Selection::caret(tok_start + rendered.chars().count());
+        self.toast(format!("{raw} -> {rendered}"), ToastKind::Success);
+    }
+
+    fn transpose_characters(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let total = e.doc.rope.len_chars();
+        let head = e.sel.head;
+        if total < 2 || head == 0 {
+            self.toast("Nothing to transpose here", ToastKind::Info);
+            return;
+        }
+        // VS Code semantics: at end of line swap the last two chars,
+        // otherwise swap the char before the caret with the one at it.
+        let (a, b) = if head >= total || e.doc.rope.char(head) == '\n' {
+            (head - 2, head - 1)
+        } else {
+            (head - 1, head)
+        };
+        if e.doc.rope.char(a) == '\n' || e.doc.rope.char(b) == '\n' {
+            self.toast("Nothing to transpose here", ToastKind::Info);
+            return;
+        }
+        let ca = e.doc.rope.char(a).to_string();
+        let cb = e.doc.rope.char(b).to_string();
+        e.replace_range(a, b + 1, &format!("{cb}{ca}"));
+        e.sel = Selection::caret(b + 1);
+    }
+
+    fn duplicate_selection(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        if e.sel.is_empty() {
+            self.toast(
+                "Select text to duplicate (Duplicate Line covers whole lines)",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let (start, end) = (e.sel.start(), e.sel.end());
+        let text = e.doc.rope.slice(start..end).to_string();
+        let n = text.chars().count();
+        e.replace_range(end, end, &text);
+        e.sel = Selection::new(end, end + n);
+        self.toast("Duplicated selection", ToastKind::Success);
+    }
+
+    fn ensure_final_newline(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let total = e.doc.rope.len_chars();
+        if total > 0 && e.doc.rope.char(total - 1) == '\n' {
+            self.toast("File already ends with a newline", ToastKind::Info);
+            return;
+        }
+        let head = e.sel.head;
+        e.replace_range(total, total, "\n");
+        e.sel = Selection::caret(head);
+        self.toast("Added final newline", ToastKind::Success);
+    }
+
+    fn highlight_all_occurrences(&mut self) {
+        let word = self
+            .editor()
+            .and_then(|e| {
+                if e.sel.is_empty() {
+                    e.word_at(e.sel.head)
+                        .map(|(s, en)| e.doc.rope.slice(s..en).to_string())
+                } else {
+                    Some(e.selected_text())
+                }
+            })
+            .unwrap_or_default();
+        if word.trim().is_empty() || word.contains('\n') {
+            self.toast("Put the cursor on a word first", ToastKind::Info);
+            return;
+        }
+        self.find.query = word.clone();
+        self.find.query_cursor = word.chars().count();
+        self.find.whole_word = true;
+        self.find.regex = false;
+        self.find.visible = true;
+        self.find.show_replace = false;
+        self.update_find();
+        let n = self.find.matches.len();
+        self.toast(format!("{n} occurrence(s) of {word}"), ToastKind::Info);
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -6770,6 +7103,11 @@ impl App {
     /// built-in agent, so it is kept for the rest of the session (the agent
     /// enforces that itself) and saved to the user's agent settings so later
     /// sessions do not ask either.
+    /// Answer a permission card (desktop buttons + TUI keys share this).
+    pub fn agent_answer_permission(&mut self, entry: usize, option: Option<&str>) {
+        self.answer_permission(entry, option);
+    }
+
     fn answer_permission(&mut self, entry: usize, option: Option<&str>) {
         self.agent.choose(entry, option);
         let never = matches!(option, Some("never" | "always"))
@@ -7462,6 +7800,42 @@ mod ue_tests {
         app.run(Command::CloseSavedEditors);
         // Pinned clean tab and dirty tab both survive.
         assert_eq!(app.editors.len(), 2);
+    }
+
+    #[test]
+    fn ue2_number_transpose_and_case() {
+        let mut app = app_with("count = 009\nab");
+        app.editors[0].sel = Selection::caret(9);
+        app.run(Command::IncrementNumber);
+        assert!(app.editor().unwrap().doc.rope.to_string().contains("010"));
+        app.run(Command::DecrementNumber);
+        assert!(app.editor().unwrap().doc.rope.to_string().contains("009"));
+        app.editors[0].sel = Selection::caret(13);
+        app.run(Command::TransposeCharacters);
+        assert!(app.editor().unwrap().doc.rope.to_string().ends_with("ba"));
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::TitleCaseSelection);
+        assert!(
+            app.editor()
+                .unwrap()
+                .doc
+                .rope
+                .to_string()
+                .starts_with("Count")
+        );
+    }
+
+    #[test]
+    fn ue2_shrink_and_clear_bookmarks() {
+        let mut app = app_with("one two\nthree");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::ExpandSelection);
+        assert_eq!(app.editor().unwrap().selected_text(), "one");
+        app.run(Command::ShrinkSelection);
+        assert!(app.editor().unwrap().sel.is_empty());
+        app.bookmarks.push((PathBuf::from("x.rs"), 0));
+        app.run(Command::ClearAllBookmarks);
+        assert!(app.bookmarks.is_empty());
     }
 
     #[test]

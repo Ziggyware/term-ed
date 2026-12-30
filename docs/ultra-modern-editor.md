@@ -404,3 +404,108 @@ files in session state; bookmark list palette; shrink-selection;
 tab context menu using pin/close-batch; desktop search-results and
 terminal-dock rendering still partial (backlog #11/#12); minimap
 painting on desktop (#14); sticky scroll (#3); code folding (#2).
+
+## Desktop parity/quality audit — 2026-12-30 (Michael: "alot of the features and commands dont work in the desktop app", "file navigation is very poorly implemented", "root agent stalled without progress in desktop")
+
+Root cause: the session snapshot carried only tabs/explorer/palette/find/
+agent-lines/dialog/toasts/status, and the desktop window owned a private
+Activity state that desynced from App state — so search-in-files, the
+terminal dock, IntelliSense popups, diagnostics, and (via menu/keyboard)
+the agent panel ran invisibly, permission cards had no buttons, and the
+palette/explorer/tabs were unstyled labels with no scroll-to-selected.
+
+Fixed in this packet:
+- Panel visibility derived from App state every frame (search.visible,
+  show_agent right dock, show_sidebar, zen hides all chrome).
+- Snapshot: SearchView (fields/toggles/status/flattened rows), TerminalView,
+  IntelliView (completion/hover/signature/status), structured agent
+  permission options + turn/idle seconds, palette cursor/secret-masking/
+  placeholder/footer-hint/match positions, explorer dirty/active,
+  per-line diagnostics, minimap/wrap/line-numbers flags, recent files,
+  preview kind, breadcrumb paths.
+- Desktop painting: search panel (fields, toggles, replace-all, results
+  tree, click-to-hit, per-match replace), terminal bottom dock (tabs,
+  output, input), completion/hover/signature popups at the caret,
+  diagnostic gutter signs + underlines, minimap with click/drag jump,
+  horizontal scroll with caret follow, tab-stop display-column mapping
+  (caret/selection/spans/diagnostics align after tabs), line-numbers
+  toggle honored, welcome screen with recents, modal dialog dim,
+  toast kinds, clickable status segments (problems/Ln-Col/language/
+  bookmarks/agent/theme).
+- Navigation quality: explorer full-width rows (hover/selected/active,
+  indent guides, extension glyphs, dirty dot, ZIP badge, header actions,
+  context menu, scroll-to-selected, real page size), tabs horizontal
+  scroll + close on every tab + middle-click close + context menu +
+  path tooltips + active scroll-into-view, clickable breadcrumbs,
+  palette row backgrounds + fuzzy-match highlighting + footer hint +
+  secret masking + empty state + count + scroll-to-selected.
+- Agent stall visibility: panel shows turn elapsed + seconds since last
+  activity (amber when the provider is silent); desktop pumps agent/
+  search/plugins every frame and repaints at 16ms while the agent works,
+  so overwatch measures real model silence, not frame starvation.
+  Permission cards are numbered buttons again.
+- Registry: `desktop_effect` classification for all 152 commands with a
+  parity test capping explicit partials (image/archive preview painting,
+  touch toolbar/select-mode badge).
+
+Still partial (labelled, not silent): image/archive preview paints as
+read-only text with a status segment (zoom commands pending texture
+painting); word-wrap toggle is honored in state but desktop soft-wrap
+rendering is pending (horizontal scroll covers long lines); explorer is
+read-only (no create/rename/delete yet); no split editor groups, folding,
+or sticky scroll on either surface.
+
+## UE round 2 — 20 features (2026-12-30)
+
+Selection: carry-over partials first (bookmarks had no clear-all,
+expand had no shrink, case transforms were incomplete), then desktop
+parity painting gaps (bracket pair/colorization were TUI-only,
+cursor-line highlight had no toggle), then editor-core essentials and
+one LSP + one git item. Mix adjusted from the default because
+carry-overs/parity dominated: 6 tighten, 5 parity, 7 editor-core,
+1 LSP, 1 git. 19 new registry commands (171 total), both palettes;
+UE-30 is painting parity with no new command. Tests written, not run
+(Michael's cadence); verification = `cargo build --release` after
+check-in.
+
+- UE-21 Clear all bookmarks (count in toast).
+- UE-22 Shrink selection: expand pushes a per-document stack, shrink
+  walks back down; stale-document entries are skipped.
+- UE-23 Title Case transform.
+- UE-24 kebab-case transform.
+- UE-25 PascalCase transform.
+- UE-26 Invert case transform.
+- UE-27 Cursor-line highlight toggle, painted on TUI + desktop
+  (`SessionView.cursor_line_highlight`).
+- UE-28 Relative line numbers toggle (current line stays absolute),
+  painted in both gutters.
+- UE-29 Bracket-pair highlight toggle + desktop painting of the pair
+  (`SessionView.bracket_pair`); TUI already painted it, now gated.
+- UE-30 Desktop bracket-pair colorization by nesting depth
+  (`LineView.brackets` from the shared highlight cache; TUI parity).
+- UE-31 Increment number at cursor (zero-padding preserved).
+- UE-32 Decrement number at cursor (negatives handled).
+- UE-33 Transpose characters (VS Code end-of-line semantics).
+- UE-34 Duplicate selection (caret lands on the copy).
+- UE-35 Sort lines by length (selection or document).
+- UE-36 Collapse consecutive blank lines to one.
+- UE-37 Ensure final newline.
+- UE-38 Highlight all occurrences of word/selection (whole-word find
+  state, count in toast; both surfaces paint find matches).
+- UE-39 Toggle inlay hints (flips the real IntelliSense preference
+  the TUI/LSP already read).
+- UE-40 Copy git branch name to clipboard.
+
+Partials (honest): view toggles (UE-27/28/29) and the selection stack
+are session-only, not persisted; inlay-hint toggle does not persist
+the preference or restart servers (takes effect on next hint fetch);
+highlight-occurrences reuses the find bar rather than a dedicated
+occurrence layer. Still partial from before: image/archive preview
+painting, desktop soft-wrap rendering, explorer read-only, no splits/
+folding/sticky scroll.
+
+New backlog candidates discovered: persist view toggles + bookmarks/
+frecency in session state; bookmark list palette; sticky scroll (#3);
+code folding (#2); split editor groups (#1); search history (#42);
+SCM panel (#46); macro record/playback (#71); user keybindings file
+(#70); format-on-save/paste options (#7).
