@@ -87,6 +87,10 @@ pub enum PaletteMode {
     OptionPicker,
     /// Keyboard shortcuts list (title + binding); Enter runs the command.
     Keybindings,
+    /// Bookmark list (UE-41); Enter jumps to the bookmark.
+    Bookmarks,
+    /// Open-editor list (UE-42); Enter switches to that tab.
+    OpenEditors,
 }
 
 #[derive(Default)]
@@ -610,6 +614,8 @@ pub struct App {
     pub relative_line_numbers: bool,
     pub bracket_pair_highlight: bool,
     selection_stack: Vec<(u64, usize, usize)>,
+    /// UE round 3: theme to restore when high contrast toggles off.
+    pre_high_contrast_theme: Option<String>,
 }
 
 impl App {
@@ -728,6 +734,7 @@ impl App {
             relative_line_numbers: false,
             bracket_pair_highlight: true,
             selection_stack: Vec::new(),
+            pre_high_contrast_theme: None,
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -2375,6 +2382,90 @@ impl App {
                 }
                 None => self.toast("No git branch for this workspace", ToastKind::Info),
             },
+            // ---- UE round 3 (UE-41..UE-60) ----
+            ListBookmarks => {
+                if self.bookmarks.is_empty() {
+                    self.toast("No bookmarks — toggle one first", ToastKind::Info);
+                } else {
+                    self.open_palette(PaletteMode::Bookmarks);
+                }
+            }
+            ListOpenEditors => {
+                if self.editors.is_empty() {
+                    self.toast("No open editors", ToastKind::Info);
+                } else {
+                    self.open_palette(PaletteMode::OpenEditors);
+                }
+            }
+            CloseAllEditors => self.close_editors("all"),
+            MoveTabLeft => self.move_tab(false),
+            MoveTabRight => self.move_tab(true),
+            RecenterCursor => {
+                if let Some(e) = self.editor_mut() {
+                    e.center_on_cursor();
+                }
+            }
+            NextParagraph => self.goto_paragraph(true),
+            PrevParagraph => self.goto_paragraph(false),
+            DeleteToLineStart => self.delete_to_line_edge(true),
+            DeleteToLineEnd => self.delete_to_line_edge(false),
+            TransposeLines => self.transpose_lines(),
+            WrapSelectionInQuotes => self.transform_selection_text("Quotes", |t| {
+                if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+                    t[1..t.len() - 1].to_owned()
+                } else {
+                    format!("\"{t}\"")
+                }
+            }),
+            FormatJsonSelection => self.json_selection(true),
+            MinifyJsonSelection => self.json_selection(false),
+            Base64EncodeSelection => self.base64_selection(true),
+            Base64DecodeSelection => self.base64_selection(false),
+            ToggleFormatOnSave => {
+                self.preferences.intellisense.format_on_save =
+                    !self.preferences.intellisense.format_on_save;
+                let on = self.preferences.intellisense.format_on_save;
+                let prefs = self.preferences.clone();
+                match self.save_preferences(prefs) {
+                    Ok(()) => self.toast(
+                        format!("Format on save {}", if on { "on" } else { "off" }),
+                        ToastKind::Info,
+                    ),
+                    Err(e) => self.toast(
+                        format!(
+                            "Format on save {} (not saved: {e:#})",
+                            if on { "on" } else { "off" }
+                        ),
+                        ToastKind::Error,
+                    ),
+                }
+            }
+            CopyGitCommitHash => match git_head_hash(&self.explorer.root) {
+                Some(hash) => {
+                    self.clipboard.set(hash.clone(), false);
+                    self.toast(
+                        format!("Copied commit {}", &hash[..hash.len().min(12)]),
+                        ToastKind::Success,
+                    );
+                }
+                None => self.toast("No git commit found for this workspace", ToastKind::Info),
+            },
+            SendSelectionToAgent => self.send_selection_to_agent(),
+            ToggleHighContrastTheme => {
+                if self.theme.name == "High Contrast" {
+                    let back = self
+                        .pre_high_contrast_theme
+                        .take()
+                        .unwrap_or_else(|| "Visual Studio Dark".to_owned());
+                    self.set_theme(&back);
+                    self.toast(format!("High contrast off — {back}"), ToastKind::Info);
+                } else {
+                    self.pre_high_contrast_theme = Some(self.theme.name.clone());
+                    self.set_theme("High Contrast");
+                    self.toast("High contrast on", ToastKind::Info);
+                }
+                self.persist_editor_preferences();
+            }
         }
         if matches!(
             cmd,
@@ -3754,6 +3845,296 @@ impl App {
         self.toast(format!("{n} occurrence(s) of {word}"), ToastKind::Info);
     }
 
+    // ---- UE round 3 helpers (UE-41..UE-60) ----
+
+    /// UE-44/45: move the active tab one slot; the active editor follows.
+    fn move_tab(&mut self, right: bool) {
+        if self.editors.len() < 2 {
+            self.toast("Only one editor open", ToastKind::Info);
+            return;
+        }
+        let from = self.active.min(self.editors.len() - 1);
+        let to = if right {
+            if from + 1 >= self.editors.len() {
+                self.toast("Already the rightmost editor", ToastKind::Info);
+                return;
+            }
+            from + 1
+        } else {
+            if from == 0 {
+                self.toast("Already the leftmost editor", ToastKind::Info);
+                return;
+            }
+            from - 1
+        };
+        self.editors.swap(from, to);
+        self.active = to;
+        let name = self.editors[to].doc.name();
+        self.toast(
+            format!(
+                "Moved {name} to position {} of {}",
+                to + 1,
+                self.editors.len()
+            ),
+            ToastKind::Info,
+        );
+    }
+
+    /// UE-47/48: jump to the start of the next/previous paragraph
+    /// (blank-line-delimited block), landing on its first non-blank line.
+    fn goto_paragraph(&mut self, forward: bool) {
+        let Some(e) = self.editor() else { return };
+        let total = e.doc.len_lines();
+        let cur = e.cursor().0;
+        let blank = |i: usize| e.doc.line_str(i).trim().is_empty();
+        let target = if forward {
+            // Skip the rest of this paragraph, then any blank lines.
+            let mut i = cur + 1;
+            while i < total && !blank(i) {
+                i += 1;
+            }
+            while i < total && blank(i) {
+                i += 1;
+            }
+            (i < total).then_some(i)
+        } else {
+            // Walk to just above this paragraph's start, skip blanks,
+            // then to that paragraph's first line.
+            let mut i = cur;
+            while i > 0 && !blank(i - 1) {
+                i -= 1;
+            }
+            if i == 0 {
+                None
+            } else {
+                let mut j = i - 1;
+                while j > 0 && blank(j) {
+                    j -= 1;
+                }
+                if blank(j) {
+                    None
+                } else {
+                    while j > 0 && !blank(j - 1) {
+                        j -= 1;
+                    }
+                    Some(j)
+                }
+            }
+        };
+        match target {
+            Some(line) => {
+                self.record_nav();
+                if let Some(e) = self.editor_mut() {
+                    e.goto_line(line);
+                    e.scroll_into_view();
+                }
+                self.focus = Focus::Editor;
+            }
+            None => self.toast(
+                if forward {
+                    "No next paragraph"
+                } else {
+                    "No previous paragraph"
+                },
+                ToastKind::Info,
+            ),
+        }
+    }
+
+    /// UE-49/50: delete from the caret to the line start/end. At the very
+    /// edge, Delete-to-End also eats the newline (joins the next line),
+    /// matching VS Code's kill-line behaviour.
+    fn delete_to_line_edge(&mut self, to_start: bool) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let head = e.sel.head;
+        let (line, _) = e.doc.pos(head);
+        let (start, end) = if to_start {
+            (e.doc.idx(line, 0), head)
+        } else {
+            let line_end = e.doc.idx(line, e.doc.line_len(line));
+            if head < line_end {
+                (head, line_end)
+            } else {
+                (head, (head + 1).min(e.doc.rope.len_chars()))
+            }
+        };
+        if start >= end {
+            self.toast("Nothing to delete here", ToastKind::Info);
+            return;
+        }
+        e.replace_range(start, end, "");
+        e.sel = Selection::caret(start);
+        e.scroll_into_view();
+    }
+
+    /// UE-51: swap the caret line with the next one (the previous one on
+    /// the last line); the caret follows its line.
+    fn transpose_lines(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let total = e.doc.len_lines();
+        if total < 2 {
+            self.toast("Only one line", ToastKind::Info);
+            return;
+        }
+        let (line, col) = e.cursor();
+        let (a, b) = if line + 1 < total {
+            (line, line + 1)
+        } else {
+            (line - 1, line)
+        };
+        let text_a = e.doc.line_str(a);
+        let text_b = e.doc.line_str(b);
+        let start = e.doc.idx(a, 0);
+        let end = e.doc.idx(b, e.doc.line_len(b));
+        e.replace_range(start, end, &format!("{text_b}\n{text_a}"));
+        let landed = if line == a { b } else { a };
+        e.move_to(landed, col, false);
+        e.scroll_into_view();
+    }
+
+    /// UE-53/54: pretty-print or minify JSON in the selection, or the
+    /// whole document when nothing is selected. Invalid JSON is reported,
+    /// never half-applied.
+    fn json_selection(&mut self, pretty: bool) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let (start, end) = if e.sel.is_empty() {
+            (0, e.doc.rope.len_chars())
+        } else {
+            (e.sel.start(), e.sel.end())
+        };
+        let text = e.doc.rope.slice(start..end).to_string();
+        let value: Value = match serde_json::from_str(text.trim()) {
+            Ok(v) => v,
+            Err(err) => {
+                self.toast(format!("Not valid JSON: {err}"), ToastKind::Error);
+                return;
+            }
+        };
+        let next = if pretty {
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        } else {
+            serde_json::to_string(&value).unwrap_or_default()
+        };
+        if next == text.trim() {
+            self.toast("JSON already in that form", ToastKind::Info);
+            return;
+        }
+        e.replace_range(start, end, &next);
+        e.sel = Selection::new(start, start + next.chars().count());
+        self.toast(
+            if pretty {
+                "Formatted JSON"
+            } else {
+                "Minified JSON"
+            },
+            ToastKind::Success,
+        );
+    }
+
+    /// UE-55/56: base64 encode/decode the selection (or word at caret).
+    /// Decode ignores whitespace and reports invalid input instead of
+    /// mangling the buffer.
+    fn base64_selection(&mut self, encode: bool) {
+        use base64::Engine as _;
+        let label = if encode {
+            "Base64 encoded"
+        } else {
+            "Base64 decoded"
+        };
+        // Validate first so a bad decode leaves the buffer untouched:
+        // transform_selection_text applies whatever the closure returns.
+        let probe = self.editor().and_then(|e| {
+            if e.sel.is_empty() {
+                e.word_at(e.sel.head)
+                    .map(|(a, b)| e.doc.rope.slice(a..b).to_string())
+            } else {
+                Some(e.selected_text())
+            }
+        });
+        if !encode {
+            let Some(text) = probe else {
+                self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                return;
+            };
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            let ok = base64::engine::general_purpose::STANDARD
+                .decode(&compact)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .is_some();
+            if !ok {
+                self.toast("Selection is not valid base64 UTF-8", ToastKind::Error);
+                return;
+            }
+        }
+        self.transform_selection_text(label, move |t| {
+            if encode {
+                base64::engine::general_purpose::STANDARD.encode(t.as_bytes())
+            } else {
+                let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+                base64::engine::general_purpose::STANDARD
+                    .decode(&compact)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .unwrap_or_else(|| t.to_owned())
+            }
+        });
+    }
+
+    /// UE-59: append the selection (or current line) to the agent input
+    /// as a fenced block with its file:line provenance, then focus the
+    /// agent panel so the user can type the actual question. Nothing is
+    /// sent — the user still presses Enter.
+    fn send_selection_to_agent(&mut self) {
+        let Some(e) = self.editor() else {
+            self.toast("Open a file first", ToastKind::Info);
+            return;
+        };
+        let (line, _) = e.cursor();
+        let text = if e.sel.is_empty() {
+            e.doc.line_str(line)
+        } else {
+            e.selected_text()
+        };
+        if text.trim().is_empty() {
+            self.toast("Nothing to send — select some code first", ToastKind::Info);
+            return;
+        }
+        let where_ = match &e.doc.path {
+            Some(p) => format!(
+                "{}:{}",
+                crate::search::relative(&self.explorer.root, p),
+                line + 1
+            ),
+            None => format!("untitled:{}", line + 1),
+        };
+        let block = format!("From {where_}:\n```\n{text}\n```\n");
+        if !self.agent.input.is_empty() && !self.agent.input.ends_with('\n') {
+            self.agent.input.push('\n');
+        }
+        self.agent.input.push_str(&block);
+        self.agent.cursor = self.agent.input.chars().count();
+        self.show_agent = true;
+        self.agent_expanded = false;
+        self.focus = Focus::Agent;
+        self.toast(
+            format!("Selection added to agent input ({where_}) — type your question"),
+            ToastKind::Success,
+        );
+    }
+
     fn transform_lines(&mut self, dedupe: bool) {
         let Some(e) = self.editor_mut() else { return };
         let text = e.doc.rope.to_string();
@@ -4083,6 +4464,65 @@ impl App {
                     })
                     .collect();
                 let hints: Vec<String> = COMMANDS.iter().map(|c| c.keys.to_string()).collect();
+                (items, hints)
+            }
+            PaletteMode::Bookmarks => {
+                // UE-41: every bookmark as path:line; the line text is the hint.
+                let mut sorted = self.bookmarks.clone();
+                sorted.sort();
+                let items: Vec<String> = sorted
+                    .iter()
+                    .map(|(path, line)| {
+                        format!(
+                            "{}:{}",
+                            crate::search::relative(&self.explorer.root, path),
+                            line + 1
+                        )
+                    })
+                    .collect();
+                let hints: Vec<String> = sorted
+                    .iter()
+                    .map(|(path, line)| {
+                        self.editors
+                            .iter()
+                            .find(|e| e.doc.path.as_ref() == Some(path))
+                            .map(|e| e.doc.line_str(*line).trim().to_owned())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                (items, hints)
+            }
+            PaletteMode::OpenEditors => {
+                // UE-42: tabs in order, with dirty/pinned/active markers.
+                let items: Vec<String> = self
+                    .editors
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| {
+                        let mut label = e.doc.name();
+                        if self.pinned_tabs.contains(&e.doc.id) {
+                            label = format!("📌 {label}");
+                        }
+                        if e.doc.is_dirty() {
+                            label.push_str(" ●");
+                        }
+                        if i == self.active {
+                            label.push_str(" (active)");
+                        }
+                        label
+                    })
+                    .collect();
+                let hints: Vec<String> = self
+                    .editors
+                    .iter()
+                    .map(|e| {
+                        e.doc
+                            .path
+                            .as_ref()
+                            .map(|p| crate::search::relative(&self.explorer.root, p))
+                            .unwrap_or_else(|| "untitled".to_owned())
+                    })
+                    .collect();
                 (items, hints)
             }
             PaletteMode::Plugins => {
@@ -4513,6 +4953,34 @@ impl App {
                     && let Some(cmd) = COMMANDS.get(s.index)
                 {
                     self.run(cmd.cmd);
+                }
+            }
+            PaletteMode::Bookmarks => {
+                // Items were built from the sorted bookmark list; the
+                // filtered index maps straight back into it.
+                let mut sorted = self.bookmarks.clone();
+                sorted.sort();
+                if let Some(s) = p.filtered.get(p.selected)
+                    && let Some((path, line)) = sorted.get(s.index).cloned()
+                {
+                    self.record_nav();
+                    self.open_file(&path);
+                    if let Some(e) = self.editor_mut() {
+                        e.goto_line(line);
+                        e.scroll_into_view();
+                    }
+                    self.focus = Focus::Editor;
+                }
+            }
+            PaletteMode::OpenEditors => {
+                if let Some(s) = p.filtered.get(p.selected)
+                    && s.index < self.editors.len()
+                {
+                    self.active = s.index;
+                    self.focus = Focus::Editor;
+                    if let Some(e) = self.editor_mut() {
+                        e.scroll_into_view();
+                    }
                 }
             }
             PaletteMode::Plugins => {
@@ -7387,6 +7855,59 @@ fn byte_at(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+/// UE-58: full HEAD commit hash, read straight from `.git` (loose ref,
+/// packed-refs, detached HEAD, and `gitdir:` worktree files) — no git
+/// subprocess, matching `git_branch` below.
+fn git_head_hash(root: &Path) -> Option<String> {
+    let mut dir = Some(root);
+    while let Some(d) = dir {
+        let dot = d.join(".git");
+        let git_dir = if dot.is_dir() {
+            Some(dot)
+        } else if dot.is_file() {
+            // Worktree/submodule: ".git" is a file naming the real git dir.
+            std::fs::read_to_string(&dot)
+                .ok()
+                .and_then(|s| s.trim().strip_prefix("gitdir:").map(|p| d.join(p.trim())))
+        } else {
+            None
+        };
+        if let Some(git_dir) = git_dir {
+            let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+            let head = head.trim();
+            let is_hash = |s: &str| s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit());
+            if is_hash(head) {
+                return Some(head.to_owned());
+            }
+            let refname = head.strip_prefix("ref:")?.trim();
+            if let Ok(s) = std::fs::read_to_string(git_dir.join(refname)) {
+                let s = s.trim();
+                if is_hash(s) {
+                    return Some(s.to_owned());
+                }
+            }
+            // Packed refs live in the common dir; for a plain repo that
+            // is the git dir itself.
+            let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
+            for line in packed.lines() {
+                let line = line.trim();
+                if line.starts_with('#') || line.starts_with('^') {
+                    continue;
+                }
+                if let Some((hash, name)) = line.split_once(' ')
+                    && name.trim() == refname
+                    && is_hash(hash.trim())
+                {
+                    return Some(hash.trim().to_owned());
+                }
+            }
+            return None;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
 fn git_branch(root: &Path) -> Option<String> {
     let mut dir = Some(root);
     while let Some(d) = dir {
@@ -7836,6 +8357,80 @@ mod ue_tests {
         app.bookmarks.push((PathBuf::from("x.rs"), 0));
         app.run(Command::ClearAllBookmarks);
         assert!(app.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn ue3_delete_to_edges_and_transpose_lines() {
+        let mut app = app_with("hello world\nsecond\nthird");
+        app.editors[0].sel = Selection::caret(5);
+        app.run(Command::DeleteToLineEnd);
+        assert_eq!(text(&app), "hello\nsecond\nthird");
+        app.editors[0].sel = Selection::caret(3);
+        app.run(Command::DeleteToLineStart);
+        assert_eq!(text(&app), "lo\nsecond\nthird");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::TransposeLines);
+        assert_eq!(text(&app), "second\nlo\nthird");
+    }
+
+    #[test]
+    fn ue3_paragraph_navigation() {
+        let mut app = app_with("one\ntwo\n\nthree\n\nfour");
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::NextParagraph);
+        assert_eq!(app.editor().unwrap().cursor().0, 3);
+        app.run(Command::NextParagraph);
+        assert_eq!(app.editor().unwrap().cursor().0, 5);
+        app.run(Command::PrevParagraph);
+        assert_eq!(app.editor().unwrap().cursor().0, 3);
+    }
+
+    #[test]
+    fn ue3_json_and_base64_and_quotes() {
+        let mut app = app_with("{\"a\":1}");
+        app.run(Command::FormatJsonSelection);
+        assert!(text(&app).contains("\"a\": 1"));
+        app.editors[0].sel = Selection::new(0, text(&app).chars().count());
+        app.run(Command::MinifyJsonSelection);
+        assert_eq!(text(&app), "{\"a\":1}");
+        let mut app = app_with("hello");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::Base64EncodeSelection);
+        assert_eq!(text(&app), "aGVsbG8=");
+        app.editors[0].sel = Selection::new(0, 8);
+        app.run(Command::Base64DecodeSelection);
+        assert_eq!(text(&app), "hello");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::WrapSelectionInQuotes);
+        assert_eq!(text(&app), "\"hello\"");
+        app.editors[0].sel = Selection::new(0, 7);
+        app.run(Command::WrapSelectionInQuotes);
+        assert_eq!(text(&app), "hello");
+    }
+
+    #[test]
+    fn ue3_move_tab_and_close_all_keeps_pinned() {
+        let mut app = app_with("one");
+        app.editors
+            .push(Editor::new(Document::from_text("two", None)));
+        app.active = 0;
+        app.run(Command::MoveTabRight);
+        assert_eq!(app.active, 1);
+        assert_eq!(text(&app), "one");
+        app.run(Command::TogglePinTab);
+        app.run(Command::CloseAllEditors);
+        // The unpinned clean tab closes; the pinned one survives.
+        assert_eq!(app.editors.len(), 1);
+        assert_eq!(text(&app), "one");
+    }
+
+    #[test]
+    fn ue3_send_selection_to_agent_input() {
+        let mut app = app_with("let x = 1;\nlet y = 2;");
+        app.editors[0].sel = Selection::new(0, 10);
+        app.run(Command::SendSelectionToAgent);
+        assert!(app.agent.input.contains("let x = 1;"));
+        assert!(app.show_agent);
     }
 
     #[test]

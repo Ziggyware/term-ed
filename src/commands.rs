@@ -179,6 +179,27 @@ pub enum Command {
     HighlightAllOccurrences,
     ToggleInlayHints,
     CopyGitBranch,
+    // Ultra-modern round 3 UE-41..UE-60.
+    ListBookmarks,
+    ListOpenEditors,
+    CloseAllEditors,
+    MoveTabLeft,
+    MoveTabRight,
+    RecenterCursor,
+    NextParagraph,
+    PrevParagraph,
+    DeleteToLineStart,
+    DeleteToLineEnd,
+    TransposeLines,
+    WrapSelectionInQuotes,
+    FormatJsonSelection,
+    MinifyJsonSelection,
+    Base64EncodeSelection,
+    Base64DecodeSelection,
+    ToggleFormatOnSave,
+    CopyGitCommitHash,
+    SendSelectionToAgent,
+    ToggleHighContrastTheme,
 }
 
 pub struct CommandInfo {
@@ -355,6 +376,26 @@ cmds! {
     HighlightAllOccurrences, "Edit: Highlight All Occurrences of Word", "";
     ToggleInlayHints, "IntelliSense: Toggle Inlay Hints", "";
     CopyGitBranch, "File: Copy Git Branch Name", "";
+    ListBookmarks, "View: List Bookmarks", "";
+    ListOpenEditors, "View: List Open Editors", "";
+    CloseAllEditors, "File: Close All Editors", "";
+    MoveTabLeft, "View: Move Editor Left", "";
+    MoveTabRight, "View: Move Editor Right", "";
+    RecenterCursor, "View: Recenter Cursor", "";
+    NextParagraph, "Go: Next Paragraph", "";
+    PrevParagraph, "Go: Previous Paragraph", "";
+    DeleteToLineStart, "Edit: Delete to Line Start", "";
+    DeleteToLineEnd, "Edit: Delete to Line End", "";
+    TransposeLines, "Edit: Transpose Lines", "";
+    WrapSelectionInQuotes, "Edit: Wrap / Unwrap Selection in Quotes", "";
+    FormatJsonSelection, "Edit: Format JSON Selection", "";
+    MinifyJsonSelection, "Edit: Minify JSON Selection", "";
+    Base64EncodeSelection, "Edit: Base64 Encode Selection", "";
+    Base64DecodeSelection, "Edit: Base64 Decode Selection", "";
+    ToggleFormatOnSave, "IntelliSense: Toggle Format on Save", "";
+    CopyGitCommitHash, "File: Copy Git Commit Hash", "";
+    SendSelectionToAgent, "Agent: Send Selection to Agent Input", "";
+    ToggleHighContrastTheme, "Preferences: Toggle High Contrast Theme", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

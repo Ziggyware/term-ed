@@ -69,7 +69,12 @@ pub struct ThemeEntry {
 }
 
 pub fn theme_names() -> Vec<&'static str> {
-    let mut v = vec!["Visual Studio Dark", "Termed Neon", "Termed Studio"];
+    let mut v = vec![
+        "Visual Studio Dark",
+        "Termed Neon",
+        "Termed Studio",
+        "High Contrast",
+    ];
     v.extend(EMBEDDED.iter().map(|(n, _)| *n));
     v
 }
@@ -96,6 +101,9 @@ pub fn load(name: &str) -> Option<ThemeEntry> {
     }
     if lower == "termed studio" || lower == "studio" {
         return Some(termed_studio());
+    }
+    if lower == "high contrast" || lower == "hc" {
+        return Some(high_contrast());
     }
     if lower == "termed neon" || lower == "neon" {
         return Some(termed_neon());
@@ -443,6 +451,64 @@ fn termed_studio() -> ThemeEntry {
     p.error = hex("#FF9B9B");
     p.success = hex("#9AD6BA");
     p.logo = [hex("#9BBEFF"), hex("#C7B5FF")];
+    theme
+}
+
+/// UE-60: maximum-contrast accessibility theme — pure black background,
+/// white primary text, saturated accents, bright selection/find/bracket
+/// markers. Syntax scopes keep the Visual Studio hues (already distinct);
+/// chrome is pushed to the extremes.
+fn high_contrast() -> ThemeEntry {
+    let mut theme = visual_studio_dark();
+    theme.name = "High Contrast".into();
+    theme.syntax.name = Some("High Contrast".into());
+    theme.syntax.settings = settings("#000000", "#FFFFFF", "#1A1A1A", "#005A9E", "#FFFF00");
+    let p = &mut theme.palette;
+    p.bg = hex("#000000");
+    p.fg = hex("#FFFFFF");
+    p.gutter_fg = hex("#C8C8C8");
+    p.gutter_fg_active = hex("#FFFF00");
+    p.line_highlight = hex("#1A1A1A");
+    p.selection = hex("#005A9E");
+    p.word_highlight = hex("#264F78");
+    p.find_match = hex("#6E5A00");
+    p.find_match_current = hex("#FFFF00");
+    p.bracket_match = hex("#FFFF00");
+    p.indent_guide = hex("#5A5A5A");
+    p.indent_guide_active = hex("#FFFFFF");
+    p.whitespace = hex("#A8A8A8");
+    p.sidebar_bg = hex("#000000");
+    p.sidebar_fg = hex("#FFFFFF");
+    p.sidebar_dim = hex("#D8D8D8");
+    p.sidebar_selected = hex("#005A9E");
+    p.titlebar_bg = hex("#000000");
+    p.tabbar_bg = hex("#000000");
+    p.tab_active_bg = hex("#1A1A1A");
+    p.tab_inactive_bg = hex("#000000");
+    p.tab_active_fg = hex("#FFFF00");
+    p.tab_inactive_fg = hex("#D8D8D8");
+    p.accent = hex("#FFFF00");
+    p.accent_fg = hex("#000000");
+    p.status_bg = hex("#005A9E");
+    p.status_fg = hex("#FFFFFF");
+    p.border = hex("#FFFFFF");
+    p.popup_bg = hex("#000000");
+    p.popup_fg = hex("#FFFFFF");
+    p.popup_dim = hex("#D8D8D8");
+    p.popup_selected = hex("#005A9E");
+    p.match_fg = hex("#FFFF00");
+    p.input_bg = hex("#1A1A1A");
+    p.minimap_viewport = hex("#3A3A3A");
+    p.scrollbar_track = hex("#000000");
+    p.scrollbar_thumb = hex("#FFFFFF");
+    p.diff_added = hex("#00FF7F");
+    p.diff_modified = hex("#00E5FF");
+    p.diff_deleted = hex("#FF5555");
+    p.brackets = [hex("#FFFF00"), hex("#FF00FF"), hex("#00FFFF")];
+    p.error = hex("#FF5555");
+    p.warning = hex("#FFFF00");
+    p.success = hex("#00FF7F");
+    p.logo = [hex("#FFFF00"), hex("#00FFFF")];
     theme
 }
 

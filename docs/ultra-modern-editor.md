@@ -509,3 +509,65 @@ frecency in session state; bookmark list palette; sticky scroll (#3);
 code folding (#2); split editor groups (#1); search history (#42);
 SCM panel (#46); macro record/playback (#71); user keybindings file
 (#70); format-on-save/paste options (#7).
+
+## UE round 3 — 20 features (2026-12-30)
+
+Selection: carry-overs first (bookmarks had no list, tabs could not be
+reordered, close-batch had no close-all), then navigation/editor-core
+essentials, then encoding transforms, one AI, one git, one LSP toggle
+and one accessibility item. Mix adjusted from the default because
+carry-overs dominated: 5 tighten, 3 navigation/palette parity,
+8 editor-core, 1 AI, 1 git, 1 LSP, 1 a11y/theming. 20 new registry
+commands (191 total), both palettes; bookmark/open-editor lists are new
+shared `PaletteMode`s painted by TUI overlay and desktop palette alike.
+Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in. Note: the previous snapshot
+push had overwritten the desktop-input fix on remote main with the
+pre-fix `window.rs`; this round's snapshot restores the local fixed
+file (surrender_focus(id), egui 0.33 deprecations).
+
+- UE-41 List bookmarks palette (path:line + line-text hint, Enter jumps).
+- UE-42 List open editors palette (dirty/pinned/active markers, Enter switches).
+- UE-43 Close all editors (dirty and pinned kept and counted, like the
+  other close-batch commands).
+- UE-44 Move editor tab left.
+- UE-45 Move editor tab right.
+- UE-46 Recenter cursor in the viewport.
+- UE-47 Next paragraph (blank-line-delimited block start).
+- UE-48 Previous paragraph.
+- UE-49 Delete to line start.
+- UE-50 Delete to line end (at line end, eats the newline / joins).
+- UE-51 Transpose lines (caret follows its line; last line swaps upward).
+- UE-52 Wrap / unwrap selection (or word) in double quotes.
+- UE-53 Format JSON selection (whole document when nothing selected;
+  invalid JSON reported, never half-applied).
+- UE-54 Minify JSON selection (same guards).
+- UE-55 Base64 encode selection/word.
+- UE-56 Base64 decode selection/word (whitespace-tolerant, validated
+  before touching the buffer).
+- UE-57 Toggle format on save (flips and persists the real
+  IntelliSense preference the save path already reads).
+- UE-58 Copy git commit hash (reads `.git` directly: loose ref,
+  packed-refs, detached HEAD, `gitdir:` worktree files).
+- UE-59 Send selection to agent input (fenced block with file:line
+  provenance appended, panel focused, nothing sent until Enter).
+- UE-60 High Contrast theme + toggle (new maximum-contrast theme in
+  the theme list on both surfaces; toggling off restores the previous
+  theme; choice persists like other theme changes).
+
+Partials (honest): bookmark/open-editor palettes are list-and-jump only
+(no delete/rename from the list); move-tab is command-driven, not
+drag-and-drop; paragraph navigation is blank-line based, not
+syntax-aware; quote wrap does not escape inner quotes; high-contrast
+syntax scopes reuse the Visual Studio hues (chrome is max-contrast).
+Still partial from before: image/archive preview painting, desktop
+soft-wrap rendering, explorer read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: delete bookmark from list palette;
+drag tabs to reorder/split (#16); syntax-aware paragraph/function
+navigation; wrap in brackets/parentheses/backticks; URL encode/decode
+selection; sort lines natural/numeric; align lines on `=`; insert
+timestamp/UUID; persist bookmarks/frecency/recent files in session
+state; sticky scroll (#3); code folding (#2); split editor groups
+(#1); SCM panel (#46); macro record/playback (#71); user keybindings
+file (#70).

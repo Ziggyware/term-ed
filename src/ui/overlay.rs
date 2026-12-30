@@ -182,6 +182,8 @@ pub fn render_palette(
             .map(|p| p.title.as_str())
             .unwrap_or("Choose"),
         PaletteMode::Keybindings => "Keyboard Shortcuts · Enter runs the command",
+        PaletteMode::Bookmarks => "Bookmarks · Enter jumps",
+        PaletteMode::OpenEditors => "Open Editors · Enter switches",
     };
     panel(buf, r, pal.accent, pal.popup_bg, Some(title));
 

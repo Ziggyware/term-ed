@@ -310,6 +310,8 @@ fn palette_title(mode: PaletteMode) -> &'static str {
         PaletteMode::LspList => "Results",
         PaletteMode::OptionPicker => "Choose Option",
         PaletteMode::Keybindings => "Keyboard Shortcuts",
+        PaletteMode::Bookmarks => "Bookmarks",
+        PaletteMode::OpenEditors => "Open Editors",
     }
 }
 
