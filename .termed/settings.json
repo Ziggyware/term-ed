@@ -12,8 +12,8 @@
   "agent": {
     "backend": "builtin",
     "command": "",
-    "model": "free:code",
-    "provider": "router",
+    "model": "onnx-community/Qwen2.5-Coder-0.5B-Instruct",
+    "provider": "local",
     "endpoint": "",
     "api_key_env": "",
     "instructions": "",
