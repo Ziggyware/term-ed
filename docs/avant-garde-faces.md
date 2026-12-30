@@ -57,8 +57,10 @@ overwatch task budget remaining, draining as time runs out. An
 expired deadline caps the score into the failing band.
 
 Bands render green (healthy ≥70), amber (degraded ≥40) and red
-(failing <40) on the cue text, with a heart meter and percentage
-(`♥♥♡ 68%`) appended whenever signals exist. Failing health holds
+(failing <40): the heart meter and percentage (`♥♥♡ 68%`)
+appended to each cue whenever signals exist is tinted by band —
+including under the AV-83 luxe plasma layer, on the phone-width
+mini stage too (percent-only there). Failing lead health holds
 a worried face until outcomes or deadlines recover. The lead's
 outcomes count finished tool cards in the transcript; sub-agents
 count their overwatch task outcomes (falling back to their own
@@ -80,6 +82,19 @@ tasks first. A telemetry line under the cast shows wall clock,
 cast size, the lead's expression label and a plan meter
 (`plan_meter`); a marquee ticker (`ticker_line`) replays the
 recent system status events the lead is reacting to.
+
+Below the transcript, a whole-system scene objectifies the
+machine's operation as physical things in the room — never as
+text blocks: overwatch tasks are jars on a shelf (rattling while
+running, cracked when troubled), tool outcomes are stacked
+crates, the context window is a draining tank, plugin machines
+carry status lamps, editor sheets dog-ear when dirty, terminal
+wells show their levels, and policy/inference settings are
+levers and rods. Fill, colour, cracks and motion carry the
+information; counts too large for a shelf collapse to log-scale
+cells with an ellipsis stud. The scene renders at every width
+(capped and truncated to fit) outside the AV-81 gate — it is
+host instrumentation (`system_scene_rows`), not a suite feature.
 
 ## Verification
 

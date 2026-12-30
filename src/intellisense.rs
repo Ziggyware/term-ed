@@ -150,6 +150,26 @@ impl IntelliSense {
         }
         (errors, warnings)
     }
+
+    /// Live language-server clients (system readouts).
+    pub fn client_count(&self) -> usize {
+        self.clients.len()
+    }
+
+    /// Documents currently tracked for the servers.
+    pub fn open_document_count(&self) -> usize {
+        self.open_docs.len()
+    }
+
+    /// Requests sent and not yet answered.
+    pub fn pending_request_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Languages whose server failed to start recently.
+    pub fn unavailable_count(&self) -> usize {
+        self.unavailable.len()
+    }
 }
 
 impl App {

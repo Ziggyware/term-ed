@@ -508,7 +508,14 @@ impl Troupe {
     fn lead_frame(&self, snap: &StageSnapshot, tick: f64) -> Frame {
         let expression = self.lead_expression(snap, tick);
         let phase = phase_for(&self.lead_name);
-        let (prop, cue) = lead_prop_cue(expression, snap, tick, phase);
+        let (prop, mut cue) = lead_prop_cue(expression, snap, tick, phase);
+        let health = agent_health(&snap.lead_health);
+        // Lead health rides at the very end of every cue (after any
+        // plan segment) whenever signals exist, so the host can tint
+        // just the suffix green/amber/red by band.
+        if snap.lead_health.has_signal() {
+            cue.push_str(&format!(" · {}", health.suffix()));
+        }
         Frame {
             name: self.lead_name.clone(),
             role: Role::Lead,
@@ -516,7 +523,7 @@ impl Troupe {
             face: face_for(expression, tick, phase),
             prop,
             cue,
-            health: agent_health(&snap.lead_health),
+            health,
         }
     }
 }
@@ -592,12 +599,10 @@ fn lead_prop_cue(
             None
         }
     });
-    let health = agent_health(&snap.lead_health);
+    // Health is appended by `lead_frame` after every cue shape, so
+    // this helper only folds in the plan segment.
     let with_plan = |cue: &str| {
         let mut out = cue.to_string();
-        if snap.lead_health.has_signal() {
-            out.push_str(&format!(" · {}", health.suffix()));
-        }
         if let Some(p) = &plan_cue {
             out.push_str(&format!(" · {p}"));
         }

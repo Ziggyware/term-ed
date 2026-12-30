@@ -487,6 +487,41 @@ impl Agent {
         self.child.is_some() || self.builtin_tx.is_some()
     }
 
+    /// Workspace the agent operates in (system readouts).
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// External session id, when a backend assigned one.
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
+    /// Updates received in the current turn.
+    pub fn turn_update_count(&self) -> usize {
+        self.turn_updates
+    }
+
+    /// ACP requests sent and not yet answered.
+    pub fn pending_request_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether a prompt is queued behind the running turn.
+    pub fn queued_prompt_pending(&self) -> bool {
+        self.queued.is_some()
+    }
+
+    /// Models that went silent (rate-limited) this session.
+    pub fn busy_model_count(&self) -> usize {
+        self.busy_models.len()
+    }
+
+    /// BUILTIN worker events not yet pumped by the host.
+    pub fn local_event_count(&self) -> usize {
+        self.local_events.len()
+    }
+
     pub fn model_label(&self) -> Option<String> {
         let m = self.model.as_ref()?;
         Some(

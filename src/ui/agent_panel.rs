@@ -1113,6 +1113,28 @@ fn chrome_spans(text: &str, tick: f64) -> Vec<(String, Style)> {
         .collect()
 }
 
+/// Health band → panel colour: green healthy, amber degraded,
+/// red failing. Applied to the health suffix span so it stays
+/// visible even under the AV-83 luxe plasma layer.
+fn health_band_style(band: crate::avant::faces::HealthBand, pal: &Palette) -> Style {
+    match band {
+        crate::avant::faces::HealthBand::Healthy => Style::default().fg(pal.success),
+        crate::avant::faces::HealthBand::Degraded => Style::default().fg(pal.warning),
+        crate::avant::faces::HealthBand::Failing => Style::default().fg(pal.error),
+    }
+}
+
+/// Split a frame cue into (cue without health, ` · ♥.. %` marker)
+/// when the health suffix is present at the end, so the panel can
+/// colour just the suffix by band. No signal → `(cue, None)`.
+fn split_health_cue(frame: &crate::avant::faces::Frame) -> (String, Option<String>) {
+    let marker = format!(" · {}", frame.health.suffix());
+    match frame.cue.strip_suffix(&marker) {
+        Some(base) => (base.to_string(), Some(marker)),
+        None => (frame.cue.clone(), None),
+    }
+}
+
 /// AV-81: render one stage (lead + sub-agent frames) as panel rows.
 /// AV-83 (`luxe`): a scrolling copper-bar header stamped with the
 /// scene title, chrome faces, plasma cues, and a starfield trailing
@@ -1169,20 +1191,26 @@ fn stage_rows(
                 "  ",
             ),
         };
+        // The health suffix gets its own span, tinted by band
+        // (green/amber/red), so overall status reads at a glance
+        // even under the luxe plasma layer. Reserve its width so
+        // ellipsizing the cue never clips it away.
+        let (cue_text, health_text) = split_health_cue(frame);
+        let health_w = health_text
+            .as_ref()
+            .map_or(0, |s| UnicodeWidthStr::width(s.as_str()));
         let rest = ellipsize(
-            &format!("{indent}{} · {}", frame.name, frame.cue),
-            w.saturating_sub(8),
+            &format!("{indent}{} · {}", frame.name, cue_text),
+            w.saturating_sub(8).saturating_sub(health_w),
         );
-        // Health band colours the cue: amber degraded, red failing
-        // (healthy keeps the role colour; luxe plasma overrides).
-        let rest_st = match frame.health.band {
-            crate::avant::faces::HealthBand::Failing => Style::default().fg(pal.error),
-            crate::avant::faces::HealthBand::Degraded => Style::default().fg(pal.warning),
-            crate::avant::faces::HealthBand::Healthy => rest_st,
-        };
+        let health_span = health_text
+            .map(|text| (text, health_band_style(frame.health.band, pal)));
         let spans = if luxe {
             let mut spans = chrome_spans(&face_part, tick);
             spans.extend(luxe_spans(&rest, tick, rows.len() as f64, 0.8));
+            if let Some(span) = health_span {
+                spans.push(span);
+            }
             if frame.role == Role::Lead {
                 let seed = frame
                     .name
@@ -1199,7 +1227,11 @@ fn stage_rows(
             }
             spans
         } else {
-            vec![(face_part, face_st), (rest, rest_st)]
+            let mut spans = vec![(face_part, face_st), (rest, rest_st)];
+            if let Some(span) = health_span {
+                spans.push(span);
+            }
+            spans
         };
         rows.push(Row {
             spans,
@@ -1381,37 +1413,809 @@ fn mini_stage_rows(
     } else {
         format!("{} {} ", frame.face, frame.prop)
     };
+    // Mini stage: compact percent-only health suffix (` 82%`),
+    // tinted by band, so green/red status survives phone widths.
+    let (cue_text, health_text) = split_health_cue(frame);
+    let health_span = health_text.map(|_| {
+        (
+            format!(" {}%", frame.health.score),
+            health_band_style(frame.health.band, pal),
+        )
+    });
+    let health_w = health_span
+        .as_ref()
+        .map_or(0, |(s, _)| UnicodeWidthStr::width(s.as_str()));
     let rest = ellipsize(
-        &format!("{} · {}", frame.name, frame.cue),
-        w.saturating_sub(10),
+        &format!("{} · {}", frame.name, cue_text),
+        w.saturating_sub(10).saturating_sub(health_w),
     );
     let spans = if luxe {
         let mut spans = chrome_spans(&face_part, tick);
         spans.extend(luxe_spans(&rest, tick, 0.0, 0.8));
+        if let Some(span) = health_span {
+            spans.push(span);
+        }
         spans
     } else {
-        vec![
+        let mut spans = vec![
             (face_part, bold(Style::default().fg(pal.accent))),
-            (
-                rest,
-                match frame.health.band {
-                    crate::avant::faces::HealthBand::Failing => {
-                        Style::default().fg(pal.error)
-                    }
-                    crate::avant::faces::HealthBand::Degraded => {
-                        Style::default().fg(pal.warning)
-                    }
-                    crate::avant::faces::HealthBand::Healthy => {
-                        Style::default().fg(pal.fg)
-                    }
-                },
-            ),
-        ]
+            (rest, Style::default().fg(pal.fg)),
+        ];
+        if let Some(span) = health_span {
+            spans.push(span);
+        }
+        spans
     };
     vec![Row {
         spans,
         ..Default::default()
     }]
+}
+
+/// Physical-object helpers for the whole-system scene below. Every
+/// readout is a thing in the room — a jar on the shelf, a crate, a
+/// tank level, a lever — never a line of prose: fill, colour,
+/// cracks and motion carry the information.
+fn scene_push(spans: &mut Vec<(String, Style)>, glyph: &str, n: usize, st: Style) {
+    if n > 0 {
+        spans.push((glyph.repeat(n), st));
+    }
+}
+
+fn scene_meter(
+    spans: &mut Vec<(String, Style)>,
+    filled: usize,
+    width: usize,
+    fill_st: Style,
+    empty_st: Style,
+) {
+    let f = filled.min(width);
+    scene_push(spans, "▰", f, fill_st);
+    scene_push(spans, "▱", width.saturating_sub(f), empty_st);
+}
+
+/// Proportional segmented bar over `parts` (count, style) pairs.
+fn scene_stacked(
+    spans: &mut Vec<(String, Style)>,
+    parts: &[(usize, Style)],
+    width: usize,
+    empty_st: Style,
+) {
+    let total: usize = parts.iter().map(|(n, _)| *n).sum();
+    if total == 0 || width == 0 {
+        scene_meter(spans, 0, width, empty_st, empty_st);
+        return;
+    }
+    let mut prev = 0usize;
+    let mut acc = 0usize;
+    for (i, (count, st)) in parts.iter().enumerate() {
+        acc += *count;
+        let upto = if i + 1 == parts.len() {
+            width
+        } else {
+            ((acc * width + total / 2) / total).min(width)
+        }
+        .max(prev);
+        scene_push(spans, "▰", upto - prev, *st);
+        prev = upto;
+    }
+}
+
+/// Repeated physical cells for a count, capped with an ellipsis
+/// stud when the real pile is bigger than the shelf.
+fn scene_cells(
+    spans: &mut Vec<(String, Style)>,
+    count: usize,
+    cap: usize,
+    glyph: &str,
+    st: Style,
+    empty_st: Style,
+) {
+    if count == 0 {
+        spans.push(("○".into(), empty_st));
+        return;
+    }
+    scene_push(spans, glyph, count.min(cap), st);
+    if count > cap {
+        spans.push(("…".into(), empty_st));
+    }
+}
+
+fn scene_toggle(spans: &mut Vec<(String, Style)>, on: bool, on_st: Style, off_st: Style) {
+    spans.push((if on { "●".into() } else { "○".into() }, if on { on_st } else { off_st }));
+}
+
+/// Log-scale cell count for large settings (steps, tokens, bytes):
+/// each cell doubles the represented magnitude.
+fn scene_log(mut n: u64, cap: usize) -> usize {
+    let mut c = 0usize;
+    while n > 0 && c < cap {
+        c += 1;
+        n >>= 1;
+    }
+    c
+}
+
+fn scene_frac_cells(num: u64, den: u64, width: usize) -> usize {
+    if den == 0 || width == 0 {
+        0
+    } else {
+        (((num * width as u64) + den / 2) / den).min(width as u64) as usize
+    }
+}
+
+fn scene_pressure(ratio: f64, pal: &Palette) -> Style {
+    if ratio < 0.70 {
+        Style::default().fg(pal.success)
+    } else if ratio < 0.90 {
+        Style::default().fg(pal.warning)
+    } else {
+        Style::default().fg(pal.error)
+    }
+}
+
+fn scene_fit(spans: Vec<(String, Style)>, w: usize) -> Vec<(String, Style)> {
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for (s, st) in spans {
+        if used >= w {
+            break;
+        }
+        let mut cur = String::new();
+        for ch in s.chars() {
+            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + cw > w {
+                break;
+            }
+            cur.push(ch);
+            used += cw;
+        }
+        if !cur.is_empty() {
+            out.push((cur, st));
+        }
+    }
+    out
+}
+
+/// Whole-system scene: the operating state of every subsystem as
+/// physical objects arranged around the cast — task jars on the
+/// overwatch shelf, crates for tool outcomes, a draining context
+/// tank, plugin machines with status lamps, editor sheets, terminal
+/// wells, policy levers and inference hardware. Glyphs only; no
+/// text blocks, no digits.
+fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
+    if w < 12 {
+        return Vec::new();
+    }
+    let tick = tick_secs();
+    let a = &app.agent;
+    let cfg = &a.options;
+    let prefs = &app.preferences;
+    let dim = Style::default().fg(pal.popup_dim);
+    let fg = Style::default().fg(pal.fg);
+    let accent = Style::default().fg(pal.accent);
+    let ok = Style::default().fg(pal.success);
+    let warn = Style::default().fg(pal.warning);
+    let err = Style::default().fg(pal.error);
+    let err_bold = bold(err);
+    let wide = w >= 44;
+    let med = w >= 28;
+    let bar_w = if wide { 16 } else if med { 12 } else { 7 };
+    let pulse = ((tick * 1.5) as usize) % 2 == 0;
+
+    // One pass over the transcript: flow, tool outcomes, diffs,
+    // the latest plan, permissions and notices — the raw material
+    // the scene is built from.
+    let (mut users, mut agents, mut thoughts) = (0usize, 0usize, 0usize);
+    let (mut notices, mut notice_err) = (0usize, 0usize);
+    let (mut perms, mut perm_done) = (0usize, 0usize);
+    let (mut t_done, mut t_fail, mut t_run, mut t_pend) = (0usize, 0usize, 0usize, 0usize);
+    let (mut lead_succ, mut lead_fail) = (0u64, 0u64);
+    let (mut delegates, mut diff_files, mut locations) = (0usize, 0usize, 0usize);
+    let mut plan = (0usize, 0usize, 0usize); // done, running, pending (latest plan)
+    let mut have_plan = false;
+    for e in &a.entries {
+        match e {
+            Entry::User(_) => users += 1,
+            Entry::Agent(_) => agents += 1,
+            Entry::Thought(_) => thoughts += 1,
+            Entry::Notice { error, .. } => {
+                notices += 1;
+                if *error {
+                    notice_err += 1;
+                }
+            }
+            Entry::Permission(p) => {
+                perms += 1;
+                if p.chosen.is_some() {
+                    perm_done += 1;
+                }
+            }
+            Entry::Plan(items) => {
+                have_plan = true;
+                plan = (0, 0, 0);
+                for (_, s) in items {
+                    match s {
+                        PlanStatus::Done => plan.0 += 1,
+                        PlanStatus::Running => plan.1 += 1,
+                        PlanStatus::Pending => plan.2 += 1,
+                    }
+                }
+            }
+            Entry::Tool(t) => {
+                diff_files += t.diffs.len();
+                locations += t.locations.len();
+                let delegate = is_delegate_card(t);
+                if delegate {
+                    delegates += 1;
+                }
+                match t.status {
+                    ToolStatus::Done => {
+                        t_done += 1;
+                        if !delegate {
+                            lead_succ += 1;
+                        }
+                    }
+                    ToolStatus::Failed => {
+                        t_fail += 1;
+                        if !delegate {
+                            lead_fail += 1;
+                        }
+                    }
+                    ToolStatus::Running => t_run += 1,
+                    ToolStatus::Pending => t_pend += 1,
+                }
+            }
+        }
+    }
+    let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
+    let health_inputs = crate::avant::faces::HealthInputs {
+        successes: lead_succ,
+        failures: lead_fail,
+        deadline_frac: lead_frac,
+    };
+    let health = crate::avant::faces::agent_health(&health_inputs);
+    let health_hearts = if health_inputs.has_signal() {
+        (health.glyphs().to_string(), health_band_style(health.band, pal))
+    } else {
+        ("♡♡♡".to_string(), dim)
+    };
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut push = |spans: Vec<(String, Style)>| {
+        rows.push(Row {
+            spans: scene_fit(spans, w),
+            ..Default::default()
+        });
+    };
+
+    // ✦ The lead's body: state lamp, process heartbeat, permission
+    // bell, queued letter, session ring, silent-model cracks;
+    // then the transcript flow behind them.
+    {
+        let mut s: Vec<(String, Style)> = vec![("✦ ".into(), bold(accent))];
+        let (g, st) = match &a.state {
+            State::Idle => ("○", dim),
+            State::NoAgent => ("⊘", dim),
+            State::Starting => (spinner(), accent),
+            State::Ready => ("●", fg),
+            State::Working => (spinner(), accent),
+            State::Failed(_) => ("✕", err_bold),
+        };
+        s.push((g.into(), st));
+        s.push((" ".into(), dim));
+        s.push(health_hearts);
+        s.push((" ".into(), dim));
+        scene_toggle(&mut s, a.running(), accent, dim);
+        if a.pending_permission().is_some() {
+            s.push(("!".into(), err_bold));
+        } else {
+            s.push(("·".into(), dim));
+        }
+        s.push((
+            if a.queued_prompt_pending() { "▣" } else { "▱" }.into(),
+            if a.queued_prompt_pending() { warn } else { dim },
+        ));
+        scene_toggle(
+            &mut s,
+            a.session_id().is_some_and(|x| !x.is_empty()),
+            ok,
+            dim,
+        );
+        scene_cells(&mut s, a.busy_model_count(), 4, "✕", err, dim);
+        scene_cells(&mut s, a.pending_request_count(), 4, "▮", warn, dim);
+        scene_meter(&mut s, scene_log(a.turn_update_count() as u64, 4), 4, accent, dim);
+        scene_cells(&mut s, a.local_event_count(), 4, "▣", accent, dim);
+        if med {
+            s.push((" ".into(), dim));
+            scene_cells(&mut s, users, 3, "◆", fg, dim);
+            scene_cells(&mut s, agents, 3, "●", accent, dim);
+            scene_cells(&mut s, thoughts, 3, "◌", dim, dim);
+            scene_cells(&mut s, notices, 3, "▤", fg, dim);
+            scene_cells(&mut s, notice_err, 3, "✕", err, dim);
+            scene_cells(&mut s, perm_done, 3, "✓", ok, dim);
+            if perms > perm_done {
+                s.push(("!".into(), err));
+            }
+        }
+        push(s);
+    }
+
+    // ◈ Context tank + inference heart: tank level drains green →
+    // amber → red as the window fills; cost coin, model lamp,
+    // provider orb, loaded-model lamp, diagnostics signal lamp.
+    {
+        let mut s: Vec<(String, Style)> = vec![("◈ ".into(), bold(accent))];
+        let (used, total) = a.usage.map_or((0, 0), |(u, t, _)| (u, t));
+        let ratio = if total > 0 { used as f64 / total as f64 } else { 0.0 };
+        scene_meter(
+            &mut s,
+            scene_frac_cells(used, total, bar_w),
+            bar_w,
+            scene_pressure(ratio, pal),
+            dim,
+        );
+        s.push((" ".into(), dim));
+        match a.usage {
+            None => s.push(("○".into(), dim)),
+            Some((_, _, cost)) if cost == 0.0 => s.push(("●".into(), ok)),
+            Some(_) => s.push(("◆".into(), warn)),
+        }
+        scene_toggle(&mut s, a.model.is_some(), fg, dim);
+        scene_cells(&mut s, a.models.len(), 3, "●", fg, dim);
+        scene_cells(&mut s, a.available.len(), 3, "◆", accent, dim);
+        s.push((
+            if cfg.uses_local() {
+                "◈"
+            } else if cfg.uses_custom() {
+                "◎"
+            } else {
+                "○"
+            }
+            .into(),
+            if cfg.uses_local() {
+                ok
+            } else if cfg.uses_custom() {
+                warn
+            } else {
+                dim
+            },
+        ));
+        scene_toggle(&mut s, a.local_inference.is_some(), accent, dim);
+        if app.diagnostics_loading {
+            s.push((spinner(), warn));
+        } else if let Some(rep) = &app.local_diagnostics {
+            let (g, st) = if rep.server_error.is_some() {
+                ("✕", err)
+            } else if rep.loaded_model.is_some() {
+                ("●", ok)
+            } else {
+                ("◐", warn)
+            };
+            s.push((g.into(), st));
+            scene_cells(&mut s, rep.findings.len(), 3, "▮", warn, dim);
+        } else {
+            s.push(("○".into(), dim));
+        }
+        if med {
+            scene_toggle(&mut s, a.auth_hint.is_some(), warn, dim);
+            scene_toggle(&mut s, a.embedded_context, fg, dim);
+            scene_toggle(&mut s, !cfg.skills.is_empty(), accent, dim);
+            scene_toggle(&mut s, !a.skill_context.is_empty(), ok, dim);
+        }
+        push(s);
+    }
+
+    // ▦ Tool crates + plan blueprint: landed crates green, cracked
+    // red, running crates rattling amber; delegate satchels, diff
+    // sheets and locations stacked beside them.
+    {
+        let mut s: Vec<(String, Style)> = vec![("▦ ".into(), bold(accent))];
+        scene_stacked(
+            &mut s,
+            &[(t_done, ok), (t_run, warn), (t_pend, dim), (t_fail, err)],
+            bar_w,
+            dim,
+        );
+        s.push((" ".into(), dim));
+        scene_cells(&mut s, delegates, 4, "▣", accent, dim);
+        scene_cells(&mut s, diff_files, 4, "▤", fg, dim);
+        scene_meter(&mut s, scene_log(locations as u64, 4), 4, fg, dim);
+        if med {
+            s.push((" ".into(), dim));
+            if have_plan {
+                scene_stacked(
+                    &mut s,
+                    &[(plan.0, ok), (plan.1, warn), (plan.2, dim)],
+                    (bar_w / 2).max(4),
+                    dim,
+                );
+            } else {
+                scene_meter(&mut s, 0, (bar_w / 2).max(4), dim, dim);
+            }
+        }
+        push(s);
+    }
+
+    // ◎ Overwatch shelf: one jar per supervised task (green ✓
+    // landed, rattling ▣ running, hollow ▢ queued, ◐ waiting,
+    // ✕ troubled), the deadline sand timer draining beside them,
+    // and the automation bench counts underneath.
+    {
+        use crate::supervision::Status as TaskStatus;
+        let (mut q, mut run, mut wait, mut done, mut fail, mut trouble) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for r in &app.automation.overwatch.records {
+            match r.status {
+                TaskStatus::Queued => q += 1,
+                TaskStatus::Running => run += 1,
+                TaskStatus::WaitingChild | TaskStatus::WaitingPermission => wait += 1,
+                TaskStatus::Completed => done += 1,
+                TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => fail += 1,
+                TaskStatus::Stalled | TaskStatus::Orphaned => trouble += 1,
+            }
+        }
+        let mut s: Vec<(String, Style)> = vec![("◎ ".into(), bold(accent))];
+        if med {
+            let cap = 12usize;
+            for (i, r) in app.automation.overwatch.records.iter().take(cap).enumerate() {
+                let (g, st) = match r.status {
+                    TaskStatus::Completed => ("✓", ok),
+                    TaskStatus::Running => {
+                        (if (pulse ^ (i % 2 == 0)) { "▣" } else { "▢" }, accent)
+                    }
+                    TaskStatus::Queued => ("▢", dim),
+                    TaskStatus::WaitingChild => ("◐", warn),
+                    TaskStatus::WaitingPermission => ("!", warn),
+                    TaskStatus::Failed | TaskStatus::TimedOut => ("✗", err),
+                    TaskStatus::Cancelled => ("⊘", dim),
+                    TaskStatus::Stalled | TaskStatus::Orphaned => ("✕", err_bold),
+                };
+                s.push((g.into(), st));
+            }
+            if app.automation.overwatch.records.len() > cap {
+                s.push(("…".into(), dim));
+            }
+            if app.automation.overwatch.records.is_empty() {
+                s.push(("○".into(), dim));
+            }
+        } else {
+            scene_stacked(
+                &mut s,
+                &[(done, ok), (run, accent), (q, dim), (wait, warn), (fail, err), (trouble, err_bold)],
+                bar_w,
+                dim,
+            );
+        }
+        s.push((" ".into(), dim));
+        match lead_frac {
+            Some(f) => {
+                let f = f.clamp(0.0, 1.0);
+                let st = if f > 0.5 {
+                    ok
+                } else if f > 0.2 {
+                    warn
+                } else {
+                    err
+                };
+                scene_meter(&mut s, (f * 8.0).round() as usize, 8, st, dim);
+            }
+            None => scene_meter(&mut s, 0, 8, dim, dim),
+        }
+        if med {
+            s.push((" ".into(), dim));
+            scene_cells(&mut s, app.automation.running_task_count(), 3, "▣", accent, dim);
+            scene_cells(&mut s, app.automation.queued_task_count(), 3, "▢", dim, dim);
+            scene_cells(&mut s, app.automation.pending_plugin_call_count(), 3, "◐", warn, dim);
+            scene_cells(&mut s, app.automation.pending_permission_count(), 3, "✕", err, dim);
+            scene_meter(
+                &mut s,
+                scene_log(app.automation.delegations as u64, 4),
+                4,
+                ok,
+                dim,
+            );
+            scene_toggle(&mut s, app.automation.bridge_active(), accent, dim);
+            scene_meter(
+                &mut s,
+                scene_log(app.automation.scratchpad_entry_count() as u64, 3),
+                3,
+                fg,
+                dim,
+            );
+        }
+        push(s);
+    }
+
+    // ▣ Extension machines: one plugin machine per active plugin
+    // (lamp green running, amber ◐ busy, hollow idle, ✕ broken),
+    // the LSP antenna with its client rods and diagnostic cracks,
+    // then skill bottles, MCP links and sub-agent minions.
+    {
+        let mut s: Vec<(String, Style)> = vec![("▣ ".into(), bold(accent))];
+        let active: Vec<(usize, &crate::plugin::Plugin)> = app.plugins.active().collect();
+        let cap = if wide { 12 } else if med { 8 } else { 4 };
+        for (pi, p) in active.iter().take(cap) {
+            let broken = p.problem.is_some() || app.plugins.start_errors.contains_key(pi);
+            let (g, st) = if broken {
+                ("✕", err)
+            } else if app.plugins.busy_plugin(*pi) {
+                ("◐", warn)
+            } else if app.plugins.running_plugin(*pi) {
+                ("●", ok)
+            } else {
+                ("○", dim)
+            };
+            s.push((g.into(), st));
+        }
+        if active.len() > cap {
+            s.push(("…".into(), dim));
+        }
+        if active.is_empty() {
+            s.push(("○".into(), dim));
+        }
+        if app.plugins.problem_plugin_count() > 0 {
+            scene_cells(&mut s, app.plugins.problem_plugin_count(), 3, "✕", err, dim);
+        }
+        if !app.plugins.start_errors.is_empty() {
+            scene_cells(&mut s, app.plugins.start_errors.len(), 3, "✕", err, dim);
+        }
+        if app.plugins.pending_request_count() > 0 {
+            scene_cells(&mut s, app.plugins.pending_request_count(), 3, "▮", warn, dim);
+        }
+        s.push((" ".into(), dim));
+        // LSP antenna.
+        scene_cells(&mut s, app.lsp.client_count(), 4, "●", accent, dim);
+        if app.lsp.unavailable_count() > 0 {
+            scene_cells(&mut s, app.lsp.unavailable_count(), 3, "✕", err, dim);
+        }
+        if app.lsp.pending_request_count() > 0 {
+            scene_cells(&mut s, app.lsp.pending_request_count(), 3, "▮", warn, dim);
+        }
+        let (lerr, lwarn) = app.lsp.error_warning_counts();
+        if lerr > 0 {
+            scene_cells(&mut s, lerr, 3, "▮", err, dim);
+        }
+        if lwarn > 0 {
+            scene_cells(&mut s, lwarn, 3, "▮", warn, dim);
+        }
+        if med {
+            if !app.lsp.inlay.is_empty() {
+                scene_cells(&mut s, app.lsp.inlay.len(), 3, "●", fg, dim);
+            }
+            if !app.lsp.semantic.is_empty() {
+                scene_cells(&mut s, app.lsp.semantic.len(), 3, "◆", fg, dim);
+            }
+            s.push((" ".into(), dim));
+            // Skill bottles, MCP links, sub-agent minions.
+            let skills_on = app.skills.iter().filter(|x| x.enabled).count();
+            scene_cells(&mut s, skills_on, 4, "●", ok, dim);
+            scene_cells(&mut s, cfg.skills.len(), 4, "●", accent, dim);
+            if !prefs.disabled_skills.is_empty() {
+                scene_cells(&mut s, prefs.disabled_skills.len(), 3, "○", dim, dim);
+            }
+            scene_cells(&mut s, a.mcp_servers.len(), 4, "◆", accent, dim);
+            let profiles_on = prefs.sub_agents.iter().filter(|x| x.enabled).count();
+            scene_cells(&mut s, profiles_on, 4, "●", fg, dim);
+        }
+        push(s);
+    }
+
+    // ⌂ Workspace bench: git marker, explorer errors, focus
+    // totem, dialog/find/search lamps, the open editor sheets
+    // (◆ active, ● dog-eared dirty) with the caret's depth gauge,
+    // and the terminal wells with their levels.
+    {
+        let mut s: Vec<(String, Style)> = vec![("⌂ ".into(), bold(accent))];
+        s.push((
+            if app.git_branch.is_some() { "◆" } else { "○" }.into(),
+            if app.git_branch.is_some() { accent } else { dim },
+        ));
+        if !app.explorer.errors.is_empty() {
+            scene_cells(&mut s, app.explorer.errors.len(), 3, "✕", err, dim);
+        }
+        scene_meter(
+            &mut s,
+            scene_log(app.explorer.entries.len() as u64, 4),
+            4,
+            fg,
+            dim,
+        );
+        let (fglyph, fst) = match app.focus {
+            Focus::Editor => ("▣", accent),
+            Focus::Explorer => ("⌂", accent),
+            Focus::Find => ("⌕", accent),
+            Focus::Search => ("⌖", accent),
+            Focus::Agent => ("✦", accent),
+            Focus::Terminal => ("▤", accent),
+            Focus::Palette => ("☰", accent),
+        };
+        s.push((fglyph.into(), fst));
+        s.push((
+            if app.dialog.is_some() { "⊞" } else { "○" }.into(),
+            if app.dialog.is_some() { warn } else { dim },
+        ));
+        s.push((
+            if app.find.visible { "⌕" } else { "○" }.into(),
+            if app.find.visible { accent } else { dim },
+        ));
+        s.push((
+            if app.search.visible { "⌖" } else { "○" }.into(),
+            if app.search.visible { accent } else { dim },
+        ));
+        s.push((" ".into(), dim));
+        let cap = 6usize;
+        for (i, ed) in app.editors.iter().enumerate().take(cap) {
+            let (g, st) = if i == app.active {
+                ("◆", accent)
+            } else if ed.doc.is_dirty() {
+                ("●", warn)
+            } else {
+                ("○", dim)
+            };
+            s.push((g.into(), st));
+        }
+        if app.editors.len() > cap {
+            s.push(("…".into(), dim));
+        }
+        if let Some(ed) = app.editor() {
+            let (line, _) = ed.doc.pos(ed.sel.head);
+            let total = ed.doc.len_lines().max(1) as u64;
+            s.push((" ".into(), dim));
+            scene_meter(&mut s, scene_frac_cells(line as u64, total, 8), 8, accent, dim);
+            if ed.sel.anchor != ed.sel.head {
+                s.push(("■".into(), warn));
+            }
+            if ed.doc.is_dirty() {
+                s.push(("●".into(), warn));
+            }
+        }
+        if med {
+            s.push((" ".into(), dim));
+            for t in app.terminals.iter().take(cap) {
+                let (g, st) = if t.focused {
+                    ("◆", accent)
+                } else if t.shell.is_some() {
+                    ("●", fg)
+                } else {
+                    ("○", dim)
+                };
+                s.push((g.into(), st));
+            }
+            if app.terminals.len() > cap {
+                s.push(("…".into(), dim));
+            }
+            scene_toggle(&mut s, app.terminal_focused, accent, dim);
+            if !app.closed_tabs.is_empty() {
+                scene_meter(
+                    &mut s,
+                    scene_log(app.closed_tabs.len() as u64, 3),
+                    3,
+                    dim,
+                    dim,
+                );
+            }
+        }
+        push(s);
+    }
+
+    // ⌘ Control levers: the read-only gate, command-policy valve,
+    // feature switches, and limit ropes whose knotted length is
+    // log-scaled — a physical panel, not a settings dump.
+    {
+        let mut s: Vec<(String, Style)> = vec![("⌘ ".into(), bold(accent))];
+        s.push((
+            if cfg.read_only { "⊘" } else { "●" }.into(),
+            if cfg.read_only { warn } else { ok },
+        ));
+        let (pg, pst) = match cfg.commands {
+            crate::config::CommandPolicy::Deny => ("✕", err),
+            crate::config::CommandPolicy::Ask => ("?", warn),
+            crate::config::CommandPolicy::RiskAssessed => ("◐", warn),
+            crate::config::CommandPolicy::Allow => ("●", ok),
+        };
+        s.push((pg.into(), pst));
+        scene_toggle(&mut s, cfg.sub_agents, accent, dim);
+        scene_toggle(&mut s, cfg.plugins, accent, dim);
+        scene_toggle(&mut s, cfg.generated_tools, fg, dim);
+        scene_toggle(&mut s, cfg.auto_context, fg, dim);
+        if med {
+            s.push((" ".into(), dim));
+            scene_meter(&mut s, scene_log(cfg.max_steps as u64, 4), 4, fg, dim);
+            scene_meter(&mut s, scene_log(cfg.max_output_tokens as u64, 3), 3, fg, dim);
+            scene_meter(&mut s, scene_log(cfg.task_timeout_secs, 3), 3, warn, dim);
+            scene_meter(&mut s, scene_log(cfg.stall_timeout_secs, 3), 3, warn, dim);
+            scene_cells(&mut s, cfg.max_concurrent_tasks, 4, "▮", accent, dim);
+            scene_cells(&mut s, cfg.max_agent_depth, 3, "▮", fg, dim);
+            scene_meter(&mut s, scene_log(cfg.max_delegations as u64, 3), 3, fg, dim);
+        }
+        if wide {
+            s.push((" ".into(), dim));
+            scene_toggle(&mut s, prefs.avant.enabled, accent, dim);
+            if !prefs.avant.disabled.is_empty() {
+                scene_cells(&mut s, prefs.avant.disabled.len(), 3, "✕", err, dim);
+            }
+            scene_toggle(&mut s, prefs.ludicrous.enabled, accent, dim);
+            let (rg, rst) = match prefs.ludicrous.routing.as_str() {
+                "local-first" => ("◆", ok),
+                "balanced" => ("◆", warn),
+                "quality-first" => ("◆", accent),
+                _ => ("○", dim),
+            };
+            s.push((rg.into(), rst));
+            scene_toggle(&mut s, prefs.agui_port.is_some(), accent, dim);
+            if a.agui.subscriber_count() > 0 {
+                scene_cells(&mut s, a.agui.subscriber_count(), 3, "●", fg, dim);
+            }
+            scene_toggle(&mut s, app.compact, fg, dim);
+            scene_toggle(&mut s, app.agent_expanded, accent, dim);
+            scene_toggle(&mut s, app.show_sidebar, fg, dim);
+            let (gg, gst) = match app.graphics.protocol {
+                crate::graphics::Protocol::Kitty | crate::graphics::Protocol::ITerm2 => {
+                    ("◆", accent)
+                }
+                _ => ("●", fg),
+            };
+            s.push((gg.into(), gst));
+            s.push((
+                if app.graphics.pending.is_some() { "◐" } else { "○" }.into(),
+                if app.graphics.pending.is_some() { warn } else { dim },
+            ));
+        }
+        push(s);
+    }
+
+    // ◈ Engine block (wide): execution-provider rods, thread
+    // spools, cache/warmup switches, precision steps and the
+    // retrieval plant — the inference machine's physical layout.
+    if wide {
+        let mut s: Vec<(String, Style)> = vec![("◈ ".into(), bold(accent))];
+        if cfg.onnx.execution_providers.is_empty() {
+            s.push(("◆".into(), accent));
+        } else {
+            scene_cells(&mut s, cfg.onnx.execution_providers.len(), 4, "▮", accent, dim);
+        }
+        scene_meter(&mut s, scene_log(cfg.onnx.intra_threads as u64, 3), 3, fg, dim);
+        scene_meter(&mut s, scene_log(cfg.onnx.inter_threads as u64, 3), 3, fg, dim);
+        let precision = cfg.onnx.precision.to_ascii_lowercase();
+        let p_cells = if precision.contains("fp32") {
+            4
+        } else if precision.contains("fp16") {
+            3
+        } else if precision.contains("q8") {
+            2
+        } else if precision.contains("q4") {
+            1
+        } else {
+            0
+        };
+        scene_meter(&mut s, p_cells, 4, accent, dim);
+        s.push((" ".into(), dim));
+        scene_toggle(&mut s, cfg.onnx.warmup, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.prefix_cache, accent, dim);
+        scene_toggle(&mut s, cfg.onnx.optimized_cache, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.ep_context_cache, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.cpu_arena, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.prepacking, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.memory_pattern, fg, dim);
+        scene_toggle(&mut s, cfg.onnx.deterministic, warn, dim);
+        scene_meter(&mut s, scene_log(cfg.onnx.context_length as u64, 4), 4, accent, dim);
+        scene_meter(&mut s, scene_log(cfg.onnx.chunked_prefill_tokens as u64, 3), 3, fg, dim);
+        scene_meter(&mut s, scene_log(cfg.onnx.prefix_cache_entries as u64, 3), 3, fg, dim);
+        s.push((" ".into(), dim));
+        scene_toggle(&mut s, cfg.retrieval.hybrid, fg, dim);
+        scene_toggle(&mut s, cfg.retrieval.persist_index, fg, dim);
+        scene_toggle(&mut s, cfg.retrieval.agent_context, accent, dim);
+        scene_toggle(&mut s, !cfg.embedding_model.trim().is_empty(), accent, dim);
+        scene_toggle(&mut s, !cfg.endpoint.trim().is_empty(), warn, dim);
+        scene_toggle(&mut s, !cfg.api_key_env.trim().is_empty(), warn, dim);
+        scene_toggle(&mut s, !cfg.shell_command.trim().is_empty(), fg, dim);
+        scene_toggle(&mut s, !cfg.python_command.trim().is_empty(), fg, dim);
+        scene_toggle(&mut s, !cfg.jev_url.trim().is_empty(), accent, dim);
+        push(s);
+    }
+
+    rows
 }
 
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
@@ -1479,6 +2283,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 buttons: vec![(0, width(label), AgentTarget::Settings)],
                 ..Default::default()
             });
+            rows.extend(system_scene_rows(app, w, pal));
             return rows;
         }
         State::Failed(msg) => {
@@ -1835,6 +2640,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 Style::default().fg(pal.accent),
             ));
         }
+        rows.extend(system_scene_rows(app, w, pal));
         return rows;
     }
 
@@ -1862,6 +2668,9 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         };
         rows.push(Row::text(format!("— {price} · {k} tokens in context"), dim));
     }
+    // Whole-system physical scene: every subsystem as objects in
+    // the room (jars, crates, tanks, levers), glyphs only.
+    rows.extend(system_scene_rows(app, w, pal));
     if show_diagnostics {
         rows.extend(diagnostic_rows(&*app, w, panel_bg));
     }
@@ -2321,5 +3130,32 @@ mod tests {
                 .iter()
                 .any(|(s, st)| s == "italic" && st.add_modifier == Modifier::ITALIC)
         );
+    }
+
+    #[test]
+    fn system_scene_is_physical_and_fits_every_width() {
+        let root = std::env::temp_dir().join(format!("termed-scene-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let app = App::new(root.clone(), vec![], "Visual Studio Dark", false);
+        for w in [12usize, 24, 28, 44, 80, 140] {
+            let rows = system_scene_rows(&app, w, &app.theme.palette);
+            assert!(!rows.is_empty(), "scene empty at width {w}");
+            for row in &rows {
+                let text: String = row.spans.iter().map(|(s, _)| s.as_str()).collect();
+                let width: usize = row
+                    .spans
+                    .iter()
+                    .map(|(s, _)| UnicodeWidthStr::width(s.as_str()))
+                    .sum();
+                assert!(width <= w, "row width {width} > {w}: {text:?}");
+                // Objectified, never textual: no letters or digits,
+                // only glyphs whose fill/colour/motion inform.
+                assert!(
+                    !text.chars().any(|c| c.is_alphanumeric()),
+                    "scene row carries text at width {w}: {text:?}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

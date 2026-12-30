@@ -98,6 +98,30 @@ impl Automation {
     pub fn task_count(&self) -> usize {
         self.tasks.len() + self.queued.len()
     }
+    /// Live (started) delegation tasks, for system readouts.
+    pub fn running_task_count(&self) -> usize {
+        self.tasks.len()
+    }
+    /// Delegations waiting for a concurrency slot.
+    pub fn queued_task_count(&self) -> usize {
+        self.queued.len()
+    }
+    /// Host-tool plugin calls awaiting a reply.
+    pub fn pending_plugin_call_count(&self) -> usize {
+        self.plugins.len()
+    }
+    /// Permission requests awaiting a decision.
+    pub fn pending_permission_count(&self) -> usize {
+        self.permissions.len()
+    }
+    /// Whether the MCP/automation bridge is attached.
+    pub fn bridge_active(&self) -> bool {
+        self.bridge.is_some()
+    }
+    /// Shared scratchpad entries visible to toolkit calls.
+    pub fn scratchpad_entry_count(&self) -> usize {
+        self.scratchpad.len()
+    }
 }
 
 /// Length of a JSON value's compact serialization, computed without
