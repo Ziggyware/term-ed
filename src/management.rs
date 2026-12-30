@@ -102,8 +102,6 @@ enum Field {
     Concurrency,
     StallTimeout,
     GeneratedTools,
-    Toolkit,
-    ToolkitGroups,
     OutputTokens,
     AutoContext,
     EmbeddingModel,
@@ -203,8 +201,6 @@ const FIELDS: &[(Field, &str, &str)] = &[
     (Field::Concurrency, "Concurrent tasks", "agent.max_concurrent_tasks"),
     (Field::StallTimeout, "Overwatch stall timeout (seconds)", "agent.stall_timeout_secs"),
     (Field::GeneratedTools, "Pure generated functions", "agent.generated_tools"),
-    (Field::Toolkit, "Extended AI toolkit", "agent.toolkit"),
-    (Field::ToolkitGroups, "Toolkit groups", "agent.toolkit_groups"),
     (Field::OutputTokens, "Model output token budget", "agent.max_output_tokens"),
     (Field::AutoContext, "Attach editor context", "agent.auto_context"),
     (Field::EmbeddingModel, "Embedding model", "agent.embedding_model"),
@@ -405,26 +401,6 @@ pub const CONFIG_UI_ALLOWLIST: &[(&str, &str)] = &[
     (
         "sub_agents[].id",
         "profile identity chosen at creation (New Sub-agent) and used as the delegation key; rename via Name instead",
-    ),
-    (
-        "avant.enabled",
-        "avant-garde suite master switch (AV-01..AV-20); edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.disabled",
-        "per-feature AV-NN ids switched off individually; edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.speculation_branches",
-        "default AV-01 futures per tournament (1-8); edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.dream_idle_secs",
-        "idle threshold before an AV-05 dreaming pass may run; edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.energy_guard",
-        "honour battery/thermal limits for deferrable work (AV-16); edited in settings.json — see docs/avant-garde.md",
     ),
 ];
 
@@ -723,8 +699,6 @@ fn value(field: Field, a: &AgentConfig) -> String {
         Field::StallTimeout => a.stall_timeout_secs.to_string(),
         Field::GeneratedTools => on(a.generated_tools).into(),
         Field::OutputTokens => a.max_output_tokens.to_string(),
-        Field::Toolkit => on(a.toolkit).into(),
-        Field::ToolkitGroups => a.toolkit_groups.join(", "),
         Field::OnnxProviders => {
             if a.onnx.execution_providers.is_empty() {
                 "auto".into()
@@ -873,12 +847,6 @@ fn hint(field: Field) -> &'static str {
         }
         Field::OutputTokens => {
             "256–16384 requested completion tokens (max_tokens); inherited workers cannot increase it"
-        }
-        Field::Toolkit => {
-            "100 workspace, text, buffer, edit, filesystem, search, git, UI, code and session tools; write tools never reach read-only agents"
-        }
-        Field::ToolkitGroups => {
-            "Comma-separated groups (workspace, text, buffers, edit, filesystem, search, git, ui, code, session); empty = all. Narrower groups reduce prompt size"
         }
         Field::OnnxProviders => {
             "Comma-separated preference order (cuda, directml, coreml, rocm, openvino, qnn, xnnpack, cpu); empty/auto = best available chain with fallback"
@@ -1650,7 +1618,6 @@ impl App {
                 | Field::Plugins
                 | Field::SubAgents
                 | Field::GeneratedTools
-                | Field::Toolkit
                 | Field::AutoContext
                 | Field::OnnxPrefixCache
                 | Field::OnnxAdminHacks
@@ -1694,7 +1661,6 @@ impl App {
                 Field::Plugins => config.plugins = !config.plugins,
                 Field::SubAgents => config.sub_agents = !config.sub_agents,
                 Field::GeneratedTools => config.generated_tools = !config.generated_tools,
-                Field::Toolkit => config.toolkit = !config.toolkit,
                 Field::AutoContext => config.auto_context = !config.auto_context,
                 Field::OnnxPrefixCache => config.onnx.prefix_cache = !config.onnx.prefix_cache,
                 Field::OnnxAdminHacks => {
@@ -2213,17 +2179,6 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
         }
         Field::OnnxDraftModel => a.onnx.draft_model = input.into(),
         Field::EmbeddingPooling => a.onnx.embedding_pooling = input.trim().to_ascii_lowercase(),
-        Field::ToolkitGroups => {
-            for group in csv(input) {
-                if !crate::toolkit::group_ids().contains(&group.as_str()) {
-                    anyhow::bail!(
-                        "Unknown toolkit group \"{group}\"; choose from {}",
-                        crate::toolkit::group_ids().join(", ")
-                    );
-                }
-            }
-            a.toolkit_groups = csv(input);
-        }
         Field::AllowedPlugins => a.allowed_plugins = csv(input),
         Field::Skills => a.skills = csv(input),
         Field::MaxDelegations => {
@@ -2384,10 +2339,6 @@ fn field_options(field: Field, available: &[crate::agent::AgentSpec]) -> Option<
         .iter()
         .map(|(v, d)| opt(v, v, d))
         .collect(),
-        Field::ToolkitGroups => crate::toolkit::group_ids()
-            .iter()
-            .map(|g| opt(g, g, "Toolkit tool group; none checked = all groups"))
-            .collect(),
         _ => return None,
     })
 }
@@ -2585,8 +2536,6 @@ fn field_kind(field: Field) -> FieldKind {
         Field::Concurrency => FieldKind::Number { min: 1.0, max: 32.0, step: 1.0, float: false },
         Field::StallTimeout => FieldKind::Number { min: 15.0, max: 600.0, step: 5.0, float: false },
         Field::GeneratedTools => FieldKind::Bool,
-        Field::Toolkit => FieldKind::Bool,
-        Field::ToolkitGroups => FieldKind::MultiEnum,
         Field::OutputTokens => FieldKind::Number { min: 256.0, max: 16384.0, step: 256.0, float: false },
         Field::AutoContext => FieldKind::Bool,
         Field::EmbeddingModel => FieldKind::Text,

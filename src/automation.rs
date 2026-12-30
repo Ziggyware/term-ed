@@ -925,7 +925,7 @@ impl App {
             constraints,
             context,
             remaining_seconds: deadline.saturating_duration_since(Instant::now()).as_secs(),
-            capabilities: json!({"read_only":config.read_only,"commands":config.commands,"plugins":config.plugins,"generated_tools":config.generated_tools,"toolkit":config.toolkit,"toolkit_groups":config.toolkit_groups,"may_delegate":config.sub_agents&&depth<config.max_agent_depth,"max_depth":config.max_agent_depth,"required_skills":config.skills,"global_delegations_remaining":self.agent.options.max_delegations.saturating_sub(self.automation.delegations+1),"deadline_inherited":true}),
+            capabilities: json!({"read_only":config.read_only,"commands":config.commands,"plugins":config.plugins,"generated_tools":config.generated_tools,"may_delegate":config.sub_agents&&depth<config.max_agent_depth,"max_depth":config.max_agent_depth,"required_skills":config.skills,"global_delegations_remaining":self.agent.options.max_delegations.saturating_sub(self.automation.delegations+1),"deadline_inherited":true}),
         };
         Ok((profile, config, brief, deadline))
     }

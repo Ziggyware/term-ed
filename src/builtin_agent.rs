@@ -840,7 +840,7 @@ impl Worker {
 
     /// Serialized fingerprint of the full effective agent options. This is
     /// deliberately not keyed on the Worker alone: any option that can
-    /// alter a schema or prompt (read_only, commands, plugins, toolkit,
+    /// alter a schema or prompt (read_only, commands, plugins,
     /// skills, instructions, ...) is part of the serialized state.
     fn options_fingerprint(&self) -> String {
         serde_json::to_string(&self.options).unwrap_or_default()
