@@ -825,6 +825,13 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
         working,
         failed: matches!(a.state, State::Failed(_)),
         awaiting_permission: a.pending_permission().is_some(),
+        // System status events drive the lead's face too: the live
+        // status line ("starting local server…", "still waiting for
+        // first token…") classified into a held mood.
+        system: crate::avant::faces::system_mood_for(
+            matches!(a.state, State::Starting),
+            a.status_text.as_deref().unwrap_or(""),
+        ),
         ..StageSnapshot::default()
     };
     for (idx, entry) in a.entries.iter().enumerate() {
