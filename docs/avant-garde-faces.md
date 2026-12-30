@@ -83,43 +83,6 @@ cast size, the lead's expression label and a plan meter
 (`plan_meter`); a marquee ticker (`ticker_line`) replays the
 recent system status events the lead is reacting to.
 
-Below the transcript, the whole-system view is a 3D world you
-can fly around — drawn as sprite art, not wireframe. A
-perspective camera orbits a workshop space (shelf planks and
-backboard panels only — no floor-grid noise); every subsystem
-is a big shaded block-character sprite standing in it, painter-
-sorted by depth with a contact shadow, and a floating nameplate
-says what it is: overwatch tasks are rigged jars on the shelves
-(liquid level by state, deadline sand at the base, status glyph
-in the glass), the plan is a pinned blueprint, tool hooks line
-a back-wall rail tinted by each kind's outcome history, the
-context window is a glass tank whose fill drains
-green→amber→red, plugin machines run down the left wall under
-their names, editor sheets stand along the right wall, a lever
-board carries the real settings switches and the command-policy
-valve, terminal wells hold their liquid levels, the LSP antenna
-blinks over its server box, the engine block hums at back-right
-with a diagnostics orb above it, an hourglass drains at the
-lead's side, a wall clock tracks the turn, and a gold courier
-sprite perpetually crosses the floor. The cast are full figures
-with faces — hearts tinted by health overhead, the current tool
-in hand, satchels on the helpers, a speech bubble while they
-think, speak or work, and a nameplate that carries the live
-activity word (THINKING / SPEAKING / WORKING / ASLEEP). Sprites
-downsample with distance but clamp to a readable minimum size,
-game-style.
-
-It is operable like a game: click/tap any object (jars cancel
-running task trees, machines start/stop, levers flip real
-persisted settings, the valve cycles policy, sheets and wells
-focus their windows, lamps probe/pick models), or press
-Ctrl+G for play mode — arrows/WASD orbit and tilt the camera,
-+/− zoom, and Enter operates whatever sits under the centre
-reticle. A one-line detail strip under the top frame names the
-last object operated or inspected; inside the world, only the
-nameplates carry letters. The scene renders at every width
-outside the AV-81 gate — host instrumentation
-(`system_scene_rows`), not a suite feature.
 
 ## Verification
 

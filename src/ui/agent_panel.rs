@@ -11,7 +11,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::util::{bold, ellipsize, fgbg, fill, put, width, wrap_text};
 use crate::agent::{Entry, PlanStatus, State, ToolCard, ToolStatus};
-use crate::app::{AgentSelection, AgentTarget, App, Focus, SceneControl, is_free_model};
+use crate::app::{AgentSelection, AgentTarget, App, Focus, is_free_model};
 use crate::theme::{Palette, mix};
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -217,14 +217,15 @@ fn chunk(s: &str, w: usize) -> Vec<String> {
     out
 }
 
-/// Inline markdown: `code`, **bold**, *italic*.
+/// Inline markdown: `code`, **bold**, *italic*. Links render
+/// as their label only, underlined — the URL stays out of the way.
 fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut in_code = false;
     let mut in_bold = false;
     let mut in_italic = false;
-    let mut chars = line.chars().peekable();
+    let chars: Vec<char> = line.chars().collect();
     let style = |c: bool, b: bool, i: bool| {
         if c {
             code
@@ -239,7 +240,10 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
             st
         }
     };
-    while let Some(c) = chars.next() {
+    let mut idx = 0usize;
+    while idx < chars.len() {
+        let c = chars[idx];
+        idx += 1;
         let c = if c == '\t' { ' ' } else { c };
         if c.is_control() {
             continue;
@@ -250,8 +254,8 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
             }
             in_code = !in_code;
         } else if c == '*' && !in_code {
-            if chars.peek() == Some(&'*') {
-                chars.next();
+            if idx < chars.len() && chars[idx] == '*' {
+                idx += 1;
                 if !cur.is_empty() {
                     out.push((std::mem::take(&mut cur), style(in_code, in_bold, in_italic)));
                 }
@@ -262,6 +266,46 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
                 }
                 in_italic = !in_italic;
             }
+        } else if c == '[' && !in_code {
+            // Try `[label](url)`: scan ahead without committing;
+            // on failure the bracket stays literal text.
+            let mut j = idx;
+            let mut label = String::new();
+            let mut closed = false;
+            while j < chars.len() {
+                if chars[j] == ']' {
+                    closed = true;
+                    break;
+                }
+                if chars[j] == '[' {
+                    break;
+                }
+                label.push(chars[j]);
+                j += 1;
+            }
+            let mut linked = false;
+            if closed && j + 1 < chars.len() && chars[j + 1] == '(' {
+                let mut k = j + 2;
+                while k < chars.len() && chars[k] != ')' {
+                    k += 1;
+                }
+                if k < chars.len() {
+                    if !cur.is_empty() {
+                        out.push((
+                            std::mem::take(&mut cur),
+                            style(in_code, in_bold, in_italic),
+                        ));
+                    }
+                    let link_st =
+                        style(false, in_bold, in_italic).add_modifier(Modifier::UNDERLINED);
+                    out.push((label, link_st));
+                    idx = k + 1;
+                    linked = true;
+                }
+            }
+            if !linked {
+                cur.push(c);
+            }
         } else {
             cur.push(c);
         }
@@ -270,6 +314,74 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
         out.push((cur, style(in_code, in_bold, in_italic)));
     }
     out
+}
+
+/// Split a markdown table row (`| a | b |`) into trimmed cells.
+fn table_cells(line: &str) -> Option<Vec<String>> {
+    let t = line.trim();
+    if !t.starts_with('|') || !t.ends_with('|') || t.matches('|').count() < 2 {
+        return None;
+    }
+    Some(
+        t.trim_matches('|')
+            .split('|')
+            .map(|c| c.trim().to_string())
+            .collect(),
+    )
+}
+
+/// A markdown table separator row (`|---|---|`): consumed by the
+/// table renderer instead of shown as data.
+fn is_table_separator(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|')
+        && t.ends_with('|')
+        && t.len() > 2
+        && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+/// Justify table columns: pad every cell to its column width and
+/// join with ` │ `, shrinking the widest columns until each row
+/// fits `w` cells.
+fn align_table(rows: &[Vec<String>], w: usize) -> Vec<String> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut widths = vec![0usize; cols];
+    for r in rows {
+        for (i, c) in r.iter().enumerate() {
+            widths[i] = widths[i].max(usize::from(width(c)));
+        }
+    }
+    loop {
+        let total: usize = widths.iter().sum::<usize>() + 3 * cols.saturating_sub(1) + 2;
+        if total <= w || widths.iter().all(|&x| x <= 3) {
+            break;
+        }
+        let widest = widths
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, &x)| x)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        widths[widest] = widths[widest].saturating_sub(1);
+    }
+    rows.iter()
+        .map(|r| {
+            let cells: Vec<String> = (0..cols)
+                .map(|i| {
+                    let c = r.get(i).map(|s| s.as_str()).unwrap_or("");
+                    let mut s = ellipsize(c, widths[i]);
+                    while usize::from(width(&s)) < widths[i] {
+                        s.push(' ');
+                    }
+                    s
+                })
+                .collect();
+            format!(" {} ", cells.join(" │ "))
+        })
+        .collect()
 }
 
 fn parse_ordered_list(trimmed: &str) -> Option<(&str, &str)> {
@@ -291,9 +403,26 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
     let code_st = Style::default().fg(pal.match_fg);
     let code_bg = mix(panel_bg, Color::Black, 0.35);
     let mut in_fence = false;
-    for raw in text.lines() {
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let mut li = 0usize;
+    while li < raw_lines.len() {
+        let raw = raw_lines[li];
+        li += 1;
         let line = raw.trim_end();
         if line.trim_start().starts_with("```") {
+            if !in_fence {
+                let lang = line.trim_start().trim_start_matches('`').trim();
+                if !lang.is_empty() {
+                    rows.push(Row {
+                        spans: vec![(
+                            format!("▣ {lang}"),
+                            Style::default().fg(pal.popup_dim),
+                        )],
+                        bg: Some(code_bg),
+                        ..Default::default()
+                    });
+                }
+            }
             in_fence = !in_fence;
             continue;
         }
@@ -311,6 +440,32 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
             rows.push(Row::blank());
             continue;
         }
+        if let Some(first) = table_cells(line)
+            && !is_table_separator(line)
+        {
+            let mut block: Vec<Vec<String>> = vec![first];
+            while li < raw_lines.len() {
+                let next = raw_lines[li].trim_end();
+                if is_table_separator(next) {
+                    li += 1;
+                    continue;
+                }
+                match table_cells(next) {
+                    Some(cells) => {
+                        block.push(cells);
+                        li += 1;
+                    }
+                    None => break,
+                }
+            }
+            let aligned = align_table(&block, w);
+            let multi = block.len() > 1;
+            for (ri, l) in aligned.into_iter().enumerate() {
+                let st = if ri == 0 && multi { bold(base) } else { base };
+                rows.push(Row::text(l, st));
+            }
+            continue;
+        }
         let trimmed = line.trim_start();
         if (trimmed.starts_with("---") || trimmed.starts_with("***"))
             && trimmed.chars().all(|c| c == '-' || c == '*' || c == ' ')
@@ -321,15 +476,40 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
             ));
             continue;
         }
-        let (prefix, body, st, indent) = if let Some(h) = trimmed.strip_prefix('#') {
+        let heading_level = if trimmed.starts_with('#') {
+            trimmed.chars().take_while(|c| *c == '#').count()
+        } else {
+            0
+        };
+        let (prefix, body, st, indent) = if heading_level > 0 {
+            let hst = match heading_level {
+                1 => bold(Style::default().fg(pal.accent)),
+                2 => Style::default().fg(pal.accent),
+                3 => bold(Style::default().fg(pal.fg)),
+                _ => Style::default().fg(pal.fg),
+            };
             (
                 String::new(),
-                h.trim_start_matches('#').trim(),
-                bold(Style::default().fg(pal.accent)),
+                trimmed.trim_start_matches('#').trim(),
+                hst,
                 "",
             )
         } else if let Some(b) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            ("• ".to_string(), b, base, "  ")
+            if let Some(rest) = b.strip_prefix("[ ] ") {
+                ("☐ ".to_string(), rest, base, "  ")
+            } else if let Some(rest) = b
+                .strip_prefix("[x] ")
+                .or_else(|| b.strip_prefix("[X] "))
+            {
+                (
+                    "☑ ".to_string(),
+                    rest,
+                    dim.add_modifier(Modifier::ITALIC),
+                    "  ",
+                )
+            } else {
+                ("• ".to_string(), b, base, "  ")
+            }
         } else if let Some((num, rest)) = parse_ordered_list(trimmed) {
             (num.to_string(), rest, base, "   ")
         } else if let Some(q) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>')) {
@@ -337,16 +517,25 @@ fn markdown(text: &str, w: usize, pal: &Palette, panel_bg: Color, rows: &mut Vec
         } else {
             (String::new(), line, base, "")
         };
+        let is_quote = prefix == "▎ ";
         let mut segs = Vec::new();
         if !prefix.is_empty() {
             segs.push((prefix, Style::default().fg(pal.accent)));
         }
         segs.extend(inline_md(body, st, code_st));
+        let quote_bg = mix(panel_bg, pal.fg, 0.05);
         for l in wrap_styled(&segs, w, indent) {
             rows.push(Row {
                 spans: l,
+                bg: if is_quote { Some(quote_bg) } else { None },
                 ..Default::default()
             });
+        }
+        if heading_level == 1 {
+            rows.push(Row::text(
+                "─".repeat(w.min(48)),
+                Style::default().fg(pal.border),
+            ));
         }
     }
 }
@@ -429,6 +618,7 @@ fn entry_fingerprint(app: &App, i: usize, working: bool) -> u64 {
             1u8.hash(&mut hasher);
             t.hash(&mut hasher);
             (i > 0 && matches!(a.entries[i - 1], Entry::User(_))).hash(&mut hasher);
+            (i + 1 == a.entries.len() && working).hash(&mut hasher);
         }
         Entry::Thought(t) => {
             2u8.hash(&mut hasher);
@@ -569,6 +759,148 @@ fn cached_entry_rows(app: &App, w: usize, panel_bg: Color, working: bool, dim: S
     })
 }
 
+/// Chat visualization totals over the transcript: user turns,
+/// tool cards by outcome, distinct files touched, and the
+/// added/removed line counts across every diff.
+#[derive(Default)]
+struct TurnTotals {
+    turns: usize,
+    tools: usize,
+    done: usize,
+    failed: usize,
+    files: usize,
+    added: usize,
+    removed: usize,
+}
+
+fn turn_totals(entries: &[Entry]) -> TurnTotals {
+    let mut totals = TurnTotals::default();
+    let mut seen: Vec<String> = Vec::new();
+    for e in entries {
+        match e {
+            Entry::User(_) => totals.turns += 1,
+            Entry::Tool(t) => {
+                totals.tools += 1;
+                match t.status {
+                    ToolStatus::Done => totals.done += 1,
+                    ToolStatus::Failed => totals.failed += 1,
+                    _ => {}
+                }
+                for d in &t.diffs {
+                    let key = d.path.display().to_string();
+                    if !seen.contains(&key) {
+                        seen.push(key);
+                    }
+                    totals.added += d.new.lines().count();
+                    totals.removed += d.old.as_deref().map_or(0, |o| o.lines().count());
+                }
+            }
+            _ => {}
+        }
+    }
+    totals.files = seen.len();
+    totals
+}
+
+/// Footer line under the transcript. While working it extends
+/// the live status line with elapsed seconds, the running tool
+/// count and plan progress; when idle it folds the usage/cost
+/// readout together with the session totals.
+fn tx_status_line(app: &App, w: usize, working: bool) -> Option<Row> {
+    let pal = &app.theme.palette;
+    let a = &app.agent;
+    let totals = turn_totals(&a.entries);
+    if working {
+        let name = a.name();
+        let secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let mut parts = vec![format!("{secs}s elapsed")];
+        if totals.tools > 0 {
+            parts.push(format!("{} tools", totals.tools));
+        }
+        for e in a.entries.iter().rev() {
+            if let Entry::Plan(items) = e {
+                if !items.is_empty() {
+                    let done = items.iter().filter(|(_, s)| *s == PlanStatus::Done).count();
+                    let meter = crate::avant::faces::plan_meter(done, items.len(), 5);
+                    parts.push(format!("plan {done}/{} {meter}", items.len()));
+                }
+                break;
+            }
+        }
+        let text = format!("{} {name} · {}", spinner(), parts.join(" · "));
+        Some(Row::text(
+            ellipsize(&text, w),
+            Style::default().fg(pal.accent),
+        ))
+    } else {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some((used, _, cost)) = a.usage {
+            let price = if cost == 0.0 {
+                "free".to_string()
+            } else {
+                format!("${cost:.4}")
+            };
+            let k = if used >= 1000 {
+                format!("{:.1}k", used as f64 / 1000.0)
+            } else {
+                used.to_string()
+            };
+            parts.push(format!("{price} · {k} tokens in context"));
+        }
+        if totals.tools > 0 {
+            let mut s = format!("{} tools", totals.tools);
+            if totals.done > 0 {
+                s.push_str(&format!(" · {}✓", totals.done));
+            }
+            if totals.failed > 0 {
+                s.push_str(&format!(" {}✗", totals.failed));
+            }
+            parts.push(s);
+        }
+        if totals.files > 0 {
+            parts.push(format!("{} files", totals.files));
+        }
+        if totals.added + totals.removed > 0 {
+            parts.push(format!("+{} −{}", totals.added, totals.removed));
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(Row::text(
+            ellipsize(&format!("— {}", parts.join(" · ")), w),
+            Style::default().fg(pal.popup_dim),
+        ))
+    }
+}
+
+/// Session strip above the transcript (shown when the AV-81
+/// stage is off): who you're talking to and what the whole
+/// conversation adds up to, in one line.
+fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
+    let a = &app.agent;
+    if a.entries.is_empty() {
+        return None;
+    }
+    let t = turn_totals(&a.entries);
+    let mut parts = vec![format!("✦ {}", a.name())];
+    if t.turns > 0 {
+        parts.push(format!("{} turns", t.turns));
+    }
+    if t.tools > 0 {
+        parts.push(format!("{} tools", t.tools));
+    }
+    if t.files > 0 {
+        parts.push(format!("{} files", t.files));
+    }
+    if t.added + t.removed > 0 {
+        parts.push(format!("+{} −{}", t.added, t.removed));
+    }
+    Some(Row::text(
+        ellipsize(&parts.join(" · "), w),
+        Style::default().fg(pal.accent),
+    ))
+}
+
 /// Rows for one transcript entry. Extracted from build_rows so the
 /// per-entry results can be cached (see cached_entry_rows): everything
 /// an entry's rows depend on arrives as a parameter or through `app`.
@@ -598,6 +930,7 @@ fn entry_rows(
             // AV-82: the user's message enters as a paper slip —
             // an envelope glyph heads only the slip's first row.
             let mut slip_open = paper_post;
+            let mut first_row = true;
             for line in t.lines() {
                 for l in wrap_text(line, w.saturating_sub(2)) {
                     let mut spans = Vec::with_capacity(3);
@@ -607,7 +940,13 @@ fn entry_rows(
                             bold(Style::default().fg(pal.accent)),
                         ));
                         slip_open = false;
+                    } else if first_row {
+                        spans.push((
+                            "› ".into(),
+                            bold(Style::default().fg(pal.accent)),
+                        ));
                     }
+                    first_row = false;
                     spans.push(("▍ ".into(), Style::default().fg(pal.accent)));
                     spans.push((l, bold(Style::default().fg(pal.tab_active_fg))));
                     rows.push(Row {
@@ -628,7 +967,17 @@ fn entry_rows(
             if i > 0 && !matches!(a.entries[i - 1], Entry::User(_)) {
                 rows.push(Row::blank());
             }
-            markdown(t, w, pal, panel_bg, &mut rows)
+            markdown(t, w, pal, panel_bg, &mut rows);
+            // Streaming caret while the reply is still arriving.
+            if i == last
+                && working
+                && let Some(last_row) = rows.last_mut()
+                && !last_row.spans.is_empty()
+            {
+                last_row
+                    .spans
+                    .push((" ▌".into(), Style::default().fg(pal.accent)));
+            }
         }
         Entry::Thought(t) => {
             let st = Style::default()
@@ -651,7 +1000,13 @@ fn entry_rows(
                 }
             } else {
                 let first = text.lines().next().unwrap_or("");
-                rows.push(Row::text(ellipsize(&format!("∴ {first}"), w), st));
+                let extra = text.lines().count().saturating_sub(1);
+                let label = if extra > 0 {
+                    format!("∴ {first} … +{extra} more lines")
+                } else {
+                    format!("∴ {first}")
+                };
+                rows.push(Row::text(ellipsize(&label, w), st));
             }
         }
         Entry::Tool(t) => {
@@ -681,10 +1036,22 @@ fn entry_rows(
                 &format!("{} {title}", tool_icon(&t.kind)),
                 w.saturating_sub(3),
             );
+            let status_word = match t.status {
+                ToolStatus::Pending => "pending",
+                ToolStatus::Running => "running",
+                ToolStatus::Done => "done",
+                ToolStatus::Failed => "failed",
+            };
+            let status_st = match t.status {
+                ToolStatus::Failed => Style::default().fg(pal.error),
+                ToolStatus::Running => Style::default().fg(pal.accent),
+                _ => Style::default().fg(pal.popup_dim),
+            };
             rows.push(Row {
                 spans: vec![
                     (format!("{mark} "), mark_st),
                     (title, Style::default().fg(pal.fg)),
+                    (format!(" · {status_word}"), status_st),
                 ],
                 target: loc.map(|(p, l)| AgentTarget::OpenFile(p, l)),
                 ..Default::default()
@@ -696,15 +1063,12 @@ fn entry_rows(
                 // AV-82: the edit is filed on a ruled sheet —
                 // punched header, red margin rule, alternating
                 // ruled rows, stamped footer. Off: classic tinted rows.
-                let rel = if paper_post {
-                    d.path
-                        .strip_prefix(&app.explorer.root)
-                        .unwrap_or(&d.path)
-                        .display()
-                        .to_string()
-                } else {
-                    String::new()
-                };
+                let rel = d
+                    .path
+                    .strip_prefix(&app.explorer.root)
+                    .unwrap_or(&d.path)
+                    .display()
+                    .to_string();
                 if paper_post {
                     let header = crate::avant::paper_post::sheet_header(&rel, w);
                     // AV-83: plasma-painted header. Static phase
@@ -718,6 +1082,19 @@ fn entry_rows(
                     };
                     rows.push(Row {
                         spans,
+                        target: target.clone(),
+                        ..Default::default()
+                    });
+                } else {
+                    // Classic mode has no sheet header: name the
+                    // file and its change size instead.
+                    let add = d.new.lines().count();
+                    let rem = d.old.as_deref().map_or(0, |o| o.lines().count());
+                    rows.push(Row {
+                        spans: vec![(
+                            format!("  {rel} +{add} −{rem}"),
+                            Style::default().fg(pal.popup_dim),
+                        )],
                         target: target.clone(),
                         ..Default::default()
                     });
@@ -826,6 +1203,26 @@ fn entry_rows(
                     ));
                 }
             }
+            if !t.diffs.is_empty() {
+                let mut paths: Vec<String> = Vec::new();
+                let (mut add, mut rem) = (0usize, 0usize);
+                for d in &t.diffs {
+                    let rel = d
+                        .path
+                        .strip_prefix(&app.explorer.root)
+                        .unwrap_or(&d.path)
+                        .display()
+                        .to_string();
+                    if !paths.contains(&rel) {
+                        paths.push(rel);
+                    }
+                    add += d.new.lines().count();
+                    rem += d.old.as_deref().map_or(0, |o| o.lines().count());
+                }
+                let names = paths.join(", ");
+                let label = format!("  ↳ {names} · +{add} −{rem}");
+                rows.push(Row::text(ellipsize(&label, w), dim));
+            }
             if t.diffs.is_empty()
                 && (!matches!(t.kind.as_str(), "read" | "edit")
                     || t.status == ToolStatus::Failed)
@@ -838,7 +1235,12 @@ fn entry_rows(
                 };
                 let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
                 for l in all.iter().take(4) {
-                    rows.push(Row::text(ellipsize(&format!("  │ {l}"), w), line_st));
+                    let st = if l.to_ascii_lowercase().contains("error") {
+                        Style::default().fg(pal.error)
+                    } else {
+                        line_st
+                    };
+                    rows.push(Row::text(ellipsize(&format!("  │ {l}"), w), st));
                 }
                 if all.len() > 4 {
                     rows.push(Row::text(
@@ -849,7 +1251,12 @@ fn entry_rows(
             }
         }
         Entry::Plan(items) => {
-            rows.push(Row::text("Plan", bold(dim)));
+            let done = items.iter().filter(|(_, s)| *s == PlanStatus::Done).count();
+            let meter = crate::avant::faces::plan_meter(done, items.len(), 5);
+            rows.push(Row::text(
+                ellipsize(&format!("Plan {done}/{} {meter}", items.len()), w),
+                bold(dim),
+            ));
             for (c, s) in items {
                 let (m, st) = match s {
                     PlanStatus::Pending => ("○", Style::default().fg(pal.fg)),
@@ -858,8 +1265,9 @@ fn entry_rows(
                 };
                 for (k, l) in wrap_text(c, w.saturating_sub(2)).into_iter().enumerate() {
                     let p = if k == 0 { format!("{m} ") } else { "  ".into() };
+                    let pst = if k == 0 { st } else { Style::default() };
                     rows.push(Row {
-                        spans: vec![(p, Style::default().fg(pal.accent)), (l, st)],
+                        spans: vec![(p, pst), (l, st)],
                         ..Default::default()
                     });
                 }
@@ -876,7 +1284,15 @@ fn entry_rows(
                 });
             }
             match &p.chosen {
-                Some(c) => rows.push(Row::text(format!("  → {c}"), dim)),
+                Some(c) => {
+                    let label = p
+                        .options
+                        .iter()
+                        .find(|(id, _, _)| id == c)
+                        .map(|(_, label, _)| label.clone())
+                        .unwrap_or_else(|| c.clone());
+                    rows.push(Row::text(format!("  → {label}"), dim));
+                }
                 None => {
                     // Buttons, wrapped onto as many rows as needed.
                     let mut row = Row {
@@ -909,13 +1325,22 @@ fn entry_rows(
             rows.push(Row::blank());
         }
         Entry::Notice { text, error } => {
-            let st = if *error {
-                Style::default().fg(pal.error)
+            let (glyph, st) = if *error {
+                ("✗ ", Style::default().fg(pal.error))
             } else {
-                dim
+                ("ℹ ", Style::default().fg(pal.popup_dim))
             };
-            for l in wrap_text(&format!("! {text}"), w) {
-                rows.push(Row::text(l, st));
+            let bg = if *error {
+                Some(mix(panel_bg, pal.error, 0.12))
+            } else {
+                None
+            };
+            for l in wrap_text(&format!("{glyph}{text}"), w) {
+                rows.push(Row {
+                    spans: vec![(l, st)],
+                    bg,
+                    ..Default::default()
+                });
             }
         }
     }
@@ -1452,2372 +1877,6 @@ fn mini_stage_rows(
     }]
 }
 
-/// Physical-object helpers for the whole-system scene below. Every
-/// readout is a thing in the room — a jar on the shelf, a crate, a
-/// tank level, a lever — never a line of prose: fill, colour,
-/// cracks and motion carry the information.
-fn scene_push(spans: &mut Vec<(String, Style)>, glyph: &str, n: usize, st: Style) {
-    if n > 0 {
-        spans.push((glyph.repeat(n), st));
-    }
-}
-
-fn scene_meter(
-    spans: &mut Vec<(String, Style)>,
-    filled: usize,
-    width: usize,
-    fill_st: Style,
-    empty_st: Style,
-) {
-    let f = filled.min(width);
-    scene_push(spans, "▰", f, fill_st);
-    scene_push(spans, "▱", width.saturating_sub(f), empty_st);
-}
-
-
-
-
-/// Log-scale cell count for large settings (steps, tokens, bytes):
-/// each cell doubles the represented magnitude.
-fn scene_log(mut n: u64, cap: usize) -> usize {
-    let mut c = 0usize;
-    while n > 0 && c < cap {
-        c += 1;
-        n >>= 1;
-    }
-    c
-}
-
-fn scene_frac_cells(num: u64, den: u64, width: usize) -> usize {
-    if den == 0 || width == 0 {
-        0
-    } else {
-        (((num * width as u64) + den / 2) / den).min(width as u64) as usize
-    }
-}
-
-fn scene_pressure(ratio: f64, pal: &Palette) -> Style {
-    if ratio < 0.70 {
-        Style::default().fg(pal.success)
-    } else if ratio < 0.90 {
-        Style::default().fg(pal.warning)
-    } else {
-        Style::default().fg(pal.error)
-    }
-}
-
-
-
-/// 3D worldspace helpers for the system scene. The panel is a
-/// terminal grid, but the *world* is three-dimensional: objects
-/// live at (x, y, z) in a room, the camera orbits it, and depth
-/// decides size, detail and draw order. Vector lines (box-drawing
-/// glyphs) draw the architecture; glyph sprites carry the state.
-type V3 = [f32; 3];
-
-fn v_sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn v_dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn v_cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn v_norm(a: V3) -> V3 {
-    let l = v_dot(a, a).sqrt();
-    if l < 1e-6 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [a[0] / l, a[1] / l, a[2] / l]
-    }
-}
-
-struct WorldCam {
-    pos: V3,
-    right: V3,
-    up: V3,
-    fwd: V3,
-    focal: f32,
-}
-
-fn world_camera(target: V3, yaw: f32, pitch: f32, dist: f32, w: usize) -> WorldCam {
-    let (sy, cy) = (yaw.sin(), yaw.cos());
-    let (sp, cp) = (pitch.sin(), pitch.cos());
-    let off = [sy * cp, sp, cy * cp];
-    let pos = [
-        target[0] + off[0] * dist,
-        target[1] + off[1] * dist,
-        target[2] + off[2] * dist,
-    ];
-    let fwd = v_norm(v_sub(target, pos));
-    let right = v_norm(v_cross(fwd, [0.0, 1.0, 0.0]));
-    let up = v_cross(right, fwd);
-    WorldCam {
-        pos,
-        right,
-        up,
-        fwd,
-        focal: (w as f32) * 0.95,
-    }
-}
-
-/// Perspective projection to viewport cells. Vertical scale is
-/// halved because terminal cells are twice as tall as wide.
-fn world_project(cam: &WorldCam, p: V3, w: usize, h: usize) -> Option<(i32, i32, f32)> {
-    let rel = v_sub(p, cam.pos);
-    let z = v_dot(rel, cam.fwd);
-    if z < 0.8 {
-        return None;
-    }
-    let x = v_dot(rel, cam.right);
-    let y = v_dot(rel, cam.up);
-    let sx = (w as f32) / 2.0 + (x / z) * cam.focal;
-    let sy = (h as f32) / 2.0 - (y / z) * cam.focal * 0.5;
-    Some((sx.round() as i32, sy.round() as i32, z))
-}
-
-struct Grid {
-    w: usize,
-    h: usize,
-    cells: Vec<Vec<(char, Style)>>,
-}
-
-impl Grid {
-    fn new(w: usize, h: usize, bg: Style) -> Self {
-        Grid {
-            w,
-            h,
-            cells: vec![vec![(' ', bg); w]; h],
-        }
-    }
-    fn set(&mut self, x: i32, y: i32, ch: char, st: Style) {
-        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
-            self.cells[y as usize][x as usize] = (ch, st);
-        }
-    }
-    fn line(&mut self, a: (i32, i32), b: (i32, i32), st: Style) {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let ch = if dx == 0 {
-            '│'
-        } else if dy == 0 {
-            '─'
-        } else if (dx > 0) == (dy > 0) {
-            '╲'
-        } else {
-            '╱'
-        };
-        let (adx, ady) = (dx.abs(), dy.abs());
-        let (sx, sy) = (dx.signum(), dy.signum());
-        let (mut x, mut y) = (a.0, a.1);
-        let mut err = adx - ady;
-        loop {
-            self.set(x, y, ch, st);
-            if x == b.0 && y == b.1 {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 > -ady {
-                err -= ady;
-                x += sx;
-            }
-            if e2 < adx {
-                err += adx;
-                y += sy;
-            }
-        }
-    }
-    /// Wireframe cuboid: 12 projected edges. Returns centre cell.
-    #[allow(unused_must_use)]
-    fn box3(
-        &mut self,
-        cam: &WorldCam,
-        c: V3,
-        s: V3,
-        st: Style,
-    ) -> Option<(i32, i32, f32)> {
-        let centre = world_project(cam, c, self.w, self.h)?;
-        let (x0, x1) = (c[0] - s[0] / 2.0, c[0] + s[0] / 2.0);
-        let (y0, y1) = (c[1] - s[1] / 2.0, c[1] + s[1] / 2.0);
-        let (z0, z1) = (c[2] - s[2] / 2.0, c[2] + s[2] / 2.0);
-        let pts: [V3; 8] = [
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x0, y1, z0],
-            [x1, y1, z0],
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x0, y1, z1],
-            [x1, y1, z1],
-        ];
-        let proj: Vec<Option<(i32, i32, f32)>> =
-            pts.iter().map(|p| world_project(cam, *p, self.w, self.h)).collect();
-        let edges = [
-            (0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3), (2, 6), (3, 7), (4, 5), (4, 6),
-            (5, 7), (6, 7),
-        ];
-        for (i, j) in edges {
-            if let (Some(pa), Some(pb)) = (proj[i], proj[j]) {
-                self.line((pa.0, pa.1), (pb.0, pb.1), st);
-            }
-        }
-        Some(centre)
-    }
-}
-
-
-/// One depth-sorted sprite draw: resolved pixels relative to the
-/// anchor cell (dx right, dy up), painted back-to-front so nearer
-/// objects occlude farther ones like a real 3D scene.
-struct DrawJob {
-    depth: f32,
-    anchor: (i32, i32),
-    top_dy: i32,
-    px: Vec<(i32, i32, char, Style)>,
-}
-
-/// A floating nameplate: short ASCII label above its object.
-struct SpriteLabel {
-    depth: f32,
-    x: i32,
-    y: i32,
-    text: String,
-}
-
-/// Nameplate background (also how the unit test tells label spans
-/// from world glyphs: only label spans may carry letters/digits).
-const LABEL_BG: Color = Color::Rgb(18, 20, 26);
-
-/// Resolve a role-char sprite template into pixels. `role(ch, col,
-/// row)` maps a template character to its final glyph/style, or
-/// None for transparent. '.' and ' ' are always transparent.
-fn sprite_pixels<F>(
-    rows: &[&str],
-    mut role: F,
-) -> (usize, usize, Vec<(usize, usize, char, Style)>)
-where
-    F: FnMut(char, usize, usize) -> Option<(char, Style)>,
-{
-    let mut px = Vec::new();
-    let mut w = 0usize;
-    for (r, row) in rows.iter().enumerate() {
-        let chars: Vec<char> = row.chars().collect();
-        w = w.max(chars.len());
-        for (c, ch) in chars.into_iter().enumerate() {
-            if ch == '.' || ch == ' ' {
-                continue;
-            }
-            if let Some((g, st)) = role(ch, c, r) {
-                px.push((c, r, g, st));
-            }
-        }
-    }
-    (w, rows.len(), px)
-}
-
-/// Turn resolved sprite pixels into a draw job anchored at `feet`
-/// (world position, sprite bottom-centre). Size follows perspective
-/// (distance downsamples the sprite by pixel-skipping) but clamps
-/// to `min_h` cells so distant objects stay readable. Returns the
-/// job plus the anchor cell; the label row is
-/// `anchor_y - job.top_dy - gap`.
-#[allow(clippy::too_many_arguments)]
-fn sprite_job(
-    cam: &WorldCam,
-    feet: V3,
-    world_h: f32,
-    min_h: i32,
-    spr_w: usize,
-    spr_h: usize,
-    px: Vec<(usize, usize, char, Style)>,
-    shadow: Option<Style>,
-    vw: usize,
-    vh: usize,
-) -> Option<(DrawJob, i32, i32)> {
-    let (ax, ay, depth) = world_project(cam, feet, vw, vh)?;
-    let per_unit = cam.focal * 0.5 / depth.max(0.8);
-    let desired = (world_h * per_unit).max(min_h as f32);
-    let skip = ((spr_h as f32 / desired).round() as i32).clamp(1, 4);
-    let mut cells: Vec<(i32, i32, char, Style)> = Vec::new();
-    if let Some(sh_st) = shadow {
-        let half_w = ((spr_w as i32) / 2).div_euclid(skip).max(1);
-        for dx in -half_w..=half_w {
-            cells.push((dx, 0, '▄', sh_st));
-        }
-        let inner = (half_w - 1).max(0);
-        for dx in -inner..=inner {
-            cells.push((dx, -1, '▄', sh_st));
-        }
-    }
-    let half_w = spr_w as i32 / 2;
-    for (c, r, g, st) in px {
-        if (c as i32) % skip != 0 || (r as i32) % skip != 0 {
-            continue;
-        }
-        let dx = (c as i32 - half_w).div_euclid(skip);
-        let dy = ((spr_h - 1 - r) as i32).div_euclid(skip);
-        cells.push((dx, dy, g, st));
-    }
-    let top_dy = ((spr_h - 1) as i32).div_euclid(skip);
-    Some((
-        DrawJob {
-            depth,
-            anchor: (ax, ay),
-            top_dy,
-            px: cells,
-        },
-        ax,
-        ay,
-    ))
-}
-
-/// A projected straight segment (shelf plank, rail) as a job with
-/// absolute cells (anchor at the origin, dy negated).
-fn segment_job(
-    cam: &WorldCam,
-    a: V3,
-    b: V3,
-    st: Style,
-    ch: char,
-    vw: usize,
-    vh: usize,
-) -> Option<DrawJob> {
-    let (ax, ay, da) = world_project(cam, a, vw, vh)?;
-    let (bx, by, db) = world_project(cam, b, vw, vh)?;
-    let steps = (bx - ax).abs().max((by - ay).abs()).max(1);
-    let mut cells = Vec::new();
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let x = ax + ((bx - ax) as f32 * t).round() as i32;
-        let y = ay + ((by - ay) as f32 * t).round() as i32;
-        cells.push((x, -y, ch, st));
-    }
-    Some(DrawJob {
-        depth: (da + db) / 2.0,
-        anchor: (0, 0),
-        top_dy: 0,
-        px: cells,
-    })
-}
-
-/// A filled screen-space rectangle behind a wall-mounted board,
-/// from its four projected world corners.
-fn backing_job(
-    cam: &WorldCam,
-    corners: [V3; 4],
-    st: Style,
-    vw: usize,
-    vh: usize,
-) -> Option<DrawJob> {
-    let mut min_x = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut min_y = i32::MAX;
-    let mut max_y = i32::MIN;
-    let mut depth = 0.0f32;
-    for c in corners {
-        let (x, y, d) = world_project(cam, c, vw, vh)?;
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
-        depth += d;
-    }
-    let mut cells = Vec::new();
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            cells.push((x, -y, '█', st));
-        }
-    }
-    Some(DrawJob {
-        depth: depth / 4.0,
-        anchor: (0, 0),
-        top_dy: 0,
-        px: cells,
-    })
-}
-
-/// Nameplate text: ASCII only (grid cells are width-1), trimmed to
-/// `max` glyphs.
-fn label_text(raw: &str, max: usize) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_graphic() || *c == ' ')
-        .take(max)
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-/// Register a click/reticle target at a world position (only when
-/// it projects inside the viewport).
-fn push_reg(
-    reg: &mut Vec<(i32, i32, f32, AgentTarget)>,
-    cam: &WorldCam,
-    p: V3,
-    t: AgentTarget,
-    w: usize,
-    h: usize,
-) {
-    if let Some((sx, sy, d)) = world_project(cam, p, w, h)
-        && sx >= 0
-        && sy >= 0
-        && (sx as usize) < w
-        && (sy as usize) < h
-    {
-        reg.push((sx, sy, d, t));
-    }
-}
-
-/// Cast figure template (11×14): hair, face with eye/mouth slots,
-/// torso, arms (right hand is the prop slot), legs, boots.
-const FIGURE_ROWS: [&str; 14] = [
-    "..HHHHHHH..",
-    ".HHHHHHHHH.",
-    ".HSSSSSSSH.",
-    ".SSSSSSSSS.",
-    ".SSESSSESS.",
-    ".SSSSSSSSS.",
-    "..SSmmmSS..",
-    "...TTTTT...",
-    "..ATTTTTA..",
-    "..ATTTTTP..",
-    "..ATTTTTA..",
-    "...LL.LL...",
-    "...LL.LL...",
-    "..BBB.BBB..",
-];
-
-/// Build a cast figure's pixels: face by state, torso colours by
-/// role, an optional tool prop in the right hand, an optional
-/// satchel at the left hip.
-#[allow(clippy::too_many_arguments)]
-fn figure_sprite(
-    torso_st: Style,
-    torso_dark: Style,
-    eye_ch: char,
-    mouth_ch: char,
-    prop: Option<(char, Style)>,
-    satchel: bool,
-    skin_st: Style,
-    hair_st: Style,
-    dark_st: Style,
-    pants_st: Style,
-) -> (usize, usize, Vec<(usize, usize, char, Style)>) {
-    let (w, h, mut px) = sprite_pixels(&FIGURE_ROWS, |ch, _c, _r| match ch {
-        'H' => Some(('█', hair_st)),
-        'S' => Some(('█', skin_st)),
-        'E' => Some((eye_ch, dark_st)),
-        'm' => Some((mouth_ch, dark_st)),
-        'T' => Some(('█', torso_st)),
-        'A' => Some(('█', torso_dark)),
-        'P' => Some(prop.unwrap_or(('█', skin_st))),
-        'L' => Some(('█', pants_st)),
-        'B' => Some(('█', dark_st)),
-        _ => None,
-    });
-    if satchel {
-        let bag = Style::default().fg(Color::Rgb(150, 104, 58));
-        let bag_dark = Style::default().fg(Color::Rgb(96, 66, 36));
-        for (c, r, st) in [(1, 9, bag_dark), (2, 9, bag_dark), (1, 10, bag), (2, 10, bag)] {
-            px.push((c, r, '█', st));
-        }
-    }
-    (w, h, px)
-}
-
-/// Whole-system 3D world rendered as sprite art: the machine's
-/// operation as a room you can orbit. Architecture is only shelf
-/// planks and backing boards; every subsystem is a big shaded
-/// block-character sprite at its world position — task jars on the
-/// shelves, the plan blueprint, tool hooks, skill bottles, the
-/// wall clock, the LSP antenna, the engine block with its
-/// diagnostics orb, plugin machines, editor sheets, the config
-/// lever board, terminal wells, tool crates, the hourglass, the
-/// context tank, and the cast standing as figures with faces,
-/// nameplates, hearts and a speech bubble while they work.
-/// Returns rows plus the object nearest the centre reticle
-/// (play-mode Enter operates it).
-fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<AgentTarget>) {
-    use crate::avant::faces::{HealthBand, ToolSnapState};
-    use crate::supervision::Status as TaskStatus;
-    let tick = tick_secs();
-    let a = &app.agent;
-    let cfg = &a.options;
-    let prefs = &app.preferences;
-    let dim = Style::default().fg(pal.popup_dim);
-    let fg = Style::default().fg(pal.fg);
-    let accent = Style::default().fg(pal.accent);
-    let ok = Style::default().fg(pal.success);
-    let warn = Style::default().fg(pal.warning);
-    let err = Style::default().fg(pal.error);
-    let err_bold = bold(err);
-    let gold = bold(Style::default().fg(Color::Rgb(255, 214, 64)));
-    let wide = w >= 44;
-    let med = w >= 28;
-    let h: usize = if wide {
-        24
-    } else if med {
-        18
-    } else {
-        13
-    };
-    let vw = w.max(4);
-
-    // Transcript statistics (same pass as the old flat scene).
-    let (mut t_done, mut t_fail, mut t_run, mut t_pend) = (0usize, 0usize, 0usize, 0usize);
-    let (mut lead_succ, mut lead_fail) = (0u64, 0u64);
-    let (mut delegates, mut diff_files) = (0usize, 0usize);
-    let mut kind_done = [0usize; 9];
-    let mut kind_fail = [0usize; 9];
-    let mut plan_items: Vec<PlanStatus> = Vec::new();
-    for e in &a.entries {
-        match e {
-            Entry::Plan(items) => {
-                plan_items = items.iter().map(|(_, s)| s.clone()).collect();
-            }
-            Entry::Tool(t) => {
-                diff_files += t.diffs.len();
-                let delegate = is_delegate_card(t);
-                if delegate {
-                    delegates += 1;
-                }
-                let kidx = match t.kind.as_str() {
-                    "read" => 0,
-                    "edit" => 1,
-                    "delete" => 2,
-                    "move" => 3,
-                    "search" => 4,
-                    "execute" => 5,
-                    "think" => 6,
-                    "fetch" => 7,
-                    _ => 8,
-                };
-                match t.status {
-                    ToolStatus::Done => {
-                        t_done += 1;
-                        kind_done[kidx] += 1;
-                        if !delegate {
-                            lead_succ += 1;
-                        }
-                    }
-                    ToolStatus::Failed => {
-                        t_fail += 1;
-                        kind_fail[kidx] += 1;
-                        if !delegate {
-                            lead_fail += 1;
-                        }
-                    }
-                    ToolStatus::Running => t_run += 1,
-                    ToolStatus::Pending => t_pend += 1,
-                }
-            }
-            _ => {}
-        }
-    }
-    let snap = stage_snapshot(app);
-    let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
-    let health_inputs = crate::avant::faces::HealthInputs {
-        successes: lead_succ,
-        failures: lead_fail,
-        deadline_frac: lead_frac,
-    };
-    let health = crate::avant::faces::agent_health(&health_inputs);
-    let health_st = if health_inputs.has_signal() {
-        health_band_style(health.band, pal)
-    } else {
-        dim
-    };
-    let (used, total) = a.usage.map_or((0, 0), |(u, t, _)| (u, t));
-    let ratio = if total > 0 {
-        used as f64 / total as f64
-    } else {
-        0.0
-    };
-    let sleeping = !a.is_working() && a.idle_for() >= Duration::from_secs(25);
-    let failing = health.band == HealthBand::Failing;
-
-    // ---- Sprite art layer -------------------------------------------
-    // The world is still 3D (positions, orbit camera, depth), but the
-    // architecture is gone: no wireframe room lines to alias into
-    // noise. Every system is a big shaded block-character sprite at
-    // its world position, painter-sorted back to front, grounded by
-    // a contact shadow, with a nameplate label floating above it so
-    // anything on screen identifies itself. Sprite size follows
-    // perspective with a per-object minimum so distant objects stay
-    // readable (game-style size clamping).
-    let cam = world_camera(
-        [0.0, 1.7, -1.2],
-        app.world_yaw,
-        app.world_pitch,
-        app.world_dist,
-        vw,
-    );
-    let mut grid = Grid::new(vw, h, Style::default());
-    let mut reg: Vec<(i32, i32, f32, AgentTarget)> = Vec::new();
-    let mut jobs: Vec<DrawJob> = Vec::new();
-    let mut labels: Vec<SpriteLabel> = Vec::new();
-    let pulse = ((tick * 1.5) as usize) % 2 == 0;
-
-    let shadow_st = Style::default().fg(mix(pal.bg, Color::Black, 0.55));
-    let wood = Style::default().fg(Color::Rgb(168, 118, 70));
-    let wood_dark = Style::default().fg(Color::Rgb(104, 74, 42));
-    let skin_st = Style::default().fg(Color::Rgb(238, 200, 168));
-    let hair_st = Style::default().fg(Color::Rgb(78, 54, 38));
-    let dark_st = Style::default().fg(Color::Rgb(30, 28, 34));
-    let pants_st = Style::default().fg(Color::Rgb(54, 56, 68));
-    let glass_st = Style::default().fg(Color::Rgb(168, 202, 218));
-    let glass_dark = Style::default().fg(Color::Rgb(84, 96, 108));
-    let metal_st = Style::default().fg(Color::Rgb(132, 140, 154));
-    let metal_dark = Style::default().fg(Color::Rgb(72, 76, 88));
-    let paper_st = Style::default().fg(Color::Rgb(230, 225, 210));
-    let line_st = Style::default().fg(Color::Rgb(120, 128, 138));
-    let screen_st = Style::default().fg(Color::Rgb(26, 32, 40));
-    let sand_st = Style::default().fg(Color::Rgb(232, 197, 110));
-    let gold_dark = Style::default().fg(Color::Rgb(176, 146, 44));
-    let board_st = Style::default().fg(mix(pal.bg, pal.fg, 0.16));
-
-    // Shelf planks the jars and bottles stand on (two rows: top edge
-    // lit, face in shade), drawn as depth-sorted segment jobs.
-    for (a, b) in [
-        ([-6.2, 4.45, -8.55], [-0.2, 4.45, -8.55]),
-        ([-6.2, 3.55, -8.55], [6.1, 3.55, -8.55]),
-    ] {
-        if let Some(job) = segment_job(&cam, a, b, wood, '▬', vw, h) {
-            jobs.push(job);
-        }
-        let (a2, b2) = (
-            [a[0], a[1] - 0.14, a[2]],
-            [b[0], b[1] - 0.14, b[2]],
-        );
-        if let Some(job) = segment_job(&cam, a2, b2, wood_dark, '▬', vw, h) {
-            jobs.push(job);
-        }
-    }
-    // Tool-hook rail along the back wall.
-    if let Some(job) = segment_job(
-        &cam,
-        [-6.4, 5.28, -8.85],
-        [-0.8, 5.28, -8.85],
-        metal_st,
-        '▬',
-        vw,
-        h,
-    ) {
-        jobs.push(job);
-    }
-    // Hook backboard so the far row reads as one panel.
-    if let Some(job) = backing_job(
-        &cam,
-        [
-            [-6.5, 5.15, -8.95],
-            [-0.7, 5.15, -8.95],
-            [-0.7, 6.05, -8.95],
-            [-6.5, 6.05, -8.95],
-        ],
-        board_st,
-        vw,
-        h,
-    ) {
-        jobs.push(job);
-    }
-
-    // Tool hooks: one big tool glyph per kind on the rail, outcome
-    // pips beneath (green landed, red cracked).
-    {
-        let hooks: [&str; 9] = ["⌕", "✎", "✗", "⇄", "⌕", "▶", "∴", "⇣", "•"];
-        let mut mid_anchor: Option<(i32, i32, i32)> = None;
-        for (i, g) in hooks.iter().enumerate() {
-            let x = -6.0 + i as f32 * 0.62;
-            let done = kind_done[i];
-            let fail = kind_fail[i];
-            let total = done + fail;
-            let (glyph, gst) = if total == 0 {
-                (g.chars().next().unwrap_or('•'), dim)
-            } else if fail == 0 {
-                (g.chars().next().unwrap_or('•'), ok)
-            } else if fail >= done {
-                (g.chars().next().unwrap_or('•'), err)
-            } else {
-                (g.chars().next().unwrap_or('•'), warn)
-            };
-            let fail_m = fail.min(3);
-            let done_m = done.min(3).saturating_sub(fail_m);
-            let hrows: [&str; 5] = [".WWW.", "..X..", ".....", ".PPP.", ".WWW."];
-            let (sw, shh, px) = sprite_pixels(&hrows, |ch, c, _r| match ch {
-                'W' => Some(('█', metal_dark)),
-                'X' => Some((glyph, gst)),
-                'P' => {
-                    let s = c.saturating_sub(1);
-                    if s < fail_m {
-                        Some(('✗', err))
-                    } else if s < fail_m + done_m {
-                        Some(('●', ok))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            });
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, [x, 5.3, -8.85], 0.85, 5, sw, shh, px, None, vw, h)
-            {
-                if i == 4 {
-                    mid_anchor = Some((ax, ay, job.top_dy));
-                }
-                jobs.push(job);
-            }
-            if i == 0 {
-                push_reg(
-                    &mut reg,
-                    &cam,
-                    [-3.5, 5.55, -8.85],
-                    AgentTarget::SceneInspect(format!(
-                        "Tool wall: {t_done} calls landed clean · {t_fail} cracked · {t_run} running · {t_pend} queued · {delegates} delegate parcels"
-                    )),
-                    vw,
-                    h,
-                );
-            }
-        }
-        if let Some((ax, ay, top)) = mid_anchor {
-            labels.push(SpriteLabel {
-                depth: 20.0,
-                x: ax,
-                y: ay - top - 2,
-                text: label_text("TOOLS", 18),
-            });
-        }
-    }
-
-    // Plan blueprint: framed board, one pin per step.
-    {
-        let n = plan_items.len();
-        let mut pin_at: Vec<(usize, char, Style)> = Vec::new();
-        for (i, st) in plan_items.iter().enumerate() {
-            let (g, sty) = match st {
-                PlanStatus::Done => ('✓', ok),
-                PlanStatus::Running => ('▸', warn),
-                PlanStatus::Pending => ('○', dim),
-            };
-            let col = if n <= 1 {
-                6
-            } else {
-                3 + (i * 6) / (n - 1)
-            };
-            pin_at.push((col, g, sty));
-        }
-        let brows: [&str; 8] = [
-            ".WWWWWWWWWWW.",
-            ".W.........W.",
-            ".W.PPPPPPP.W.",
-            ".W..LLL....W.",
-            ".W.........W.",
-            ".W....LL...W.",
-            ".W.........W.",
-            ".WWWWWWWWWWW.",
-        ];
-        let frame = mix(pal.accent, pal.bg, 0.35);
-        let (sw, shh, px) = sprite_pixels(&brows, |ch, c, _r| match ch {
-            'W' => Some(('▓', Style::default().fg(frame))),
-            'L' => Some(('▬', line_st)),
-            'P' => pin_at
-                .iter()
-                .find(|(pc, _, _)| *pc == c)
-                .map(|(_, g, sty)| (*g, *sty)),
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [0.7, 3.45, -8.9], 1.7, 6, sw, shh, px, None, vw, h)
-        {
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax,
-                y: ay - job.top_dy - 2,
-                text: label_text(
-                    &if n == 0 {
-                        "PLAN".to_string()
-                    } else {
-                        format!("PLAN {n}")
-                    },
-                    18,
-                ),
-            });
-            jobs.push(job);
-        }
-        let (d, r, p) = (
-            plan_items.iter().filter(|s| **s == PlanStatus::Done).count(),
-            plan_items
-                .iter()
-                .filter(|s| **s == PlanStatus::Running)
-                .count(),
-            plan_items
-                .iter()
-                .filter(|s| **s == PlanStatus::Pending)
-                .count(),
-        );
-        push_reg(
-            &mut reg,
-            &cam,
-            [0.7, 4.25, -8.8],
-            AgentTarget::SceneInspect(if plan_items.is_empty() {
-                "Blueprint: no plan pinned yet".into()
-            } else {
-                format!("Blueprint plan: {d} done · {r} running · {p} queued")
-            }),
-            vw,
-            h,
-        );
-    }
-
-    // Skill bottles + MCP diamonds on the lower shelf.
-    {
-        let skills_on = app.skills.iter().filter(|x| x.enabled).count();
-        let cap = 7usize;
-        let brows: [&str; 5] = [".B.", ".B.", "BBB", "BLB", "BBB"];
-        let mut first: Option<(i32, i32, i32)> = None;
-        for i in 0..skills_on.min(cap) {
-            let (sw, shh, px) = sprite_pixels(&brows, |ch, _c, _r| match ch {
-                'B' => Some(('█', Style::default().fg(Color::Rgb(86, 178, 118)))),
-                'L' => Some(('▓', Style::default().fg(Color::Rgb(150, 224, 178)))),
-                _ => None,
-            });
-            if let Some((job, ax, ay)) = sprite_job(
-                &cam,
-                [3.0 + i as f32 * 0.42, 3.55, -8.85],
-                0.9,
-                5,
-                sw,
-                shh,
-                px,
-                Some(shadow_st),
-                vw,
-                h,
-            ) {
-                if i == 0 {
-                    first = Some((ax, ay, job.top_dy));
-                }
-                jobs.push(job);
-            }
-        }
-        for i in 0..a.mcp_servers.len().min(6) {
-            let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('◆', accent)));
-            if let Some((job, _, _)) = sprite_job(
-                &cam,
-                [3.0 + i as f32 * 0.5, 4.05, -8.85],
-                0.5,
-                3,
-                sw,
-                shh,
-                px,
-                None,
-                vw,
-                h,
-            ) {
-                jobs.push(job);
-            }
-        }
-        if let Some((ax, ay, top)) = first {
-            labels.push(SpriteLabel {
-                depth: 20.0,
-                x: ax + 4,
-                y: ay - top - 3,
-                text: label_text(
-                    &format!("SKILLS {skills_on} · MCP {}", a.mcp_servers.len()),
-                    22,
-                ),
-            });
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [3.4, 3.95, -8.85],
-            AgentTarget::SceneInspect(format!(
-                "Skill bottles: {} enabled · {} attached · {} MCP links",
-                skills_on,
-                cfg.skills.len(),
-                a.mcp_servers.len()
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // Overwatch jars on the shelves: status glyph in the glass,
-    // liquid level by state, deadline sand along the base.
-    {
-        let cap = if wide { 12 } else if med { 9 } else { 6 };
-        let now = std::time::Instant::now();
-        let jrows: [&str; 8] = [
-            "..WWW..",
-            ".W...W.",
-            ".WXXXW.",
-            ".WLLLW.",
-            ".WLLLW.",
-            ".WLLLW.",
-            ".WDDDW.",
-            ".WWWWW.",
-        ];
-        for (i, r) in app.automation.overwatch.records.iter().take(cap).enumerate() {
-            let (x, shelf_y) = if i < 6 {
-                (-5.6 + i as f32 * 0.95, 4.45)
-            } else {
-                (-5.6 + (i - 6) as f32 * 0.95, 3.55)
-            };
-            let (g, st, liq_rows, liq_st, word): (char, Style, i32, Style, &str) =
-                match r.status {
-                    TaskStatus::Completed => ('✓', ok, 3, ok, "DONE"),
-                    TaskStatus::Running => {
-                        (if pulse { '▣' } else { '▢' }, accent, 2, accent, "RUNNING")
-                    }
-                    TaskStatus::Queued => ('▢', dim, 1, dim, "QUEUED"),
-                    TaskStatus::WaitingChild => ('◐', warn, 2, warn, "WAITING"),
-                    TaskStatus::WaitingPermission => ('!', warn, 2, warn, "WAITING"),
-                    TaskStatus::Failed => ('✗', err, 2, err, "FAILED"),
-                    TaskStatus::TimedOut => ('✗', err, 2, err, "TIMEOUT"),
-                    TaskStatus::Cancelled => ('⊘', dim, 1, dim, "CANCELLED"),
-                    TaskStatus::Stalled => ('✕', err_bold, 2, err, "STALLED"),
-                    TaskStatus::Orphaned => ('✕', err_bold, 2, err, "STALLED"),
-                };
-            let total_t = r.deadline.saturating_duration_since(r.started).as_secs_f64();
-            let frac = if total_t > 0.0 {
-                (r.deadline.saturating_duration_since(now).as_secs_f64() / total_t)
-                    .clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let sand_st = if matches!(
-                r.status,
-                TaskStatus::Completed
-            ) {
-                ok
-            } else if frac > 0.66 {
-                ok
-            } else if frac > 0.33 {
-                warn
-            } else {
-                err
-            };
-            let (sw, shh, px) = sprite_pixels(&jrows, |ch, c, row| match ch {
-                'W' => {
-                    if row == 0 || row == 7 {
-                        Some(('█', glass_dark))
-                    } else if c == 1 {
-                        Some(('▌', glass_st))
-                    } else if c == 5 {
-                        Some(('▐', glass_st))
-                    } else {
-                        Some(('█', glass_dark))
-                    }
-                }
-                'X' => {
-                    if c == 3 {
-                        Some((g, st))
-                    } else {
-                        None
-                    }
-                }
-                'L' => {
-                    if (5 - row as i32) < liq_rows {
-                        Some(('█', liq_st))
-                    } else {
-                        None
-                    }
-                }
-                'D' => Some(('█', sand_st)),
-                _ => None,
-            });
-            let feet: V3 = [x, shelf_y, -8.55];
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, feet, 1.7, 6, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax,
-                    y: ay - job.top_dy - 2,
-                    text: label_text(&format!("TASK · {word}"), 18),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [x, shelf_y + 0.45, -8.55],
-                AgentTarget::SceneTask(r.task_id),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Wall clock (turn time) — the centre glyph cycles while working.
-    {
-        let turn_secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-        let (cg, cs) = if sleeping {
-            ('☾', dim)
-        } else if a.is_working() {
-            (['◷', '◶', '◴', '◵'][(turn_secs % 4) as usize], accent)
-        } else {
-            ('◷', fg)
-        };
-        let crows: [&str; 7] = [
-            "..WWWWW..",
-            ".W.....W.",
-            "W.......W",
-            "W...C...W",
-            "W.......W",
-            ".W.....W.",
-            "..WWWWW..",
-        ];
-        let (sw, shh, px) = sprite_pixels(&crows, |ch, _c, _r| match ch {
-            'W' => Some(('█', metal_st)),
-            'C' => Some((cg, cs)),
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [-0.4, 4.9, -8.9], 1.15, 5, sw, shh, px, None, vw, h)
-        {
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax,
-                y: ay - job.top_dy - 2,
-                text: label_text(
-                    &if sleeping {
-                        "ASLEEP".to_string()
-                    } else {
-                        format!("TURN {turn_secs}s")
-                    },
-                    18,
-                ),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [-0.4, 5.35, -8.9],
-            AgentTarget::SceneInspect(format!(
-                "Turn clock: {}s elapsed (stall fuse {}s) · idle {}s{}",
-                turn_secs,
-                a.stall_after.as_secs(),
-                a.idle_for().as_secs(),
-                if sleeping { " · asleep" } else { "" }
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // LSP antenna tower: mast and crossbar, blinking tip, server
-    // box at the base with client lamp and diagnostic ticks.
-    {
-        let clients = app.lsp.client_count();
-        let (lerr, lwarn) = app.lsp.error_warning_counts();
-        let tip_g = if pulse { '●' } else { '○' };
-        let lrows: [&str; 17] = [
-            "....X....",
-            "....T....",
-            "....T....",
-            ".TTTTTTT.",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "....T....",
-            "...TTT...",
-            "..TTTTT..",
-            ".BBBBBBB.",
-            ".BBBBBBB.",
-        ];
-        let (sw, shh, mut px) = sprite_pixels(&lrows, |ch, _c, row| match ch {
-            'X' => Some((tip_g, accent)),
-            'T' => {
-                if row == 3 {
-                    Some(('─', accent))
-                } else {
-                    Some(('│', accent))
-                }
-            }
-            'B' => Some(('█', metal_dark)),
-            _ => None,
-        });
-        // Client lamp + error/warning ticks on the base box face.
-        px.push((
-            4,
-            15,
-            if clients > 0 { '●' } else { '○' },
-            if clients > 0 { accent } else { dim },
-        ));
-        for k in 0..lerr.min(2) {
-            px.push((2 + k, 16, '▮', err));
-        }
-        for k in 0..lwarn.min(2) {
-            px.push((6 + k, 16, '▮', warn));
-        }
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [6.15, 0.0, -7.9], 5.6, 12, sw, shh, px, Some(shadow_st), vw, h)
-        {
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax,
-                y: ay - job.top_dy - 2,
-                text: label_text(&format!("LSP · {clients} CL"), 18),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [6.15, 0.45, -7.9],
-            AgentTarget::SceneInspect(format!(
-                "Language servers: {clients} live · {lerr} errors · {lwarn} warnings · {} unavailable",
-                app.lsp.unavailable_count()
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // Engine block (back-right floor) with execution-provider rods;
-    // the diagnostics orb floats above it either way.
-    {
-        let nprov = cfg.onnx.execution_providers.len().min(4);
-        let erows: [&str; 10] = [
-            "..R.R.R.R..",
-            ".MMMMMMMMM.",
-            ".MLLLLLLLM.",
-            ".MMMMMMMMM.",
-            ".MMvMMvMMM.",
-            ".MMMMMMMMM.",
-            ".MMMMXMMMM.",
-            ".MMMMMMMMM.",
-            ".MMMMMMMMM.",
-            "..M.....M..",
-        ];
-        let (sw, shh, px) = sprite_pixels(&erows, |ch, c, _r| match ch {
-            'R' => {
-                let idx = (c as i32 - 2) / 2;
-                if idx >= 0 && (idx as usize) < nprov {
-                    Some(('█', accent))
-                } else {
-                    None
-                }
-            }
-            'M' => Some(('█', metal_dark)),
-            'L' => Some(('█', metal_st)),
-            'v' => Some(('▬', dark_st)),
-            'X' => Some(('◈', accent)),
-            _ => None,
-        });
-        let mut orb_top: Option<(i32, i32, i32, f32)> = None;
-        let (dg, ds) = if app.diagnostics_loading {
-            (spinner().chars().next().unwrap_or('◐'), warn)
-        } else if let Some(rep) = &app.local_diagnostics {
-            if rep.server_error.is_some() {
-                ('✕', err)
-            } else if rep.loaded_model.is_some() {
-                ('●', ok)
-            } else {
-                ('◐', warn)
-            }
-        } else {
-            ('○', dim)
-        };
-        let orows: [&str; 3] = [".O.", "OCO", ".O."];
-        let (ow, oh, opx) = sprite_pixels(&orows, |ch, _c, _r| match ch {
-            'O' => Some(('█', metal_st)),
-            'C' => Some((dg, ds)),
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [5.0, 2.9, -6.1], 1.1, 4, ow, oh, opx, None, vw, h)
-        {
-            orb_top = Some((ax, ay, job.top_dy, job.depth));
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [5.0, 3.3, -6.1],
-            AgentTarget::Diagnostics,
-            vw,
-            h,
-        );
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [5.0, 0.0, -6.1], 2.6, 8, sw, shh, px, Some(shadow_st), vw, h)
-        {
-            let (lx, ly, ltop, ldepth) = match orb_top {
-                Some((ox, oy, ot, od)) => (ox, oy - ot - 2, ot, od),
-                None => (ax, ay - job.top_dy - 2, job.top_dy, job.depth),
-            };
-            let _ = ltop;
-            labels.push(SpriteLabel {
-                depth: ldepth,
-                x: lx,
-                y: ly,
-                text: label_text("ENGINE", 18),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [5.0, 1.1, -5.3],
-            AgentTarget::SceneInspect(format!(
-                "Engine: {} · {} execution providers · precision {} · {}×{} threads",
-                if cfg.uses_local() {
-                    "local ONNX"
-                } else if cfg.uses_custom() {
-                    "custom endpoint"
-                } else {
-                    "inherited"
-                },
-                cfg.onnx.execution_providers.len(),
-                cfg.onnx.precision,
-                cfg.onnx.intra_threads,
-                cfg.onnx.inter_threads
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // Plugin machines along the left wall — names on the plates.
-    {
-        let active: Vec<(usize, &crate::plugin::Plugin)> = app.plugins.active().collect();
-        let cap = if wide { 7 } else if med { 5 } else { 4 };
-        let prows: [&str; 11] = [
-            ".MMMMMMM.",
-            ".MSSSSSM.",
-            ".MSXXXSM.",
-            ".MSSSSSM.",
-            ".MMMMMMM.",
-            ".MvMvMvM.",
-            ".MMMMMMM.",
-            ".MMMMMMM.",
-            ".MMMMMMM.",
-            "..M...M..",
-            ".MMMMMMM.",
-        ];
-        for (i, (pi, p)) in active.iter().take(cap).enumerate() {
-            let broken = p.problem.is_some() || app.plugins.start_errors.contains_key(pi);
-            let (lg, ls, word): (char, Style, &str) = if broken {
-                ('✕', err, "ERROR")
-            } else if app.plugins.busy_plugin(*pi) {
-                ('◐', warn, "BUSY")
-            } else if app.plugins.running_plugin(*pi) {
-                ('●', ok, "RUNNING")
-            } else {
-                ('○', dim, "STOPPED")
-            };
-            let (sw, shh, px) = sprite_pixels(&prows, |ch, c, row| match ch {
-                'M' => {
-                    if row == 0 || c == 1 || c == 7 {
-                        Some(('█', metal_st))
-                    } else {
-                        Some(('█', metal_dark))
-                    }
-                }
-                'S' => Some(('█', screen_st)),
-                'X' => {
-                    if c == 4 {
-                        Some((lg, ls))
-                    } else {
-                        None
-                    }
-                }
-                'v' => Some(('▬', dark_st)),
-                _ => None,
-            });
-            let z = -5.0 + i as f32 * 1.55;
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, [-6.3, 0.0, z], 2.2, 9, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax,
-                    y: ay - job.top_dy - 2,
-                    text: label_text(&format!("{} · {word}", p.name), 22),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [-6.3, 0.75, z],
-                AgentTarget::ScenePlugin(*pi),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Editor sheets along the right wall.
-    {
-        let cap = 6usize;
-        let erows: [&str; 10] = [
-            ".PPPPPP.",
-            "PPPPPPPP",
-            "PPPPPPPP",
-            "PLLLLLLP",
-            "PLLLLLLP",
-            "PLLLLLLX",
-            "PLLLLLLP",
-            "PLLLLLLP",
-            "PPPPPPPP",
-            "PPPPPPPP",
-        ];
-        for (i, ed) in app.editors.iter().enumerate().take(cap) {
-            let active_ed = i == app.active;
-            let dirty = ed.doc.is_dirty();
-            let (sw, shh, px) = sprite_pixels(&erows, |ch, c, row| match ch {
-                'P' => {
-                    if active_ed && (c == 0 || c == 7 || row == 0 || row == 9) {
-                        Some(('█', accent))
-                    } else {
-                        Some(('█', paper_st))
-                    }
-                }
-                'L' => Some(('▬', line_st)),
-                'X' => {
-                    if dirty && !active_ed {
-                        Some(('●', warn))
-                    } else if active_ed {
-                        Some(('◆', accent))
-                    } else {
-                        Some(('○', dim))
-                    }
-                }
-                _ => None,
-            });
-            let z = -3.4 + i as f32 * 1.35;
-            let base_name = ed
-                .doc
-                .name()
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or("editor")
-                .to_string();
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, [6.35, 0.0, z], 2.4, 9, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax,
-                    y: ay - job.top_dy - 2,
-                    text: label_text(
-                        &if dirty && !active_ed {
-                            format!("{base_name} *")
-                        } else {
-                            base_name.clone()
-                        },
-                        22,
-                    ),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [6.35, 0.8, z],
-                AgentTarget::SceneEditor(i),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Config lever board on the right wall: backing panel, five
-    // toggle levers with micro-labels, the policy valve, and the two
-    // suite master switches.
-    {
-        if let Some(job) = backing_job(
-            &cam,
-            [
-                [6.85, 0.8, -1.4],
-                [6.85, 0.8, 3.8],
-                [6.85, 4.6, 3.8],
-                [6.85, 4.6, -1.4],
-            ],
-            board_st,
-            vw,
-            h,
-        ) {
-            jobs.push(job);
-        }
-        let trows: [&str; 6] = ["..T..", "..T..", "..X..", "..T..", "..X..", "....."];
-        let levers: [(SceneControl, bool, Style, &str); 5] = [
-            (SceneControl::ReadOnly, cfg.read_only, warn, "READONLY"),
-            (SceneControl::SubAgents, cfg.sub_agents, accent, "SUBAGENTS"),
-            (SceneControl::PluginTools, cfg.plugins, accent, "PLUGINS"),
-            (SceneControl::GeneratedTools, cfg.generated_tools, fg, "GENITEMS"),
-            (SceneControl::AutoContext, cfg.auto_context, fg, "AUTOCONTEXT"),
-        ];
-        for (i, (c, on, on_st, tag)) in levers.iter().enumerate() {
-            let (sw, shh, px) = sprite_pixels(&trows, |ch, _c, row| match ch {
-                'T' => Some(('│', metal_st)),
-                'X' => {
-                    if row == 2 && *on {
-                        Some(('●', *on_st))
-                    } else if row == 4 && !*on {
-                        Some(('○', dim))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            });
-            let z = -0.6 + i as f32 * 0.9;
-            let feet: V3 = [6.6, 3.55, z];
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, feet, 1.15, 5, sw, shh, px, None, vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax + 6,
-                    y: ay - 3,
-                    text: label_text(tag, 14),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [6.6, 3.85, z],
-                AgentTarget::SceneToggle(*c),
-                vw,
-                h,
-            );
-        }
-        // Command-policy valve: a spoked wheel whose centre glyph is
-        // the current policy.
-        let (pg, pst) = match cfg.commands {
-            crate::config::CommandPolicy::Deny => ('✕', err),
-            crate::config::CommandPolicy::Ask => ('?', warn),
-            crate::config::CommandPolicy::RiskAssessed => ('◐', warn),
-            crate::config::CommandPolicy::Allow => ('●', ok),
-        };
-        let vrows: [&str; 5] = [".XXXXX.", "XX...XX", "X..C..X", "XX...XX", ".XXXXX."];
-        let (sw, shh, px) = sprite_pixels(&vrows, |ch, _c, _r| match ch {
-            'X' => Some(('▓', pst)),
-            'C' => Some((pg, bold(pst))),
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [6.6, 2.0, 1.2], 1.15, 5, sw, shh, px, None, vw, h)
-        {
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax + 6,
-                y: ay - 2,
-                text: label_text("POLICY", 14),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [6.6, 2.3, 1.2],
-            AgentTarget::ScenePolicy,
-            vw,
-            h,
-        );
-        // Suite master switches along the board's lower edge.
-        for (i, (c, on, tag)) in [
-            (SceneControl::AvantSuite, prefs.avant.enabled, "AVANT"),
-            (SceneControl::Ludicrous, prefs.ludicrous.enabled, "LUDICROUS"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let (sw, shh, px) = sprite_pixels(&trows, |ch, _c, row| match ch {
-                'T' => Some(('│', metal_st)),
-                'X' => {
-                    if row == 2 && *on {
-                        Some(('●', accent))
-                    } else if row == 4 && !*on {
-                        Some(('○', dim))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            });
-            let z = 0.4 + i as f32 * 1.6;
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, [6.6, 0.95, z], 1.15, 5, sw, shh, px, None, vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax + 7,
-                    y: ay - 3,
-                    text: label_text(tag, 14),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [6.6, 1.25, z],
-                AgentTarget::SceneToggle(*c),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Terminal wells: liquid-filled basins; the prompt glyph is
-    // bright when focused, a play mark while the shell runs.
-    {
-        let cap = 6usize;
-        let wrows: [&str; 6] = [
-            ".MMMMMMM.",
-            "MFFFFFFFM",
-            "MFFFFFFFM",
-            "MFFFXFFFM",
-            "MFFFFFFFM",
-            ".MMMMMMM.",
-        ];
-        for (i, t) in app.terminals.iter().take(cap).enumerate() {
-            let (fill_rows, pg, pst) = if t.focused {
-                (4, '❯', accent)
-            } else if t.shell.is_some() {
-                (2, '▸', fg)
-            } else {
-                (1, '○', dim)
-            };
-            let (sw, shh, px) = sprite_pixels(&wrows, |ch, c, row| match ch {
-                'M' => {
-                    if c == 0 || c == 8 || row == 0 || row == 5 {
-                        Some(('█', metal_st))
-                    } else {
-                        Some(('█', metal_dark))
-                    }
-                }
-                'F' => {
-                    if (4 - row as i32) < fill_rows {
-                        Some(('█', pst))
-                    } else {
-                        None
-                    }
-                }
-                'X' => Some((pg, pst)),
-                _ => None,
-            });
-            let x = 3.1 + (i % 3) as f32 * 1.35;
-            let z = -2.8 + (i / 3) as f32 * 1.7;
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, [x, 0.0, z], 1.15, 5, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax,
-                    y: ay - job.top_dy - 2,
-                    text: label_text(&t.title, 18),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [x, 0.3, z],
-                AgentTarget::SceneTerminal(t.id),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Helper figures with satchels; extra cast as dim marker dots.
-    {
-        let spots: [V3; 3] = [
-            [-3.3, 0.0, -0.6],
-            [3.2, 0.0, -1.0],
-            [-1.9, 0.0, -3.4],
-        ];
-        for (i, sub) in snap.subagents.iter().take(3).enumerate() {
-            let base = spots[i];
-            let sh = crate::avant::faces::agent_health(&sub.health);
-            let (torso_st, torso_dark, word): (Style, Style, &str) = match sub.state {
-                ToolSnapState::Pending => (dim, dim, "QUEUED"),
-                ToolSnapState::Running => (accent, accent, "RUNNING"),
-                ToolSnapState::Done => (ok, ok, "DONE"),
-                ToolSnapState::Failed => (err, err, "FAILED"),
-            };
-            let eye_ch = match sub.state {
-                ToolSnapState::Failed => '✕',
-                ToolSnapState::Pending => '▬',
-                _ => '█',
-            };
-            let (sw, shh, px) = figure_sprite(
-                torso_st,
-                torso_dark,
-                eye_ch,
-                '▬',
-                None,
-                true,
-                skin_st,
-                hair_st,
-                dark_st,
-                pants_st,
-            );
-            let (heart_ch, heart_st) = if sub.health.has_signal() {
-                (
-                    if sh.band != HealthBand::Failing {
-                        '♥'
-                    } else {
-                        '♡'
-                    },
-                    health_band_style(sh.band, pal),
-                )
-            } else {
-                ('♡', dim)
-            };
-            if let Some((mut job, ax, ay)) =
-                sprite_job(&cam, base, 3.2, 10, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                job.px.push((0, job.top_dy + 2, heart_ch, heart_st));
-                labels.push(SpriteLabel {
-                    depth: job.depth,
-                    x: ax,
-                    y: ay - job.top_dy - 4,
-                    text: label_text(&format!("{} · {word}", sub.name), 22),
-                });
-                jobs.push(job);
-            }
-            push_reg(
-                &mut reg,
-                &cam,
-                [base[0] - 0.58, base[1] + 0.9, base[2]],
-                AgentTarget::SceneInspect(format!(
-                    "{}: {} · health {}% ({}){}",
-                    sub.name,
-                    word.to_ascii_lowercase(),
-                    sh.score,
-                    sh.label(),
-                    if sub.health.has_signal() {
-                        ""
-                    } else {
-                        " · no signal yet"
-                    }
-                )),
-                vw,
-                h,
-            );
-        }
-        let extra = snap.subagents.len().saturating_sub(3);
-        for k in 0..extra.min(3) {
-            let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('●', dim)));
-            if let Some((job, _, _)) = sprite_job(
-                &cam,
-                [-4.8 + k as f32 * 0.7, 0.0, -2.2],
-                0.6,
-                3,
-                sw,
-                shh,
-                px,
-                None,
-                vw,
-                h,
-            ) {
-                jobs.push(job);
-            }
-        }
-    }
-
-    // Tool crates stacked on the left floor.
-    {
-        let crate_st = if t_fail > t_done && t_fail > 0 {
-            err
-        } else if t_pend + t_run > 0 && t_done == 0 {
-            warn
-        } else if t_done > 0 {
-            ok
-        } else {
-            dim
-        };
-        let face_g = if t_fail > t_done && t_fail > 0 {
-            '✗'
-        } else if t_done > 0 {
-            '✓'
-        } else {
-            '▣'
-        };
-        let crows: [&str; 5] = [
-            ".CCCCCCC.",
-            "CcCCCCCcC",
-            "CCXXXXXCC",
-            "CcCCCCCcC",
-            ".CCCCCCC.",
-        ];
-        let spots: [V3; 3] = [
-            [-4.2, 0.0, 2.6],
-            [-2.9, 0.0, 3.1],
-            [-3.55, 0.7, 2.85],
-        ];
-        let mut stack_top: Option<(i32, i32, i32, f32)> = None;
-        for (i, cpos) in spots.iter().enumerate() {
-            let front = i == 0;
-            let (sw, shh, px) = sprite_pixels(&crows, |ch, cc, _r| match ch {
-                'C' => Some(('█', wood)),
-                'c' => Some(('▬', wood_dark)),
-                'X' => {
-                    if front && cc == 4 {
-                        Some((face_g, crate_st))
-                    } else {
-                        Some(('█', wood))
-                    }
-                }
-                _ => None,
-            });
-            if let Some((job, ax, ay)) =
-                sprite_job(&cam, *cpos, 1.3, 5, sw, shh, px, Some(shadow_st), vw, h)
-            {
-                if i == 2 {
-                    stack_top = Some((ax, ay, job.top_dy, job.depth));
-                }
-                jobs.push(job);
-            }
-        }
-        if let Some((ax, ay, top, depth)) = stack_top {
-            labels.push(SpriteLabel {
-                depth,
-                x: ax,
-                y: ay - top - 2,
-                text: label_text("TOOL CRATES", 18),
-            });
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            spots[0],
-            AgentTarget::SceneInspect(format!(
-                "Tool crates: {t_done} landed · {t_fail} cracked · {t_run} running · {t_pend} queued · {diff_files} diff sheets · {delegates} delegate parcels"
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // Hourglass: the nearest delegation deadline, draining.
-    {
-        let cx = 1.9f32;
-        let cz = 0.7f32;
-        let f = lead_frac.unwrap_or(1.0).clamp(0.0, 1.0);
-        let sand_col = if lead_frac.is_none() {
-            dim
-        } else if f > 0.5 {
-            ok
-        } else if f > 0.2 {
-            warn
-        } else {
-            err
-        };
-        let hrows: [&str; 10] = [
-            ".WWWWW.",
-            "W.....W",
-            "W.SSS.W",
-            "W..S..W",
-            "W..S..W",
-            "W..S..W",
-            "W..s..W",
-            "W.sss.W",
-            "W.sss.W",
-            ".WWWWW.",
-        ];
-        let (sw, shh, px) = sprite_pixels(&hrows, |ch, _c, row| match ch {
-            'W' => Some(('█', metal_st)),
-            'S' => {
-                // Top bulb empties from the neck upward as f drains.
-                let depth_from_neck = (4 - row as i32).max(0) as f64;
-                if lead_frac.is_some() && depth_from_neck < f * 3.0 + 0.5 {
-                    Some(('█', sand_col))
-                } else if lead_frac.is_none() && row == 2 {
-                    Some(('█', dim))
-                } else {
-                    None
-                }
-            }
-            's' => {
-                let rise = (row as i32 - 6).max(0) as f64;
-                if lead_frac.is_some() && rise < (1.0 - f) * 3.0 + 0.5 {
-                    Some(('█', sand_col))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [cx, 0.0, cz], 2.2, 8, sw, shh, px, Some(shadow_st), vw, h)
-        {
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax,
-                y: ay - job.top_dy - 2,
-                text: label_text(
-                    &match lead_frac {
-                        Some(fr) => format!(
-                            "DEADLINE {}%",
-                            (fr.clamp(0.0, 1.0) * 100.0).round() as u64
-                        ),
-                        None => "NO DEADLINE".to_string(),
-                    },
-                    18,
-                ),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [cx, 0.85, cz],
-            AgentTarget::SceneInspect(match lead_frac {
-                Some(fr) => format!(
-                    "Hourglass: nearest task budget {}% left — sand drains as time runs out",
-                    (fr.clamp(0.0, 1.0) * 100.0).round() as u64
-                ),
-                None => "Hourglass: no delegation deadline being tracked".into(),
-            }),
-            vw,
-            h,
-        );
-    }
-
-    // Context tank: glass tower whose fill level is the context
-    // window; the model orb floats over it; cost coins stack beside.
-    {
-        let filled = scene_frac_cells(used, total, 9);
-        let fill_st = scene_pressure(ratio, pal);
-        let fill_rows = (filled as f32 * 11.0 / 9.0).round() as i32;
-        let trows: [&str; 13] = [
-            ".WWWWWWW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WFFFFFW.",
-            ".WWWWWWW.",
-        ];
-        let (sw, shh, px) = sprite_pixels(&trows, |ch, c, row| match ch {
-            'W' => {
-                if row == 0 || row == 12 {
-                    Some(('█', glass_dark))
-                } else if c == 1 {
-                    Some(('▌', glass_st))
-                } else if c == 7 {
-                    Some(('▐', glass_st))
-                } else {
-                    Some(('█', glass_dark))
-                }
-            }
-            'F' => {
-                let from_bottom = 11 - row as i32;
-                if from_bottom < fill_rows {
-                    Some(('█', fill_st))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        });
-        let mut orb_top: Option<(i32, i32, i32, f32)> = None;
-        let orows: [&str; 3] = [".O.", "OCO", ".O."];
-        let (ow, oh, opx) = sprite_pixels(&orows, |ch, _c, _r| match ch {
-            'O' => Some(('█', metal_st)),
-            'C' => Some(('◈', accent)),
-            _ => None,
-        });
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [4.6, 4.75, 2.3], 1.2, 4, ow, oh, opx, None, vw, h)
-        {
-            orb_top = Some((ax, ay, job.top_dy, job.depth));
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [4.6, 5.15, 2.3],
-            AgentTarget::Model,
-            vw,
-            h,
-        );
-        if let Some((job, ax, ay)) =
-            sprite_job(&cam, [4.6, 0.0, 2.3], 4.5, 11, sw, shh, px, Some(shadow_st), vw, h)
-        {
-            let (lx, ly, ldepth) = match orb_top {
-                Some((ox, oy, ot, od)) => (ox, oy - ot - 2, od),
-                None => (ax, ay - job.top_dy - 2, job.depth),
-            };
-            labels.push(SpriteLabel {
-                depth: ldepth,
-                x: lx,
-                y: ly,
-                text: label_text(
-                    &format!(
-                        "CONTEXT {}%",
-                        (ratio.clamp(0.0, 1.0) * 100.0).round() as u64
-                    ),
-                    18,
-                ),
-            });
-            jobs.push(job);
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [4.6, 2.25, 2.95],
-            AgentTarget::SceneInspect(if total > 0 {
-                format!(
-                    "Context tank: {used} of {total} tokens used ({}% full)",
-                    (ratio * 100.0).round() as u64
-                )
-            } else {
-                "Context tank: no usage reported yet".into()
-            }),
-            vw,
-            h,
-        );
-        match a.usage {
-            None => {
-                let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('○', dim)));
-                if let Some((job, _, _)) = sprite_job(
-                    &cam,
-                    [3.55, 0.0, 3.0],
-                    0.6,
-                    3,
-                    sw,
-                    shh,
-                    px,
-                    None,
-                    vw,
-                    h,
-                ) {
-                    jobs.push(job);
-                }
-            }
-            Some((_, _, cost)) if cost == 0.0 => {
-                let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('●', ok)));
-                if let Some((job, _, _)) = sprite_job(
-                    &cam,
-                    [3.55, 0.0, 3.0],
-                    0.6,
-                    3,
-                    sw,
-                    shh,
-                    px,
-                    None,
-                    vw,
-                    h,
-                ) {
-                    jobs.push(job);
-                }
-            }
-            Some((_, _, cost)) => {
-                let n = scene_log((cost * 100.0) as u64, 5);
-                for k in 0..n {
-                    let (sw, shh, px) =
-                        sprite_pixels(&["#"], |_, _, _| Some(('●', warn)));
-                    if let Some((job, _, _)) = sprite_job(
-                        &cam,
-                        [3.55, k as f32 * 0.22, 3.0],
-                        0.6,
-                        3,
-                        sw,
-                        shh,
-                        px,
-                        None,
-                        vw,
-                        h,
-                    ) {
-                        jobs.push(job);
-                    }
-                }
-            }
-        }
-    }
-
-    // The lead figure, centre stage: face, posture, prop in hand,
-    // health hearts overhead, a speech bubble while it works, and
-    // sweat when the sand runs low. Its nameplate carries the
-    // current activity word — thinking, speaking, working.
-    {
-        let base: V3 = [0.0, 0.0, 1.6];
-        let tool_running =
-            matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
-        let (eye_ch, torso_st, word): (char, Style, &str) =
-            if matches!(a.state, State::Failed(_)) {
-                ('✕', err, "FAILED")
-            } else if sleeping {
-                ('▬', dim, "ASLEEP")
-            } else if failing {
-                ('◒', err, "STRUGGLING")
-            } else if snap.awaiting_permission {
-                ('◎', warn, "NEEDS YOU")
-            } else if tool_running {
-                ('█', accent, "WORKING")
-            } else if snap.thought_streaming {
-                ('█', fg, "THINKING")
-            } else if snap.message_streaming {
-                ('█', fg, "SPEAKING")
-            } else if snap.working {
-                ('█', accent, "WORKING")
-            } else if snap.system.is_some() {
-                ('█', fg, "BUSY")
-            } else {
-                ('█', fg, "IDLE")
-            };
-        let torso_dark = if sleeping {
-            dim
-        } else {
-            torso_st
-        };
-        let prop: Option<(char, Style)> = match &snap.tool {
-            Some(t) => {
-                let g = match t.kind.as_str() {
-                    "read" | "search" => '⌕',
-                    "edit" => '✎',
-                    "delete" => '✗',
-                    "move" => '⇄',
-                    "execute" => '▶',
-                    "think" => '∴',
-                    "fetch" => '⇣',
-                    _ => '•',
-                };
-                let st = match t.state {
-                    ToolSnapState::Running => accent,
-                    ToolSnapState::Done => ok,
-                    ToolSnapState::Failed => err,
-                    ToolSnapState::Pending => dim,
-                };
-                Some((g, st))
-            }
-            None => {
-                if snap.plan.is_some() {
-                    Some(('▤', accent))
-                } else {
-                    None
-                }
-            }
-        };
-        let mouth_ch = if sleeping { '▸' } else { '▬' };
-        let (sw, shh, px) = figure_sprite(
-            torso_st,
-            torso_dark,
-            eye_ch,
-            mouth_ch,
-            prop,
-            false,
-            skin_st,
-            hair_st,
-            dark_st,
-            pants_st,
-        );
-        // Life signs appended above the head: health hearts and,
-        // when the nearest deadline runs low, sweat drops.
-        if let Some((mut job, ax, ay)) =
-            sprite_job(&cam, base, 3.2, 11, sw, shh, px, Some(shadow_st), vw, h)
-        {
-            let top_dy = job.top_dy;
-            for (i, ch) in health.glyphs().chars().enumerate() {
-                let st = if ch == '♥' { health_st } else { dim };
-                job.px.push(((i as i32) - 1, top_dy + 2, ch, st));
-            }
-            if sleeping {
-                let ph = ((tick * 1.5) as usize) % 2;
-                job.px.push((4, top_dy + 4 + ph as i32, 'z', dim));
-                job.px.push((6, top_dy + 6 - ph as i32, 'z', dim));
-            }
-            if let Some(f) = lead_frac {
-                let (n, st) = if f < 0.2 {
-                    (2, err)
-                } else if f < 0.5 {
-                    (1, warn)
-                } else {
-                    (0, warn)
-                };
-                for k in 0..n {
-                    job.px.push((5 + k, top_dy - 2 - k, '⋮', st));
-                }
-            }
-            labels.push(SpriteLabel {
-                depth: job.depth,
-                x: ax,
-                y: ay - top_dy - 4,
-                text: label_text(&format!("{} · {word}", a.name()), 26),
-            });
-            jobs.push(job);
-        }
-        // Speech bubble: pulsing dots while thinking, text lines
-        // while speaking, the tool glyph while a tool runs.
-        let bubble_kind: Option<u8> = if tool_running {
-            Some(2)
-        } else if snap.thought_streaming {
-            Some(0)
-        } else if snap.message_streaming {
-            Some(1)
-        } else {
-            None
-        };
-        if let Some(kind) = bubble_kind {
-            let dots = 1 + ((tick * 1.5) as usize) % 3;
-            let (brow_g, brow_st) = prop.unwrap_or(('•', accent));
-            let brows: [&str; 5] = [
-                ".BBBBBBB.",
-                "B.......B",
-                "B.XXXXXB.",
-                "B.......B",
-                "..BB.....",
-            ];
-            let bubble_st = Style::default().fg(mix(pal.fg, pal.bg, 0.25));
-            let (sw, shh, px) = sprite_pixels(&brows, |ch, c, _r| match ch {
-                'B' => Some(('▓', bubble_st)),
-                'X' => match kind {
-                    0 => {
-                        if c >= 2 && (c - 2) < dots {
-                            Some(('●', accent))
-                        } else {
-                            None
-                        }
-                    }
-                    1 => Some(('▬', fg)),
-                    _ => {
-                        if c == 4 {
-                            Some((brow_g, brow_st))
-                        } else {
-                            None
-                        }
-                    }
-                },
-                _ => None,
-            });
-            if let Some((job, _, _)) = sprite_job(
-                &cam,
-                [1.35, 3.15, 1.6],
-                1.5,
-                5,
-                sw,
-                shh,
-                px,
-                None,
-                vw,
-                h,
-            ) {
-                jobs.push(job);
-            }
-        }
-        push_reg(
-            &mut reg,
-            &cam,
-            [0.0, 2.3, 1.6],
-            AgentTarget::SceneInspect(format!(
-                "Lead health {}% ({}) — {} landed · {} failed · nearest deadline {}",
-                health.score,
-                health.label(),
-                lead_succ,
-                lead_fail,
-                match lead_frac {
-                    Some(f) => format!("{}% left", (f.clamp(0.0, 1.0) * 100.0).round() as u64),
-                    None => "not tracked".into(),
-                }
-            )),
-            vw,
-            h,
-        );
-    }
-
-    // Courier sprite: a gold envelope perpetually travelling the
-    // path from the post (back-left) to the lead, trail behind it.
-    {
-        let phase = ((tick * 0.12) % 1.0) as f32;
-        let from: V3 = [-5.8, 0.3, -6.5];
-        let to: V3 = [0.0, 1.0, 1.6];
-        let lerp = |t: f32| -> V3 {
-            [
-                from[0] + (to[0] - from[0]) * t,
-                from[1] + (to[1] - from[1]) * t + (t * 3.14159).sin() * 0.35,
-                from[2] + (to[2] - from[2]) * t,
-            ]
-        };
-        for back in [0.05f32, 0.1] {
-            if phase > back {
-                let (sw, shh, px) =
-                    sprite_pixels(&["#"], |_, _, _| Some(('·', dim)));
-                if let Some((job, _, _)) = sprite_job(
-                    &cam,
-                    lerp(phase - back),
-                    0.5,
-                    3,
-                    sw,
-                    shh,
-                    px,
-                    None,
-                    vw,
-                    h,
-                ) {
-                    jobs.push(job);
-                }
-            }
-        }
-        let pos = lerp(phase);
-        let erows: [&str; 4] = [".EEEEE.", "EFEFEFE", "EEEEEEE", ".EEEEE."];
-        let (sw, shh, px) = sprite_pixels(&erows, |ch, _c, _r| match ch {
-            'E' => Some(('█', gold)),
-            'F' => Some(('▓', gold_dark)),
-            _ => None,
-        });
-        if let Some((job, _, _)) =
-            sprite_job(&cam, pos, 1.1, 4, sw, shh, px, None, vw, h)
-        {
-            jobs.push(job);
-        }
-        if snap.subagents.iter().any(|s| s.state == ToolSnapState::Running) {
-            push_reg(
-                &mut reg,
-                &cam,
-                pos,
-                AgentTarget::SceneInspect(
-                    "Courier: a delegated parcel is travelling to the lead".into(),
-                ),
-                vw,
-                h,
-            );
-        }
-    }
-
-    // Paint back-to-front, then nameplates (near plates win).
-    jobs.sort_by(|x, y| {
-        y.depth
-            .partial_cmp(&x.depth)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    for job in &jobs {
-        for (dx, dy, g, st) in &job.px {
-            grid.set(job.anchor.0 + dx, job.anchor.1 - dy, *g, *st);
-        }
-    }
-    labels.sort_by(|x, y| {
-        y.depth
-            .partial_cmp(&x.depth)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let label_st = Style::default()
-        .fg(pal.fg)
-        .bg(LABEL_BG)
-        .add_modifier(Modifier::BOLD);
-    for lab in &labels {
-        let half = (lab.text.chars().count() as i32) / 2;
-        for (i, ch) in lab.text.chars().enumerate() {
-            grid.set(lab.x - half + i as i32, lab.y, ch, label_st);
-        }
-    }
-
-    // Reticle: the operable object nearest screen centre.
-    let (cx, cy) = ((vw / 2) as i32, (h / 2) as i32);
-    let mut reticle: Option<AgentTarget> = None;
-    let mut best_d = i32::MAX;
-    let mut best_xy = (cx, cy);
-    for (sx, sy, _d, t) in &reg {
-        let dx = sx - cx;
-        let dy2 = (sy - cy) * 2;
-        let dist2 = dx * dx + dy2 * dy2;
-        if dist2 < best_d {
-            best_d = dist2;
-            best_xy = (*sx, *sy);
-            reticle = Some(t.clone());
-        }
-    }
-    {
-        let (bx, by) = best_xy;
-        grid.set(bx, by, '+', gold);
-        grid.set(bx - 1, by - 1, '┌', gold);
-        grid.set(bx + 1, by - 1, '┐', gold);
-        grid.set(bx - 1, by + 1, '└', gold);
-        grid.set(bx + 1, by + 1, '┘', gold);
-    }
-
-    // Viewport rows: frame, detail strip, the 3D grid, pulse base.
-    let mut rows: Vec<Row> = Vec::new();
-    rows.push(Row {
-        spans: vec![
-            ("┌".into(), accent),
-            ("─".repeat(vw.saturating_sub(2)), dim),
-            ("┐".into(), accent),
-        ],
-        ..Default::default()
-    });
-    {
-        let detail = app.scene_detail.clone().unwrap_or_else(|| {
-            "click an object — or Ctrl+G: ←→ orbit · ↑↓ tilt · +− zoom · Enter operates centre"
-                .to_string()
-        });
-        rows.push(Row::text(
-            ellipsize(&format!("⌕ {detail}"), vw.saturating_sub(2)),
-            Style::default().fg(pal.accent).add_modifier(Modifier::ITALIC),
-        ));
-    }
-    for y in 0..h {
-        let mut spans: Vec<(String, Style)> = Vec::new();
-        let mut cur = String::new();
-        let mut cur_st: Option<Style> = None;
-        for (ch, st) in &grid.cells[y] {
-            match cur_st {
-                Some(s) if s == *st => cur.push(*ch),
-                _ => {
-                    if !cur.is_empty() {
-                        spans.push((std::mem::take(&mut cur), cur_st.unwrap()));
-                    }
-                    cur_st = Some(*st);
-                    cur.push(*ch);
-                }
-            }
-        }
-        if !cur.is_empty() {
-            spans.push((cur, cur_st.unwrap_or_default()));
-        }
-        let buttons: Vec<(u16, u16, AgentTarget)> = reg
-            .iter()
-            .filter(|(sx, sy, _, _)| *sy == y as i32 && *sx >= 0 && (*sx as usize) < vw)
-            .map(|(sx, _, _, t)| (*sx as u16, 1, t.clone()))
-            .collect();
-        rows.push(Row {
-            spans,
-            buttons,
-            ..Default::default()
-        });
-    }
-    {
-        let inner_w = vw.saturating_sub(2);
-        let pos = if inner_w > 0 {
-            ((tick * 6.0) as usize) % inner_w
-        } else {
-            0
-        };
-        let bright = 3usize.min(inner_w.saturating_sub(pos));
-        let mut s: Vec<(String, Style)> = vec![("└".into(), accent)];
-        scene_push(&mut s, "─", pos, dim);
-        scene_push(&mut s, "━", bright, accent);
-        scene_push(&mut s, "─", inner_w - pos - bright, dim);
-        s.push(("┘".into(), accent));
-        rows.push(Row {
-            spans: s,
-            ..Default::default()
-        });
-    }
-    (rows, reticle)
-}
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
     // AV-81 Agent Face Theatre: sync the troupe from the transcript
@@ -3883,7 +1942,6 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 buttons: vec![(0, width(label), AgentTarget::Settings)],
                 ..Default::default()
             });
-            { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
             return rows;
         }
         State::Failed(msg) => {
@@ -4240,10 +2298,14 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 Style::default().fg(pal.accent),
             ));
         }
-        { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
         return rows;
     }
 
+    if !presentation_shown
+        && let Some(strip) = tx_session_row(app, w, pal)
+    {
+        rows.push(strip);
+    }
     rows.append(&mut cached_entry_rows(app, w, panel_bg, working, dim));
     if working && !a.entries.is_empty() {
         let secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
@@ -4255,22 +2317,12 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         for l in wrap_text(&status_line, w) {
             rows.push(Row::text(l, Style::default().fg(pal.accent)));
         }
-    } else if let Some((used, _, cost)) = a.usage {
-        let price = if cost == 0.0 {
-            "free".to_string()
-        } else {
-            format!("${cost:.4}")
-        };
-        let k = if used >= 1000 {
-            format!("{:.1}k", used as f64 / 1000.0)
-        } else {
-            used.to_string()
-        };
-        rows.push(Row::text(format!("— {price} · {k} tokens in context"), dim));
+        if let Some(row) = tx_status_line(app, w, true) {
+            rows.push(row);
+        }
+    } else if let Some(row) = tx_status_line(app, w, false) {
+        rows.push(row);
     }
-    // Whole-system physical scene: every subsystem as objects in
-    // the room (jars, crates, tanks, levers), glyphs only.
-    { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
     if show_diagnostics {
         rows.extend(diagnostic_rows(&*app, w, panel_bg));
     }
@@ -4733,51 +2785,95 @@ mod tests {
     }
 
     #[test]
-    fn system_scene_is_physical_and_fits_every_width() {
-        let root = std::env::temp_dir().join(format!("termed-scene-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let app = App::new(root.clone(), vec![], "Visual Studio Dark", false);
-        for w in [12usize, 24, 28, 44, 80, 140] {
-            let (rows, _reticle) = system_scene_rows(&app, w, &app.theme.palette);
-            assert!(!rows.is_empty(), "scene empty at width {w}");
-            assert!(
-                rows[0].spans[0].0.starts_with('┌'),
-                "3D viewport frame missing at width {w}"
-            );
-            for (ri, row) in rows.iter().enumerate() {
-                let text: String = row.spans.iter().map(|(s, _)| s.as_str()).collect();
-                let width: usize = row
-                    .spans
-                    .iter()
-                    .map(|(s, _)| UnicodeWidthStr::width(s.as_str()))
-                    .sum();
-                assert!(width <= w, "row width {width} > {w}: {text:?}");
-                // Objectified, never textual: letters/digits may
-                // appear only in nameplate spans (the LABEL_BG
-                // plate style) and the detail strip (row 1) — the
-                // 3D world itself is glyphs and fill.
-                if ri != 1 {
-                    let label_st = Style::default()
-                        .fg(app.theme.palette.fg)
-                        .bg(LABEL_BG)
-                        .add_modifier(Modifier::BOLD);
-                    for (span_text, span_st) in &row.spans {
-                        if span_text.chars().any(|c| c.is_alphanumeric()) {
-                            assert_eq!(
-                                *span_st, label_st,
-                                "non-label span carries text at width {w}: {span_text:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        // Elaborate at width: frame + detail + 24-row 3D
-        // viewport + scanning base = 27 rows.
-        assert!(
-            system_scene_rows(&app, 140, &app.theme.palette).0.len() >= 27,
-            "wide scene should have at least 27 physical rows"
+    fn turn_totals_count_turns_tools_files_and_lines() {
+        let entries = vec![
+            Entry::User("hi".into()),
+            Entry::Tool(ToolCard {
+                id: "1".into(),
+                title: "Edit".into(),
+                kind: "edit".into(),
+                status: ToolStatus::Done,
+                locations: vec![],
+                diffs: vec![crate::agent::DiffView {
+                    path: std::path::PathBuf::from("src/a.rs"),
+                    old: Some("one\ntwo".into()),
+                    new: "one\ntwo\nthree".into(),
+                }],
+                text: None,
+            }),
+            Entry::Tool(ToolCard {
+                id: "2".into(),
+                title: "Run".into(),
+                kind: "execute".into(),
+                status: ToolStatus::Failed,
+                locations: vec![],
+                diffs: vec![],
+                text: Some("boom".into()),
+            }),
+            Entry::User("again".into()),
+        ];
+        let t = turn_totals(&entries);
+        assert_eq!(t.turns, 2);
+        assert_eq!(t.tools, 2);
+        assert_eq!(t.done, 1);
+        assert_eq!(t.failed, 1);
+        assert_eq!(t.files, 1);
+        assert_eq!(t.added, 3);
+        assert_eq!(t.removed, 2);
+    }
+
+    #[test]
+    fn inline_md_renders_links_as_underlined_labels() {
+        let spans = inline_md(
+            "see [the docs](https://example.invalid/x) now",
+            Style::default(),
+            Style::default(),
         );
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            spans
+                .iter()
+                .any(|(s, st)| s == "the docs" && st.add_modifier == Modifier::UNDERLINED),
+            "{spans:?}"
+        );
+        assert!(
+            spans.iter().all(|(s, _)| !s.contains("example.invalid")),
+            "{spans:?}"
+        );
+        // Broken link syntax stays literal.
+        let spans = inline_md("a [bracket] here", Style::default(), Style::default());
+        assert!(spans.iter().any(|(s, _)| s.contains("[bracket]")));
+    }
+
+    #[test]
+    fn align_table_pads_columns_and_shrinks_to_fit() {
+        let rows = vec![
+            vec!["name".to_string(), "value".to_string()],
+            vec!["a-very-long-name".to_string(), "1".to_string()],
+        ];
+        let wide = align_table(&rows, 60);
+        assert_eq!(wide.len(), 2);
+        assert!(wide[0].starts_with(" name"), "{:?}", wide[0]);
+        assert!(wide[0].contains('│'), "{:?}", wide[0]);
+        assert!(wide[1].starts_with(" a-very-long-name │ 1"), "{:?}", wide[1]);
+        assert_eq!(
+            UnicodeWidthStr::width(wide[0].as_str()),
+            UnicodeWidthStr::width(wide[1].as_str()),
+            "padded rows share one width"
+        );
+        let narrow = align_table(&rows, 14);
+        for l in &narrow {
+            assert!(UnicodeWidthStr::width(l.as_str()) <= 14, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn table_cells_parses_rows_and_separators() {
+        assert_eq!(
+            table_cells("| a | b |").unwrap(),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert!(table_cells("no pipes here").is_none());
+        assert!(is_table_separator("|---|---|"));
+        assert!(!is_table_separator("| a | b |"));
     }
 }
