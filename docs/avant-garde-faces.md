@@ -83,26 +83,38 @@ cast size, the lead's expression label and a plan meter
 (`plan_meter`); a marquee ticker (`ticker_line`) replays the
 recent system status events the lead is reacting to.
 
-Below the transcript, a whole-system scene objectifies the
-machine's operation as physical things in the room — never as
-text blocks: the cast stand as little figures (hearts tinted by
-health over their heads, sweat drops as deadlines drain, torsos
-slumped when failing, arms holding the current tool, satchels
-on the helpers, long shadows near sunset), overwatch tasks are
-jars on a shelf (rattling while running, cracked when troubled)
-with a second under-row showing each jar's fill level and
-delegation depth, tool outcomes are stacked crates with a
-per-kind tool rack, plan steps are blueprint pins, the context
-window is a draining tank, a wall clock and candle track the
-turn against its stall fuse while frost creeps in during idle,
-plugin machines carry status lamps, editor sheets dog-ear when
-dirty, terminal wells show their levels, and policy/inference
-settings are levers, rods and sampling dials. Fill, colour,
-cracks and motion carry the information; counts too large for
-a shelf collapse to log-scale cells with an ellipsis stud. The
-scene renders at every width (capped and truncated to fit)
-outside the AV-81 gate — it is host instrumentation
-(`system_scene_rows`), not a suite feature.
+Below the transcript, the whole-system view is a 3D world you
+can fly around — not screen-space rows. A perspective camera
+orbits a wireframe room (floor grid, walls, ceiling beams,
+shelf boards) drawn in vector glyphs; every subsystem lives in
+it as a physical object at a world position: overwatch tasks
+are jars on the back-wall shelves (rattling while running,
+cracked when troubled, deadline sand beneath each), the plan
+is a pinned blueprint, tool hooks line the wall tinted by each
+kind's outcome history, the context window is a glass tank
+whose fill drains green→amber→red, plugin machines run down
+the left wall with status lamps, editor sheets stand along the
+right wall, a lever board carries the real settings switches
+and the command-policy valve, terminal wells hold their liquid
+levels, the LSP antenna blinks over its server box, the engine
+block hums at back-right with a diagnostics orb above it, an
+hourglass drains at the lead's side, a wall clock tracks the
+turn, and a gold courier sprite perpetually crosses the floor.
+The cast stand as figures in the space — hearts tinted by
+health over their heads, arms holding the current tool,
+satchels on the helpers, sweat when the sand runs low.
+
+It is operable like a game: click/tap any object (jars cancel
+running task trees, machines start/stop, levers flip real
+persisted settings, the valve cycles policy, sheets and wells
+focus their windows, lamps probe/pick models), or press
+Ctrl+G for play mode — arrows/WASD orbit and tilt the camera,
++/− zoom, and Enter operates whatever sits under the centre
+reticle. A one-line detail strip under the top frame names the
+last object operated or inspected; the 3D world itself stays
+glyph-only. The scene renders at every width outside the AV-81
+gate — host instrumentation (`system_scene_rows`), not a suite
+feature.
 
 ## Verification
 

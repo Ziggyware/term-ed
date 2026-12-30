@@ -11,7 +11,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::util::{bold, ellipsize, fgbg, fill, put, width, wrap_text};
 use crate::agent::{Entry, PlanStatus, State, ToolCard, ToolStatus};
-use crate::app::{AgentSelection, AgentTarget, App, Focus, is_free_model};
+use crate::app::{AgentSelection, AgentTarget, App, Focus, SceneControl, is_free_model};
 use crate::theme::{Palette, mix};
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -1474,56 +1474,8 @@ fn scene_meter(
     scene_push(spans, "▱", width.saturating_sub(f), empty_st);
 }
 
-/// Proportional segmented bar over `parts` (count, style) pairs.
-fn scene_stacked(
-    spans: &mut Vec<(String, Style)>,
-    parts: &[(usize, Style)],
-    width: usize,
-    empty_st: Style,
-) {
-    let total: usize = parts.iter().map(|(n, _)| *n).sum();
-    if total == 0 || width == 0 {
-        scene_meter(spans, 0, width, empty_st, empty_st);
-        return;
-    }
-    let mut prev = 0usize;
-    let mut acc = 0usize;
-    for (i, (count, st)) in parts.iter().enumerate() {
-        acc += *count;
-        let upto = if i + 1 == parts.len() {
-            width
-        } else {
-            ((acc * width + total / 2) / total).min(width)
-        }
-        .max(prev);
-        scene_push(spans, "▰", upto - prev, *st);
-        prev = upto;
-    }
-}
 
-/// Repeated physical cells for a count, capped with an ellipsis
-/// stud when the real pile is bigger than the shelf.
-fn scene_cells(
-    spans: &mut Vec<(String, Style)>,
-    count: usize,
-    cap: usize,
-    glyph: &str,
-    st: Style,
-    empty_st: Style,
-) {
-    if count == 0 {
-        spans.push(("○".into(), empty_st));
-        return;
-    }
-    scene_push(spans, glyph, count.min(cap), st);
-    if count > cap {
-        spans.push(("…".into(), empty_st));
-    }
-}
 
-fn scene_toggle(spans: &mut Vec<(String, Style)>, on: bool, on_st: Style, off_st: Style) {
-    spans.push((if on { "●".into() } else { "○".into() }, if on { on_st } else { off_st }));
-}
 
 /// Log-scale cell count for large settings (steps, tokens, bytes):
 /// each cell doubles the represented magnitude.
@@ -1554,39 +1506,263 @@ fn scene_pressure(ratio: f64, pal: &Palette) -> Style {
     }
 }
 
-fn scene_fit(spans: Vec<(String, Style)>, w: usize) -> Vec<(String, Style)> {
-    let mut out = Vec::new();
-    let mut used = 0usize;
-    for (s, st) in spans {
-        if used >= w {
-            break;
-        }
-        let mut cur = String::new();
-        for ch in s.chars() {
-            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + cw > w {
-                break;
-            }
-            cur.push(ch);
-            used += cw;
-        }
-        if !cur.is_empty() {
-            out.push((cur, st));
-        }
+
+
+/// 3D worldspace helpers for the system scene. The panel is a
+/// terminal grid, but the *world* is three-dimensional: objects
+/// live at (x, y, z) in a room, the camera orbits it, and depth
+/// decides size, detail and draw order. Vector lines (box-drawing
+/// glyphs) draw the architecture; glyph sprites carry the state.
+type V3 = [f32; 3];
+
+fn v_sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn v_dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn v_cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn v_norm(a: V3) -> V3 {
+    let l = v_dot(a, a).sqrt();
+    if l < 1e-6 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [a[0] / l, a[1] / l, a[2] / l]
     }
-    out
 }
 
-/// Whole-system scene: the operating state of every subsystem as
-/// physical objects arranged around the cast — task jars on the
-/// overwatch shelf, crates for tool outcomes, a draining context
-/// tank, plugin machines with status lamps, editor sheets, terminal
-/// wells, policy levers and inference hardware. Glyphs only; no
-/// text blocks, no digits.
-fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
-    if w < 12 {
-        return Vec::new();
+struct WorldCam {
+    pos: V3,
+    right: V3,
+    up: V3,
+    fwd: V3,
+    focal: f32,
+}
+
+fn world_camera(target: V3, yaw: f32, pitch: f32, dist: f32, w: usize) -> WorldCam {
+    let (sy, cy) = (yaw.sin(), yaw.cos());
+    let (sp, cp) = (pitch.sin(), pitch.cos());
+    let off = [sy * cp, sp, cy * cp];
+    let pos = [
+        target[0] + off[0] * dist,
+        target[1] + off[1] * dist,
+        target[2] + off[2] * dist,
+    ];
+    let fwd = v_norm(v_sub(target, pos));
+    let right = v_norm(v_cross(fwd, [0.0, 1.0, 0.0]));
+    let up = v_cross(right, fwd);
+    WorldCam {
+        pos,
+        right,
+        up,
+        fwd,
+        focal: (w as f32) * 0.95,
     }
+}
+
+/// Perspective projection to viewport cells. Vertical scale is
+/// halved because terminal cells are twice as tall as wide.
+fn world_project(cam: &WorldCam, p: V3, w: usize, h: usize) -> Option<(i32, i32, f32)> {
+    let rel = v_sub(p, cam.pos);
+    let z = v_dot(rel, cam.fwd);
+    if z < 0.8 {
+        return None;
+    }
+    let x = v_dot(rel, cam.right);
+    let y = v_dot(rel, cam.up);
+    let sx = (w as f32) / 2.0 + (x / z) * cam.focal;
+    let sy = (h as f32) / 2.0 - (y / z) * cam.focal * 0.5;
+    Some((sx.round() as i32, sy.round() as i32, z))
+}
+
+struct Grid {
+    w: usize,
+    h: usize,
+    cells: Vec<Vec<(char, Style)>>,
+}
+
+impl Grid {
+    fn new(w: usize, h: usize, bg: Style) -> Self {
+        Grid {
+            w,
+            h,
+            cells: vec![vec![(' ', bg); w]; h],
+        }
+    }
+    fn set(&mut self, x: i32, y: i32, ch: char, st: Style) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            self.cells[y as usize][x as usize] = (ch, st);
+        }
+    }
+    fn line(&mut self, a: (i32, i32), b: (i32, i32), st: Style) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let ch = if dx == 0 {
+            '│'
+        } else if dy == 0 {
+            '─'
+        } else if (dx > 0) == (dy > 0) {
+            '╲'
+        } else {
+            '╱'
+        };
+        let (adx, ady) = (dx.abs(), dy.abs());
+        let (sx, sy) = (dx.signum(), dy.signum());
+        let (mut x, mut y) = (a.0, a.1);
+        let mut err = adx - ady;
+        loop {
+            self.set(x, y, ch, st);
+            if x == b.0 && y == b.1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 > -ady {
+                err -= ady;
+                x += sx;
+            }
+            if e2 < adx {
+                err += adx;
+                y += sy;
+            }
+        }
+    }
+    /// Wireframe cuboid: 12 projected edges. Returns centre cell.
+    #[allow(unused_must_use)]
+    fn box3(
+        &mut self,
+        cam: &WorldCam,
+        c: V3,
+        s: V3,
+        st: Style,
+    ) -> Option<(i32, i32, f32)> {
+        let centre = world_project(cam, c, self.w, self.h)?;
+        let (x0, x1) = (c[0] - s[0] / 2.0, c[0] + s[0] / 2.0);
+        let (y0, y1) = (c[1] - s[1] / 2.0, c[1] + s[1] / 2.0);
+        let (z0, z1) = (c[2] - s[2] / 2.0, c[2] + s[2] / 2.0);
+        let pts: [V3; 8] = [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x0, y1, z1],
+            [x1, y1, z1],
+        ];
+        let proj: Vec<Option<(i32, i32, f32)>> =
+            pts.iter().map(|p| world_project(cam, *p, self.w, self.h)).collect();
+        let edges = [
+            (0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3), (2, 6), (3, 7), (4, 5), (4, 6),
+            (5, 7), (6, 7),
+        ];
+        for (i, j) in edges {
+            if let (Some(pa), Some(pb)) = (proj[i], proj[j]) {
+                self.line((pa.0, pa.1), (pb.0, pb.1), st);
+            }
+        }
+        Some(centre)
+    }
+}
+
+fn draw_seg(grid: &mut Grid, cam: &WorldCam, a: V3, b: V3, st: Style) {
+    if let (Some(pa), Some(pb)) = (
+        world_project(cam, a, grid.w, grid.h),
+        world_project(cam, b, grid.w, grid.h),
+    ) {
+        grid.line((pa.0, pa.1), (pb.0, pb.1), st);
+    }
+}
+
+#[allow(unused_must_use)]
+fn draw_glyph(
+    grid: &mut Grid,
+    cam: &WorldCam,
+    p: V3,
+    ch: char,
+    st: Style,
+) -> Option<(i32, i32, f32)> {
+    let r = world_project(cam, p, grid.w, grid.h)?;
+    grid.set(r.0, r.1, ch, st);
+    Some(r)
+}
+
+fn push_reg(
+    reg: &mut Vec<(i32, i32, f32, AgentTarget)>,
+    cam: &WorldCam,
+    p: V3,
+    t: AgentTarget,
+    w: usize,
+    h: usize,
+) {
+    if let Some((sx, sy, d)) = world_project(cam, p, w, h)
+        && sx >= 0
+        && sy >= 0
+        && (sx as usize) < w
+        && (sy as usize) < h
+    {
+        reg.push((sx, sy, d, t));
+    }
+}
+
+/// A little figure standing at `base`: head glyph, leaning torso,
+/// an arm reaching to its prop, a satchel at its side, feet.
+#[allow(clippy::too_many_arguments, unused_must_use)]
+fn draw_figure(
+    grid: &mut Grid,
+    cam: &WorldCam,
+    base: V3,
+    head: char,
+    head_st: Style,
+    torso_st: Style,
+    prop: Option<(char, Style)>,
+    satchel: Option<(char, Style)>,
+) -> Option<(i32, i32, f32)> {
+    let hip: V3 = [base[0], base[1] + 0.5, base[2]];
+    let shoulder: V3 = [base[0], base[1] + 1.25, base[2]];
+    let head_p: V3 = [base[0], base[1] + 1.68, base[2]];
+    draw_seg(grid, cam, hip, shoulder, torso_st);
+    draw_seg(grid, cam, shoulder, head_p, torso_st);
+    draw_seg(
+        grid,
+        cam,
+        [base[0] - 0.22, base[1] + 0.02, base[2]],
+        [base[0] - 0.05, base[1] + 0.5, base[2]],
+        torso_st,
+    );
+    draw_seg(
+        grid,
+        cam,
+        [base[0] + 0.05, base[1] + 0.5, base[2]],
+        [base[0] + 0.22, base[1] + 0.02, base[2]],
+        torso_st,
+    );
+    if let Some((g, st)) = prop {
+        draw_seg(grid, cam, shoulder, [base[0] + 0.55, base[1] + 1.0, base[2]], torso_st);
+        draw_glyph(grid, cam, [base[0] + 0.6, base[1] + 0.98, base[2]], g, st);
+    }
+    if let Some((g, st)) = satchel {
+        draw_glyph(grid, cam, [base[0] - 0.58, base[1] + 0.9, base[2]], g, st);
+    }
+    draw_glyph(grid, cam, [base[0] - 0.22, base[1] + 0.02, base[2]], '┴', torso_st);
+    draw_glyph(grid, cam, [base[0] + 0.22, base[1] + 0.02, base[2]], '┴', torso_st);
+    draw_glyph(grid, cam, head_p, head, head_st)
+}
+
+/// Whole-system 3D world: the machine's operation as a room you
+/// can orbit. Floor grid, walls and shelves are vector lines;
+/// tasks are jars, tools are crates, context is a glass tank,
+/// plugins are machines along the wall, the lead and helpers are
+/// figures standing in the space — depth, motion and accidents
+/// of posture carry the state. Returns rows plus the object
+/// nearest the centre reticle (play-mode Enter operates it).
+fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<AgentTarget>) {
+    use crate::avant::faces::{HealthBand, SystemMood, ToolSnapState};
+    use crate::supervision::Status as TaskStatus;
     let tick = tick_secs();
     let a = &app.agent;
     let cfg = &a.options;
@@ -1598,69 +1774,32 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
     let warn = Style::default().fg(pal.warning);
     let err = Style::default().fg(pal.error);
     let err_bold = bold(err);
+    let gold = bold(Style::default().fg(Color::Rgb(255, 214, 64)));
     let wide = w >= 44;
     let med = w >= 28;
-    let bar_w = if wide { 16 } else if med { 12 } else { 7 };
-    let pulse = ((tick * 1.5) as usize) % 2 == 0;
+    let h: usize = if wide {
+        16
+    } else if med {
+        13
+    } else {
+        10
+    };
+    let vw = w.max(4);
 
-    // One pass over the transcript: flow, tool outcomes, diffs,
-    // the latest plan, permissions and notices — the raw material
-    // the scene is built from.
-    let (mut users, mut agents, mut thoughts) = (0usize, 0usize, 0usize);
-    let (mut notices, mut notice_err) = (0usize, 0usize);
-    let (mut perms, mut perm_done, mut perm_options) = (0usize, 0usize, 0usize);
+    // Transcript statistics (same pass as the old flat scene).
     let (mut t_done, mut t_fail, mut t_run, mut t_pend) = (0usize, 0usize, 0usize, 0usize);
     let (mut lead_succ, mut lead_fail) = (0u64, 0u64);
-    let (mut delegates, mut diff_files, mut locations) = (0usize, 0usize, 0usize);
-    // Tool rack by kind (read/edit/delete/move/search/execute/think/fetch/other)
-    // and diff sheet volume (added/removed bytes, log-scaled on stage).
+    let (mut delegates, mut diff_files) = (0usize, 0usize);
     let mut kind_done = [0usize; 9];
     let mut kind_fail = [0usize; 9];
-    let (mut diff_add, mut diff_del) = (0usize, 0usize);
-    let mut last_err_idx: Option<usize> = None;
-    let mut plan = (0usize, 0usize, 0usize); // done, running, pending (latest plan)
     let mut plan_items: Vec<PlanStatus> = Vec::new();
-    let mut have_plan = false;
-    for (idx, e) in a.entries.iter().enumerate() {
+    for e in &a.entries {
         match e {
-            Entry::User(_) => users += 1,
-            Entry::Agent(_) => agents += 1,
-            Entry::Thought(_) => thoughts += 1,
-            Entry::Notice { error, .. } => {
-                notices += 1;
-                if *error {
-                    notice_err += 1;
-                    last_err_idx = Some(idx);
-                }
-            }
-            Entry::Permission(p) => {
-                perms += 1;
-                perm_options += p.options.len();
-                if p.chosen.is_some() {
-                    perm_done += 1;
-                }
-            }
             Entry::Plan(items) => {
-                have_plan = true;
-                plan = (0, 0, 0);
                 plan_items = items.iter().map(|(_, s)| s.clone()).collect();
-                for (_, s) in items {
-                    match s {
-                        PlanStatus::Done => plan.0 += 1,
-                        PlanStatus::Running => plan.1 += 1,
-                        PlanStatus::Pending => plan.2 += 1,
-                    }
-                }
             }
             Entry::Tool(t) => {
                 diff_files += t.diffs.len();
-                locations += t.locations.len();
-                for d in &t.diffs {
-                    diff_add += d.new.len();
-                    if let Some(old) = &d.old {
-                        diff_del += old.len();
-                    }
-                }
                 let delegate = is_delegate_card(t);
                 if delegate {
                     delegates += 1;
@@ -1695,10 +1834,10 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
                     ToolStatus::Pending => t_pend += 1,
                 }
             }
+            _ => {}
         }
     }
     let snap = stage_snapshot(app);
-    let recent_err = last_err_idx.is_some_and(|i| i + 5 >= a.entries.len());
     let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
     let health_inputs = crate::avant::faces::HealthInputs {
         successes: lead_succ,
@@ -1706,109 +1845,770 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
         deadline_frac: lead_frac,
     };
     let health = crate::avant::faces::agent_health(&health_inputs);
-    let health_hearts = if health_inputs.has_signal() {
-        (health.glyphs().to_string(), health_band_style(health.band, pal))
+    let health_st = if health_inputs.has_signal() {
+        health_band_style(health.band, pal)
     } else {
-        ("♡♡♡".to_string(), dim)
+        dim
     };
-
-    let mut rows: Vec<Row> = Vec::new();
-    let mut push = |spans: Vec<(String, Style)>| {
-        rows.push(Row {
-            spans: scene_fit(spans, w),
-            ..Default::default()
-        });
+    let (used, total) = a.usage.map_or((0, 0), |(u, t, _)| (u, t));
+    let ratio = if total > 0 {
+        used as f64 / total as f64
+    } else {
+        0.0
     };
+    let sleeping = !a.is_working() && a.idle_for() >= Duration::from_secs(25);
+    let failing = health.band == HealthBand::Failing;
 
-    // Physical bodies: the cast as little figures standing in the
-    // room — hearts over heads tinted by health, heads bowed or
-    // sweating under deadline pressure, torsos slumped when
-    // failing, arms holding the current tool, satchels on the
-    // helpers, feet shuffling while work runs, long shadows as
-    // the budget drains. Extra sub-agents wait as dim shadows.
+    let cam = world_camera(
+        [0.0, 1.7, -1.2],
+        app.world_yaw,
+        app.world_pitch,
+        app.world_dist,
+        vw,
+    );
+    let mut grid = Grid::new(vw, h, Style::default());
+    let mut reg: Vec<(i32, i32, f32, AgentTarget)> = Vec::new();
+    let pulse = ((tick * 1.5) as usize) % 2 == 0;
+
+    // The room: floor grid, back wall, side walls, ceiling beams.
+    for z in [-9.0, -7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0] {
+        draw_seg(&mut grid, &cam, [-7.0, 0.0, z], [7.0, 0.0, z], dim);
+    }
+    for x in [-7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0] {
+        draw_seg(&mut grid, &cam, [x, 0.0, -9.0], [x, 0.0, 5.0], dim);
+    }
+    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [7.0, 6.0, -9.0], fg);
+    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [-7.0, 0.0, -9.0], fg);
+    draw_seg(&mut grid, &cam, [7.0, 6.0, -9.0], [7.0, 0.0, -9.0], fg);
+    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [-7.0, 6.0, 5.0], dim);
+    draw_seg(&mut grid, &cam, [7.0, 6.0, -9.0], [7.0, 6.0, 5.0], dim);
+    draw_seg(&mut grid, &cam, [-7.0, 6.0, 5.0], [-7.0, 0.0, 5.0], dim);
+    draw_seg(&mut grid, &cam, [7.0, 6.0, 5.0], [7.0, 0.0, 5.0], dim);
+    for z in [-6.0, -2.0, 2.0] {
+        draw_seg(&mut grid, &cam, [-7.0, 6.0, z], [7.0, 6.0, z], dim);
+    }
+    // Shelf boards on the back wall.
+    draw_seg(&mut grid, &cam, [-6.2, 4.4, -8.9], [1.6, 4.4, -8.9], fg);
+    draw_seg(&mut grid, &cam, [-6.2, 3.5, -8.9], [6.0, 3.5, -8.9], fg);
+
+    // Tool hooks on the back wall: one per kind, tinted by its
+    // own outcome history (green clean, amber bruised, red broken).
     {
-        use crate::avant::faces::{HealthBand, SystemMood, ToolSnapState};
-        let sleeping = !a.is_working() && a.idle_for() >= Duration::from_secs(25);
-        let failing = health.band == HealthBand::Failing;
-        let tool_running =
-            matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
-        let (mut head_g, mut head_st): (&str, Style) = ("●", fg);
-        if matches!(a.state, State::Failed(_)) {
-            head_g = "✕";
-            head_st = err_bold;
-        } else if sleeping {
-            head_g = "☾";
-            head_st = dim;
-        } else if failing {
-            head_g = "◒";
-            head_st = err;
-        } else if snap.awaiting_permission {
-            head_g = "◎";
-            head_st = warn;
-        } else {
-            match snap.system {
-                Some(SystemMood::Stalled) => {
-                    head_g = "✕";
-                    head_st = err_bold;
-                }
-                Some(SystemMood::Starting) | Some(SystemMood::Switching) => {
-                    head_g = "◐";
-                    head_st = warn;
-                }
-                Some(SystemMood::Busy) => {
-                    head_g = spinner();
-                    head_st = fg;
-                }
-                Some(SystemMood::Waiting) => {
-                    head_g = "◌";
-                    head_st = dim;
-                }
-                None => {
-                    if tool_running {
-                        head_g = "◉";
-                        head_st = accent;
-                    } else if snap.thought_streaming {
-                        head_g = "◌";
-                        head_st = fg;
-                    } else if snap.message_streaming {
-                        head_g = "●";
-                        head_st = fg;
-                    } else if snap.working {
-                        head_g = spinner();
-                        head_st = accent;
+        let hooks: [&str; 9] = ["⌕", "✎", "✗", "⇄", "⌕", "▶", "∴", "⇣", "•"];
+        for (i, g) in hooks.iter().enumerate() {
+            let x = -6.0 + i as f32 * 0.62;
+            let total = kind_done[i] + kind_fail[i];
+            let (ch, st) = if total == 0 {
+                ("▱", dim)
+            } else if kind_fail[i] == 0 {
+                (g.chars().next().unwrap_or('•'), ok)
+            } else if kind_fail[i] >= kind_done[i] {
+                (g.chars().next().unwrap_or('•'), err)
+            } else {
+                (g.chars().next().unwrap_or('•'), warn)
+            };
+            draw_glyph(&mut grid, &cam, [x, 5.55, -8.9], ch, st);
+        }
+    }
+
+    // Plan blueprint pinned to the back wall.
+    {
+        grid.box3(&cam, [0.7, 4.25, -8.92], [3.4, 1.6, 0.08], accent);
+        let n = plan_items.len();
+        if n > 0 {
+            let step = if n > 1 { 3.0 / (n - 1) as f32 } else { 0.0 };
+            for (i, st) in plan_items.iter().enumerate() {
+                let (g, sty) = match st {
+                    PlanStatus::Done => ('✓', ok),
+                    PlanStatus::Running => ('▸', warn),
+                    PlanStatus::Pending => ('○', dim),
+                };
+                let x = -0.8 + i as f32 * step;
+                let y = 4.25 + if i % 2 == 0 { 0.3 } else { -0.3 };
+                draw_glyph(&mut grid, &cam, [x, y, -8.8], g, sty);
+            }
+        }
+        let (d, r, p) = (
+            plan_items.iter().filter(|s| **s == PlanStatus::Done).count(),
+            plan_items.iter().filter(|s| **s == PlanStatus::Running).count(),
+            plan_items.iter().filter(|s| **s == PlanStatus::Pending).count(),
+        );
+        push_reg(
+            &mut reg,
+            &cam,
+            [0.7, 4.25, -8.8],
+            AgentTarget::SceneInspect(if plan_items.is_empty() {
+                "Blueprint: no plan pinned yet".into()
+            } else {
+                format!("Blueprint plan: {d} done · {r} running · {p} queued")
+            }),
+            vw,
+            h,
+        );
+    }
+
+    // Skill bottles + MCP links on the lower shelf (right segment).
+    {
+        let skills_on = app.skills.iter().filter(|x| x.enabled).count();
+        let cap = 7usize;
+        for i in 0..skills_on.min(cap) {
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [3.0 + i as f32 * 0.42, 3.82, -8.85],
+                '●',
+                ok,
+            );
+        }
+        for i in 0..a.mcp_servers.len().min(6) {
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [3.0 + i as f32 * 0.5, 4.18, -8.85],
+                '◆',
+                accent,
+            );
+        }
+        push_reg(
+            &mut reg,
+            &cam,
+            [3.4, 3.95, -8.85],
+            AgentTarget::SceneInspect(format!(
+                "Skill bottles: {} enabled · {} attached · {} MCP links",
+                skills_on,
+                cfg.skills.len(),
+                a.mcp_servers.len()
+            )),
+            vw,
+            h,
+        );
+    }
+
+    // Overwatch jars on the shelves: one jar per supervised task,
+    // status glyph inside, deadline sand beneath.
+    {
+        let cap = if wide { 12 } else if med { 9 } else { 6 };
+        let now = std::time::Instant::now();
+        for (i, r) in app.automation.overwatch.records.iter().take(cap).enumerate() {
+            let (x, shelf_y) = if i < 6 {
+                (-5.6 + i as f32 * 0.95, 4.45)
+            } else {
+                (-5.6 + (i - 6) as f32 * 0.95, 3.55)
+            };
+            let centre: V3 = [x, shelf_y + 0.45, -8.55];
+            let (g, st): (char, Style) = match r.status {
+                TaskStatus::Completed => ('✓', ok),
+                TaskStatus::Running => (if pulse { '▣' } else { '▢' }, accent),
+                TaskStatus::Queued => ('▢', dim),
+                TaskStatus::WaitingChild => ('◐', warn),
+                TaskStatus::WaitingPermission => ('!', warn),
+                TaskStatus::Failed | TaskStatus::TimedOut => ('✗', err),
+                TaskStatus::Cancelled => ('⊘', dim),
+                TaskStatus::Stalled | TaskStatus::Orphaned => ('✕', err_bold),
+            };
+            grid.box3(&cam, centre, [0.55, 0.9, 0.55], st);
+            draw_glyph(&mut grid, &cam, centre, g, st);
+            let total_t = r.deadline.saturating_duration_since(r.started).as_secs_f64();
+            let frac = if total_t > 0.0 {
+                (r.deadline.saturating_duration_since(now).as_secs_f64() / total_t)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (sg, ss) = match r.status {
+                TaskStatus::Completed => ('▰', ok),
+                TaskStatus::Failed
+                | TaskStatus::TimedOut
+                | TaskStatus::Cancelled
+                | TaskStatus::Stalled
+                | TaskStatus::Orphaned => ('▱', err),
+                _ => {
+                    if frac > 0.66 {
+                        ('▰', ok)
+                    } else if frac > 0.33 {
+                        ('◐', warn)
+                    } else {
+                        ('▱', err)
                     }
+                }
+            };
+            draw_glyph(&mut grid, &cam, [x, shelf_y - 0.2, -8.4], sg, ss);
+            push_reg(&mut reg, &cam, centre, AgentTarget::SceneTask(r.task_id), vw, h);
+        }
+    }
+
+    // Wall clock (turn time) + system-mood weather glyph beside it.
+    {
+        let turn_secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let (cg, cs) = if sleeping {
+            ('☾', dim)
+        } else if a.is_working() {
+            (["◷", "◶", "◴", "◵"][(turn_secs % 4) as usize], accent)
+        } else {
+            ('◷', fg)
+        };
+        draw_glyph(&mut grid, &cam, [0.0, 5.35, -8.9], cg, cs);
+        let (mg, ms) = match snap.system {
+            Some(SystemMood::Stalled) => ('✕', err_bold),
+            Some(SystemMood::Starting) => ('◐', accent),
+            Some(SystemMood::Switching) => ('⇄', warn),
+            Some(SystemMood::Waiting) => ('◌', dim),
+            Some(SystemMood::Busy) => ('●', fg),
+            None => ('☀', ok),
+        };
+        draw_glyph(&mut grid, &cam, [-0.55, 5.35, -8.9], mg, ms);
+        push_reg(
+            &mut reg,
+            &cam,
+            [0.0, 5.35, -8.9],
+            AgentTarget::SceneInspect(format!(
+                "Turn clock: {}s elapsed (stall fuse {}s) · idle {}s{}",
+                turn_secs,
+                a.stall_after.as_secs(),
+                a.idle_for().as_secs(),
+                if sleeping { " · asleep" } else { "" }
+            )),
+            vw,
+            h,
+        );
+    }
+
+    // LSP antenna tower (back-right): mast, crossbar, blinking tip,
+    // server box, diagnostic crack-ticks at its base.
+    {
+        let base: V3 = [6.15, 0.45, -7.9];
+        grid.box3(&cam, base, [1.1, 0.9, 1.1], fg);
+        draw_seg(&mut grid, &cam, [6.15, 0.9, -7.9], [6.15, 5.5, -7.9], accent);
+        draw_seg(&mut grid, &cam, [5.3, 5.15, -7.9], [7.0, 5.15, -7.9], accent);
+        draw_glyph(
+            &mut grid,
+            &cam,
+            [6.15, 5.68, -7.9],
+            if pulse { '●' } else { '○' },
+            accent,
+        );
+        let clients = app.lsp.client_count();
+        draw_glyph(
+            &mut grid,
+            &cam,
+            [6.15, 0.5, -7.25],
+            if clients > 0 { '●' } else { '○' },
+            if clients > 0 { accent } else { dim },
+        );
+        let (lerr, lwarn) = app.lsp.error_warning_counts();
+        for k in 0..lerr.min(3) {
+            draw_glyph(&mut grid, &cam, [5.5 + k as f32 * 0.35, 0.22, -7.1], '▮', err);
+        }
+        for k in 0..lwarn.min(3) {
+            draw_glyph(&mut grid, &cam, [5.5 + k as f32 * 0.35, 0.5, -7.1], '▮', warn);
+        }
+        push_reg(
+            &mut reg,
+            &cam,
+            base,
+            AgentTarget::SceneInspect(format!(
+                "Language servers: {clients} live · {lerr} errors · {lwarn} warnings · {} unavailable",
+                app.lsp.unavailable_count()
+            )),
+            vw,
+            h,
+        );
+    }
+
+    // Engine block (back-right floor): the inference machine with
+    // execution-provider rods on top; diagnostics orb floats above.
+    {
+        let centre: V3 = [5.0, 0.95, -6.1];
+        grid.box3(&cam, centre, [2.0, 1.9, 1.5], fg);
+        if cfg.onnx.execution_providers.is_empty() {
+            draw_glyph(&mut grid, &cam, [5.0, 2.05, -6.1], '◆', accent);
+        } else {
+            for i in 0..cfg.onnx.execution_providers.len().min(4) {
+                draw_glyph(
+                    &mut grid,
+                    &cam,
+                    [4.45 + i as f32 * 0.4, 2.05, -6.1],
+                    '▮',
+                    accent,
+                );
+            }
+        }
+        draw_glyph(&mut grid, &cam, [5.0, 1.1, -5.3], '◈', accent);
+        push_reg(
+            &mut reg,
+            &cam,
+            [5.0, 1.1, -5.3],
+            AgentTarget::SceneInspect(format!(
+                "Engine: {} · {} execution providers · precision {} · {}×{} threads",
+                if cfg.uses_local() {
+                    "local ONNX"
+                } else if cfg.uses_custom() {
+                    "custom endpoint"
+                } else {
+                    "inherited"
+                },
+                cfg.onnx.execution_providers.len(),
+                cfg.onnx.precision,
+                cfg.onnx.intra_threads,
+                cfg.onnx.inter_threads
+            )),
+            vw,
+            h,
+        );
+        let (dg, ds) = if app.diagnostics_loading {
+            (spinner().chars().next().unwrap_or('◐'), warn)
+        } else if let Some(rep) = &app.local_diagnostics {
+            if rep.server_error.is_some() {
+                ('✕', err)
+            } else if rep.loaded_model.is_some() {
+                ('●', ok)
+            } else {
+                ('◐', warn)
+            }
+        } else {
+            ('○', dim)
+        };
+        draw_glyph(&mut grid, &cam, [5.0, 2.5, -6.1], dg, ds);
+        push_reg(
+            &mut reg,
+            &cam,
+            [5.0, 2.5, -6.1],
+            AgentTarget::Diagnostics,
+            vw,
+            h,
+        );
+    }
+
+    // Plugin machines along the left wall.
+    {
+        let active: Vec<(usize, &crate::plugin::Plugin)> = app.plugins.active().collect();
+        let cap = if wide { 7 } else if med { 5 } else { 4 };
+        for (i, (pi, p)) in active.iter().take(cap).enumerate() {
+            let z = -5.0 + i as f32 * 1.55;
+            let centre: V3 = [-6.3, 0.75, z];
+            let broken = p.problem.is_some() || app.plugins.start_errors.contains_key(pi);
+            let (lg, ls): (char, Style) = if broken {
+                ('✕', err)
+            } else if app.plugins.busy_plugin(*pi) {
+                ('◐', warn)
+            } else if app.plugins.running_plugin(*pi) {
+                ('●', ok)
+            } else {
+                ('○', dim)
+            };
+            grid.box3(&cam, centre, [1.1, 1.5, 1.1], ls);
+            draw_glyph(&mut grid, &cam, [-6.3, 1.62, z], lg, ls);
+            push_reg(
+                &mut reg,
+                &cam,
+                centre,
+                AgentTarget::ScenePlugin(*pi),
+                vw,
+                h,
+            );
+        }
+    }
+
+    // Editor sheets along the right wall.
+    {
+        let cap = 6usize;
+        for (i, ed) in app.editors.iter().enumerate().take(cap) {
+            let z = -3.4 + i as f32 * 1.35;
+            let centre: V3 = [6.35, 0.8, z];
+            let active_ed = i == app.active;
+            let (g, st) = if active_ed {
+                ('◆', accent)
+            } else if ed.doc.is_dirty() {
+                ('●', warn)
+            } else {
+                ('○', dim)
+            };
+            grid.box3(&cam, centre, [0.85, 1.6, 0.85], if active_ed { accent } else { fg });
+            draw_glyph(&mut grid, &cam, [5.9, 0.9, z], g, st);
+            push_reg(
+                &mut reg,
+                &cam,
+                centre,
+                AgentTarget::SceneEditor(i),
+                vw,
+                h,
+            );
+        }
+    }
+
+    // Config lever board on the right wall: toggle levers + valve.
+    {
+        grid.box3(&cam, [6.85, 2.7, 1.2], [0.18, 3.6, 5.0], dim);
+        let levers: [(SceneControl, bool, Style); 5] = [
+            (SceneControl::ReadOnly, cfg.read_only, warn),
+            (SceneControl::SubAgents, cfg.sub_agents, accent),
+            (SceneControl::PluginTools, cfg.plugins, accent),
+            (SceneControl::GeneratedTools, cfg.generated_tools, fg),
+            (SceneControl::AutoContext, cfg.auto_context, fg),
+        ];
+        for (i, (c, on, on_st)) in levers.iter().enumerate() {
+            let z = -0.6 + i as f32 * 0.9;
+            let g = if *on {
+                if *c == SceneControl::ReadOnly { '⊘' } else { '●' }
+            } else {
+                '○'
+            };
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [6.6, 3.7, z],
+                g,
+                if *on { *on_st } else { dim },
+            );
+            push_reg(
+                &mut reg,
+                &cam,
+                [6.6, 3.7, z],
+                AgentTarget::SceneToggle(*c),
+                vw,
+                h,
+            );
+        }
+        let (pg, pst) = match cfg.commands {
+            crate::config::CommandPolicy::Deny => ('✕', err),
+            crate::config::CommandPolicy::Ask => ('?', warn),
+            crate::config::CommandPolicy::RiskAssessed => ('◐', warn),
+            crate::config::CommandPolicy::Allow => ('●', ok),
+        };
+        draw_glyph(&mut grid, &cam, [6.6, 2.3, 1.2], pg, pst);
+        push_reg(
+            &mut reg,
+            &cam,
+            [6.6, 2.3, 1.2],
+            AgentTarget::ScenePolicy,
+            vw,
+            h,
+        );
+        // Suite master switches along the board's lower edge.
+        for (i, (c, on)) in [
+            (SceneControl::AvantSuite, prefs.avant.enabled),
+            (SceneControl::Ludicrous, prefs.ludicrous.enabled),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let z = 0.4 + i as f32 * 1.6;
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [6.6, 1.35, z],
+                if *on { '●' } else { '○' },
+                if *on { accent } else { dim },
+            );
+            push_reg(
+                &mut reg,
+                &cam,
+                [6.6, 1.35, z],
+                AgentTarget::SceneToggle(*c),
+                vw,
+                h,
+            );
+        }
+    }
+
+    // Terminal wells: liquid-filled basins on the right floor.
+    {
+        let cap = 6usize;
+        for (i, t) in app.terminals.iter().take(cap).enumerate() {
+            let x = 3.1 + (i % 3) as f32 * 1.35;
+            let z = -2.8 + (i / 3) as f32 * 1.7;
+            let centre: V3 = [x, 0.3, z];
+            grid.box3(&cam, centre, [0.95, 0.6, 0.95], fg);
+            let (g, st) = if t.focused {
+                ('◆', accent)
+            } else if t.shell.is_some() {
+                ('▰', fg)
+            } else {
+                ('▱', dim)
+            };
+            draw_glyph(&mut grid, &cam, [x, 0.38, z + 0.5], g, st);
+            push_reg(
+                &mut reg,
+                &cam,
+                centre,
+                AgentTarget::SceneTerminal(t.id),
+                vw,
+                h,
+            );
+        }
+    }
+
+    // Helper figures with satchels; extra cast as dim shadows.
+    {
+        let spots: [V3; 3] = [
+            [-3.3, 0.0, -0.6],
+            [3.2, 0.0, -1.0],
+            [-1.9, 0.0, -3.4],
+        ];
+        for (i, sub) in snap.subagents.iter().take(3).enumerate() {
+            let base = spots[i];
+            let sh = crate::avant::faces::agent_health(&sub.health);
+            let (head_g, head_st): (char, Style) = match sub.state {
+                ToolSnapState::Pending => ('○', dim),
+                ToolSnapState::Running => (if pulse { '◉' } else { '●' }, accent),
+                ToolSnapState::Done => ('●', ok),
+                ToolSnapState::Failed => ('✕', err),
+            };
+            let (torso_st, sat): (Style, Option<(char, Style)>) = match sub.state {
+                ToolSnapState::Pending => (dim, Some(('▢', dim))),
+                ToolSnapState::Running => (accent, Some(('▣', accent))),
+                ToolSnapState::Done => (ok, Some(('✓', ok))),
+                ToolSnapState::Failed => (err, Some(('✗', err))),
+            };
+            draw_figure(&mut grid, &cam, base, head_g, head_st, torso_st, None, sat);
+            // Heart floating over the head, band-coloured.
+            let heart_ch = if sub.health.has_signal()
+                && sh.band != HealthBand::Failing
+            {
+                '♥'
+            } else {
+                '♡'
+            };
+            let heart_st = if sub.health.has_signal() {
+                health_band_style(sh.band, pal)
+            } else {
+                dim
+            };
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [base[0], base[1] + 2.25, base[2]],
+                heart_ch,
+                heart_st,
+            );
+            let state_word = match sub.state {
+                ToolSnapState::Pending => "queued",
+                ToolSnapState::Running => "running",
+                ToolSnapState::Done => "done",
+                ToolSnapState::Failed => "failed",
+            };
+            push_reg(
+                &mut reg,
+                &cam,
+                [base[0] - 0.58, base[1] + 0.9, base[2]],
+                AgentTarget::SceneInspect(format!(
+                    "{}: {state_word} · health {}% ({}){}",
+                    sub.name,
+                    sh.score,
+                    sh.label(),
+                    if sub.health.has_signal() { "" } else { " · no signal yet" }
+                )),
+                vw,
+                h,
+            );
+        }
+        let extra = snap.subagents.len().saturating_sub(3);
+        for k in 0..extra.min(3) {
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [-4.8 + k as f32 * 0.7, 0.35, -2.2],
+                '○',
+                dim,
+            );
+        }
+    }
+
+    // Tool crates stacked on the left floor.
+    {
+        let crate_st = if t_fail > t_done && t_fail > 0 {
+            err
+        } else if t_pend + t_run > 0 && t_done == 0 {
+            warn
+        } else if t_done > 0 {
+            ok
+        } else {
+            dim
+        };
+        let face_g = if t_fail > t_done && t_fail > 0 {
+            '✗'
+        } else if t_done > 0 {
+            '✓'
+        } else {
+            '▣'
+        };
+        let spots: [V3; 3] = [
+            [-4.2, 0.35, 2.6],
+            [-2.9, 0.35, 3.1],
+            [-3.55, 1.05, 2.85],
+        ];
+        for (i, c) in spots.iter().enumerate() {
+            grid.box3(&cam, *c, [1.1, 0.7, 1.1], crate_st);
+            if i == 0 {
+                draw_glyph(&mut grid, &cam, [c[0], c[1], c[2] + 0.56], face_g, crate_st);
+            }
+        }
+        push_reg(
+            &mut reg,
+            &cam,
+            spots[0],
+            AgentTarget::SceneInspect(format!(
+                "Tool crates: {t_done} landed · {t_fail} cracked · {t_run} running · {t_pend} queued · {diff_files} diff sheets · {delegates} delegate parcels"
+            )),
+            vw,
+            h,
+        );
+    }
+
+    // Hourglass: the nearest delegation deadline, draining.
+    {
+        let cx = 1.9f32;
+        let cz = 0.7f32;
+        draw_seg(&mut grid, &cam, [cx - 0.4, 1.5, cz], [cx + 0.4, 1.5, cz], fg);
+        draw_seg(&mut grid, &cam, [cx - 0.4, 1.5, cz], [cx, 0.85, cz], fg);
+        draw_seg(&mut grid, &cam, [cx + 0.4, 1.5, cz], [cx, 0.85, cz], fg);
+        draw_seg(&mut grid, &cam, [cx, 0.55, cz], [cx - 0.4, 0.0, cz], fg);
+        draw_seg(&mut grid, &cam, [cx, 0.55, cz], [cx + 0.4, 0.0, cz], fg);
+        draw_seg(&mut grid, &cam, [cx - 0.4, 0.0, cz], [cx + 0.4, 0.0, cz], fg);
+        let f = lead_frac.unwrap_or(1.0).clamp(0.0, 1.0);
+        let (sg, ss) = if lead_frac.is_none() {
+            ('▱', dim)
+        } else if f > 0.5 {
+            ('▰', ok)
+        } else if f > 0.2 {
+            ('◐', warn)
+        } else {
+            ('▱', err)
+        };
+        draw_glyph(&mut grid, &cam, [cx, 0.7, cz], sg, ss);
+        push_reg(
+            &mut reg,
+            &cam,
+            [cx, 0.85, cz],
+            AgentTarget::SceneInspect(match lead_frac {
+                Some(f) => format!(
+                    "Hourglass: nearest task budget {}% left — sand drains as time runs out",
+                    (f.clamp(0.0, 1.0) * 100.0).round() as u64
+                ),
+                None => "Hourglass: no delegation deadline being tracked".into(),
+            }),
+            vw,
+            h,
+        );
+    }
+
+    // Context tank: glass tower whose fill level is the context
+    // window; model orb floats over it; cost coins stack beside.
+    {
+        let centre: V3 = [4.6, 2.25, 2.3];
+        grid.box3(&cam, centre, [1.25, 4.5, 1.25], fg);
+        let filled = scene_frac_cells(used, total, 9);
+        let fill_st = scene_pressure(ratio, pal);
+        for k in 0..filled {
+            draw_glyph(
+                &mut grid,
+                &cam,
+                [4.6, 0.35 + k as f32 * 0.48, 2.95],
+                '▰',
+                fill_st,
+            );
+        }
+        draw_glyph(&mut grid, &cam, [4.6, 5.15, 2.3], '◈', accent);
+        push_reg(
+            &mut reg,
+            &cam,
+            [4.6, 5.15, 2.3],
+            AgentTarget::Model,
+            vw,
+            h,
+        );
+        push_reg(
+            &mut reg,
+            &cam,
+            [4.6, 2.25, 2.95],
+            AgentTarget::SceneInspect(if total > 0 {
+                format!(
+                    "Context tank: {used} of {total} tokens used ({}% full)",
+                    (ratio * 100.0).round() as u64
+                )
+            } else {
+                "Context tank: no usage reported yet".into()
+            }),
+            vw,
+            h,
+        );
+        match a.usage {
+            None => {
+                draw_glyph(&mut grid, &cam, [3.55, 0.2, 3.0], '○', dim);
+            }
+            Some((_, _, cost)) if cost == 0.0 => {
+                draw_glyph(&mut grid, &cam, [3.55, 0.2, 3.0], '●', ok);
+            }
+            Some((_, _, cost)) => {
+                let n = scene_log((cost * 100.0) as u64, 5);
+                for k in 0..n {
+                    draw_glyph(
+                        &mut grid,
+                        &cam,
+                        [3.55, 0.18 + k as f32 * 0.22, 3.0],
+                        '●',
+                        warn,
+                    );
                 }
             }
         }
-        let (torso_s, torso_st): (&str, Style) = if sleeping {
-            ("╲╱", dim)
+    }
+
+    // The lead figure, centre stage: posture, prop in hand,
+    // hearts overhead, sweat when the sand runs low.
+    {
+        let base: V3 = [0.0, 0.0, 1.6];
+        let tool_running =
+            matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
+        let (head_g, head_st): (char, Style) = if matches!(a.state, State::Failed(_)) {
+            ('✕', err_bold)
+        } else if sleeping {
+            ('☾', dim)
         } else if failing {
-            ("╲╱", err)
+            ('◒', err)
+        } else if snap.awaiting_permission {
+            ('◎', warn)
+        } else {
+            match snap.system {
+                Some(SystemMood::Stalled) => ('✕', err_bold),
+                Some(SystemMood::Starting) | Some(SystemMood::Switching) => ('◐', warn),
+                Some(SystemMood::Busy) => ('●', fg),
+                Some(SystemMood::Waiting) => ('◌', dim),
+                None => {
+                    if tool_running {
+                        ('◉', accent)
+                    } else if snap.thought_streaming {
+                        ('◌', fg)
+                    } else if snap.message_streaming {
+                        ('●', fg)
+                    } else if snap.working {
+                        ('●', accent)
+                    } else {
+                        ('●', fg)
+                    }
+                }
+            }
+        };
+        let torso_st = if sleeping {
+            dim
+        } else if failing {
+            err
         } else if tool_running {
-            ("╱│", accent)
-        } else if snap.plan.is_some_and(|(d, t, _)| t > 0 && d == t) {
-            ("││", ok)
+            accent
         } else {
-            ("││", fg)
+            fg
         };
-        let arm_l: &str = if sleeping || failing {
-            "╲"
-        } else if snap.working {
-            "╱"
-        } else {
-            "│"
-        };
-        let (prop_g, prop_st): (&str, Style) = match &snap.tool {
+        let prop: Option<(char, Style)> = match &snap.tool {
             Some(t) => {
                 let g = match t.kind.as_str() {
-                    "read" | "search" => "⌕",
-                    "edit" => "✎",
-                    "delete" => "✗",
-                    "move" => "⇄",
-                    "execute" => "▶",
-                    "think" => "∴",
-                    "fetch" => "⇣",
-                    _ => "•",
+                    "read" | "search" => '⌕',
+                    "edit" => '✎',
+                    "delete" => '✗',
+                    "move" => '⇄',
+                    "execute" => '▶',
+                    "think" => '∴',
+                    "fetch" => '⇣',
+                    _ => '•',
                 };
                 let st = match t.state {
                     ToolSnapState::Running => accent,
@@ -1816,902 +2616,190 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
                     ToolSnapState::Failed => err,
                     ToolSnapState::Pending => dim,
                 };
-                (g, st)
+                Some((g, st))
             }
             None => {
                 if snap.plan.is_some() {
-                    ("▤", accent)
+                    Some(('▤', accent))
                 } else {
-                    ("·", dim)
+                    None
                 }
             }
         };
-        let drops: &str = match lead_frac {
-            Some(f) if f < 0.2 => "⋮⋮",
-            Some(f) if f < 0.5 => "⋮",
-            _ => "",
-        };
-        let drop_st = if lead_frac.is_some_and(|f| f < 0.2) { err } else { warn };
-        let shadow_n = lead_frac
-            .map(|f| ((1.0 - f.clamp(0.0, 1.0)) * 3.0).round() as usize)
-            .unwrap_or(0);
-        let feet_s: &str = if failing {
-            "┬┬"
-        } else if tool_running {
-            if pulse { "┴╱" } else { "╱┴" }
-        } else {
-            "┴┴"
-        };
-        let feet_st = if failing {
-            err
-        } else if tool_running {
-            accent
-        } else {
-            fg
-        };
-
-        let mut body: [Vec<(String, Style)>; 4] =
-            [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-        let pad = |used: usize, slot: usize| " ".repeat(slot.saturating_sub(used));
-        // Lead figure (7 cells wide).
-        body[0].push((health_hearts.0.clone(), health_hearts.1));
-        body[0].push((pad(3, 7), dim));
-        body[1].push((head_g.into(), head_st));
-        if !drops.is_empty() {
-            body[1].push((drops.to_string(), drop_st));
-        }
-        body[1].push((
-            pad(head_g.chars().count() + drops.chars().count(), 7),
-            dim,
-        ));
-        body[2].push((arm_l.into(), torso_st));
-        body[2].push((torso_s.into(), torso_st));
-        body[2].push((prop_g.into(), prop_st));
-        body[2].push((pad(4, 7), dim));
-        body[3].push((feet_s.into(), feet_st));
-        if shadow_n > 0 {
-            body[3].push(("─".repeat(shadow_n), dim));
-        }
-        body[3].push((pad(2 + shadow_n, 7), dim));
-        // Helper figures (5 cells each): satchel in hand.
-        for sub in snap.subagents.iter().take(3) {
-            for r in body.iter_mut() {
-                r.push((" ".into(), dim));
-            }
-            let sh = crate::avant::faces::agent_health(&sub.health);
-            let bonded = sub.health.has_signal();
-            let (heart_g, heart_st): (&str, Style) = if bonded {
-                (
-                    if sh.band == HealthBand::Failing { "♡" } else { "♥" },
-                    health_band_style(sh.band, pal),
-                )
+        draw_figure(&mut grid, &cam, base, head_g, head_st, torso_st, prop, None);
+        // Sweat drops when the nearest deadline runs low.
+        if let Some(f) = lead_frac {
+            let (n, st) = if f < 0.2 {
+                (2, err)
+            } else if f < 0.5 {
+                (1, warn)
             } else {
-                ("♡", dim)
+                (0, warn)
             };
-            body[0].push((heart_g.into(), heart_st));
-            body[0].push((pad(1, 5), dim));
-            let (shead_g, shead_st): (&str, Style) = match sub.state {
-                ToolSnapState::Pending => ("○", dim),
-                ToolSnapState::Running => (if pulse { "◉" } else { "●" }, accent),
-                ToolSnapState::Done => ("●", ok),
-                ToolSnapState::Failed => ("✕", err),
-            };
-            body[1].push((shead_g.into(), shead_st));
-            body[1].push((pad(1, 5), dim));
-            let (sarm, storso, sprop, sst): (&str, &str, &str, Style) = match sub.state {
-                ToolSnapState::Pending => ("│", "│·", "▢", dim),
-                ToolSnapState::Running => ("╱", "╱│", "▣", accent),
-                ToolSnapState::Done => ("│", "││", "✓", ok),
-                ToolSnapState::Failed => ("╲", "╲╱", "✗", err),
-            };
-            body[2].push((sarm.into(), sst));
-            body[2].push((storso.into(), sst));
-            body[2].push((sprop.into(), sst));
-            body[2].push((pad(4, 5), dim));
-            let (sfeet_g, sfeet_st): (&str, Style) = match sub.state {
-                ToolSnapState::Running => (if pulse { "┴╱" } else { "╱┴" }, accent),
-                ToolSnapState::Done => ("┴┴", ok),
-                ToolSnapState::Failed => ("┬┬", err),
-                ToolSnapState::Pending => ("┴┴", dim),
-            };
-            body[3].push((sfeet_g.into(), sfeet_st));
-            body[3].push((pad(2, 5), dim));
-        }
-        let extra_subs = snap.subagents.len().saturating_sub(3);
-        if extra_subs > 0 {
-            body[3].push(("○".repeat(extra_subs.min(4)), dim));
-        }
-        let prefixes = ["✦ ", "  ", "  ", "  "];
-        for (i, row) in body.into_iter().enumerate() {
-            let mut s: Vec<(String, Style)> =
-                vec![(prefixes[i].into(), if i == 0 { bold(accent) } else { dim })];
-            s.extend(row);
-            push(s);
-        }
-    }
-
-    // ✦ The lead's body: state lamp, process heartbeat, permission
-    // bell, queued letter, session ring, silent-model cracks;
-    // then the transcript flow behind them.
-    {
-        let mut s: Vec<(String, Style)> = vec![("✦ ".into(), bold(accent))];
-        let (g, st) = match &a.state {
-            State::Idle => ("○", dim),
-            State::NoAgent => ("⊘", dim),
-            State::Starting => (spinner(), accent),
-            State::Ready => ("●", fg),
-            State::Working => (spinner(), accent),
-            State::Failed(_) => ("✕", err_bold),
-        };
-        s.push((g.into(), st));
-        s.push((" ".into(), dim));
-        s.push(health_hearts);
-        s.push((" ".into(), dim));
-        scene_toggle(&mut s, a.running(), accent, dim);
-        if a.pending_permission().is_some() {
-            s.push(("!".into(), err_bold));
-        } else {
-            s.push(("·".into(), dim));
-        }
-        s.push((
-            if a.queued_prompt_pending() { "▣" } else { "▱" }.into(),
-            if a.queued_prompt_pending() { warn } else { dim },
-        ));
-        scene_toggle(
-            &mut s,
-            a.session_id().is_some_and(|x| !x.is_empty()),
-            ok,
-            dim,
-        );
-        scene_cells(&mut s, a.busy_model_count(), 4, "✕", err, dim);
-        scene_cells(&mut s, a.pending_request_count(), 4, "▮", warn, dim);
-        scene_meter(&mut s, scene_log(a.turn_update_count() as u64, 4), 4, accent, dim);
-        scene_cells(&mut s, a.local_event_count(), 4, "▣", accent, dim);
-        if med {
-            s.push((" ".into(), dim));
-            scene_cells(&mut s, users, 3, "◆", fg, dim);
-            scene_cells(&mut s, agents, 3, "●", accent, dim);
-            scene_cells(&mut s, thoughts, 3, "◌", dim, dim);
-            scene_cells(&mut s, notices, 3, "▤", fg, dim);
-            scene_cells(&mut s, notice_err, 3, "✕", err, dim);
-            scene_cells(&mut s, perm_done, 3, "✓", ok, dim);
-            if perms > 0 {
-                scene_cells(&mut s, perm_options, 3, "▮", fg, dim);
-            }
-            if perms > perm_done {
-                s.push(("!".into(), err));
-            }
-        }
-        push(s);
-    }
-
-    // ◈ Context tank + inference heart: tank level drains green →
-    // amber → red as the window fills; cost coin, model lamp,
-    // provider orb, loaded-model lamp, diagnostics signal lamp.
-    {
-        let mut s: Vec<(String, Style)> = vec![("◈ ".into(), bold(accent))];
-        let (used, total) = a.usage.map_or((0, 0), |(u, t, _)| (u, t));
-        let ratio = if total > 0 { used as f64 / total as f64 } else { 0.0 };
-        scene_meter(
-            &mut s,
-            scene_frac_cells(used, total, bar_w),
-            bar_w,
-            scene_pressure(ratio, pal),
-            dim,
-        );
-        s.push((" ".into(), dim));
-        match a.usage {
-            None => s.push(("○".into(), dim)),
-            Some((_, _, cost)) if cost == 0.0 => s.push(("●".into(), ok)),
-            Some(_) => s.push(("◆".into(), warn)),
-        }
-        scene_toggle(&mut s, a.model.is_some(), fg, dim);
-        scene_cells(&mut s, a.models.len(), 3, "●", fg, dim);
-        scene_cells(&mut s, a.available.len(), 3, "◆", accent, dim);
-        s.push((
-            if cfg.uses_local() {
-                "◈"
-            } else if cfg.uses_custom() {
-                "◎"
-            } else {
-                "○"
-            }
-            .into(),
-            if cfg.uses_local() {
-                ok
-            } else if cfg.uses_custom() {
-                warn
-            } else {
-                dim
-            },
-        ));
-        scene_toggle(&mut s, a.local_inference.is_some(), accent, dim);
-        if app.diagnostics_loading {
-            s.push((spinner(), warn));
-        } else if let Some(rep) = &app.local_diagnostics {
-            let (g, st) = if rep.server_error.is_some() {
-                ("✕", err)
-            } else if rep.loaded_model.is_some() {
-                ("●", ok)
-            } else {
-                ("◐", warn)
-            };
-            s.push((g.into(), st));
-            scene_cells(&mut s, rep.findings.len(), 3, "▮", warn, dim);
-        } else {
-            s.push(("○".into(), dim));
-        }
-        if med {
-            scene_toggle(&mut s, a.auth_hint.is_some(), warn, dim);
-            scene_toggle(&mut s, a.embedded_context, fg, dim);
-            scene_toggle(&mut s, !cfg.skills.is_empty(), accent, dim);
-            scene_toggle(&mut s, !a.skill_context.is_empty(), ok, dim);
-            // Attached-context paperclip and the typed-letter tray.
-            scene_toggle(&mut s, app.agent_context_label().is_some(), accent, dim);
-            scene_meter(&mut s, scene_log(a.input.len() as u64, 3), 3, fg, dim);
-        }
-        push(s);
-    }
-
-    // ◷ Turn clock + weather: the wall clock hand sweeps with the
-    // turn, a candle meter burns toward the stall fuse, frost
-    // creeps in while idle, coins stack with session cost, and
-    // the system mood hangs overhead (☀ clear, ◐ warming up,
-    // ⇄ switching, ◌ waiting, ✕ storming stalled) with recent
-    // status events as raindrops and a ringing alarm bell.
-    {
-        use crate::avant::faces::SystemMood;
-        let mut s: Vec<(String, Style)> = vec![("◷ ".into(), bold(accent))];
-        let turn_secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-        let stall_secs = a.stall_after.as_secs().max(1);
-        let working_now = a.is_working();
-        let clock_g = ["◷", "◶", "◴", "◵"][(turn_secs % 4) as usize];
-        s.push((
-            if working_now { clock_g } else { "◷" }.into(),
-            if working_now { accent } else { fg },
-        ));
-        let stall_ratio = turn_secs as f64 / stall_secs as f64;
-        scene_meter(
-            &mut s,
-            if working_now {
-                scene_frac_cells(turn_secs, stall_secs, 6)
-            } else {
-                0
-            },
-            6,
-            scene_pressure(stall_ratio, pal),
-            dim,
-        );
-        s.push((" ".into(), dim));
-        let idle_secs = a.idle_for().as_secs();
-        let asleep = !working_now && idle_secs >= 25;
-        scene_meter(
-            &mut s,
-            if working_now {
-                0
-            } else {
-                scene_frac_cells(idle_secs, 25, 6)
-            },
-            6,
-            if asleep { accent } else { dim },
-            dim,
-        );
-        s.push((" ".into(), dim));
-        match a.usage {
-            None => s.push(("○".into(), dim)),
-            Some((_, _, cost)) if cost == 0.0 => s.push(("●".into(), ok)),
-            Some((_, _, cost)) => {
-                scene_meter(
-                    &mut s,
-                    scene_log((cost * 100.0) as u64, 5),
-                    5,
-                    warn,
-                    dim,
+            for k in 0..n {
+                draw_glyph(
+                    &mut grid,
+                    &cam,
+                    [0.45 + k as f32 * 0.22, 1.85, 1.6],
+                    '⋮',
+                    st,
                 );
             }
         }
-        s.push((" ".into(), dim));
-        match snap.system {
-            Some(SystemMood::Stalled) => {
-                s.push(("✕".into(), err_bold));
-                scene_cells(&mut s, a.status_history.len(), 3, "▮", err, dim);
+        // Health hearts overhead (band-tinted when signal exists).
+        if let Some((hx, hy, _)) = world_project(&cam, [0.0, 2.3, 1.6], vw, h) {
+            for (i, ch) in health.glyphs().chars().enumerate() {
+                let st = if ch == '♥' { health_st } else { dim };
+                grid.set(hx - 1 + i as i32, hy, ch, st);
             }
-            Some(SystemMood::Starting) => s.push(("◐".into(), accent)),
-            Some(SystemMood::Switching) => s.push(("⇄".into(), warn)),
-            Some(SystemMood::Waiting) => s.push(("◌".into(), dim)),
-            Some(SystemMood::Busy) => s.push((spinner().into(), fg)),
-            None => s.push(("☀".into(), ok)),
         }
-        scene_cells(&mut s, a.status_history.len(), 4, "●", fg, dim);
-        s.push((
-            if recent_err { "◉" } else { "○" }.into(),
-            if recent_err { err_bold } else { dim },
-        ));
-        push(s);
-    }
-
-    // ▦ Tool crates + plan blueprint: landed crates green, cracked
-    // red, running crates rattling amber; delegate satchels, diff
-    // sheets and locations stacked beside them.
-    {
-        let mut s: Vec<(String, Style)> = vec![("▦ ".into(), bold(accent))];
-        scene_stacked(
-            &mut s,
-            &[(t_done, ok), (t_run, warn), (t_pend, dim), (t_fail, err)],
-            bar_w,
-            dim,
+        push_reg(
+            &mut reg,
+            &cam,
+            [0.0, 2.3, 1.6],
+            AgentTarget::SceneInspect(format!(
+                "Lead health {}% ({}) — {} landed · {} failed · nearest deadline {}",
+                health.score,
+                health.label(),
+                lead_succ,
+                lead_fail,
+                match lead_frac {
+                    Some(f) => format!("{}% left", (f.clamp(0.0, 1.0) * 100.0).round() as u64),
+                    None => "not tracked".into(),
+                }
+            )),
+            vw,
+            h,
         );
-        s.push((" ".into(), dim));
-        scene_cells(&mut s, delegates, 4, "▣", accent, dim);
-        scene_cells(&mut s, diff_files, 4, "▤", fg, dim);
-        scene_meter(&mut s, scene_log(locations as u64, 4), 4, fg, dim);
-        if wide {
-            // Tool rack: one hooked tool per kind, tinted by its
-            // own outcome history (green clean, amber bruised,
-            // red mostly broken, hollow never used).
-            s.push((" ".into(), dim));
-            let rack: [&str; 9] = ["⌕", "✎", "✗", "⇄", "⌕", "▶", "∴", "⇣", "•"];
-            for (i, g) in rack.iter().enumerate() {
-                let total = kind_done[i] + kind_fail[i];
-                if total == 0 {
-                    s.push(("▱".into(), dim));
-                } else {
-                    let st = if kind_fail[i] == 0 {
-                        ok
-                    } else if kind_fail[i] >= kind_done[i] {
-                        err
-                    } else {
-                        warn
-                    };
-                    s.push((g.repeat(total.min(2)), st));
-                }
-            }
-        }
-        if med {
-            // Diff sheet stacks: green added volume, red removed.
-            s.push((" ".into(), dim));
-            scene_meter(&mut s, scene_log(diff_add as u64, 3), 3, ok, dim);
-            scene_meter(&mut s, scene_log(diff_del as u64, 3), 3, err, dim);
-            s.push((" ".into(), dim));
-            if have_plan && wide && !plan_items.is_empty() && plan_items.len() <= 14 {
-                // Blueprint pins, one per step.
-                for st in &plan_items {
-                    let (g, sty) = match st {
-                        PlanStatus::Done => ("✓", ok),
-                        PlanStatus::Running => ("▸", warn),
-                        PlanStatus::Pending => ("○", dim),
-                    };
-                    s.push((g.into(), sty));
-                }
-            } else if have_plan {
-                scene_stacked(
-                    &mut s,
-                    &[(plan.0, ok), (plan.1, warn), (plan.2, dim)],
-                    (bar_w / 2).max(4),
-                    dim,
-                );
-            } else {
-                scene_meter(&mut s, 0, (bar_w / 2).max(4), dim, dim);
-            }
-        }
-        push(s);
     }
 
-    // ◎ Overwatch shelf: one jar per supervised task (green ✓
-    // landed, rattling ▣ running, hollow ▢ queued, ◐ waiting,
-    // ✕ troubled), the deadline sand timer draining beside them,
-    // and the automation bench counts underneath.
+    // Courier sprite: a gold envelope perpetually travelling the
+    // floor path from the post (back-left) to the lead.
     {
-        use crate::supervision::Status as TaskStatus;
-        let (mut q, mut run, mut wait, mut done, mut fail, mut trouble) =
-            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
-        for r in &app.automation.overwatch.records {
-            match r.status {
-                TaskStatus::Queued => q += 1,
-                TaskStatus::Running => run += 1,
-                TaskStatus::WaitingChild | TaskStatus::WaitingPermission => wait += 1,
-                TaskStatus::Completed => done += 1,
-                TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => fail += 1,
-                TaskStatus::Stalled | TaskStatus::Orphaned => trouble += 1,
+        let phase = (tick * 0.12) % 1.0;
+        let from: V3 = [-5.8, 0.3, -6.5];
+        let to: V3 = [0.0, 1.0, 1.6];
+        let lerp = |t: f32| -> V3 {
+            [
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t + (t * 3.14159).sin() * 0.35,
+                from[2] + (to[2] - from[2]) * t,
+            ]
+        };
+        for back in [0.05f32, 0.1] {
+            if phase > back {
+                draw_glyph(&mut grid, &cam, lerp(phase - back), '·', dim);
             }
         }
-        let mut s: Vec<(String, Style)> = vec![("◎ ".into(), bold(accent))];
-        if med {
-            let cap = 12usize;
-            for (i, r) in app.automation.overwatch.records.iter().take(cap).enumerate() {
-                let (g, st) = match r.status {
-                    TaskStatus::Completed => ("✓", ok),
-                    TaskStatus::Running => {
-                        (if (pulse ^ (i % 2 == 0)) { "▣" } else { "▢" }, accent)
-                    }
-                    TaskStatus::Queued => ("▢", dim),
-                    TaskStatus::WaitingChild => ("◐", warn),
-                    TaskStatus::WaitingPermission => ("!", warn),
-                    TaskStatus::Failed | TaskStatus::TimedOut => ("✗", err),
-                    TaskStatus::Cancelled => ("⊘", dim),
-                    TaskStatus::Stalled | TaskStatus::Orphaned => ("✕", err_bold),
-                };
-                s.push((g.into(), st));
-            }
-            if app.automation.overwatch.records.len() > cap {
-                s.push(("…".into(), dim));
-            }
-            if app.automation.overwatch.records.is_empty() {
-                s.push(("○".into(), dim));
-            }
-        } else {
-            scene_stacked(
-                &mut s,
-                &[(done, ok), (run, accent), (q, dim), (wait, warn), (fail, err), (trouble, err_bold)],
-                bar_w,
-                dim,
+        let pos = lerp(phase);
+        draw_glyph(&mut grid, &cam, pos, '✉', gold);
+        if snap.subagents.iter().any(|s| s.state == ToolSnapState::Running) {
+            push_reg(
+                &mut reg,
+                &cam,
+                pos,
+                AgentTarget::SceneInspect(
+                    "Courier: a delegated parcel is travelling to the lead".into(),
+                ),
+                vw,
+                h,
             );
         }
-        s.push((" ".into(), dim));
-        match lead_frac {
-            Some(f) => {
-                let f = f.clamp(0.0, 1.0);
-                let st = if f > 0.5 {
-                    ok
-                } else if f > 0.2 {
-                    warn
-                } else {
-                    err
-                };
-                scene_meter(&mut s, (f * 8.0).round() as usize, 8, st, dim);
-            }
-            None => scene_meter(&mut s, 0, 8, dim, dim),
-        }
-        if med {
-            s.push((" ".into(), dim));
-            scene_cells(&mut s, app.automation.running_task_count(), 3, "▣", accent, dim);
-            scene_cells(&mut s, app.automation.queued_task_count(), 3, "▢", dim, dim);
-            scene_cells(&mut s, app.automation.pending_plugin_call_count(), 3, "◐", warn, dim);
-            scene_cells(&mut s, app.automation.pending_permission_count(), 3, "✕", err, dim);
-            scene_meter(
-                &mut s,
-                scene_log(app.automation.delegations as u64, 4),
-                4,
-                ok,
-                dim,
-            );
-            scene_toggle(&mut s, app.automation.bridge_active(), accent, dim);
-            scene_meter(
-                &mut s,
-                scene_log(app.automation.scratchpad_entry_count() as u64, 3),
-                3,
-                fg,
-                dim,
-            );
-        }
-        push(s);
     }
 
-    // Shelf under-row: each jar's fill level (its deadline sand,
-    // drained by elapsed time) with depth studs — how many ▮
-    // before the fill, the deeper in the delegation tree it sits —
-    // then crate stacks summarising the tree by depth.
-    if med && !app.automation.overwatch.records.is_empty() {
-        use crate::supervision::Status as TaskStatus;
-        let now = std::time::Instant::now();
-        let mut s: Vec<(String, Style)> = vec![("  ".into(), dim)];
-        let cap = 10usize;
-        for r in app.automation.overwatch.records.iter().take(cap) {
-            let d = r.depth.min(3);
-            if d == 0 {
-                s.push(("·".into(), dim));
-            } else {
-                scene_push(&mut s, "▮", d, accent);
-            }
-            let total = r.deadline.saturating_duration_since(r.started).as_secs_f64();
-            let frac = if total > 0.0 {
-                (r.deadline.saturating_duration_since(now).as_secs_f64() / total).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let (g, st): (&str, Style) = match r.status {
-                TaskStatus::Completed => ("▰", ok),
-                TaskStatus::Failed
-                | TaskStatus::TimedOut
-                | TaskStatus::Cancelled
-                | TaskStatus::Stalled
-                | TaskStatus::Orphaned => ("▱", err),
+    // Reticle: the operable object nearest screen centre.
+    let (cx, cy) = ((vw / 2) as i32, (h / 2) as i32);
+    let mut reticle: Option<AgentTarget> = None;
+    let mut best_d = i32::MAX;
+    let mut best_xy = (cx, cy);
+    for (sx, sy, _d, t) in &reg {
+        let dx = sx - cx;
+        let dy2 = (sy - cy) * 2;
+        let dist2 = dx * dx + dy2 * dy2;
+        if dist2 < best_d {
+            best_d = dist2;
+            best_xy = (*sx, *sy);
+            reticle = Some(t.clone());
+        }
+    }
+    {
+        let (bx, by) = best_xy;
+        grid.set(bx, by, '+', gold);
+        grid.set(bx - 1, by - 1, '┌', gold);
+        grid.set(bx + 1, by - 1, '┐', gold);
+        grid.set(bx - 1, by + 1, '└', gold);
+        grid.set(bx + 1, by + 1, '┘', gold);
+    }
+
+    // Viewport rows: frame, detail strip, the 3D grid, pulse base.
+    let mut rows: Vec<Row> = Vec::new();
+    rows.push(Row {
+        spans: vec![
+            ("┌".into(), accent),
+            ("─".repeat(vw.saturating_sub(2)), dim),
+            ("┐".into(), accent),
+        ],
+        ..Default::default()
+    });
+    {
+        let detail = app.scene_detail.clone().unwrap_or_else(|| {
+            "click an object — or Ctrl+G: ←→ orbit · ↑↓ tilt · +− zoom · Enter operates centre"
+                .to_string()
+        });
+        rows.push(Row::text(
+            ellipsize(&format!("⌕ {detail}"), vw.saturating_sub(2)),
+            Style::default().fg(accent).add_modifier(Modifier::ITALIC),
+        ));
+    }
+    for y in 0..h {
+        let mut spans: Vec<(String, Style)> = Vec::new();
+        let mut cur = String::new();
+        let mut cur_st: Option<Style> = None;
+        for (ch, st) in &grid.cells[y] {
+            match cur_st {
+                Some(s) if s == *st => cur.push(*ch),
                 _ => {
-                    if frac > 0.66 {
-                        ("▰", ok)
-                    } else if frac > 0.33 {
-                        ("◐", warn)
-                    } else {
-                        ("▱", err)
+                    if !cur.is_empty() {
+                        spans.push((std::mem::take(&mut cur), cur_st.unwrap()));
                     }
-                }
-            };
-            s.push((g.into(), st));
-            s.push((" ".into(), dim));
-        }
-        if app.automation.overwatch.records.len() > cap {
-            s.push(("…".into(), dim));
-        }
-        s.push((" ".into(), dim));
-        for depth in 0..4usize {
-            let c = app
-                .automation
-                .overwatch
-                .records
-                .iter()
-                .filter(|r| r.depth == depth)
-                .count();
-            let (g, st): (&str, Style) = match depth {
-                0 => ("▢", dim),
-                1 => ("▣", fg),
-                2 => ("▣", accent),
-                _ => ("▣", warn),
-            };
-            if c == 0 {
-                s.push(("○".into(), dim));
-            } else {
-                scene_push(&mut s, g, c.min(3), st);
-                if c > 3 {
-                    s.push(("…".into(), dim));
+                    cur_st = Some(*st);
+                    cur.push(*ch);
                 }
             }
         }
-        push(s);
+        if !cur.is_empty() {
+            spans.push((cur, cur_st.unwrap_or_default()));
+        }
+        let buttons: Vec<(u16, u16, AgentTarget)> = reg
+            .iter()
+            .filter(|(sx, sy, _, _)| *sy == y as i32 && *sx >= 0 && (*sx as usize) < vw)
+            .map(|(sx, _, _, t)| (*sx as u16, 1, t.clone()))
+            .collect();
+        rows.push(Row {
+            spans,
+            buttons,
+            ..Default::default()
+        });
     }
-
-    // ▣ Extension machines: one plugin machine per active plugin
-    // (lamp green running, amber ◐ busy, hollow idle, ✕ broken),
-    // the LSP antenna with its client rods and diagnostic cracks,
-    // then skill bottles, MCP links and sub-agent minions.
     {
-        let mut s: Vec<(String, Style)> = vec![("▣ ".into(), bold(accent))];
-        let active: Vec<(usize, &crate::plugin::Plugin)> = app.plugins.active().collect();
-        let cap = if wide { 12 } else if med { 8 } else { 4 };
-        for (pi, p) in active.iter().take(cap) {
-            let broken = p.problem.is_some() || app.plugins.start_errors.contains_key(pi);
-            let (g, st) = if broken {
-                ("✕", err)
-            } else if app.plugins.busy_plugin(*pi) {
-                ("◐", warn)
-            } else if app.plugins.running_plugin(*pi) {
-                ("●", ok)
-            } else {
-                ("○", dim)
-            };
-            s.push((g.into(), st));
-        }
-        if active.len() > cap {
-            s.push(("…".into(), dim));
-        }
-        if active.is_empty() {
-            s.push(("○".into(), dim));
-        }
-        if app.plugins.problem_plugin_count() > 0 {
-            scene_cells(&mut s, app.plugins.problem_plugin_count(), 3, "✕", err, dim);
-        }
-        if !app.plugins.start_errors.is_empty() {
-            scene_cells(&mut s, app.plugins.start_errors.len(), 3, "✕", err, dim);
-        }
-        if app.plugins.pending_request_count() > 0 {
-            scene_cells(&mut s, app.plugins.pending_request_count(), 3, "▮", warn, dim);
-        }
-        s.push((" ".into(), dim));
-        // LSP antenna.
-        scene_cells(&mut s, app.lsp.client_count(), 4, "●", accent, dim);
-        if app.lsp.unavailable_count() > 0 {
-            scene_cells(&mut s, app.lsp.unavailable_count(), 3, "✕", err, dim);
-        }
-        if app.lsp.pending_request_count() > 0 {
-            scene_cells(&mut s, app.lsp.pending_request_count(), 3, "▮", warn, dim);
-        }
-        let (lerr, lwarn) = app.lsp.error_warning_counts();
-        if lerr > 0 {
-            scene_cells(&mut s, lerr, 3, "▮", err, dim);
-        }
-        if lwarn > 0 {
-            scene_cells(&mut s, lwarn, 3, "▮", warn, dim);
-        }
-        if med {
-            if !app.lsp.inlay.is_empty() {
-                scene_cells(&mut s, app.lsp.inlay.len(), 3, "●", fg, dim);
-            }
-            if !app.lsp.semantic.is_empty() {
-                scene_cells(&mut s, app.lsp.semantic.len(), 3, "◆", fg, dim);
-            }
-            s.push((" ".into(), dim));
-            // Skill bottles, MCP links, sub-agent minions.
-            let skills_on = app.skills.iter().filter(|x| x.enabled).count();
-            scene_cells(&mut s, skills_on, 4, "●", ok, dim);
-            scene_cells(&mut s, cfg.skills.len(), 4, "●", accent, dim);
-            if !prefs.disabled_skills.is_empty() {
-                scene_cells(&mut s, prefs.disabled_skills.len(), 3, "○", dim, dim);
-            }
-            scene_cells(&mut s, a.mcp_servers.len(), 4, "◆", accent, dim);
-            let profiles_on = prefs.sub_agents.iter().filter(|x| x.enabled).count();
-            scene_cells(&mut s, profiles_on, 4, "●", fg, dim);
-        }
-        push(s);
-    }
-
-    // ⌂ Workspace bench: git marker, explorer errors, focus
-    // totem, dialog/find/search lamps, the open editor sheets
-    // (◆ active, ● dog-eared dirty) with the caret's depth gauge,
-    // and the terminal wells with their levels.
-    {
-        let mut s: Vec<(String, Style)> = vec![("⌂ ".into(), bold(accent))];
-        s.push((
-            if app.git_branch.is_some() { "◆" } else { "○" }.into(),
-            if app.git_branch.is_some() { accent } else { dim },
-        ));
-        if !app.explorer.errors.is_empty() {
-            scene_cells(&mut s, app.explorer.errors.len(), 3, "✕", err, dim);
-        }
-        scene_meter(
-            &mut s,
-            scene_log(app.explorer.entries.len() as u64, 4),
-            4,
-            fg,
-            dim,
-        );
-        if med && !app.explorer.expanded.is_empty() {
-            scene_cells(&mut s, app.explorer.expanded.len(), 3, "▦", fg, dim);
-        }
-        let (fglyph, fst) = match app.focus {
-            Focus::Editor => ("▣", accent),
-            Focus::Explorer => ("⌂", accent),
-            Focus::Find => ("⌕", accent),
-            Focus::Search => ("⌖", accent),
-            Focus::Agent => ("✦", accent),
-            Focus::Terminal => ("▤", accent),
-            Focus::Palette => ("☰", accent),
-        };
-        s.push((fglyph.into(), fst));
-        s.push((
-            if app.dialog.is_some() { "⊞" } else { "○" }.into(),
-            if app.dialog.is_some() { warn } else { dim },
-        ));
-        s.push((
-            if app.find.visible { "⌕" } else { "○" }.into(),
-            if app.find.visible { accent } else { dim },
-        ));
-        s.push((
-            if app.search.visible { "⌖" } else { "○" }.into(),
-            if app.search.visible { accent } else { dim },
-        ));
-        s.push((" ".into(), dim));
-        let cap = 6usize;
-        for (i, ed) in app.editors.iter().enumerate().take(cap) {
-            let (g, st) = if i == app.active {
-                ("◆", accent)
-            } else if ed.doc.is_dirty() {
-                ("●", warn)
-            } else {
-                ("○", dim)
-            };
-            s.push((g.into(), st));
-        }
-        if app.editors.len() > cap {
-            s.push(("…".into(), dim));
-        }
-        if let Some(ed) = app.editor() {
-            let (line, _) = ed.doc.pos(ed.sel.head);
-            let total = ed.doc.len_lines().max(1) as u64;
-            s.push((" ".into(), dim));
-            scene_meter(&mut s, scene_frac_cells(line as u64, total, 8), 8, accent, dim);
-            if ed.sel.anchor != ed.sel.head {
-                s.push(("■".into(), warn));
-            }
-            if ed.doc.is_dirty() {
-                s.push(("●".into(), warn));
-            }
-            if med {
-                // Sheet wear (edit count) and the viewport window:
-                // a dim gauge tracking where the visible page sits.
-                scene_meter(&mut s, scene_log(ed.doc.version, 3), 3, dim, dim);
-                if ed.scroll_line > 0 {
-                    scene_meter(
-                        &mut s,
-                        scene_frac_cells(ed.scroll_line as u64, total, 6),
-                        6,
-                        dim,
-                        dim,
-                    );
-                }
-            }
-        }
-        if med {
-            s.push((" ".into(), dim));
-            for t in app.terminals.iter().take(cap) {
-                let (g, st) = if t.focused {
-                    ("◆", accent)
-                } else if t.shell.is_some() {
-                    ("●", fg)
-                } else {
-                    ("○", dim)
-                };
-                s.push((g.into(), st));
-            }
-            if app.terminals.len() > cap {
-                s.push(("…".into(), dim));
-            }
-            scene_toggle(&mut s, app.terminal_focused, accent, dim);
-            // Scrollback liquid level across all terminal wells.
-            let term_lines: usize = app.terminals.iter().map(|t| t.lines.len()).sum();
-            scene_meter(&mut s, scene_log(term_lines as u64, 4), 4, fg, dim);
-            if !app.closed_tabs.is_empty() {
-                scene_meter(
-                    &mut s,
-                    scene_log(app.closed_tabs.len() as u64, 3),
-                    3,
-                    dim,
-                    dim,
-                );
-            }
-        }
-        push(s);
-    }
-
-    // ⌘ Control levers: the read-only gate, command-policy valve,
-    // feature switches, and limit ropes whose knotted length is
-    // log-scaled — a physical panel, not a settings dump.
-    {
-        let mut s: Vec<(String, Style)> = vec![("⌘ ".into(), bold(accent))];
-        s.push((
-            if cfg.read_only { "⊘" } else { "●" }.into(),
-            if cfg.read_only { warn } else { ok },
-        ));
-        let (pg, pst) = match cfg.commands {
-            crate::config::CommandPolicy::Deny => ("✕", err),
-            crate::config::CommandPolicy::Ask => ("?", warn),
-            crate::config::CommandPolicy::RiskAssessed => ("◐", warn),
-            crate::config::CommandPolicy::Allow => ("●", ok),
-        };
-        s.push((pg.into(), pst));
-        scene_toggle(&mut s, cfg.sub_agents, accent, dim);
-        scene_toggle(&mut s, cfg.plugins, accent, dim);
-        scene_toggle(&mut s, cfg.generated_tools, fg, dim);
-        scene_toggle(&mut s, cfg.auto_context, fg, dim);
-        if med {
-            s.push((" ".into(), dim));
-            scene_meter(&mut s, scene_log(cfg.max_steps as u64, 4), 4, fg, dim);
-            scene_meter(&mut s, scene_log(cfg.max_output_tokens as u64, 3), 3, fg, dim);
-            scene_meter(&mut s, scene_log(cfg.task_timeout_secs, 3), 3, warn, dim);
-            scene_meter(&mut s, scene_log(cfg.stall_timeout_secs, 3), 3, warn, dim);
-            scene_cells(&mut s, cfg.max_concurrent_tasks, 4, "▮", accent, dim);
-            scene_cells(&mut s, cfg.max_agent_depth, 3, "▮", fg, dim);
-            scene_meter(&mut s, scene_log(cfg.max_delegations as u64, 3), 3, fg, dim);
-        }
-        if wide {
-            s.push((" ".into(), dim));
-            scene_toggle(&mut s, prefs.avant.enabled, accent, dim);
-            if !prefs.avant.disabled.is_empty() {
-                scene_cells(&mut s, prefs.avant.disabled.len(), 3, "✕", err, dim);
-            }
-            scene_toggle(&mut s, prefs.ludicrous.enabled, accent, dim);
-            let (rg, rst) = match prefs.ludicrous.routing.as_str() {
-                "local-first" => ("◆", ok),
-                "balanced" => ("◆", warn),
-                "quality-first" => ("◆", accent),
-                _ => ("○", dim),
-            };
-            s.push((rg.into(), rst));
-            scene_toggle(&mut s, prefs.agui_port.is_some(), accent, dim);
-            if a.agui.subscriber_count() > 0 {
-                scene_cells(&mut s, a.agui.subscriber_count(), 3, "●", fg, dim);
-            }
-            scene_toggle(&mut s, app.compact, fg, dim);
-            scene_toggle(&mut s, app.agent_expanded, accent, dim);
-            scene_toggle(&mut s, app.show_sidebar, fg, dim);
-            let (gg, gst) = match app.graphics.protocol {
-                crate::graphics::Protocol::Kitty | crate::graphics::Protocol::ITerm2 => {
-                    ("◆", accent)
-                }
-                _ => ("●", fg),
-            };
-            s.push((gg.into(), gst));
-            s.push((
-                if app.graphics.pending.is_some() { "◐" } else { "○" }.into(),
-                if app.graphics.pending.is_some() { warn } else { dim },
-            ));
-        }
-        push(s);
-    }
-
-    // ◈ Engine block (wide): execution-provider rods, thread
-    // spools, cache/warmup switches, precision steps and the
-    // retrieval plant — the inference machine's physical layout.
-    if wide {
-        let mut s: Vec<(String, Style)> = vec![("◈ ".into(), bold(accent))];
-        if cfg.onnx.execution_providers.is_empty() {
-            s.push(("◆".into(), accent));
-        } else {
-            scene_cells(&mut s, cfg.onnx.execution_providers.len(), 4, "▮", accent, dim);
-        }
-        scene_meter(&mut s, scene_log(cfg.onnx.intra_threads as u64, 3), 3, fg, dim);
-        scene_meter(&mut s, scene_log(cfg.onnx.inter_threads as u64, 3), 3, fg, dim);
-        let precision = cfg.onnx.precision.to_ascii_lowercase();
-        let p_cells = if precision.contains("fp32") {
-            4
-        } else if precision.contains("fp16") {
-            3
-        } else if precision.contains("q8") {
-            2
-        } else if precision.contains("q4") {
-            1
+        let inner_w = vw.saturating_sub(2);
+        let pos = if inner_w > 0 {
+            ((tick * 6.0) as usize) % inner_w
         } else {
             0
         };
-        scene_meter(&mut s, p_cells, 4, accent, dim);
-        s.push((" ".into(), dim));
-        scene_toggle(&mut s, cfg.onnx.warmup, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.prefix_cache, accent, dim);
-        scene_toggle(&mut s, cfg.onnx.optimized_cache, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.ep_context_cache, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.cpu_arena, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.prepacking, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.memory_pattern, fg, dim);
-        scene_toggle(&mut s, cfg.onnx.deterministic, warn, dim);
-        scene_meter(&mut s, scene_log(cfg.onnx.context_length as u64, 4), 4, accent, dim);
-        scene_meter(&mut s, scene_log(cfg.onnx.chunked_prefill_tokens as u64, 3), 3, fg, dim);
-        scene_meter(&mut s, scene_log(cfg.onnx.prefix_cache_entries as u64, 3), 3, fg, dim);
-        s.push((" ".into(), dim));
-        scene_toggle(&mut s, cfg.retrieval.hybrid, fg, dim);
-        scene_toggle(&mut s, cfg.retrieval.persist_index, fg, dim);
-        scene_toggle(&mut s, cfg.retrieval.agent_context, accent, dim);
-        scene_toggle(&mut s, !cfg.embedding_model.trim().is_empty(), accent, dim);
-        scene_toggle(&mut s, !cfg.endpoint.trim().is_empty(), warn, dim);
-        scene_toggle(&mut s, !cfg.api_key_env.trim().is_empty(), warn, dim);
-        scene_toggle(&mut s, !cfg.shell_command.trim().is_empty(), fg, dim);
-        scene_toggle(&mut s, !cfg.python_command.trim().is_empty(), fg, dim);
-        scene_toggle(&mut s, !cfg.jev_url.trim().is_empty(), accent, dim);
-        push(s);
+        let bright = 3usize.min(inner_w.saturating_sub(pos));
+        let mut s: Vec<(String, Style)> = vec![("└".into(), accent)];
+        scene_push(&mut s, "─", pos, dim);
+        scene_push(&mut s, "━", bright, accent);
+        scene_push(&mut s, "─", inner_w - pos - bright, dim);
+        s.push(("┘".into(), accent));
+        rows.push(Row {
+            spans: s,
+            ..Default::default()
+        });
     }
-
-    // ◎ Sampling dials (very wide): each dial's needle is a small
-    // segmented gauge — temperature, top-p, min-p, the three
-    // penalties — with top-k, speculative-chunk and embedding
-    // lengths as log-scaled rods, and seed/draft/reranker lamps.
-    if w >= 64 {
-        let onx = &cfg.onnx;
-        let mut s: Vec<(String, Style)> = vec![("◎ ".into(), bold(accent))];
-        let dial = |s: &mut Vec<(String, Style)>, v: f32, max: f32, width: usize, st: Style| {
-            let frac = if max > 0.0 { (v / max).clamp(0.0, 1.0) } else { 0.0 };
-            scene_meter(s, (frac * width as f32).round() as usize, width, st, dim);
-        };
-        dial(&mut s, onx.temperature, 2.0, 4, fg);
-        s.push((" ".into(), dim));
-        dial(&mut s, onx.top_p, 1.0, 4, fg);
-        s.push((" ".into(), dim));
-        dial(&mut s, onx.min_p, 0.2, 3, fg);
-        s.push((" ".into(), dim));
-        dial(&mut s, (onx.repetition_penalty - 1.0).max(0.0), 1.0, 3, warn);
-        s.push((" ".into(), dim));
-        dial(&mut s, onx.frequency_penalty.abs(), 1.0, 3, warn);
-        s.push((" ".into(), dim));
-        dial(&mut s, onx.presence_penalty.abs(), 1.0, 3, warn);
-        s.push((" ".into(), dim));
-        scene_meter(&mut s, scene_log(onx.top_k as u64, 3), 3, fg, dim);
-        scene_meter(&mut s, scene_log(onx.speculative_tokens as u64, 3), 3, accent, dim);
-        scene_toggle(&mut s, onx.seed.is_some(), accent, dim);
-        scene_toggle(&mut s, !onx.draft_model.trim().is_empty(), accent, dim);
-        scene_toggle(&mut s, !onx.rerank_model.trim().is_empty(), warn, dim);
-        s.push((" ".into(), dim));
-        scene_meter(&mut s, scene_log(onx.embedding_dimensions as u64, 4), 4, fg, dim);
-        scene_meter(&mut s, scene_log(onx.embedding_batch_tokens as u64, 3), 3, fg, dim);
-        scene_meter(&mut s, scene_log(onx.embedding_max_length as u64, 3), 3, fg, dim);
-        scene_toggle(
-            &mut s,
-            !(onx.embedding_pooling.trim().is_empty()
-                || onx.embedding_pooling.trim() == "auto"),
-            fg,
-            dim,
-        );
-        scene_toggle(&mut s, onx.embedding_query_prefix.is_some(), fg, dim);
-        scene_toggle(&mut s, onx.embedding_passage_prefix.is_some(), fg, dim);
-        push(s);
-    }
-
-    rows
+    (rows, reticle)
 }
 
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
@@ -2779,7 +2867,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 buttons: vec![(0, width(label), AgentTarget::Settings)],
                 ..Default::default()
             });
-            rows.extend(system_scene_rows(app, w, pal));
+            { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
             return rows;
         }
         State::Failed(msg) => {
@@ -3136,7 +3224,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 Style::default().fg(pal.accent),
             ));
         }
-        rows.extend(system_scene_rows(app, w, pal));
+        { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
         return rows;
     }
 
@@ -3166,7 +3254,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     }
     // Whole-system physical scene: every subsystem as objects in
     // the room (jars, crates, tanks, levers), glyphs only.
-    rows.extend(system_scene_rows(app, w, pal));
+    { let (scene_rows, reticle) = system_scene_rows(app, w, pal); app.layout.scene_reticle = reticle; rows.extend(scene_rows); }
     if show_diagnostics {
         rows.extend(diagnostic_rows(&*app, w, panel_bg));
     }
@@ -3634,9 +3722,13 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let app = App::new(root.clone(), vec![], "Visual Studio Dark", false);
         for w in [12usize, 24, 28, 44, 80, 140] {
-            let rows = system_scene_rows(&app, w, &app.theme.palette);
+            let (rows, _reticle) = system_scene_rows(&app, w, &app.theme.palette);
             assert!(!rows.is_empty(), "scene empty at width {w}");
-            for row in &rows {
+            assert!(
+                rows[0].spans[0].0.starts_with('┌'),
+                "3D viewport frame missing at width {w}"
+            );
+            for (ri, row) in rows.iter().enumerate() {
                 let text: String = row.spans.iter().map(|(s, _)| s.as_str()).collect();
                 let width: usize = row
                     .spans
@@ -3644,20 +3736,20 @@ mod tests {
                     .map(|(s, _)| UnicodeWidthStr::width(s.as_str()))
                     .sum();
                 assert!(width <= w, "row width {width} > {w}: {text:?}");
-                // Objectified, never textual: no letters or digits,
-                // only glyphs whose fill/colour/motion inform.
+                // Objectified, never textual: no letters or digits
+                // in the 3D world itself — only the detail strip
+                // (row 1) may carry words, one line, on demand.
                 assert!(
-                    !text.chars().any(|c| c.is_alphanumeric()),
+                    ri == 1 || !text.chars().any(|c| c.is_alphanumeric()),
                     "scene row carries text at width {w}: {text:?}"
                 );
             }
         }
-        // Elaborate at width: bodies (4) + core/context/weather/
-        // tools/overwatch/extensions/workspace/config/engine/
-        // sampling dials.
+        // Elaborate at width: frame + detail + 16-row 3D
+        // viewport + scanning base = 19 rows.
         assert!(
-            system_scene_rows(&app, 140, &app.theme.palette).len() >= 14,
-            "wide scene should have at least 14 physical rows"
+            system_scene_rows(&app, 140, &app.theme.palette).0.len() >= 19,
+            "wide scene should have at least 19 physical rows"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
