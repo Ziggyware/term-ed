@@ -46,6 +46,26 @@ focus/activity. Faces react to *semantics* — the difference
 between thinking, speaking, succeeding, failing, and asking
 permission — and each sub-agent is a character, not a counter.
 
+## Health
+
+Every cast member carries a health score (0–100) blended from two
+measured signals (`agent_health` in `src/avant/faces.rs`):
+command-set outcomes (65%) — the success ratio over counted tool
+operations, so partial working with mixed results lands mid-scale
+— and deadline pressure (35%) — the fraction of the nearest
+overwatch task budget remaining, draining as time runs out. An
+expired deadline caps the score into the failing band.
+
+Bands render green (healthy ≥70), amber (degraded ≥40) and red
+(failing <40): the heart meter and percentage (`♥♥♡ 68%`)
+appended to each cue whenever signals exist is tinted by band —
+including under the AV-83 luxe plasma layer, on the phone-width
+mini stage too (percent-only there). Failing lead health holds
+a worried face until outcomes or deadlines recover. The lead's
+outcomes count finished tool cards in the transcript; sub-agents
+count their overwatch task outcomes (falling back to their own
+card), with per-worker deadline fractions from live records.
+
 ## Controls
 
 Shipped enabled like the rest of the suite; turn it off by adding
@@ -56,7 +76,25 @@ face on one row; below 12 columns the stage hides. The troupe
 syncs at every width, so transitions stay correct across resizes.
 Under the stage, an overwatch strip counts live supervision
 tasks (running / queued / waiting / troubled) from
-`automation.overwatch` records.
+`automation.overwatch` records — the busiest few live tasks are
+listed under the counts with elapsed/budget seconds, troubled
+tasks first. A telemetry line under the cast shows wall clock,
+cast size, the lead's expression label and a plan meter
+(`plan_meter`); a marquee ticker (`ticker_line`) replays the
+recent system status events the lead is reacting to.
+
+Below the transcript, a whole-system scene objectifies the
+machine's operation as physical things in the room — never as
+text blocks: overwatch tasks are jars on a shelf (rattling while
+running, cracked when troubled), tool outcomes are stacked
+crates, the context window is a draining tank, plugin machines
+carry status lamps, editor sheets dog-ear when dirty, terminal
+wells show their levels, and policy/inference settings are
+levers and rods. Fill, colour, cracks and motion carry the
+information; counts too large for a shelf collapse to log-scale
+cells with an ellipsis stud. The scene renders at every width
+(capped and truncated to fit) outside the AV-81 gate — it is
+host instrumentation (`system_scene_rows`), not a suite feature.
 
 ## Verification
 

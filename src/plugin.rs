@@ -1103,6 +1103,16 @@ impl Host {
         self.procs.contains_key(&pi)
     }
 
+    /// Requests sent to plugins and not yet answered.
+    pub fn pending_request_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Discovered plugins with a manifest problem.
+    pub fn problem_plugin_count(&self) -> usize {
+        self.plugins.iter().filter(|p| p.problem.is_some()).count()
+    }
+
     /// Give plugins a moment to start before the first frame.
     pub fn warm_up(&mut self) {
         let eager: Vec<usize> = self

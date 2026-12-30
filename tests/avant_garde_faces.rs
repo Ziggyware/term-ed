@@ -2,8 +2,8 @@
 //! (docs/avant-garde-faces.md) and the eighty-three-feature registry.
 
 use termed::avant::faces::{
-    Expression, Role, StageSnapshot, SubSnap, SystemMood, ToolSnap, ToolSnapState, Troupe,
-    lead_cue, sub_names, system_mood_for,
+    Expression, HealthBand, HealthInputs, Role, StageSnapshot, SubSnap, SystemMood, ToolSnap,
+    ToolSnapState, Troupe, agent_health, lead_cue, sub_names, system_mood_for,
 };
 use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
@@ -67,6 +67,7 @@ fn a_full_turn_plays_across_the_stage() {
         id: "d1".into(),
         name: "reviewer".into(),
         state: ToolSnapState::Running,
+        ..Default::default()
     });
     let stage = troupe.sync(&snap, 3.0);
     assert_eq!(stage.frames.len(), 2);
@@ -186,8 +187,58 @@ fn system_status_events_take_the_stage() {
         id: "s1".into(),
         name: "helper".into(),
         state: ToolSnapState::Running,
+        ..Default::default()
     });
     let stage = troupe.sync(&with_sub, 32.0);
     assert_eq!(stage.frames[0].expression, Expression::Worried);
     assert_eq!(stage.frames[1].expression, Expression::Working);
+}
+
+#[test]
+fn agent_health_tracks_outcomes_and_deadlines() {
+    // Pure blend: outcomes dominate, deadlines drain, expiry fails.
+    let h = |successes: u64, failures: u64, frac: Option<f64>| {
+        agent_health(&HealthInputs {
+            successes,
+            failures,
+            deadline_frac: frac,
+        })
+    };
+    assert_eq!(h(0, 0, None).band, HealthBand::Healthy);
+    assert_eq!(h(8, 2, None).score, 87); // 0.65*80 + 35
+    assert_eq!(h(5, 5, None).band, HealthBand::Degraded); // partial working
+    assert_eq!(h(0, 4, None).band, HealthBand::Failing);
+    assert_eq!(h(9, 0, Some(0.0)).band, HealthBand::Failing); // expired caps
+    assert!(h(9, 0, Some(0.2)).score < h(9, 0, Some(0.9)).score); // time drains
+
+    // On stage: collapsed outcomes worry the lead and tint the cue
+    // with the heart meter; a sub-agent's own health rides along.
+    let mut troupe = Troupe::new("termed");
+    let mut snap = StageSnapshot {
+        working: true,
+        lead_health: HealthInputs {
+            successes: 0,
+            failures: 6,
+            deadline_frac: None,
+        },
+        ..StageSnapshot::default()
+    };
+    snap.subagents.push(SubSnap {
+        id: "s1".into(),
+        name: "helper".into(),
+        state: ToolSnapState::Running,
+        health: HealthInputs {
+            successes: 3,
+            failures: 3,
+            deadline_frac: Some(0.5),
+        },
+    });
+    let stage = troupe.sync(&snap, 1.0);
+    assert_eq!(stage.frames[0].expression, Expression::Worried);
+    assert_eq!(stage.frames[0].health.band, HealthBand::Failing);
+    assert!(stage.frames[0].cue.contains('♥') || stage.frames[0].cue.contains('♡'));
+    // Sub: 0.65*50 + 0.35*50 = 50 → degraded, suffix in its cue.
+    assert_eq!(stage.frames[1].health.band, HealthBand::Degraded);
+    assert_eq!(stage.frames[1].health.score, 50);
+    assert!(stage.frames[1].cue.contains('%'), "{}", stage.frames[1].cue);
 }

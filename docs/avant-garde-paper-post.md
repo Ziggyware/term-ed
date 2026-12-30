@@ -22,9 +22,11 @@ as one sheet of ruled paper instead of the classic tinted rows:
 - **Red/green lines** — the `+`/`−` sign glyphs are bold
   success/error, the line text is tinted toward its diff colour,
   and rows alternate two paper tones like ruled lines.
-- **Stamp footer** — `✎ filed: +N −M` counts the shown lines
-  (`sheet_footer`); the existing "… N more changed lines" note
-  still follows when a diff is truncated.
+- **Stamp footer** — `✎ filed: +N −M · #a1b2` counts the shown
+  lines (`sheet_footer`) plus a 4-hex archival hash of the path
+  (`sheet_stamp`); the existing "… N more changed lines" note
+  still follows when a diff is truncated. Margin rows carry
+  sheet line numbers (` 1 `, ` 2 `, …) before the rule.
 
 Click targets are unchanged: every sheet row still opens the file.
 

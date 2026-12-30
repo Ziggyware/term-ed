@@ -62,6 +62,18 @@ pub fn sheet_footer(added: usize, removed: usize) -> String {
     format!("✎ filed: +{added} −{removed}")
 }
 
+/// Short archival stamp for a sheet: a 4-hex FNV-1a fragment of the
+/// file label, so two sheets for the same path filed at different
+/// times are distinguishable in the transcript at a glance.
+pub fn sheet_stamp(label: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in label.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("#{:04x}", h & 0xffff)
+}
+
 /// The courier route row: `⌂ post ──▸ helper ──▸ termed` with the
 /// envelope `✉` travelling the legs. While any courier is carrying,
 /// the envelope cycles app → couriers → lead, one leg per
@@ -157,6 +169,39 @@ pub fn courier_route(
     Some(row.into_iter().collect())
 }
 
+/// Instrumentation line under the route: the current leg, each
+/// courier's satchel state, and the lead — or, once every courier
+/// is done, the filed stamp. Same leg math as [`courier_route`]
+/// (legs cycle post → couriers → lead); `None` without couriers.
+pub fn route_detail(
+    couriers: &[CourierSnap],
+    lead_label: &str,
+    tick: f64,
+) -> Option<String> {
+    if couriers.is_empty() {
+        return None;
+    }
+    if !couriers.iter().any(|c| c.carrying) {
+        return Some(format!("✉ delivered ▸ {lead_label} · filed"));
+    }
+    let legs = couriers.len() + 1;
+    let phase = if tick > 0.0 { tick / LEG_SECS } else { 0.0 };
+    let leg = (phase as usize) % legs;
+    let mut parts: Vec<String> = Vec::with_capacity(couriers.len() + 2);
+    parts.push(format!("leg {}/{}", leg + 1, legs));
+    for c in couriers {
+        let name = if c.name.is_empty() { "helper" } else { &c.name };
+        let glyph = if c.carrying {
+            SATCHEL_CARRYING
+        } else {
+            SATCHEL_DONE
+        };
+        parts.push(format!("{name} {glyph}"));
+    }
+    parts.push(format!("▸ {lead_label}"));
+    Some(parts.join(" · "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +230,35 @@ mod tests {
     fn sheet_footer_counts_the_stamp() {
         assert_eq!(sheet_footer(4, 2), "✎ filed: +4 −2");
         assert_eq!(sheet_footer(0, 0), "✎ filed: +0 −0");
+    }
+
+    #[test]
+    fn sheet_stamp_is_a_stable_path_fragment() {
+        let stamp = sheet_stamp("src/main.rs");
+        assert_eq!(stamp.len(), 5);
+        assert!(stamp.starts_with('#'), "{stamp}");
+        assert!(stamp[1..].chars().all(|c| c.is_ascii_hexdigit()), "{stamp}");
+        assert_eq!(stamp, sheet_stamp("src/main.rs"), "deterministic");
+        assert_ne!(stamp, sheet_stamp("src/other.rs"));
+    }
+
+    #[test]
+    fn route_detail_reports_leg_satchel_and_delivery() {
+        assert!(route_detail(&[], "termed", 0.0).is_none());
+        let couriers = [courier("helper", true), courier("scout", false)];
+        // t=0.1: first leg (post → helper), satchels shown per courier.
+        let d = route_detail(&couriers, "termed", 0.1).unwrap();
+        assert!(d.starts_with("leg 1/3"), "{d}");
+        assert!(d.contains("helper ▣"), "{d}");
+        assert!(d.contains("scout ▢"), "{d}");
+        assert!(d.contains("▸ termed"), "{d}");
+        // Two legs later the loop is on the final approach.
+        let d = route_detail(&couriers, "termed", 2.0 * LEG_SECS + 0.1).unwrap();
+        assert!(d.starts_with("leg 3/3"), "{d}");
+        // All filed: the delivery stamp.
+        let done = [courier("helper", false)];
+        let d = route_detail(&done, "termed", 5.0).unwrap();
+        assert_eq!(d, "✉ delivered ▸ termed · filed");
     }
 
     #[test]

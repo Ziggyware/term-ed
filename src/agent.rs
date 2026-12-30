@@ -299,6 +299,9 @@ pub struct Agent {
     pub turn_started: Option<Instant>,
     /// Live activity description shown while a turn is running.
     pub status_text: Option<String>,
+    /// Recent system status events (deduped, capped) feeding the
+    /// AV-81 stage ticker marquee.
+    pub status_history: std::collections::VecDeque<String>,
     // UI state for the input box and transcript.
     pub input: String,
     pub cursor: usize,
@@ -364,6 +367,7 @@ impl Agent {
             auth_hint: None,
             turn_started: None,
             status_text: None,
+            status_history: Default::default(),
             input: String::new(),
             cursor: 0,
             scroll: 0,
@@ -481,6 +485,41 @@ impl Agent {
 
     pub fn running(&self) -> bool {
         self.child.is_some() || self.builtin_tx.is_some()
+    }
+
+    /// Workspace the agent operates in (system readouts).
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// External session id, when a backend assigned one.
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
+    /// Updates received in the current turn.
+    pub fn turn_update_count(&self) -> usize {
+        self.turn_updates
+    }
+
+    /// ACP requests sent and not yet answered.
+    pub fn pending_request_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether a prompt is queued behind the running turn.
+    pub fn queued_prompt_pending(&self) -> bool {
+        self.queued.is_some()
+    }
+
+    /// Models that went silent (rate-limited) this session.
+    pub fn busy_model_count(&self) -> usize {
+        self.busy_models.len()
+    }
+
+    /// BUILTIN worker events not yet pumped by the host.
+    pub fn local_event_count(&self) -> usize {
+        self.local_events.len()
     }
 
     pub fn model_label(&self) -> Option<String> {
@@ -677,6 +716,7 @@ impl Agent {
             self.model = None;
             self.agent_title.clear();
             self.entries.clear();
+            self.status_history.clear();
             self.state = State::Idle;
             self.start();
         }
@@ -689,6 +729,7 @@ impl Agent {
             self.stop();
         }
         self.entries.clear();
+        self.status_history.clear();
         self.local_inference = None;
         self.usage = None;
         self.scroll = 0;
@@ -1354,6 +1395,16 @@ impl Agent {
                     .and_then(Value::as_str)
                     .filter(|s| !s.trim().is_empty())
                     .map(String::from);
+                // AV-81 ticker: retain recent system status events
+                // (consecutive duplicates collapsed, newest 4 kept).
+                if let Some(text) = self.status_text.clone()
+                    && self.status_history.back() != Some(&text)
+                {
+                    self.status_history.push_back(text);
+                    while self.status_history.len() > 4 {
+                        self.status_history.pop_front();
+                    }
+                }
             }
             "agent_message_chunk" => {
                 let t = text_of(u);
@@ -1619,6 +1670,30 @@ mod tests {
         a.session_id = Some("s1".into());
         a.state = State::Working;
         a
+    }
+
+    #[test]
+    fn status_history_feeds_the_ticker() {
+        let mut a = agent();
+        let mut ev = Vec::new();
+        let push = |a: &mut Agent, ev: &mut Vec<AgentEvent>, text: &str| {
+            a.on_update(
+                &json!({"sessionUpdate": "status", "text": text}),
+                ev,
+            );
+        };
+        push(&mut a, &mut ev, "Querying Local ONNX — waiting for first token…");
+        push(&mut a, &mut ev, "Querying Local ONNX — waiting for first token…");
+        push(&mut a, &mut ev, "Still waiting for first token — 30s");
+        assert_eq!(a.status_history.len(), 2, "consecutive duplicates collapse");
+        for i in 0..5 {
+            push(&mut a, &mut ev, &format!("event {i}"));
+        }
+        assert_eq!(a.status_history.len(), 4, "history is capped at 4");
+        assert!(a.status_history.back().unwrap().contains("event 4"));
+        // Blank statuses never enter the ticker.
+        push(&mut a, &mut ev, "   ");
+        assert_eq!(a.status_history.len(), 4);
     }
 
     #[test]
