@@ -125,6 +125,17 @@ pub struct AgentConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnnxConfig {
+    /// High-level runtime mode (preset): `balanced` (default),
+    /// `max-performance`, `low-latency`, `low-memory`, `battery-saver`,
+    /// `deterministic`, `cpu-only`, `gpu`, or `custom`. Selecting a
+    /// preset rewrites the knobs below to that mode's mapping; editing
+    /// any knob by hand flips this to `custom`. The knobs remain the
+    /// source of truth the server consumes — the preset is the label
+    /// for the mode they currently spell. Config files written before
+    /// presets existed have no such field: they load with their exact
+    /// knob values and are labelled `custom` unless the knobs already
+    /// match a preset exactly (see `reconcile_preset`).
+    pub preset: String,
     /// Execution providers in preference order, e.g. `["cuda", "cpu"]` or
     /// `["directml", "cpu"]`. Empty = auto chain (CUDA, DirectML, CoreML,
     /// ROCm/MIGraphX, OpenVINO, QNN, XNNPACK, CPU — whichever the installed
@@ -308,6 +319,7 @@ impl Default for MemoryHacksConfig {
 impl Default for OnnxConfig {
     fn default() -> Self {
         Self {
+            preset: "balanced".into(),
             execution_providers: Vec::new(),
             device_id: None,
             intra_threads: 0,
@@ -354,7 +366,228 @@ impl Default for OnnxConfig {
 }
 
 impl OnnxConfig {
+    /// Every runtime mode, in settings-dropdown order. `custom` is not
+    /// a mapping: it means "the knobs as they currently stand".
+    pub const PRESETS: &[(&str, &str)] = &[
+        (
+            "balanced",
+            "Research-grade defaults: best provider, all optimizations, caches and prefix KV cache on",
+        ),
+        (
+            "max-performance",
+            "Everything on: large prefix cache, warmup, prepacking, safe memory hacks; admin opt-in untouched",
+        ),
+        (
+            "low-latency",
+            "Fastest first token: thread spinning, small prefill chunks, warmup, prefix cache",
+        ),
+        (
+            "low-memory",
+            "Small footprint: int8 weights, no prefix cache or arena, bounded context and embedding batches",
+        ),
+        (
+            "battery-saver",
+            "Quiet and cool: no spinning, 2 threads, no warmup, smaller context and caches",
+        ),
+        (
+            "deterministic",
+            "Reproducible output: deterministic compute, temperature 0, fixed seed, no speculative decoding",
+        ),
+        (
+            "cpu-only",
+            "Never touch a GPU/NPU: CPU provider with int8 weights",
+        ),
+        (
+            "gpu",
+            "Prefer the GPU: CUDA/DirectML/CoreML chain with q4f16 weights",
+        ),
+        ("custom", "The advanced knobs below, exactly as set by hand"),
+    ];
+
+    pub fn is_preset(name: &str) -> bool {
+        Self::PRESETS.iter().any(|(preset, _)| *preset == name)
+    }
+
+    /// The complete knob mapping for a preset, built from the balanced
+    /// defaults plus that mode's overrides. User-specific fields a mode
+    /// has no opinion about are preserved from `self`: device index,
+    /// thread affinity, profiling path, draft/rerank models, embedding
+    /// pooling/prefixes/dimensions, sampling seed (except deterministic
+    /// fills one in), and the memory-hack admin opt-in + locked cap —
+    /// a preset never enables privilege hacks. `custom` and unknown
+    /// names return `None` (no mapping to apply).
+    pub fn preset_config(&self, name: &str) -> Option<Self> {
+        if name == "custom" || !Self::is_preset(name) {
+            return None;
+        }
+        let mut cfg = Self {
+            preset: name.into(),
+            device_id: self.device_id,
+            thread_affinity: self.thread_affinity.clone(),
+            profiling: self.profiling.clone(),
+            seed: self.seed,
+            draft_model: self.draft_model.clone(),
+            embedding_pooling: self.embedding_pooling.clone(),
+            embedding_query_prefix: self.embedding_query_prefix.clone(),
+            embedding_passage_prefix: self.embedding_passage_prefix.clone(),
+            embedding_dimensions: self.embedding_dimensions,
+            rerank_model: self.rerank_model.clone(),
+            memory: MemoryHacksConfig {
+                admin_opt_in: self.memory.admin_opt_in,
+                max_locked_mb: self.memory.max_locked_mb,
+                ..MemoryHacksConfig::default()
+            },
+            ..Self::default()
+        };
+        match name {
+            "balanced" => {}
+            "max-performance" => {
+                cfg.context_length = 16_384;
+                cfg.chunked_prefill_tokens = 1024;
+                cfg.prefix_cache_entries = 32;
+                cfg.prefix_cache_mb = 1024;
+                cfg.speculative_tokens = 8;
+                cfg.embedding_batch_tokens = 16_384;
+            }
+            "low-latency" => {
+                cfg.spin_duration_us = 2000;
+                cfg.chunked_prefill_tokens = 128;
+                cfg.prefix_cache_entries = 16;
+                cfg.prefix_cache_mb = 512;
+                cfg.speculative_tokens = 6;
+                cfg.inter_threads = 1;
+            }
+            "low-memory" => {
+                cfg.precision = "int8".into();
+                cfg.optimized_cache = false;
+                cfg.ep_context_cache = false;
+                cfg.allow_spinning = false;
+                cfg.memory_pattern = false;
+                cfg.cpu_arena = false;
+                cfg.prepacking = false;
+                cfg.context_length = 4096;
+                cfg.chunked_prefill_tokens = 128;
+                cfg.prefix_cache = false;
+                cfg.prefix_cache_entries = 0;
+                cfg.prefix_cache_mb = 0;
+                cfg.speculative_tokens = 0;
+                cfg.embedding_batch_tokens = 1024;
+                cfg.embedding_max_length = 256;
+                cfg.memory.gpu_pinned_memory = false;
+                cfg.memory.prefetch = false;
+                cfg.memory.timer_resolution_ms = 0;
+            }
+            "battery-saver" => {
+                cfg.precision = "int8".into();
+                cfg.intra_threads = 2;
+                cfg.inter_threads = 1;
+                cfg.graph_optimization = "extended".into();
+                cfg.allow_spinning = false;
+                cfg.warmup = false;
+                cfg.context_length = 4096;
+                cfg.chunked_prefill_tokens = 256;
+                cfg.prefix_cache_entries = 4;
+                cfg.prefix_cache_mb = 64;
+                cfg.speculative_tokens = 0;
+                cfg.embedding_batch_tokens = 2048;
+                cfg.memory.p_core_pinning = false;
+                cfg.memory.priority_boost = false;
+                cfg.memory.prefetch = false;
+                cfg.memory.timer_resolution_ms = 0;
+            }
+            "deterministic" => {
+                cfg.deterministic = true;
+                cfg.allow_spinning = false;
+                cfg.temperature = 0.0;
+                cfg.top_p = 1.0;
+                cfg.top_k = 0;
+                cfg.min_p = 0.0;
+                cfg.repetition_penalty = 1.0;
+                cfg.frequency_penalty = 0.0;
+                cfg.presence_penalty = 0.0;
+                if cfg.seed.is_none() {
+                    cfg.seed = Some(42);
+                }
+                cfg.speculative_tokens = 0;
+            }
+            "cpu-only" => {
+                cfg.execution_providers = vec!["cpu".into()];
+                cfg.precision = "int8".into();
+                cfg.memory.gpu_pinned_memory = false;
+            }
+            "gpu" => {
+                cfg.execution_providers = vec![
+                    "cuda".into(),
+                    "directml".into(),
+                    "coreml".into(),
+                    "cpu".into(),
+                ];
+                cfg.precision = "q4f16".into();
+                cfg.prefix_cache_entries = 16;
+                cfg.prefix_cache_mb = 512;
+            }
+            _ => return None,
+        }
+        Some(cfg)
+    }
+
+    /// Apply a runtime mode: rewrite the knobs to its mapping.
+    /// Idempotent; `custom` only relabels, knobs untouched. The whole
+    /// config (preset included) feeds the server config hash, so a
+    /// mode change restarts/reconfigures the local server exactly like
+    /// a knob change.
+    pub fn apply_preset(&mut self, name: &str) -> Result<()> {
+        let name = name.trim().to_ascii_lowercase();
+        if !Self::is_preset(&name) {
+            bail!(
+                "Unknown ONNX runtime mode {name:?}; choose one of: {}",
+                Self::PRESETS
+                    .iter()
+                    .map(|(preset, _)| *preset)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        if let Some(cfg) = self.preset_config(&name) {
+            *self = cfg;
+        } else {
+            self.preset = name;
+        }
+        Ok(())
+    }
+
+    /// True when the knobs exactly spell the named preset's mapping.
+    pub fn matches_preset(&self, name: &str) -> bool {
+        self.preset_config(name).is_some_and(|cfg| cfg == *self)
+    }
+
+    /// Honest labelling after load / hand edits: a non-custom preset
+    /// whose knobs no longer match its mapping becomes `custom`.
+    /// Knob values are never changed here, so existing config files
+    /// keep identical effective behavior.
+    pub fn reconcile_preset(&mut self) {
+        self.preset = self.preset.trim().to_ascii_lowercase();
+        // Unknown names are left alone so validate() can reject them by
+        // name instead of silently relabelling them custom.
+        if Self::is_preset(&self.preset)
+            && self.preset != "custom"
+            && !self.matches_preset(&self.preset.clone())
+        {
+            self.preset = "custom".into();
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
+        if !Self::is_preset(&self.preset) {
+            bail!(
+                "ONNX preset must be one of: {}",
+                Self::PRESETS
+                    .iter()
+                    .map(|(preset, _)| *preset)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         if !matches!(
             self.graph_optimization.as_str(),
             "all" | "extended" | "basic" | "disabled"
@@ -1355,6 +1588,13 @@ impl Preferences {
             migrate_providers_v5(&mut prefs);
         }
         canonicalize_providers(&mut prefs);
+        // Preset labels must tell the truth about the knobs: files from
+        // before presets (or hand-edited since) keep their exact knob
+        // values and are labelled custom unless they match a mode.
+        prefs.agent.onnx.reconcile_preset();
+        for profile in &mut prefs.sub_agents {
+            profile.agent.onnx.reconcile_preset();
+        }
         prefs.version = 5;
         prefs.validate()?;
         Ok(prefs)
@@ -1366,6 +1606,10 @@ impl Preferences {
         let prefs = {
             let mut prefs = self.clone();
             canonicalize_providers(&mut prefs);
+            prefs.agent.onnx.reconcile_preset();
+            for profile in &mut prefs.sub_agents {
+                profile.agent.onnx.reconcile_preset();
+            }
             prefs
         };
         prefs.validate()?;
@@ -1692,6 +1936,69 @@ mod command_policy_tests {
         let back: AgentConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back.onnx, agent.onnx);
         assert_eq!(back.retrieval, agent.retrieval);
+    }
+
+    #[test]
+    fn onnx_presets_apply_idempotently_and_validate() {
+        for (name, _) in OnnxConfig::PRESETS {
+            let mut cfg = OnnxConfig::default();
+            cfg.apply_preset(name).unwrap();
+            assert_eq!(cfg.preset, *name);
+            cfg.validate().unwrap();
+            let once = cfg.clone();
+            cfg.apply_preset(name).unwrap();
+            assert_eq!(cfg, once, "preset {name} is not idempotent");
+            if *name != "custom" {
+                assert!(
+                    cfg.matches_preset(name),
+                    "preset {name} does not match itself"
+                );
+            }
+            // A preset never enables privilege hacks.
+            assert!(
+                !cfg.memory.admin_opt_in,
+                "preset {name} enabled admin hacks"
+            );
+        }
+        assert!(OnnxConfig::default().apply_preset("turbo").is_err());
+        // Mode-defining knobs actually differ per mode.
+        let mut cfg = OnnxConfig::default();
+        cfg.apply_preset("cpu-only").unwrap();
+        assert_eq!(cfg.execution_providers, ["cpu"]);
+        cfg.apply_preset("deterministic").unwrap();
+        assert!(cfg.deterministic && cfg.temperature == 0.0 && cfg.seed.is_some());
+        cfg.apply_preset("low-memory").unwrap();
+        assert!(!cfg.prefix_cache && !cfg.cpu_arena);
+        cfg.apply_preset("battery-saver").unwrap();
+        assert!(!cfg.allow_spinning && cfg.intra_threads == 2);
+    }
+
+    #[test]
+    fn onnx_preset_manual_edit_reconciles_to_custom_and_old_json_loads() {
+        // Old config JSON without a preset field: knobs preserved exactly,
+        // labelled custom after reconcile (q4 is not the balanced mapping).
+        let mut old: OnnxConfig = serde_json::from_str(r#"{"precision":"q4"}"#).unwrap();
+        assert_eq!(old.precision, "q4");
+        old.reconcile_preset();
+        assert_eq!(old.preset, "custom");
+        assert_eq!(old.precision, "q4");
+        // Exact-default old JSON honestly matches balanced.
+        let mut old: OnnxConfig = serde_json::from_str("{}").unwrap();
+        old.reconcile_preset();
+        assert_eq!(old.preset, "balanced");
+        // Hand-editing a knob after choosing a mode flips to custom.
+        let mut cfg = OnnxConfig::default();
+        cfg.apply_preset("gpu").unwrap();
+        cfg.intra_threads = 3;
+        cfg.reconcile_preset();
+        assert_eq!(cfg.preset, "custom");
+        assert_eq!(cfg.intra_threads, 3);
+        // Preserved fields (admin opt-in) do not break a mode match.
+        let mut cfg = OnnxConfig::default();
+        cfg.memory.admin_opt_in = true;
+        cfg.apply_preset("max-performance").unwrap();
+        assert!(cfg.memory.admin_opt_in);
+        assert!(cfg.matches_preset("max-performance"));
     }
 
     #[test]

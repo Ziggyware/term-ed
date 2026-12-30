@@ -79,14 +79,39 @@ the tool set is trimmed while local inference is active.
 
 ## Runtime configuration (`agent.onnx`)
 
+Start with the **runtime mode** (`agent.onnx.preset`, first row of the
+ONNX group in Settings → AI agent configuration, palette command
+*Agent: ONNX Runtime Mode (Preset)*, or `--onnx-preset` /
+`TERMED_ONNX_PRESET`): one high-level choice that writes the whole
+knob mapping. The individual knobs stay editable under
+**ONNX Advanced**; editing any of them by hand flips the mode to
+`custom`. A preset never enables the admin memory-hack opt-in, and
+preserves device index, thread affinity, profiling path, draft/rerank
+models and embedding pooling/prefixes. Settings files from before
+presets load with their exact knob values, labelled `custom` unless
+they already match a mode.
+
+| Mode | Intent | Key knob values (rest = balanced defaults) |
+|---|---|---|
+| `balanced` (default) | Research-grade defaults | Auto EP chain, precision auto, graph `all`, caches/spinning/warmup/prefix cache on, context 8192 |
+| `max-performance` | Everything on | Context 16384, prefill chunk 1024, prefix cache 32 entries/1024 MiB, speculative 8, embedding batch 16384, safe memory hacks on |
+| `low-latency` | Fastest first token | Spin window 2000 µs, prefill chunk 128, prefix cache 16/512 MiB, speculative 6, inter-op 1 |
+| `low-memory` | Small footprint | Precision int8, prefix cache/arena/memory-pattern/prepacking/caches off, context 4096, embedding batch 1024 |
+| `battery-saver` | Quiet and cool | Spinning/warmup off, 2 intra threads, graph `extended`, context 4096, prefix cache 4/64 MiB, timer default |
+| `deterministic` | Reproducible output | Deterministic compute, temperature 0, top-p 1, top-k/min-p off, penalties neutral, seed 42, speculative off |
+| `cpu-only` | Never touch GPU/NPU | Providers `[cpu]`, precision int8 |
+| `gpu` | Prefer the GPU | Providers `[cuda, directml, coreml, cpu]`, precision q4f16, prefix cache 16/512 MiB |
+| `custom` | Hand-set knobs | Whatever the advanced knobs currently say; selecting it changes nothing |
+
 Every knob below is editable in **Settings → AI agent configuration** —
 all of them, including every `agent.onnx.memory` and `agent.retrieval`
-field — or in settings JSON. Changing any of them restarts
+field — or in settings JSON. Changing the mode or any knob restarts
 the local server with the new configuration on the next prompt — the
 server reports a config hash in `/healthz` and termed compares it.
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `preset` | `"balanced"` | Runtime mode (table above); `custom` = hand-set knobs. |
 | `execution_providers` | `[]` (auto) | Preference order, e.g. `["directml", "cpu"]`. Auto chain: CUDA → DirectML → CoreML → MIGraphX → ROCm → OpenVINO → QNN → XNNPACK → CPU, filtered to what the installed runtime has, with per-provider options and fallback when a provider fails to create a session. CPU is always appended. |
 | `device_id` | `null` | GPU device index for CUDA/DirectML/ROCm. |
 | `intra_threads` | `0` | Intra-op threads; 0 = physical core count (SMT siblings mostly burn power in single-token decode). |

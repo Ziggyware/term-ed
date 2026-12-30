@@ -267,3 +267,84 @@ mix domains, never 20 of one kind. ★ = do first.
 70. Keymaps file (user keybindings keyed on registry slug ids).
 71. Macro record/playback over registry commands.
 72. Settings UI generated from schema on desktop (parity with TUI).
+
+## Settings re-imagining — audit + redesign (2026-12-30, Michael's order)
+
+Michael: "change the configuration to be at a higher level, for example
+the onnx settings, they should be more like pre-sets that i can set to
+enable different runtime modes" and "re-imagine the entire settings
+panel and other features that are causing increased complexity without
+any immediate benefit". No functionality removed; presentation and
+defaults reorganized only. Existing config files load with identical
+effective behavior (preset fields are labels over the same knobs).
+
+### Delivered in this packet
+
+- **ONNX runtime modes** (`agent.onnx.preset`): balanced (default),
+  max-performance, low-latency, low-memory, battery-saver,
+  deterministic, cpu-only, gpu, custom. Each is a complete, real
+  mapping onto the existing knobs (table in docs/local-inference.md);
+  selecting one rewrites the knobs, editing any advanced knob flips
+  the mode to custom, and the server config hash (whole config,
+  preset included) restarts/reconfigures the local server on change.
+  Presets never enable `memory.admin_opt_in`. Surfaces: settings
+  dropdown first in the ONNX group, palette command
+  `Agent: ONNX Runtime Mode (Preset)` (registry id
+  `onnx-runtime-mode`, both surfaces), `--onnx-preset` /
+  `TERMED_ONNX_PRESET` CLI. Pre-preset config files keep exact knob
+  values and are labelled custom unless they match a mode exactly.
+- **Panel framework**: settings rows are grouped by task, not
+  config-file order — `ONNX Runtime` (the mode), `ONNX Advanced`,
+  `ONNX Advanced · Memory`, `Retrieval`, `Agent` in agent settings;
+  `Editor`, `IntelliSense`, `Ludicrous AI`, `Unattended fixes`,
+  `Search`, `General` in global settings. Rows show the effective
+  value and a `●` modified-from-default marker; the palette's
+  type-to-filter search covers group + label + value. Reset rows:
+  ONNX mode → Balanced, retrieval → defaults, agent config →
+  defaults. Desktop renders the same shared palette items, so
+  grouping/markers/resets appear on both surfaces with no duplicate
+  controls.
+
+### Settings inventory verdicts (audit)
+
+- ONNX knobs (~40 + 13 memory hacks): real and wired, but
+  unreason-about-able as a flat wall → preset-first, advanced grouped
+  (done above). Memory hacks: safe set on by default, admin set
+  opt-in only; keep, grouped under Advanced · Memory.
+- Retrieval (9 knobs): real; grouped, reset added. A quality/speed
+  preset cluster is the natural follow-up packet.
+- Agent behavior (backend/provider/model/permissions/budgets):
+  high-value, touched often; stays primary under `Agent`. An
+  autonomy preset (cautious/balanced/autonomous over command policy +
+  thresholds + budgets) is a follow-up candidate — permissions are
+  security boundaries, so it needs care, not a rushed mapping.
+- Editor appearance (theme/minimap/wrap/toolbar/…): real, grouped
+  under `Editor`. Density preset (compact/comfortable) follow-up.
+- IntelliSense (20+ toggles incl. Rust-specific): real, grouped.
+  Depth preset (off/essential/full) follow-up; per-language toggles
+  stay advanced.
+- Ludicrous AI knobs (routing/budget/timelines/decay/ghost/heal):
+  wired (120 refs) but niche; grouped under `Ludicrous AI` so they
+  stop crowding everyday settings. L-01..L-20 palette entries remain.
+- Avant-garde settings (`avant.*`): JSON-only, no in-app editor
+  (allowlisted with reason) — complexity without a surface; proposal:
+  one `Avant-garde features` on/off row + keep per-feature ids in
+  JSON. Not removed.
+- AG-UI port, cell pixels, DPI scale: real but rarely touched;
+  grouped under General/Editor, candidates for an Advanced collapse.
+
+### Complexity list — disposition per item
+
+- Flat 100+-row settings list in config order → task groups +
+  modified markers + search (done).
+- ONNX knob wall → runtime-mode presets (done).
+- Duplicate entry points (Settings vs Agent Settings vs Backends vs
+  palette commands) → kept (different depths), but the mode command
+  now lands directly on the preset picker instead of a menu hunt.
+- Ludicrous/avant feature surface (40 palette entries, report-file
+  outputs) → grouped in settings; inline affordances already in
+  backlog #36/#37. Removal proposals: none made — Michael's call.
+- Remaining follow-up packets: retrieval preset, intellisense depth
+  preset, editor density preset, agent autonomy preset, avant on/off
+  row, Advanced collapse for rarely-touched global rows, reset-all
+  with confirmation.

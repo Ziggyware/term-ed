@@ -49,6 +49,13 @@ struct Args {
     /// id or a directory. Empty uses the built-in default encoder.
     #[arg(long, env = "TERMED_EMBEDDING_MODEL")]
     local_embedding_model: Option<String>,
+    /// ONNX runtime mode preset: balanced (default), max-performance,
+    /// low-latency, low-memory, battery-saver, deterministic, cpu-only
+    /// or gpu. Sets the whole knob mapping; the provider/precision/
+    /// thread flags below then override individual knobs (mode becomes
+    /// custom).
+    #[arg(long, env = "TERMED_ONNX_PRESET")]
+    onnx_preset: Option<String>,
     /// ONNX execution providers in preference order, comma-separated
     /// (e.g. "directml,cpu" or "cuda,cpu"). Default: auto-detect chain.
     #[arg(long, env = "TERMED_ONNX_PROVIDERS")]
@@ -109,6 +116,13 @@ struct Args {
 /// CLI overrides for the ONNX runtime configuration (settings JSON holds
 /// the full surface; these are the knobs worth a flag).
 fn apply_onnx_cli(args: &Args, onnx: &mut termed::config::OnnxConfig) {
+    if let Some(preset) = &args.onnx_preset {
+        // An unknown mode is a hard error at validate() time; keep the
+        // label so the message names what was asked for.
+        if onnx.apply_preset(preset).is_err() {
+            onnx.preset = preset.trim().to_ascii_lowercase();
+        }
+    }
     if let Some(providers) = &args.onnx_providers {
         onnx.execution_providers = providers
             .split(',')
@@ -125,6 +139,8 @@ fn apply_onnx_cli(args: &Args, onnx: &mut termed::config::OnnxConfig) {
     if args.onnx_admin_hacks {
         onnx.memory.admin_opt_in = true;
     }
+    // Individual knob overrides after a preset make it custom.
+    onnx.reconcile_preset();
 }
 
 fn main() -> Result<()> {

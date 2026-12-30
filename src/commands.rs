@@ -32,6 +32,7 @@ pub enum Command {
     Plugins,
     Settings,
     AgentSettings,
+    OnnxRuntimeMode,
     SubAgents,
     Skills,
     FindNext,
@@ -167,6 +168,7 @@ cmds! {
     Plugins, "Plugins: Manage Plugins", "Ctrl+Alt+P";
     Settings, "Preferences: Settings", "Ctrl+,";
     AgentSettings, "Agent: Configure AI Agent", "";
+    OnnxRuntimeMode, "Agent: ONNX Runtime Mode (Preset)", "";
     SubAgents, "Agent: Manage Sub-agents", "";
     Skills, "Skills: Manage Skills", "";
     FindNext, "Edit: Find Next", "F3";

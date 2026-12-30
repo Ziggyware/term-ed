@@ -105,6 +105,7 @@ pub(crate) enum Field {
     OutputTokens,
     AutoContext,
     EmbeddingModel,
+    OnnxPreset,
     OnnxProviders,
     OnnxDeviceId,
     OnnxPrecision,
@@ -267,6 +268,11 @@ const FIELDS: &[(Field, &str, &str)] = &[
         Field::EmbeddingModel,
         "Embedding model",
         "agent.embedding_model",
+    ),
+    (
+        Field::OnnxPreset,
+        "ONNX runtime mode (preset)",
+        "agent.onnx.preset",
     ),
     (
         Field::OnnxProviders,
@@ -1249,6 +1255,40 @@ fn csv(s: &str) -> Vec<String> {
         .map(String::from)
         .collect()
 }
+/// Task-oriented settings group for an agent-config path. The panel is
+/// organized by what the user is trying to do, not config-file order:
+/// the ONNX runtime mode first, its advanced knobs grouped after it.
+fn agent_group(path: &str) -> &'static str {
+    if path == "agent.onnx.preset" {
+        "ONNX Runtime"
+    } else if path.starts_with("agent.onnx.memory.") {
+        "ONNX Advanced · Memory"
+    } else if path.starts_with("agent.onnx.") {
+        "ONNX Advanced"
+    } else if path.starts_with("agent.retrieval.") {
+        "Retrieval"
+    } else {
+        "Agent"
+    }
+}
+
+/// Task-oriented settings group for a global-config path.
+fn global_group(path: &str) -> &'static str {
+    if path.starts_with("editor.") {
+        "Editor"
+    } else if path.starts_with("intellisense.") {
+        "IntelliSense"
+    } else if path.starts_with("ludicrous.") {
+        "Ludicrous AI"
+    } else if path.starts_with("autofix.") {
+        "Unattended fixes"
+    } else if path.starts_with("search.") {
+        "Search"
+    } else {
+        "General"
+    }
+}
+
 fn value(field: Field, a: &AgentConfig) -> String {
     match field {
         Field::Backend => a.backend.clone(),
@@ -1280,6 +1320,7 @@ fn value(field: Field, a: &AgentConfig) -> String {
         Field::StallTimeout => a.stall_timeout_secs.to_string(),
         Field::GeneratedTools => on(a.generated_tools).into(),
         Field::OutputTokens => a.max_output_tokens.to_string(),
+        Field::OnnxPreset => a.onnx.preset.clone(),
         Field::OnnxProviders => {
             if a.onnx.execution_providers.is_empty() {
                 "auto".into()
@@ -1430,6 +1471,9 @@ fn hint(field: Field) -> &'static str {
         }
         Field::OutputTokens => {
             "256–16384 requested completion tokens (max_tokens); inherited workers cannot increase it"
+        }
+        Field::OnnxPreset => {
+            "High-level runtime mode: balanced, max-performance, low-latency, low-memory, battery-saver, deterministic, cpu-only or gpu. Choosing one rewrites the advanced ONNX knobs below; editing any knob by hand switches the mode to custom"
         }
         Field::OnnxProviders => {
             "Comma-separated preference order (cuda, directml, coreml, rocm, openvino, qnn, xnnpack, cpu); empty/auto = best available chain with fallback"
@@ -1784,8 +1828,9 @@ impl App {
                 ] {
                     row(label.into(), description.into());
                 }
-                for &(field, label, _) in GLOBAL_FIELDS {
+                for &(field, label, path) in GLOBAL_FIELDS {
                     let v = global_value(field, &self.preferences);
+                    let modified = v != global_value(field, &Preferences::default());
                     let display = if matches!(field, GlobalField::Theme) && v.is_empty() {
                         self.theme.name.clone()
                     } else if v.is_empty() {
@@ -1793,7 +1838,14 @@ impl App {
                     } else {
                         v
                     };
-                    row(format!("{label}: {display}"), global_field_hint(field));
+                    row(
+                        format!(
+                            "{} · {label}: {display}{}",
+                            global_group(path),
+                            if modified { " ●" } else { "" }
+                        ),
+                        global_field_hint(field),
+                    );
                 }
                 row(
                     "Open User Settings JSON".into(),
@@ -1842,8 +1894,9 @@ impl App {
                         "Helps the main AI choose a specialist".into(),
                     );
                 }
-                for &(field, label, _) in FIELDS.iter().skip(if sub { 2 } else { 0 }) {
+                for &(field, label, path) in FIELDS.iter().skip(if sub { 2 } else { 0 }) {
                     let v = value(field, config);
+                    let modified = v != value(field, &AgentConfig::default());
                     let display = if !sub && v.is_empty() && config.uses_local() {
                         match field {
                             Field::LocalEndpoint => {
@@ -1860,7 +1913,14 @@ impl App {
                     } else {
                         v
                     };
-                    row(format!("{label}: {display}"), field_hint(field));
+                    row(
+                        format!(
+                            "{} · {label}: {display}{}",
+                            agent_group(path),
+                            if modified { " ●" } else { "" }
+                        ),
+                        field_hint(field),
+                    );
                 }
                 if sub {
                     row("Delete Sub-agent…".into(), "Requires confirmation".into());
@@ -1877,6 +1937,19 @@ impl App {
                         ),
                     );
                     row("Show Agent Overwatch".into(),"Task tree, progress, deadlines, terminal results and blockers in the agent panel".into());
+                    row(
+                        "Reset ONNX runtime mode to Balanced".into(),
+                        "Rewrites the advanced ONNX knobs to the balanced preset; admin memory-hack opt-in is preserved".into(),
+                    );
+                    row(
+                        "Reset retrieval settings to defaults".into(),
+                        "Hybrid search, chunking and context budgets back to shipped defaults"
+                            .into(),
+                    );
+                    row(
+                        "Reset agent configuration to defaults".into(),
+                        "Backend, provider, model, ONNX mode and retrieval back to shipped defaults".into(),
+                    );
                     row(
                         "Remove Saved API Key".into(),
                         if crate::credentials::saved_key_exists() {
@@ -2269,7 +2342,7 @@ impl App {
         self.open_palette(PaletteMode::Input);
     }
 
-    fn select_field(&mut self, field: Field, label: &str, sub: bool) -> Result<()> {
+    pub(crate) fn select_field(&mut self, field: Field, label: &str, sub: bool) -> Result<()> {
         let id = self.management.sub_agent.clone().unwrap_or_default();
         if let Some(options) = field_options(field, &self.agent.available) {
             let config = if sub {
@@ -2354,6 +2427,7 @@ impl App {
             } else {
                 &mut prefs.agent
             };
+            let onnx_before = config.onnx.clone();
             match field {
                 Field::ReadOnly => config.read_only = !config.read_only,
                 Field::Plugins => config.plugins = !config.plugins,
@@ -2428,6 +2502,9 @@ impl App {
                     };
                 }
                 _ => unreachable!("toggle set checked above"),
+            }
+            if config.onnx != onnx_before {
+                config.onnx.preset = "custom".into();
             }
             self.save_preferences(prefs)?;
             self.open_palette(if sub {
@@ -2566,6 +2643,27 @@ impl App {
                             self.palette=None;self.show_agent=true;self.focus=crate::app::Focus::Agent;
                         }
                         2 => {
+                            let mut prefs=self.preferences.clone();
+                            prefs.agent.onnx.apply_preset("balanced")?;
+                            self.save_preferences(prefs)?;
+                            self.toast("ONNX runtime mode: balanced",ToastKind::Success);
+                            self.open_palette(mode);
+                        }
+                        3 => {
+                            let mut prefs=self.preferences.clone();
+                            prefs.agent.retrieval = crate::config::RetrievalConfig::default();
+                            self.save_preferences(prefs)?;
+                            self.toast("Retrieval settings reset to defaults",ToastKind::Success);
+                            self.open_palette(mode);
+                        }
+                        4 => {
+                            let mut prefs=self.preferences.clone();
+                            prefs.agent = AgentConfig::default();
+                            self.save_preferences(prefs)?;
+                            self.toast("Agent configuration reset to defaults",ToastKind::Success);
+                            self.open_palette(mode);
+                        }
+                        5 => {
                             if self.agent.is_working()||self.automation.busy(){bail!("Stop the AI turn before removing credentials");}
                             crate::credentials::remove_saved()?;
                             self.toast("Saved API key removed",ToastKind::Success);
@@ -2802,6 +2900,7 @@ fn field_input<'a>(field: Field, trimmed: &'a str, raw: &'a str) -> &'a str {
 }
 
 fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
+    let onnx_before = a.onnx.clone();
     match field {
         Field::Backend => a.backend = input.into(),
         Field::Commands => {
@@ -2880,6 +2979,7 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter a step budget from 1 to 10000"))?
         }
+        Field::OnnxPreset => a.onnx.apply_preset(input)?,
         Field::OnnxProviders => {
             a.onnx.execution_providers = if input.trim().eq_ignore_ascii_case("auto") {
                 Vec::new()
@@ -3096,6 +3196,11 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
         }
         _ => bail!("This setting is a toggle"),
     }
+    // Editing any advanced ONNX knob by hand means the runtime mode is
+    // no longer the named preset: label it custom (knobs stay as set).
+    if !matches!(field, Field::OnnxPreset) && a.onnx != onnx_before {
+        a.onnx.preset = "custom".into();
+    }
     Ok(())
 }
 
@@ -3225,6 +3330,10 @@ fn field_options(field: Field, available: &[crate::agent::AgentSpec]) -> Option<
                 "Run everything the risk policy does not block",
             ),
         ],
+        Field::OnnxPreset => crate::config::OnnxConfig::PRESETS
+            .iter()
+            .map(|(name, description)| opt(name, name, description))
+            .collect(),
         Field::OnnxPrecision => vec![
             opt(
                 "auto",
@@ -3572,6 +3681,7 @@ fn field_kind(field: Field) -> FieldKind {
         },
         Field::AutoContext => FieldKind::Bool,
         Field::EmbeddingModel => FieldKind::Text,
+        Field::OnnxPreset => FieldKind::Enum,
         Field::OnnxProviders => FieldKind::MultiEnum,
         Field::OnnxDeviceId => FieldKind::OptionNumber,
         Field::OnnxPrecision => FieldKind::Enum,

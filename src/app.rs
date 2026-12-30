@@ -1867,6 +1867,15 @@ impl App {
             Plugins => self.open_palette(PaletteMode::Plugins),
             Settings => self.open_palette(PaletteMode::Settings),
             AgentSettings => self.open_palette(PaletteMode::AgentSettings),
+            OnnxRuntimeMode => {
+                if let Err(e) = self.select_field(
+                    crate::management::Field::OnnxPreset,
+                    "ONNX runtime mode (preset)",
+                    false,
+                ) {
+                    self.toast(format!("ONNX runtime mode: {e:#}"), ToastKind::Error);
+                }
+            }
             SubAgents => self.open_palette(PaletteMode::SubAgents),
             Skills => self.open_palette(PaletteMode::Skills),
             Find | Replace => {
