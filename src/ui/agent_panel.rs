@@ -362,7 +362,7 @@ fn align_table(rows: &[Vec<String>], w: usize) -> Vec<String> {
         let widest = widths
             .iter()
             .enumerate()
-            .max_by_key(|(_, &x)| x)
+            .max_by_key(|&(_, &x)| x)
             .map(|(i, _)| i)
             .unwrap_or(0);
         widths[widest] = widths[widest].saturating_sub(1);
