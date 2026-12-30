@@ -481,6 +481,12 @@ pub enum AgentTarget {
     CopyAll,
     /// Toggle the agent panel between docked and full-window.
     Expand,
+    /// Collect and show a read-only local-ONNX diagnostic snapshot.
+    Diagnostics,
+    DiagnosticsModel,
+    OpenOnnxLog,
+    CopyDiagnostics,
+    DismissDiagnostics,
     /// A one-tap starter prompt.
     Suggest(String),
 }
@@ -545,6 +551,10 @@ pub struct App {
     /// Latched modifiers from the touch toolbar.
     pub mods: StickyMods,
     pub agent: Agent,
+    /// Latest on-demand local-ONNX diagnostic snapshot, if requested.
+    pub local_diagnostics: Option<crate::local_server::LocalOnnxDiagnostics>,
+    diagnostics_rx: Option<std::sync::mpsc::Receiver<crate::local_server::LocalOnnxDiagnostics>>,
+    pub diagnostics_loading: bool,
     /// Text selected in the AI chat transcript (absolute transcript rows).
     pub agent_selection: Option<AgentSelection>,
     /// Plain text of the current transcript selection, rebuilt each frame.
@@ -660,6 +670,9 @@ impl App {
             compact: false,
             mods: StickyMods::default(),
             agent: Agent::new(root.clone()),
+            local_diagnostics: None,
+            diagnostics_rx: None,
+            diagnostics_loading: false,
             agent_selection: None,
             agent_selection_text: String::new(),
             agent_transcript_text: String::new(),
@@ -831,6 +844,31 @@ impl App {
         let lsp_changed = self.lsp_poll();
         self.update_search();
         let search_changed = self.pump_search();
+        let mut diagnostics_changed = false;
+        let diagnostic_result = self
+            .diagnostics_rx
+            .as_ref()
+            .map(|rx| rx.try_recv());
+        match diagnostic_result {
+            Some(Ok(report)) => {
+                self.local_diagnostics = Some(report);
+                self.diagnostics_loading = false;
+                self.diagnostics_rx = None;
+                self.agent_expanded = true;
+                self.agent.scroll = 0;
+                diagnostics_changed = true;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.diagnostics_loading = false;
+                self.diagnostics_rx = None;
+                self.toast(
+                    "Local diagnostics stopped without a report",
+                    ToastKind::Error,
+                );
+                diagnostics_changed = true;
+            }
+            _ => {}
+        }
         let before = self.toasts.len();
         self.toasts
             .retain(|t| t.at.elapsed() < Duration::from_millis(3500));
@@ -858,8 +896,10 @@ impl App {
         before != self.toasts.len()
             || lsp_changed
             || search_changed
+            || diagnostics_changed
             || changed
             || !self.terminals.is_empty()
+            || self.diagnostics_loading
     }
 
     pub fn open_file(&mut self, path: &Path) {
@@ -1677,6 +1717,9 @@ impl App {
                 }
             }
             AgentNewChat => {
+                self.local_diagnostics = None;
+                self.diagnostics_loading = false;
+                self.diagnostics_rx = None;
                 self.agent_selection = None;
                 self.agent_selection_text = String::new();
                 self.drag = None;
@@ -1692,6 +1735,56 @@ impl App {
                 self.cancel_automation();
                 self.agent.stop();
                 self.agent.entries.push(agent::Entry::Notice{text:"Stopped this task tree. Partial edits were kept for review; no side effects were automatically retried. Conversation context is preserved—type 'continue' or ask a follow-up to resume.".into(),error:false});
+            }
+            AgentDiagnostics => {
+                self.local_diagnostics = None;
+                self.diagnostics_loading = true;
+                self.show_agent = true;
+                self.agent_expanded = true;
+                self.agent.scroll = 0;
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.diagnostics_rx = Some(rx);
+                let options = self.agent.options.clone();
+                let local = self.agent.local_inference.clone();
+                let endpoint = local
+                    .as_ref()
+                    .map(|local| local.endpoint.clone())
+                    .unwrap_or_else(|| crate::provider::local_endpoint(&options));
+                let requested_model = if let Some(local) = local.as_ref() {
+                    local.requested_model.clone()
+                } else if options.uses_local() || options.provider == "auto" {
+                    self.agent
+                        .model
+                        .clone()
+                        .filter(|model| !model.trim().is_empty())
+                        .or_else(|| {
+                            (!options.model.trim().is_empty()).then(|| options.model.clone())
+                        })
+                        .unwrap_or_default()
+                } else {
+                    // A custom provider's model id is not a local ONNX model
+                    // id. Local failover starts with the built-in default.
+                    String::new()
+                };
+                let log_path = crate::local_server::log_path();
+                if let Err(e) = std::thread::Builder::new()
+                    .name("termed-onnx-diagnostics".into())
+                    .spawn(move || {
+                        let report = crate::local_server::diagnose(
+                            &endpoint,
+                            &requested_model,
+                            &log_path,
+                        );
+                        let _ = tx.send(report);
+                    })
+                {
+                    self.diagnostics_loading = false;
+                    self.diagnostics_rx = None;
+                    self.toast(
+                        format!("Cannot start local diagnostics: {e}"),
+                        ToastKind::Error,
+                    );
+                }
             }
             AgentModel => {
                 if self.agent.models.is_empty() {
@@ -3477,6 +3570,9 @@ impl App {
                         self.preferences = prefs;
                         self.agent.options.model = v.clone();
                         self.agent.set_model(&v);
+                        self.local_diagnostics = None;
+                        self.diagnostics_loading = false;
+                        self.diagnostics_rx = None;
                     }
                 }
                 self.focus = Focus::Agent;
@@ -3510,6 +3606,9 @@ impl App {
                         return;
                     }
                     self.setup_bridge();
+                    self.local_diagnostics = None;
+                    self.diagnostics_loading = false;
+                    self.diagnostics_rx = None;
                     self.agent.start();
                 }
                 self.show_agent = true;
@@ -5550,7 +5649,7 @@ impl App {
 
     /// Keep animating while the agent works (spinners, elapsed time).
     pub fn agent_animating(&self) -> bool {
-        self.agent.is_working() || self.automation.busy()
+        self.agent.is_working() || self.automation.busy() || self.diagnostics_loading
     }
 
     /// An agent changed `path` on disk: show it in the editor as an undoable
@@ -5671,6 +5770,9 @@ impl App {
         } else {
             Vec::new()
         };
+        self.local_diagnostics = None;
+        self.diagnostics_loading = false;
+        self.diagnostics_rx = None;
         self.begin_automation_turn(&text, serde_json::json!({"editor_context":context}));
         self.agent.prompt(&text, context);
     }
@@ -5785,6 +5887,9 @@ impl App {
             }
             AgentTarget::Permission(i, opt) => self.answer_permission(i, Some(&opt)),
             AgentTarget::Retry => {
+                self.local_diagnostics = None;
+                self.diagnostics_loading = false;
+                self.diagnostics_rx = None;
                 self.agent.available = agent::detect_agents();
                 if self.agent.spec.is_none() {
                     self.agent.spec = self.agent.available.first().cloned();
@@ -5804,6 +5909,43 @@ impl App {
                 };
             }
             AgentTarget::Model => self.run(Command::AgentModel),
+            AgentTarget::Diagnostics => self.run(Command::AgentDiagnostics),
+            AgentTarget::DiagnosticsModel => {
+                if self.agent.models.is_empty() {
+                    self.run(Command::AgentSettings);
+                } else {
+                    self.run(Command::AgentModel);
+                }
+            }
+            AgentTarget::OpenOnnxLog => {
+                if let Some(path) = self
+                    .local_diagnostics
+                    .as_ref()
+                    .map(|d| d.log_path.clone())
+                {
+                    self.open_file(&path);
+                } else {
+                    self.toast(
+                        "No ONNX server log file is available; check the documented paths",
+                        ToastKind::Info,
+                    );
+                }
+            }
+            AgentTarget::CopyDiagnostics => {
+                if let Some(report) = self
+                    .local_diagnostics
+                    .as_ref()
+                    .map(crate::local_server::LocalOnnxDiagnostics::report_text)
+                {
+                    self.clipboard.set(report, false);
+                    self.toast("Diagnostic report copied", ToastKind::Success);
+                }
+            }
+            AgentTarget::DismissDiagnostics => {
+                self.local_diagnostics = None;
+                self.diagnostics_loading = false;
+                self.diagnostics_rx = None;
+            }
             AgentTarget::PickAgent => self.run(Command::AgentPick),
             AgentTarget::Settings => self.run(Command::AgentSettings),
             AgentTarget::Stop => self.run(Command::AgentStop),

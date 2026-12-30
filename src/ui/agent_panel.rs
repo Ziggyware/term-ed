@@ -925,6 +925,122 @@ fn stage_rows(
     rows
 }
 
+/// Render the on-demand local inference report without putting it in the
+/// cached transcript entries. Actions are separate rows when the panel is
+/// too narrow for a single button strip.
+fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
+    let pal = &app.theme.palette;
+    let mut rows = Vec::new();
+    rows.push(Row::blank());
+    if app.diagnostics_loading {
+        rows.push(Row::text(
+            format!("{} Diagnosing local ONNX server…", spinner()),
+            Style::default().fg(pal.accent),
+        ));
+        rows.push(Row::text(
+            "This only reads health, model, runtime, and recent log data.",
+            Style::default().fg(pal.popup_dim),
+        ));
+        let label = ellipsize(" Hide ", w);
+        let button_width = width(&label).min(w as u16);
+        rows.push(Row {
+            spans: vec![(label, fgbg(pal.fg, mix(panel_bg, pal.fg, 0.12)))],
+            buttons: vec![(0, button_width, AgentTarget::DismissDiagnostics)],
+            ..Default::default()
+        });
+        return rows;
+    }
+    let Some(report) = app.local_diagnostics.as_ref() else {
+        return rows;
+    };
+    rows.push(Row::text(
+        "Local ONNX diagnostics",
+        bold(Style::default().fg(pal.accent)),
+    ));
+    for line in [
+        format!("Endpoint: {}", report.endpoint),
+        format!("Requested: {}", report.requested_model),
+        format!(
+            "Loaded: {}",
+            report.loaded_model.as_deref().unwrap_or("unknown")
+        ),
+        format!("Health: {}", report.health_status),
+    ] {
+        for wrapped in wrap_text(&line, w) {
+            rows.push(Row::text(wrapped, Style::default().fg(pal.fg)));
+        }
+    }
+    if let Some(error) = report.server_error.as_deref() {
+        for wrapped in wrap_text(&format!("Server error: {error}"), w) {
+            rows.push(Row::text(wrapped, Style::default().fg(pal.error)));
+        }
+    }
+    if let Some(runtime) = report.runtime.as_deref() {
+        for wrapped in wrap_text(&format!("Runtime: {runtime}"), w) {
+            rows.push(Row::text(wrapped, Style::default().fg(pal.popup_dim)));
+        }
+    }
+    if !report.findings.is_empty() {
+        rows.push(Row::text("Findings / next checks:", bold(Style::default().fg(pal.fg))));
+        for finding in &report.findings {
+            for wrapped in wrap_text(&format!("• {finding}"), w) {
+                rows.push(Row::text(wrapped, Style::default().fg(pal.popup_dim)));
+            }
+        }
+    }
+    rows.push(Row::text(
+        format!("Log: {}", report.log_path.display()),
+        Style::default().fg(pal.popup_dim),
+    ));
+    if let Some(error) = report.log_error.as_deref() {
+        for wrapped in wrap_text(&format!("Log read error: {error}"), w) {
+            rows.push(Row::text(wrapped, Style::default().fg(pal.error)));
+        }
+    } else if !report.log_tail.is_empty() {
+        rows.push(Row::text("Recent log (last 12 lines):", bold(Style::default().fg(pal.fg))));
+        for line in report.log_tail.lines() {
+            for wrapped in wrap_text(line, w) {
+                rows.push(Row::text(wrapped, Style::default().fg(pal.popup_dim)));
+            }
+        }
+    }
+
+    // Keep every action usable on a narrow phone panel. Each button gets its
+    // own explicit hit rectangle, just like the permission buttons.
+    let actions = [
+        (" Refresh ", AgentTarget::Diagnostics),
+        (" Open log ", AgentTarget::OpenOnnxLog),
+        (" Change model ", AgentTarget::DiagnosticsModel),
+        (" Copy report ", AgentTarget::CopyDiagnostics),
+        (" Hide ", AgentTarget::DismissDiagnostics),
+    ];
+    let mut row = Row {
+        bg: Some(mix(panel_bg, pal.fg, 0.08)),
+        ..Default::default()
+    };
+    let mut x = 0u16;
+    for (label, target) in actions {
+        let label = ellipsize(label, w);
+        let button_width = width(&label).min(w as u16);
+        if x > 0 && x.saturating_add(button_width) > w as u16 {
+            rows.push(std::mem::take(&mut row));
+            row.bg = Some(mix(panel_bg, pal.fg, 0.08));
+            x = 0;
+        }
+        row.spans.push((
+            label,
+            fgbg(pal.fg, mix(panel_bg, pal.accent, 0.25)),
+        ));
+        row.spans.push((" ".into(), Style::default()));
+        row.buttons.push((x, button_width, target));
+        x = x.saturating_add(button_width).saturating_add(1);
+    }
+    if !row.spans.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
     // AV-81 Agent Face Theatre: sync the troupe from the transcript
@@ -947,6 +1063,15 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let dim = Style::default().fg(pal.popup_dim);
     let mut rows: Vec<Row> = Vec::new();
     let name = a.name();
+    let show_diagnostics = app.diagnostics_loading || app.local_diagnostics.is_some();
+    // These two states otherwise return before the transcript footer. Keep
+    // diagnostics available even before an agent/session has been started.
+    if show_diagnostics
+        && (matches!(a.state, State::NoAgent)
+            || (a.entries.is_empty() && !matches!(a.state, State::Failed(_))))
+    {
+        return diagnostic_rows(&*app, w, panel_bg);
+    }
 
     match &a.state {
         State::NoAgent => {
@@ -1099,6 +1224,9 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         };
         rows.push(Row::text(format!("— {price} · {k} tokens in context"), dim));
     }
+    if show_diagnostics {
+        rows.extend(diagnostic_rows(&*app, w, panel_bg));
+    }
     rows
 }
 
@@ -1153,9 +1281,14 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
             .agent_targets
             .push((Rect::new(nx, inner.y, x - nx, 1), AgentTarget::PickAgent));
     }
-    // Header right side: settings · full transcript copy · new chat ·
-    // expand/restore · close. Button widths come from the labels themselves.
-    let right = " ⚙  📋  + New ⤢ ✕ ";
+    // Header right side: settings · full transcript copy · local diagnostics ·
+    // new chat · expand/restore · close. Button widths come from the labels.
+    let diagnostics_in_header = inner.width >= 64;
+    let right = if diagnostics_in_header {
+        " ⚙  📋  🔍  + New  ⤢  ✕ "
+    } else {
+        " ⚙  📋  + New  ⤢  ✕ "
+    };
     let rx = head.right().saturating_sub(width(right));
     if let Some(label) = app.agent.model_label() {
         // Shorten a provider-qualified model label for compact panels.
@@ -1194,6 +1327,15 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         .agent_targets
         .push((Rect::new(rx, inner.y, width(" 📋 "), 1), AgentTarget::CopyAll));
     let rx = rx + width(" 📋 ");
+    let rx = if diagnostics_in_header {
+        put(buf, rx, inner.y, " 🔍 ", fgbg(pal.fg, head_bg), head.right());
+        app.layout
+            .agent_targets
+            .push((Rect::new(rx, inner.y, width(" 🔍 "), 1), AgentTarget::Diagnostics));
+        rx + width(" 🔍 ")
+    } else {
+        rx
+    };
     put(
         buf,
         rx,
