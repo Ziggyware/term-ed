@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 /// Must match `__version__` in `local_inference/onnx_server.py`.
-pub const SERVER_VERSION: &str = "2.1.2";
+pub const SERVER_VERSION: &str = "2.1.3";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
 const MEMORY_HACKS_SOURCE: &str = include_str!("../local_inference/memory_hacks.py");
 const REQUIREMENTS_SOURCE: &str = include_str!("../local_inference/requirements.txt");
@@ -1066,10 +1066,61 @@ fn diagnostic_findings(
                     Some(loaded) if loaded != requested_model => findings.push(format!(
                         "Loaded model '{loaded}' does not match requested '{requested_model}'; choose the requested model or restart the local server."
                     )),
-                    Some(_) => findings.push(
-                        "The server is healthy and the loaded model matches. If tokens remain silent, inspect generation errors in the recent log and try Stop/Retry."
-                            .to_string(),
-                    ),
+                    Some(_) => {
+                        // A live generation explains silence in the
+                        // chat (slow CPU prefill, a withheld <think>
+                        // block, or steady decode); a retry would
+                        // just queue behind it on the server's
+                        // generation lock.
+                        let generation =
+                            info.get("generation").filter(|g| !g.is_null());
+                        match generation {
+                            Some(gen) => {
+                                let phase = gen
+                                    .get("phase")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("?");
+                                let elapsed = gen
+                                    .get("elapsed_s")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0);
+                                let generated = gen
+                                    .get("generated_tokens")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let in_think = gen
+                                    .get("in_think")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                findings.push(if phase == "prefill" {
+                                    format!(
+                                        "A generation is still prefilling its prompt \
+                                         ({elapsed:.0}s, no token yet) — long contexts \
+                                         process slowly on CPU. The agent stays \
+                                         connected while it runs; wait rather than \
+                                         retrying (a retry queues behind it)."
+                                    )
+                                } else if in_think {
+                                    format!(
+                                        "The model is inside a <think> block \
+                                         ({generated} tokens in {elapsed:.0}s); that \
+                                         text is withheld until the block closes. \
+                                         Wait rather than retrying."
+                                    )
+                                } else {
+                                    format!(
+                                        "A generation is actively decoding \
+                                         ({generated} tokens in {elapsed:.0}s). Wait \
+                                         for it to finish rather than retrying."
+                                    )
+                                });
+                            }
+                            None => findings.push(
+                                "The server is healthy and the loaded model matches. If tokens remain silent, inspect generation errors in the recent log and try Stop/Retry."
+                                    .to_string(),
+                            ),
+                        }
+                    }
                     None => findings.push(
                         "Health is ok but no loaded model was advertised; inspect /models and the server log.".to_string(),
                     ),

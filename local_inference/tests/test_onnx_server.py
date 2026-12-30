@@ -1177,6 +1177,61 @@ class KvEngineTests(unittest.TestCase):
         self.assertTrue(body.rstrip().endswith("data: [DONE]"), body)
         self.assertTrue(handler.close_connection)
 
+    def test_send_json_tolerates_client_abort(self):
+        class DeadWriter:
+            def write(self, _data):
+                raise ConnectionAbortedError(10053, "aborted")
+
+            def flush(self):
+                pass
+
+        handler = onnx_server.Handler.__new__(onnx_server.Handler)
+        handler.wfile = DeadWriter()
+        handler.close_connection = False
+        handler.send_response = lambda *_a, **_k: None
+        handler.send_header = lambda *_a, **_k: None
+        handler.end_headers = lambda: None
+        # WinError 10053 on Windows: a vanished client must log and
+        # close, not raise a traceback out of the handler.
+        handler._send_json(200, {"status": "ok"})
+        self.assertTrue(handler.close_connection)
+
+    def test_stream_keepalive_during_silence(self):
+        import io
+        import time
+
+        class SlowEngine:
+            eos_ids = set()
+
+            def generate_tokens(self, *_args, **_kwargs):
+                time.sleep(0.3)
+                yield 1
+
+            def decode(self, _ids):
+                return ""
+
+        saved = onnx_server.SSE_KEEPALIVE_SECONDS
+        onnx_server.SSE_KEEPALIVE_SECONDS = 0.05
+        self.addCleanup(
+            setattr, onnx_server, "SSE_KEEPALIVE_SECONDS", saved
+        )
+        state = onnx_server.State("fake")
+        state.engine = SlowEngine()
+        handler = onnx_server.Handler.__new__(onnx_server.Handler)
+        handler.wfile = io.BytesIO()
+        handler.close_connection = False
+        handler.send_response = lambda *_a, **_k: None
+        handler.send_header = lambda *_a, **_k: None
+        handler.end_headers = lambda: None
+        handler._chat_stream(
+            state, [1, 2], 8,
+            onnx_server.Sampling(temperature=0.0, top_p=1.0), [], False,
+        )
+        body = handler.wfile.getvalue().decode()
+        self.assertIn(": keepalive", body)
+        self.assertNotIn('"error"', body)
+        self.assertIn("data: [DONE]", body)
+
 
 class EmbeddingFormatTests(unittest.TestCase):
     def test_dimensions_and_encoding_formats(self):
@@ -1260,7 +1315,7 @@ class MemoryHackTests(unittest.TestCase):
             try:
                 status, body = request(port, "GET", "/healthz")
                 payload = json.loads(body)
-                self.assertEqual(payload["version"], "2.1.2")
+                self.assertEqual(payload["version"], onnx_server.__version__)
                 self.assertIn("memory_hacks", payload)
                 self.assertIn("shm_segment", payload)
                 self.assertEqual(payload["shm_segment"], state.shm_path)
