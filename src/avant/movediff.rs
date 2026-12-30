@@ -45,12 +45,12 @@ pub fn move_diff(old: &[String], new: &[String], threshold: f32) -> MoveDiff {
     let mut old_used: Vec<bool> = vec![false; old.len()];
     let mut new_used: Vec<bool> = vec![false; new.len()];
     for (index, line) in old.iter().enumerate() {
-        if let Some(queue) = new_by_text.get_mut(line.as_str()) {
-            if !queue.is_empty() {
-                let matched = queue.remove(0);
-                old_used[index] = true;
-                new_used[matched] = true;
-            }
+        if let Some(queue) = new_by_text.get_mut(line.as_str())
+            && !queue.is_empty()
+        {
+            let matched = queue.remove(0);
+            old_used[index] = true;
+            new_used[matched] = true;
         }
     }
 
@@ -88,7 +88,7 @@ pub fn move_diff(old: &[String], new: &[String], threshold: f32) -> MoveDiff {
             });
         }
     }
-    moves.sort_by(|a, b| a.from.cmp(&b.from));
+    moves.sort_by_key(|a| a.from);
 
     MoveDiff {
         moves,

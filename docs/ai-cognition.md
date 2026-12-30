@@ -2,7 +2,7 @@
 
 This is a second, deliberately separate AI feature set from the twenty
 production-runtime capabilities in [ai-runtime.md](ai-runtime.md) and the
-AV-01…AV-40 experiment suite. Each row below is a distinct operation that
+AV-01…AV-81 experiment suite and the L-01…L-20 ludicrous set. Each row below is a distinct operation that
 requires a language model to infer meaning, intent, or a new artifact. The
 engine does not substitute a hard-coded answer or a deterministic heuristic.
 

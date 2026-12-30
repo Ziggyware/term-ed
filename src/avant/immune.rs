@@ -60,7 +60,12 @@ pub fn signature(tool: &str, kind: &str, message: &str) -> String {
             break;
         }
     }
-    format!("{}|{}|{}", tool.to_ascii_lowercase(), kind.to_ascii_lowercase(), tokens.join(" "))
+    format!(
+        "{}|{}|{}",
+        tool.to_ascii_lowercase(),
+        kind.to_ascii_lowercase(),
+        tokens.join(" ")
+    )
 }
 
 /// Token-set Jaccard similarity over alphanumeric tokens. Shared by
@@ -201,13 +206,25 @@ mod tests {
     #[test]
     fn similar_steps_warn_and_old_failures_decay() {
         let mut museum = Museum::new();
-        museum.record("bash", "timeout", "compile failed after minutes waiting network", 0);
-        let steps = vec!["run bash compile and wait".to_string(), "open a file".to_string()];
+        museum.record(
+            "bash",
+            "timeout",
+            "compile failed after minutes waiting network",
+            0,
+        );
+        let steps = vec![
+            "run bash compile and wait".to_string(),
+            "open a file".to_string(),
+        ];
         let fresh = museum.warn(&steps, 1, 0.05);
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].step, "run bash compile and wait");
         // Same step a year later: similarity largely decayed away.
         let stale = museum.risk_for("run bash compile and wait", 365);
-        assert!(stale < fresh[0].risk * 0.1, "stale {stale} vs fresh {}", fresh[0].risk);
+        assert!(
+            stale < fresh[0].risk * 0.1,
+            "stale {stale} vs fresh {}",
+            fresh[0].risk
+        );
     }
 }

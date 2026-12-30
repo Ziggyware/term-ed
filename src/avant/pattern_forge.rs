@@ -103,10 +103,7 @@ fn matches_at(tokens: &[PatternToken], text: &[char], ti: usize, si: usize) -> b
         PatternToken::Any => si < text.len() && matches_at(tokens, text, ti + 1, si + 1),
         PatternToken::Class(class) => {
             let mut end = si;
-            while end < text.len()
-                && end - si < class.max_run()
-                && class.matches(text[end])
-            {
+            while end < text.len() && end - si < class.max_run() && class.matches(text[end]) {
                 end += 1;
             }
             // One-or-more: try every run length, shortest first.

@@ -43,8 +43,7 @@ fn normalize_step(step: &str) -> String {
             mods.push(modifier.to_string());
         }
     }
-    let modifier_set: std::collections::BTreeSet<&str> =
-        MODIFIER_ORDER.iter().copied().collect();
+    let modifier_set: std::collections::BTreeSet<&str> = MODIFIER_ORDER.iter().copied().collect();
     let keys: Vec<String> = parts
         .iter()
         .filter(|p| !modifier_set.contains(p.as_str()))
@@ -74,7 +73,7 @@ pub fn normalize(chord: &str) -> String {
 
 fn tokens(chord: &str) -> Vec<String> {
     normalize(chord)
-        .split(|c| c == '+' || c == ' ')
+        .split(['+', ' '])
         .filter(|part| !part.is_empty())
         .map(str::to_string)
         .collect()
@@ -202,7 +201,10 @@ mod tests {
     fn conflicts_and_shadows_are_found() {
         let bindings = bindings();
         let conflicts = find_conflicts(&bindings);
-        assert_eq!(conflicts, vec![("save".to_string(), "save-copy".to_string())]);
+        assert_eq!(
+            conflicts,
+            vec![("save".to_string(), "save-copy".to_string())]
+        );
         let shadows = find_shadows(&bindings);
         assert_eq!(
             shadows,
@@ -212,7 +214,10 @@ mod tests {
 
     #[test]
     fn suggestion_skips_blocked_and_prefers_cheap() {
-        let existing = vec![Binding::new("save", "ctrl+s"), Binding::new("quit", "ctrl+q")];
+        let existing = vec![
+            Binding::new("save", "ctrl+s"),
+            Binding::new("quit", "ctrl+q"),
+        ];
         // ctrl+s taken; ctrl+shift+s costs more than ctrl+e.
         let chosen = suggest(&existing, &["ctrl+s", "ctrl+shift+s", "ctrl+e"]).unwrap();
         assert_eq!(chosen, "ctrl+e");

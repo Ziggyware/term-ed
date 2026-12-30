@@ -10,7 +10,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::neon::{render_creature, Neon};
+use crate::neon::{Neon, render_creature};
 use crate::terminal::Terminal;
 use crate::theme::{mix, rgb};
 use crate::ui::util::{ellipsize, fill, put, width};
@@ -100,11 +100,13 @@ impl Dock {
     }
 
     pub fn focused_window(&self) -> Option<&Window> {
-        self.focused.and_then(|id| self.windows.iter().find(|w| w.id == id))
+        self.focused
+            .and_then(|id| self.windows.iter().find(|w| w.id == id))
     }
 
     pub fn focused_window_mut(&mut self) -> Option<&mut Window> {
-        self.focused.and_then(|id| self.windows.iter_mut().find(move |w| w.id == id))
+        self.focused
+            .and_then(|id| self.windows.iter_mut().find(move |w| w.id == id))
     }
 
     /// Focus the next window (cycling).
@@ -113,7 +115,9 @@ impl Dock {
             self.focused = None;
             return;
         }
-        let cur = self.focused.and_then(|id| self.windows.iter().position(|w| w.id == id));
+        let cur = self
+            .focused
+            .and_then(|id| self.windows.iter().position(|w| w.id == id));
         let next = match cur {
             Some(i) => (i + 1) % self.windows.len(),
             None => 0,
@@ -127,7 +131,9 @@ impl Dock {
             self.focused = None;
             return;
         }
-        let cur = self.focused.and_then(|id| self.windows.iter().position(|w| w.id == id));
+        let cur = self
+            .focused
+            .and_then(|id| self.windows.iter().position(|w| w.id == id));
         let next = match cur {
             Some(0) => self.windows.len() - 1,
             Some(i) => i - 1,
@@ -167,7 +173,10 @@ impl Dock {
     /// Dock/undock the focused window to the given edge.
     pub fn dock_focused(&mut self, edge: DockEdge) {
         let Some(id) = self.focused else { return };
-        let currently = self.focused_window().map(|w| w.dock_edge).unwrap_or(DockEdge::None);
+        let currently = self
+            .focused_window()
+            .map(|w| w.dock_edge)
+            .unwrap_or(DockEdge::None);
         let toggling_off = edge == DockEdge::None || edge == currently;
         for w in &mut self.windows {
             if w.id == id {
@@ -187,18 +196,8 @@ impl Dock {
             let ww = w.rect.width.min(area.width);
             let wh = w.rect.height.min(area.height);
             let r = match w.dock_edge {
-                DockEdge::Bottom => Rect::new(
-                    area.x,
-                    area.bottom().saturating_sub(wh),
-                    ww,
-                    wh,
-                ),
-                DockEdge::Right => Rect::new(
-                    area.right().saturating_sub(ww),
-                    area.y,
-                    ww,
-                    wh,
-                ),
+                DockEdge::Bottom => Rect::new(area.x, area.bottom().saturating_sub(wh), ww, wh),
+                DockEdge::Right => Rect::new(area.right().saturating_sub(ww), area.y, ww, wh),
                 DockEdge::Left => Rect::new(area.x, area.y, ww, wh),
                 DockEdge::Top => Rect::new(area.x, area.y, ww, wh),
                 DockEdge::None => w.rect,
@@ -235,7 +234,11 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
     } else {
         mix(theme_bg, Color::White, 0.15)
     };
-    let title_bg = if window.focused { accent } else { mix(theme_bg, Color::Black, 0.35) };
+    let title_bg = if window.focused {
+        accent
+    } else {
+        mix(theme_bg, Color::Black, 0.35)
+    };
 
     // Title bar background.
     for x in r.left()..r.right() {
@@ -258,7 +261,11 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
         r.y,
         &title,
         Style::default()
-            .fg(if window.focused { Color::Black } else { Color::White })
+            .fg(if window.focused {
+                Color::Black
+            } else {
+                Color::White
+            })
             .bg(title_bg)
             .add_modifier(Modifier::BOLD),
         r.right(),
@@ -266,24 +273,25 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
 
     // Controls on the right side of the title bar.
     let controls = if window.focused { " ✕⚓" } else { "  " };
-    let cx = r.right().saturating_sub(width(controls) as u16).max(r.x + 1);
+    let cx = r.right().saturating_sub(width(controls)).max(r.x + 1);
     put(buf, cx, r.y, controls, fgbg(title_bg, title_bg), r.right());
 
     // Border around the window (below title bar, above bottom, sides).
     for x in r.left()..r.right() {
         let under_title = r.y.saturating_add(1);
-        if under_title < r.bottom() {
-            if let Some(c) = buf.cell_mut((x, under_title)) {
-                c.set_symbol("─");
-                c.set_fg(accent);
-            }
+        if under_title < r.bottom()
+            && let Some(c) = buf.cell_mut((x, under_title))
+        {
+            c.set_symbol("─");
+            c.set_fg(accent);
         }
         let by = r.bottom().saturating_sub(1);
-        if by > r.y && by != under_title {
-            if let Some(c) = buf.cell_mut((x, by)) {
-                c.set_symbol("─");
-                c.set_fg(accent);
-            }
+        if by > r.y
+            && by != under_title
+            && let Some(c) = buf.cell_mut((x, by))
+        {
+            c.set_symbol("─");
+            c.set_fg(accent);
         }
     }
     for y in (r.y.saturating_add(2))..r.bottom().saturating_sub(1) {
@@ -292,7 +300,9 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
             c.set_fg(accent);
         }
         let rx = r.right().saturating_sub(1);
-        if rx > r.left() && let Some(c) = buf.cell_mut((rx, y)) {
+        if rx > r.left()
+            && let Some(c) = buf.cell_mut((rx, y))
+        {
             c.set_symbol("│");
             c.set_fg(accent);
         }
@@ -302,14 +312,19 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
         (r.left(), r.y.saturating_add(1), "├"),
         (r.right().saturating_sub(1), r.y.saturating_add(1), "┤"),
         (r.left(), r.bottom().saturating_sub(1), "└"),
-        (r.right().saturating_sub(1), r.bottom().saturating_sub(1), "┘"),
+        (
+            r.right().saturating_sub(1),
+            r.bottom().saturating_sub(1),
+            "┘",
+        ),
     ];
     for (x, y, sym) in corners {
-        if x < r.right() && y < r.bottom() {
-            if let Some(c) = buf.cell_mut((x, y)) {
-                c.set_symbol(sym);
-                c.set_fg(accent);
-            }
+        if x < r.right()
+            && y < r.bottom()
+            && let Some(c) = buf.cell_mut((x, y))
+        {
+            c.set_symbol(sym);
+            c.set_fg(accent);
         }
     }
 
@@ -319,7 +334,10 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
         for dy in 0..2u16 {
             for dx in 0..2u16 {
                 let corners = [
-                    (r.left().saturating_add(dx), r.y.saturating_add(1).saturating_add(dy)),
+                    (
+                        r.left().saturating_add(dx),
+                        r.y.saturating_add(1).saturating_add(dy),
+                    ),
                     (
                         r.right().saturating_sub(dx + 1),
                         r.y.saturating_add(1).saturating_add(dy),
@@ -334,11 +352,14 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
                     ),
                 ];
                 for (x, y) in corners {
-                    if x < r.right() && y < r.bottom() && x >= r.left() && y >= r.top() {
-                        if let Some(c) = buf.cell_mut((x, y)) {
-                            c.set_fg(glow);
-                            c.modifier.insert(Modifier::BOLD);
-                        }
+                    if x < r.right()
+                        && y < r.bottom()
+                        && x >= r.left()
+                        && y >= r.top()
+                        && let Some(c) = buf.cell_mut((x, y))
+                    {
+                        c.set_fg(glow);
+                        c.modifier.insert(Modifier::BOLD);
                     }
                 }
             }
@@ -347,11 +368,7 @@ pub fn render_window_frame(buf: &mut Buffer, window: &Window, neon: &Neon, theme
 }
 
 /// Render a terminal's content into its window's content area.
-pub fn render_terminal_content(
-    buf: &mut Buffer,
-    terminal: &Terminal,
-    neon: &Neon,
-) {
+pub fn render_terminal_content(buf: &mut Buffer, terminal: &Terminal, neon: &Neon) {
     let inner = terminal.inner_rect();
     let content = Rect::new(
         inner.x,
@@ -370,19 +387,17 @@ pub fn render_terminal_content(
     // Subtle neon glow tint over terminal background.
     for y in content.top()..content.bottom() {
         for x in content.left()..content.right() {
-            if let Some((strength, color)) = neon.glow(x, y, content) {
-                if strength > 0.35 {
-                    if let Some(cell) = buf.cell_mut((x, y)) {
-                        let bg = cell.bg;
-                        let (nr, ng, nb) = rgb(color);
-                        let (br, bg_, bb) = rgb(bg);
-                        let blend = |n: u8, b: u8| {
-                            (n as f32 * strength * 0.5 + b as f32 * (1.0 - strength * 0.5))
-                                .round() as u8
-                        };
-                        cell.set_bg(Color::Rgb(blend(nr, br), blend(ng, bg_), blend(nb, bb)));
-                    }
-                }
+            if let Some((strength, color)) = neon.glow(x, y, content)
+                && strength > 0.35
+                && let Some(cell) = buf.cell_mut((x, y))
+            {
+                let bg = cell.bg;
+                let (nr, ng, nb) = rgb(color);
+                let (br, bg_, bb) = rgb(bg);
+                let blend = |n: u8, b: u8| {
+                    (n as f32 * strength * 0.5 + b as f32 * (1.0 - strength * 0.5)).round() as u8
+                };
+                cell.set_bg(Color::Rgb(blend(nr, br), blend(ng, bg_), blend(nb, bb)));
             }
         }
     }
@@ -419,13 +434,13 @@ pub fn render_terminal_content(
                 .left()
                 .saturating_add(width("> "))
                 .saturating_add(width(&terminal.input[..cursor]));
-            if cursor_x < content.right() {
-                if let Some(c) = buf.cell_mut((cursor_x, input_y)) {
-                    c.set_symbol(" ");
-                    c.set_bg(Color::White);
-                    c.set_fg(tbg);
-                    c.modifier.insert(Modifier::BOLD);
-                }
+            if cursor_x < content.right()
+                && let Some(c) = buf.cell_mut((cursor_x, input_y))
+            {
+                c.set_symbol(" ");
+                c.set_bg(Color::White);
+                c.set_fg(tbg);
+                c.modifier.insert(Modifier::BOLD);
             }
         }
         // Living creature in the bottom-right corner of the terminal.
@@ -445,7 +460,10 @@ mod tests {
     fn focus_next_cycles() {
         let mut dock = Dock::new();
         dock.windows.push(Window::default());
-        dock.windows.push(Window { id: 1, ..Default::default() });
+        dock.windows.push(Window {
+            id: 1,
+            ..Default::default()
+        });
         dock.focused = Some(0);
         dock.focus_next();
         assert_eq!(dock.focused, Some(1));

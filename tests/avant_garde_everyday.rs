@@ -33,7 +33,10 @@ fn registry_now_spans_eighty_three_features() {
     assert_eq!(by_id("AV-41").unwrap().name, "Personal Macro Deck");
     assert_eq!(by_id("AV-60").unwrap().name, "Context Link Harvester");
     assert_eq!(by_id("AV-61").unwrap().name, "API Surface Cartographer");
-    assert_eq!(by_id("AV-80").unwrap().name, "Transcript-to-Tasks Extractor");
+    assert_eq!(
+        by_id("AV-80").unwrap().name,
+        "Transcript-to-Tasks Extractor"
+    );
     assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
     assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
     assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
@@ -78,7 +81,10 @@ fn macros_expand_and_keymaps_avoid_shadows() {
         find_shadows(&bindings),
         vec![("prefix".to_string(), "sequence".to_string())]
     );
-    let existing = vec![Binding::new("save", "ctrl+s"), Binding::new("quit", "ctrl+q")];
+    let existing = vec![
+        Binding::new("save", "ctrl+s"),
+        Binding::new("quit", "ctrl+q"),
+    ];
     assert_eq!(
         suggest(&existing, &["ctrl+s", "ctrl+e"]).as_deref(),
         Some("ctrl+e")
@@ -91,7 +97,10 @@ fn gestures_reading_and_voice_are_input_surfaces() {
     let left: Vec<(f32, f32)> = (0..10).map(|i| (290.0 - i as f32 * 7.0, 9.0)).collect();
     let templates = vec![
         StrokeTemplate::new("next", (0..10).map(|i| (i as f32 * 10.0, 0.0)).collect()),
-        StrokeTemplate::new("previous", (0..10).map(|i| (90.0 - i as f32 * 10.0, 0.0)).collect()),
+        StrokeTemplate::new(
+            "previous",
+            (0..10).map(|i| (90.0 - i as f32 * 10.0, 0.0)).collect(),
+        ),
     ];
     assert_eq!(recognize(&right, &templates).unwrap().0, "next");
     assert_eq!(recognize(&left, &templates).unwrap().0, "previous");
@@ -145,8 +154,18 @@ fn clipboard_snippets_notes_links_and_errors_compose() {
 fn recall_inbox_focus_and_reading_queue_run_the_day() {
     let mut deck = Deck::new();
     deck.add(Card::new("save-all", "Save all files?", "Ctrl+K S", 0));
-    assert_eq!(deck.review("save-all", Grade::Good, 0).unwrap().interval_days, 1);
-    assert_eq!(deck.review("save-all", Grade::Good, 1).unwrap().interval_days, 6);
+    assert_eq!(
+        deck.review("save-all", Grade::Good, 0)
+            .unwrap()
+            .interval_days,
+        1
+    );
+    assert_eq!(
+        deck.review("save-all", Grade::Good, 1)
+            .unwrap()
+            .interval_days,
+        6
+    );
     assert_eq!(deck.due_count(1), 0);
     assert_eq!(deck.due_count(7), 1);
 
@@ -159,7 +178,10 @@ fn recall_inbox_focus_and_reading_queue_run_the_day() {
     assert_eq!(next, vec![urgent.as_str(), task.as_str()]);
 
     let mut sprint = FocusSprint::new("tests", 25, 5, 2);
-    assert_eq!(sprint.tick(25), vec![SprintEvent::BreakStarted { cycle: 1 }]);
+    assert_eq!(
+        sprint.tick(25),
+        vec![SprintEvent::BreakStarted { cycle: 1 }]
+    );
     sprint.park_distraction("check email");
     assert_eq!(sprint.distractions.len(), 1);
 

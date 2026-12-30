@@ -327,11 +327,7 @@ impl Document {
                 .archive_stamp
                 .clone()
                 .context("Reopen the ZIP member before saving")?;
-            self.archive_stamp = Some(crate::archive::write_member(
-                &member,
-                &stamp,
-                &encoded,
-            )?);
+            self.archive_stamp = Some(crate::archive::write_member(&member, &stamp, &encoded)?);
         } else {
             ensure_text_target(&path)?;
             if let Some(parent) = path.parent()
@@ -340,8 +336,7 @@ impl Document {
             {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&path, &encoded)
-                .with_context(|| format!("writing {}", path.display()))?;
+            fs::write(&path, &encoded).with_context(|| format!("writing {}", path.display()))?;
         }
         self.saved_text = baseline;
         self.saved_rev = self.rev;

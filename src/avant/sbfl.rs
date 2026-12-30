@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(ranking[0].0, "a");
         assert_eq!(ranking[1].0, "b");
         assert!((ranking[0].1 - 0.8165).abs() < 1e-3);
-        assert!((ranking[2].1 - 0.7071).abs() < 1e-3);
+        assert!((ranking[2].1 - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3);
         // e covered only by passing tests: not ranked.
         assert!(!ranking.iter().any(|(line, _)| line == "e"));
     }

@@ -89,7 +89,10 @@ impl PermissionPolicy {
         } else if result.score >= self.block_threshold {
             PermissionVerdict::Block {
                 score: result.score,
-                reason: format!("Execution blocked: {} (risk: {:.2})", rationale, result.score),
+                reason: format!(
+                    "Execution blocked: {} (risk: {:.2})",
+                    rationale, result.score
+                ),
             }
         } else {
             PermissionVerdict::PromptUser {
@@ -138,7 +141,10 @@ impl PermissionPolicy {
         } else if result.score >= self.block_threshold {
             PermissionVerdict::Block {
                 score: result.score,
-                reason: format!("Execution blocked: {} (risk: {:.2})", rationale, result.score),
+                reason: format!(
+                    "Execution blocked: {} (risk: {:.2})",
+                    rationale, result.score
+                ),
             }
         } else {
             PermissionVerdict::PromptUser {
@@ -182,10 +188,7 @@ impl PermissionPolicy {
         } else if result.score >= self.block_threshold {
             PermissionVerdict::Block {
                 score: result.score,
-                reason: format!(
-                    "Write blocked: {} (risk: {:.2})",
-                    rationale, result.score
-                ),
+                reason: format!("Write blocked: {} (risk: {:.2})", rationale, result.score),
             }
         } else {
             PermissionVerdict::PromptUser {
@@ -235,7 +238,10 @@ impl ModelSelector {
             }),
         };
 
-        match self.engine.ask_choice("Select replacement model", &pool, &ctx) {
+        match self
+            .engine
+            .ask_choice("Select replacement model", &pool, &ctx)
+        {
             Ok(res) => Some(res.selected),
             Err(_) => pool.first().cloned(),
         }

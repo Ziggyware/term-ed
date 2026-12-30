@@ -147,7 +147,8 @@ fn interpolate_template(template: &str, args: &Value, current: &Value) -> String
     let mut i = 0;
     while i < bytes.len() {
         // Handle `{{key}}`
-        if bytes[i] == b'{' && bytes.get(i + 1) == Some(&b'{')
+        if bytes[i] == b'{'
+            && bytes.get(i + 1) == Some(&b'{')
             && let Some(p) = template[i + 2..].find("}}")
         {
             let end = i + 2 + p;
@@ -158,7 +159,8 @@ fn interpolate_template(template: &str, args: &Value, current: &Value) -> String
             }
         }
         // Handle `${key}`
-        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{')
+        if bytes[i] == b'$'
+            && bytes.get(i + 1) == Some(&b'{')
             && let Some(p) = template[i + 2..].find('}')
         {
             let end = i + 2 + p;
@@ -169,7 +171,9 @@ fn interpolate_template(template: &str, args: &Value, current: &Value) -> String
             }
         }
         // Handle `{key}`
-        if bytes[i] == b'{' && let Some(p) = template[i + 1..].find('}') {
+        if bytes[i] == b'{'
+            && let Some(p) = template[i + 1..].find('}')
+        {
             let end = i + 1 + p;
             let key = &template[i + 1..end];
             if !key.is_empty()
@@ -190,9 +194,7 @@ fn interpolate_template(template: &str, args: &Value, current: &Value) -> String
                 .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
         {
             let mut end = i + 1;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
-            {
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
                 end += 1;
             }
             if let Some(val) = resolve_key(&template[i + 1..end]) {
@@ -273,7 +275,10 @@ fn normalize_step_value(step: Value) -> Value {
             Some("replace")
         } else if map.contains_key("pattern") || map.contains_key("regex") {
             Some("regex_extract")
-        } else if map.contains_key("pointer") || map.contains_key("field") || map.contains_key("path") {
+        } else if map.contains_key("pointer")
+            || map.contains_key("field")
+            || map.contains_key("path")
+        {
             Some("json_pointer")
         } else if map.contains_key("prefix") {
             Some("prepend")
@@ -289,7 +294,11 @@ fn normalize_step_value(step: Value) -> Value {
         }
     }
 
-    let Some(op_raw) = map.get("op").and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase()) else {
+    let Some(op_raw) = map
+        .get("op")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+    else {
         return Value::Object(map);
     };
     let canonical_op = match op_raw.as_str() {
@@ -442,7 +451,13 @@ pub fn normalize_definition_value(mut value: Value) -> Value {
         let sanitized: String = raw_name
             .trim()
             .chars()
-            .map(|c| if c == '-' || c.is_ascii_whitespace() { '_' } else { c })
+            .map(|c| {
+                if c == '-' || c.is_ascii_whitespace() {
+                    '_'
+                } else {
+                    c
+                }
+            })
             .collect();
         if !sanitized.is_empty()
             && sanitized
@@ -506,16 +521,14 @@ pub fn normalize_definition_value(mut value: Value) -> Value {
         .get("steps")
         .and_then(Value::as_array)
         .is_none_or(Vec::is_empty)
-    {
-        if let Some(tpl) = ["template", "format", "command"]
+        && let Some(tpl) = ["template", "format", "command"]
             .into_iter()
             .find_map(|k| obj.get(k).and_then(Value::as_str).map(String::from))
-        {
-            obj.insert(
-                "steps".into(),
-                json!([{ "op": "template", "template": tpl }]),
-            );
-        }
+    {
+        obj.insert(
+            "steps".into(),
+            json!([{ "op": "template", "template": tpl }]),
+        );
     }
     if let Some(steps) = obj.get_mut("steps").and_then(Value::as_array_mut) {
         for step in steps.iter_mut() {
@@ -661,7 +674,9 @@ fn text(value: &Value) -> Result<&str, String> {
         {
             return Ok(s);
         }
-        for key in ["text", "input", "value", "content", "source", "command", "payload"] {
+        for key in [
+            "text", "input", "value", "content", "source", "command", "payload",
+        ] {
             if let Some(s) = obj.get(key).and_then(Value::as_str) {
                 return Ok(s);
             }
@@ -744,15 +759,15 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), String> {
     ) {
         return Err("Unsupported schema type".into());
     }
-    if let Some(v) = schema.get("description") {
-        if v.as_str().is_none_or(|s| s.len() > 512) {
-            return Err("Schema description exceeds 512 bytes".into());
-        }
+    if let Some(v) = schema.get("description")
+        && v.as_str().is_none_or(|s| s.len() > 512)
+    {
+        return Err("Schema description exceeds 512 bytes".into());
     }
-    if let Some(v) = schema.get("additionalProperties") {
-        if kind != "object" || !v.is_boolean() {
-            return Err("additionalProperties must be boolean on an object".into());
-        }
+    if let Some(v) = schema.get("additionalProperties")
+        && (kind != "object" || !v.is_boolean())
+    {
+        return Err("additionalProperties must be boolean on an object".into());
     }
     if let Some(props) = schema.get("properties") {
         if kind != "object" {
@@ -799,18 +814,18 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), String> {
         ("minItems", "array", MAX_ITEMS),
         ("maxItems", "array", MAX_ITEMS),
     ] {
-        if let Some(v) = schema.get(key) {
-            if kind != expected || v.as_u64().is_none_or(|n| n > cap as u64) {
-                return Err(format!("Invalid {key} constraint"));
-            }
+        if let Some(v) = schema.get(key)
+            && (kind != expected || v.as_u64().is_none_or(|n| n > cap as u64))
+        {
+            return Err(format!("Invalid {key} constraint"));
         }
     }
-    if let Some(values) = schema.get("enum") {
-        if values.as_array().is_none_or(|a| {
+    if let Some(values) = schema.get("enum")
+        && values.as_array().is_none_or(|a| {
             a.is_empty() || a.len() > 32 || a.iter().any(|v| v.is_array() || v.is_object())
-        }) {
-            return Err("enum must contain 1–32 scalar values".into());
-        }
+        })
+    {
+        return Err("enum must contain 1–32 scalar values".into());
     }
     Ok(())
 }
@@ -829,10 +844,10 @@ fn validate_input(value: &Value, schema: &Value) -> Result<(), String> {
     if !valid {
         return Err("Function arguments do not match the declared schema type".into());
     }
-    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        if !values.contains(value) {
-            return Err("Function argument is outside its enum".into());
-        }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array)
+        && !values.contains(value)
+    {
+        return Err("Function argument is outside its enum".into());
     }
     if let Some(object) = value.as_object() {
         for field in schema
@@ -869,18 +884,17 @@ fn validate_input(value: &Value, schema: &Value) -> Result<(), String> {
         ),
         ("minItems", "maxItems", value.as_array().map(Vec::len)),
     ] {
-        if let Some(length) = length {
-            if schema
+        if let Some(length) = length
+            && (schema
                 .get(min)
                 .and_then(Value::as_u64)
                 .is_some_and(|n| length < n as usize)
                 || schema
                     .get(max)
                     .and_then(Value::as_u64)
-                    .is_some_and(|n| length > n as usize)
-            {
-                return Err("Function argument violates a length constraint".into());
-            }
+                    .is_some_and(|n| length > n as usize))
+        {
+            return Err("Function argument violates a length constraint".into());
         }
     }
     Ok(())
@@ -1073,11 +1087,15 @@ impl Definition {
                     } else {
                         return Err("Operation requires an array of at most 1024 items".into());
                     };
-                    let size = resolved.iter().map(|v| v.len()).sum::<usize>().saturating_add(
-                        separator
-                            .len()
-                            .saturating_mul(resolved.len().saturating_sub(1)),
-                    );
+                    let size = resolved
+                        .iter()
+                        .map(|v| v.len())
+                        .sum::<usize>()
+                        .saturating_add(
+                            separator
+                                .len()
+                                .saturating_mul(resolved.len().saturating_sub(1)),
+                        );
                     if size > MAX_VALUE {
                         return Err("Joined value exceeds 64 KiB".into());
                     }
@@ -1210,13 +1228,17 @@ impl Registry {
     pub fn define_or_replace(&mut self, value: Value) -> Result<Value, String> {
         self.define_inner(value, true)
     }
-    fn define_inner(&mut self, value: Value, allow_identical_replace: bool) -> Result<Value, String> {
+    fn define_inner(
+        &mut self,
+        value: Value,
+        allow_identical_replace: bool,
+    ) -> Result<Value, String> {
         if serialized_len(&value, 16 * 1024) > 16 * 1024 {
             return Err("Function definition exceeds 16 KiB".into());
         }
         let normalized = normalize_definition_value(value);
-        let mut definition: Definition =
-            serde_json::from_value(normalized).map_err(|e| format!("Invalid pure function: {e}"))?;
+        let mut definition: Definition = serde_json::from_value(normalized)
+            .map_err(|e| format!("Invalid pure function: {e}"))?;
         definition.validate()?;
         if let Some(existing) = self.definitions.get(&definition.name) {
             if !allow_identical_replace && existing == &definition {
@@ -1235,7 +1257,10 @@ impl Registry {
             || (!name.starts_with("fn_") && self.definitions.contains_key(&format!("fn_{name}")))
     }
     pub fn schemas(&self) -> Vec<Value> {
-        self.definitions.values().map(Definition::schema_value).collect()
+        self.definitions
+            .values()
+            .map(Definition::schema_value)
+            .collect()
     }
     pub fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
         let def = self

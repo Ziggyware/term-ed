@@ -1,9 +1,7 @@
 //! Integration tests for AV-82 Paper Post Couriers
 //! (docs/avant-garde-paper-post.md) and the eighty-three-feature registry.
 
-use termed::avant::paper_post::{
-    CourierSnap, HOLES, courier_route, sheet_footer, sheet_header,
-};
+use termed::avant::paper_post::{CourierSnap, HOLES, courier_route, sheet_footer, sheet_header};
 use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
 
@@ -63,7 +61,11 @@ fn couriers_haul_the_envelope_from_post_to_lead() {
         carrying: false,
     }];
     let row = courier_route("post", &done, "termed", 42.0).unwrap();
-    assert_eq!(pos(&row), row.find("termed").unwrap() - 1, "{row}");
+    assert_eq!(
+        pos(&row),
+        row[..row.find("termed").unwrap()].chars().count() - 1,
+        "{row}"
+    );
 
     // No couriers on the route: no postcard row at all.
     assert!(courier_route("post", &[], "termed", 1.0).is_none());

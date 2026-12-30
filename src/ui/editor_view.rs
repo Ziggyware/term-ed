@@ -266,12 +266,12 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         if intel_cfg.semantic_tokens {
             for token in intel_semantic.iter().filter(|t| t.line == line) {
                 let color = match token.token_type {
-                    0 | 8 => pal.accent,        // namespace / interface-ish
-                    1..=7 => pal.warning,       // types
-                    12 | 13 => pal.success,     // function / method
-                    14 => pal.error,            // macro
-                    15 => pal.accent,           // keyword
-                    20 => pal.warning,          // number
+                    0 | 8 => pal.accent,    // namespace / interface-ish
+                    1..=7 => pal.warning,   // types
+                    12 | 13 => pal.success, // function / method
+                    14 => pal.error,        // macro
+                    15 => pal.accent,       // keyword
+                    20 => pal.warning,      // number
                     _ => continue,
                 };
                 for dc in token.col..token.col + token.len {
@@ -303,7 +303,14 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                     2 => ("⚠", pal.warning),
                     _ => ("ℹ", pal.accent),
                 };
-                put(buf, marker_x, y, sym, Style::default().fg(color), gutter.right());
+                put(
+                    buf,
+                    marker_x,
+                    y,
+                    sym,
+                    Style::default().fg(color),
+                    gutter.right(),
+                );
             }
             if intel_cfg.diagnostics_underline {
                 for diag in intel_diags
@@ -692,10 +699,7 @@ fn reference_ranges(e: &Editor, h: usize) -> Vec<(usize, usize)> {
         for (byte, _) in text.match_indices(word.as_str()) {
             char_idx += text[scanned_to..byte].chars().count();
             scanned_to = byte;
-            let before = text[..byte]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !is_word(c));
+            let before = text[..byte].chars().next_back().is_none_or(|c| !is_word(c));
             let after = text[byte + word.len()..]
                 .chars()
                 .next()

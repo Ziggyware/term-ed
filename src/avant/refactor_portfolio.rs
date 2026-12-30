@@ -54,8 +54,7 @@ fn better(
             && (candidate_state.1 < incumbent_state.1
                 || (candidate_state.1 == incumbent_state.1
                     && (candidate_state.0 < incumbent_state.0
-                        || (candidate_state.0 == incumbent_state.0
-                            && candidate.1 < incumbent.1)))))
+                        || (candidate_state.0 == incumbent_state.0 && candidate.1 < incumbent.1)))))
 }
 
 fn prune(states: &mut BTreeMap<State, (u32, Vec<String>)>) {
@@ -69,7 +68,11 @@ fn prune(states: &mut BTreeMap<State, (u32, Vec<String>)>) {
             }
             let (value_a, _) = &states[a];
             let (value_b, _) = &states[b];
-            if b.0 <= a.0 && b.1 <= a.1 && value_b >= value_a && (b.0 < a.0 || b.1 < a.1 || value_b > value_a) {
+            if b.0 <= a.0
+                && b.1 <= a.1
+                && value_b >= value_a
+                && (b.0 < a.0 || b.1 < a.1 || value_b > value_a)
+            {
                 dominated.push(*a);
                 break;
             }

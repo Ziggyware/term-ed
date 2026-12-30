@@ -98,7 +98,10 @@ pub fn expand(body: &str, variables: &BTreeMap<String, String>) -> ExpandedSnipp
     // Stable sort by (is_zero, index, start): mirrors keep their
     // left-to-right order within one tabstop index.
     stops.sort_by_key(|stop| (stop.index == 0, stop.index, stop.start));
-    ExpandedSnippet { text, tabstops: stops }
+    ExpandedSnippet {
+        text,
+        tabstops: stops,
+    }
 }
 
 fn expand_braced(
@@ -152,7 +155,7 @@ pub fn apply_tabstop_edit(snippet: &ExpandedSnippet, index: u32, replacement: &s
     if ranges.is_empty() {
         return snippet.text.clone();
     }
-    ranges.sort_by(|a, b| b.0.cmp(&a.0)); // right-to-left keeps offsets valid
+    ranges.sort_by_key(|b| std::cmp::Reverse(b.0)); // right-to-left keeps offsets valid
     let mut text = snippet.text.clone();
     for (start, end) in ranges {
         text.replace_range(start..end, replacement);

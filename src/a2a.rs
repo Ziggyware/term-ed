@@ -120,11 +120,7 @@ impl AgentCard {
 
     /// The missing capabilities, so a refusal can name them.
     pub fn missing(&self, required: &[String]) -> Vec<String> {
-        required
-            .iter()
-            .filter(|r| !self.has(r))
-            .cloned()
-            .collect()
+        required.iter().filter(|r| !self.has(r)).cloned().collect()
     }
 
     pub fn to_json(&self) -> Value {
@@ -153,7 +149,11 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn new(id: impl Into<String>, agent: impl Into<String>, objective: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        agent: impl Into<String>,
+        objective: impl Into<String>,
+    ) -> Self {
         let now = now_ms();
         Self {
             id: id.into(),
@@ -265,9 +265,9 @@ impl Refusal {
             }
             Self::UnknownTask(id) => format!("no such task: {id}"),
             Self::Duplicate(id) => format!("task {id} already exists"),
-            Self::TooDeep { depth, limit } => format!(
-                "delegation {depth} levels deep would exceed the limit of {limit}"
-            ),
+            Self::TooDeep { depth, limit } => {
+                format!("delegation {depth} levels deep would exceed the limit of {limit}")
+            }
         }
     }
 
@@ -546,9 +546,15 @@ mod tests {
     #[test]
     fn the_ledger_prefers_evicting_finished_work() {
         let mut ledger = Ledger::new(3, 3);
-        ledger.submit(Task::new("a", "", "x").finish("done"), &card(), 0).unwrap();
-        ledger.submit(Task::new("b", "", "x").finish("done"), &card(), 0).unwrap();
-        ledger.submit(Task::new("run", "", "x"), &card(), 0).unwrap();
+        ledger
+            .submit(Task::new("a", "", "x").finish("done"), &card(), 0)
+            .unwrap();
+        ledger
+            .submit(Task::new("b", "", "x").finish("done"), &card(), 0)
+            .unwrap();
+        ledger
+            .submit(Task::new("run", "", "x"), &card(), 0)
+            .unwrap();
         assert_eq!(ledger.len(), 3);
         // Adding a fourth drops a terminal task, not the running one.
         ledger.submit(Task::new("d", "", "x"), &card(), 0).unwrap();
@@ -573,9 +579,7 @@ mod tests {
     #[test]
     fn updating_a_missing_task_is_an_error_not_a_panic() {
         let mut ledger = Ledger::new(4, 2);
-        let err = ledger
-            .update("ghost", |t| t.progress("x"))
-            .unwrap_err();
+        let err = ledger.update("ghost", |t| t.progress("x")).unwrap_err();
         assert_eq!(err, Refusal::UnknownTask("ghost".into()));
     }
 

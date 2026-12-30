@@ -66,7 +66,12 @@ fn windows_get() -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    String::from_utf8(base64::engine::general_purpose::STANDARD.decode(out.stdout).ok()?).ok()
+    String::from_utf8(
+        base64::engine::general_purpose::STANDARD
+            .decode(out.stdout)
+            .ok()?,
+    )
+    .ok()
 }
 
 impl Clipboard {

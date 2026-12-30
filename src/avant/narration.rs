@@ -80,7 +80,7 @@ pub struct NarrationSegment {
 
 fn segment(text: String) -> NarrationSegment {
     let words = text.split_whitespace().count() as u64;
-    let seconds = ((words * 60) + 149) / 150;
+    let seconds = (words * 60).div_ceil(150);
     NarrationSegment {
         text,
         seconds: seconds.max(1),

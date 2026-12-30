@@ -1,7 +1,7 @@
 //! Application state and input handling.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,17 +18,17 @@ use crate::automation::{Automation, Source};
 use crate::clipboard::Clipboard;
 use crate::commands::{COMMANDS, Command};
 use crate::config::Preferences;
+use crate::dock::{Dock, DockEdge, WindowKind};
 use crate::document::{Document, Indent, LineEnding, Selection};
 use crate::editor::Editor;
 use crate::explorer::{self, Explorer};
 use crate::fuzzy;
 use crate::highlight;
 use crate::management::{Edit, Management};
+use crate::neon::{Mood, Neon};
 use crate::plugin::{self, Host as PluginHost};
 use crate::search;
 use crate::skills::Skill;
-use crate::dock::{Dock, DockEdge, WindowKind};
-use crate::neon::{Mood, Neon};
 use crate::terminal::Terminal;
 use crate::theme::{self, ThemeEntry};
 
@@ -398,7 +398,6 @@ struct SearchKey {
     project: PathBuf,
 }
 
-
 /// Screen regions from the last frame, for mouse hit testing.
 #[derive(Default, Clone)]
 pub struct Layout {
@@ -463,7 +462,6 @@ impl AgentSelection {
         }
     }
 }
-
 
 /// Tappable things in the agent panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -626,10 +624,8 @@ impl App {
             max_proposals: preferences.autofix.max_proposals,
         };
         let mut app = Self {
-            image_cell_pixels: crate::graphics::parse_cell_pixels(
-                &preferences.editor.cell_pixels,
-            )
-            .unwrap_or(crate::graphics::DEFAULT_CELL_PIXELS),
+            image_cell_pixels: crate::graphics::parse_cell_pixels(&preferences.editor.cell_pixels)
+                .unwrap_or(crate::graphics::DEFAULT_CELL_PIXELS),
             graphics,
             editors: Vec::new(),
             active: 0,
@@ -762,11 +758,7 @@ impl App {
     /// stats the whole tree, so repeat callers (Quick Open, semantic
     /// search, project review) share one walk per limit.
     fn cached_project_files(&mut self, limit: usize) -> &[String] {
-        if self
-            .project_files
-            .as_ref()
-            .is_none_or(|(l, _)| *l != limit)
-        {
+        if self.project_files.as_ref().is_none_or(|(l, _)| *l != limit) {
             let root = self.explorer.root.clone();
             self.project_files = Some((limit, explorer::project_files(&root, limit)));
         }
@@ -825,7 +817,9 @@ impl App {
     pub fn close_focused_terminal(&mut self) {
         let Some(id) = self.dock.focused else { return };
         self.terminals.retain(|t| t.id != id);
-        self.dock.windows.retain(|w| w.kind != WindowKind::Terminal(id));
+        self.dock
+            .windows
+            .retain(|w| w.kind != WindowKind::Terminal(id));
         // Topmost remaining window inherits focus.
         if let Some(top) = self.dock.windows.last().map(|w| w.id) {
             self.focus_terminal(top);
@@ -841,7 +835,7 @@ impl App {
     /// Background work (highlighting) wants another frame.
     pub fn busy(&self) -> bool {
         self.editor().is_some_and(|e| e.hl_pending)
-        || self.search.job.as_ref().is_some_and(|j| j.running)
+            || self.search.job.as_ref().is_some_and(|j| j.running)
     }
 
     /// Expire old notifications; returns true if anything changed.
@@ -850,10 +844,7 @@ impl App {
         self.update_search();
         let search_changed = self.pump_search();
         let mut diagnostics_changed = false;
-        let diagnostic_result = self
-            .diagnostics_rx
-            .as_ref()
-            .map(|rx| rx.try_recv());
+        let diagnostic_result = self.diagnostics_rx.as_ref().map(|rx| rx.try_recv());
         match diagnostic_result {
             Some(Ok(report)) => {
                 self.local_diagnostics = Some(report);
@@ -881,7 +872,11 @@ impl App {
         // Animate neon creatures and poll terminal output.
         let now = self.neon.t();
         let mut changed = false;
-        self.neon_guardian.tick(now, false, self.focus == Focus::Editor || self.focus == Focus::Terminal);
+        self.neon_guardian.tick(
+            now,
+            false,
+            self.focus == Focus::Editor || self.focus == Focus::Terminal,
+        );
         if self.neon_guardian.mood != Mood::Idle {
             changed = true;
         }
@@ -988,7 +983,10 @@ impl App {
 
     fn paste_targets_input(&self) -> bool {
         self.palette.is_some()
-            || matches!(self.focus, Focus::Agent | Focus::Find | Focus::Search | Focus::Terminal)
+            || matches!(
+                self.focus,
+                Focus::Agent | Focus::Find | Focus::Search | Focus::Terminal
+            )
     }
 
     fn on_paste(&mut self, text: &str) {
@@ -1005,7 +1003,10 @@ impl App {
             // must not submit commands or fall through to the active editor.
             let line = text.trim_end_matches('\n');
             if line.contains('\n') {
-                self.toast("Paste one command at a time into the terminal", ToastKind::Info);
+                self.toast(
+                    "Paste one command at a time into the terminal",
+                    ToastKind::Info,
+                );
             } else if let Some(term) = self.terminals.iter_mut().find(|t| t.focused) {
                 term.insert_text(line);
             }
@@ -1193,7 +1194,10 @@ impl App {
         if self.palette.is_some() {
             if alt && !ctrl {
                 if let KeyCode::Char(letter) = code
-                    && self.palette.as_ref().is_some_and(|p| p.mode == PaletteMode::Commands)
+                    && self
+                        .palette
+                        .as_ref()
+                        .is_some_and(|p| p.mode == PaletteMode::Commands)
                     && let Some(cmd) = crate::commands::menu_command(letter)
                 {
                     self.palette = None;
@@ -1319,8 +1323,9 @@ impl App {
             // Ctrl+Space arrives as Char(' ')+CONTROL under the kitty
             // protocol but as a NUL byte (Char('\0'), modifiers vary) from
             // Windows consoles without it — accept every encoding.
-            (KeyCode::Char(' '), true, false, _)
-            | (KeyCode::Char('\0'), ..) => Some(Command::Completion),
+            (KeyCode::Char(' '), true, false, _) | (KeyCode::Char('\0'), ..) => {
+                Some(Command::Completion)
+            }
             (KeyCode::Char('.'), true, ..) => Some(Command::CodeActions),
             (KeyCode::Char('f'), false, true, true) => Some(Command::FormatDocument),
             (KeyCode::Char('o'), true, true, _) => Some(Command::DocumentSymbols),
@@ -1384,7 +1389,9 @@ impl App {
     fn editor_key(&mut self, code: KeyCode, ctrl: bool, shift: bool, alt: bool) {
         if !ctrl
             && !alt
-            && self.editor().is_some_and(|e| matches!(e.doc.preview, Some(crate::document::Preview::Image(_))))
+            && self
+                .editor()
+                .is_some_and(|e| matches!(e.doc.preview, Some(crate::document::Preview::Image(_))))
         {
             match code {
                 KeyCode::Char('+') | KeyCode::Char('=') => self.run(Command::ImageZoomIn),
@@ -1394,7 +1401,9 @@ impl App {
                 _ => {
                     if let Some(crate::document::Preview::Image(image)) =
                         self.editor_mut().and_then(|e| e.doc.preview.as_mut())
-                    { image.key(code); }
+                    {
+                        image.key(code);
+                    }
                 }
             }
             return;
@@ -1539,12 +1548,12 @@ impl App {
         match code {
             KeyCode::Up => self.explorer.move_selection(-1),
             KeyCode::Down => self.explorer.move_selection(1),
-            KeyCode::PageUp => self.explorer.move_selection(
-                -(self.layout.sidebar_list.height.max(1) as isize),
-            ),
-            KeyCode::PageDown => self.explorer.move_selection(
-                self.layout.sidebar_list.height.max(1) as isize,
-            ),
+            KeyCode::PageUp => self
+                .explorer
+                .move_selection(-(self.layout.sidebar_list.height.max(1) as isize)),
+            KeyCode::PageDown => self
+                .explorer
+                .move_selection(self.layout.sidebar_list.height.max(1) as isize),
             KeyCode::Home => self.explorer.selected = 0,
             KeyCode::End => self.explorer.selected = self.explorer.entries.len().saturating_sub(1),
             KeyCode::Right => self.explorer.expand(),
@@ -1589,7 +1598,10 @@ impl App {
             ImageZoomIn | ImageZoomOut | ImageFit | ImageActualSize => {
                 let (cw, ch) = self.image_cell_pixels;
                 let area = self.layout.text;
-                let (vw, vh) = (u32::from(cw) * u32::from(area.width), u32::from(ch) * u32::from(area.height));
+                let (vw, vh) = (
+                    u32::from(cw) * u32::from(area.width),
+                    u32::from(ch) * u32::from(area.height),
+                );
                 if let Some(crate::document::Preview::Image(image)) =
                     self.editor_mut().and_then(|e| e.doc.preview.as_mut())
                 {
@@ -1654,16 +1666,11 @@ impl App {
                 let had_errors = !errors.is_empty();
                 let mut problems = errors;
                 if untitled > 0 {
-                    problems.push(format!(
-                        "{untitled} untitled buffer(s) still need Save As"
-                    ));
+                    problems.push(format!("{untitled} untitled buffer(s) still need Save As"));
                 }
                 if !problems.is_empty() {
                     self.toast(
-                        format!(
-                            "Save All: {saved} file(s) saved; {}",
-                            problems.join("; ")
-                        ),
+                        format!("Save All: {saved} file(s) saved; {}", problems.join("; ")),
                         if had_errors {
                             ToastKind::Error
                         } else {
@@ -1775,11 +1782,8 @@ impl App {
                 if let Err(e) = std::thread::Builder::new()
                     .name("termed-onnx-diagnostics".into())
                     .spawn(move || {
-                        let report = crate::local_server::diagnose(
-                            &endpoint,
-                            &requested_model,
-                            &log_path,
-                        );
+                        let report =
+                            crate::local_server::diagnose(&endpoint, &requested_model, &log_path);
                         let _ = tx.send(report);
                     })
                 {
@@ -1980,7 +1984,10 @@ impl App {
             CodeActions => self.lsp_code_actions(),
             FormatDocument => {
                 if !self.lsp_format(false) {
-                    self.toast("No language server formatter for this file", ToastKind::Info);
+                    self.toast(
+                        "No language server formatter for this file",
+                        ToastKind::Info,
+                    );
                 }
             }
             DocumentSymbols => self.lsp_document_symbols(),
@@ -1989,13 +1996,19 @@ impl App {
             NextDiagnostic => self.lsp_next_diagnostic(true),
             PrevDiagnostic => self.lsp_next_diagnostic(false),
             GotoTypeDefinition => {
-                let word = self.symbol_under_caret().map(|w| w.text).unwrap_or_default();
+                let word = self
+                    .symbol_under_caret()
+                    .map(|w| w.text)
+                    .unwrap_or_default();
                 if !self.lsp_navigate("textDocument/typeDefinition", &word) {
                     self.goto_definition();
                 }
             }
             GotoImplementation => {
-                let word = self.symbol_under_caret().map(|w| w.text).unwrap_or_default();
+                let word = self
+                    .symbol_under_caret()
+                    .map(|w| w.text)
+                    .unwrap_or_default();
                 if !self.lsp_navigate("textDocument/implementation", &word) {
                     self.goto_definition();
                 }
@@ -2089,16 +2102,41 @@ impl App {
             CopySymbolPath => self.copy_symbol_path(),
             FindRelated => self.find_related(),
             ReviewCode => self.review_project(),
-            ReopenClosedTab | SetupCheck | ModelManager
-            | Completion | Hover | SignatureHelp | CodeActions | FormatDocument
-            | DocumentSymbols | WorkspaceSymbols | Problems | NextDiagnostic
-            | PrevDiagnostic | GotoTypeDefinition | GotoImplementation
-            | IntentCompiler | CounterfactualBranching | ProofCarryingEdits
-            | SemanticTimeMachine | LivingSpecification | AdversarialTwin
-            | CostLatencyOracle | MemoryPalace | SkillForge | WholeRepoRefactor
-            | BugOracle | TestSynthesizer | DependencySurgeon | PerformanceProphet
-            | NaturalLanguageDebugger | ArchitectureCartographer | GhostTelepathy
-            | MeetingToCode | SelfHealingBuild | SovereigntyDashboard => self.run(cmd),
+            ReopenClosedTab
+            | SetupCheck
+            | ModelManager
+            | Completion
+            | Hover
+            | SignatureHelp
+            | CodeActions
+            | FormatDocument
+            | DocumentSymbols
+            | WorkspaceSymbols
+            | Problems
+            | NextDiagnostic
+            | PrevDiagnostic
+            | GotoTypeDefinition
+            | GotoImplementation
+            | IntentCompiler
+            | CounterfactualBranching
+            | ProofCarryingEdits
+            | SemanticTimeMachine
+            | LivingSpecification
+            | AdversarialTwin
+            | CostLatencyOracle
+            | MemoryPalace
+            | SkillForge
+            | WholeRepoRefactor
+            | BugOracle
+            | TestSynthesizer
+            | DependencySurgeon
+            | PerformanceProphet
+            | NaturalLanguageDebugger
+            | ArchitectureCartographer
+            | GhostTelepathy
+            | MeetingToCode
+            | SelfHealingBuild
+            | SovereigntyDashboard => self.run(cmd),
             _ => {}
         }
     }
@@ -2123,10 +2161,9 @@ impl App {
             .filter(|s| !s.trim().is_empty())
         {
             Some(seed) => seed,
-            None => match self
-                .editor()
-                .and_then(|e| crate::code_intel::word_at(&e.doc.line_str(e.cursor().0), e.cursor().1))
-            {
+            None => match self.editor().and_then(|e| {
+                crate::code_intel::word_at(&e.doc.line_str(e.cursor().0), e.cursor().1)
+            }) {
                 Some(w) => w.text,
                 None => {
                     self.toast(
@@ -2255,7 +2292,10 @@ impl App {
         );
         if hits.is_empty() {
             self.toast(
-                format!("Nothing semantically close to that ({} chunks indexed)", index.len()),
+                format!(
+                    "Nothing semantically close to that ({} chunks indexed)",
+                    index.len()
+                ),
                 ToastKind::Info,
             );
             return;
@@ -2376,7 +2416,12 @@ impl App {
         let word = self.symbol_under_caret();
         let (context, word_label) = match &word {
             Some(w) => (
-                format!("`{}` ({}), line {}", w.text, w.kind.label(), self.editor().map(|e| e.cursor().0 + 1).unwrap_or(0)),
+                format!(
+                    "`{}` ({}), line {}",
+                    w.text,
+                    w.kind.label(),
+                    self.editor().map(|e| e.cursor().0 + 1).unwrap_or(0)
+                ),
                 w.text.clone(),
             ),
             None => (
@@ -2443,13 +2488,36 @@ impl App {
             );
         }
         for (title, hint, cmd) in [
-            ("Extract Enclosing Block...", "Pull a function into its own buffer", Command::ExtractBlock),
-            ("Sort Selected Lines", "Case-insensitive, keeps duplicates", Command::SortLines),
-            ("Remove Duplicate Lines", "Keeps the first of each", Command::DedupeLines),
+            (
+                "Extract Enclosing Block...",
+                "Pull a function into its own buffer",
+                Command::ExtractBlock,
+            ),
+            (
+                "Sort Selected Lines",
+                "Case-insensitive, keeps duplicates",
+                Command::SortLines,
+            ),
+            (
+                "Remove Duplicate Lines",
+                "Keeps the first of each",
+                Command::DedupeLines,
+            ),
             ("Find in Files", "Search the project", Command::FindInFiles),
-            ("Toggle Line Comment", "Comment the selection", Command::ToggleComment),
+            (
+                "Toggle Line Comment",
+                "Comment the selection",
+                Command::ToggleComment,
+            ),
         ] {
-            push(title.to_string(), hint, cmd, &mut items, &mut hints, &mut runnable);
+            push(
+                title.to_string(),
+                hint,
+                cmd,
+                &mut items,
+                &mut hints,
+                &mut runnable,
+            );
         }
         self.management.context_commands = runnable;
         self.palette = Some(Palette {
@@ -2457,7 +2525,11 @@ impl App {
             items,
             hints,
             filtered: (0..self.management.context_commands.len())
-                .map(|index| crate::fuzzy::Scored { index, score: 0, positions: Vec::new() })
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
                 .collect(),
             ..Palette::default()
         });
@@ -2566,7 +2638,11 @@ impl App {
             items,
             hints,
             filtered: (0..self.management.locations.len())
-                .map(|index| crate::fuzzy::Scored { index, score: 0, positions: Vec::new() })
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
                 .collect(),
             ..Palette::default()
         });
@@ -2603,7 +2679,11 @@ impl App {
             items,
             hints,
             filtered: (0..1)
-                .map(|index| crate::fuzzy::Scored { index, score: 0, positions: Vec::new() })
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
                 .collect(),
             ..Palette::default()
         });
@@ -2624,8 +2704,6 @@ impl App {
             secret: false,
             target: crate::management::EditTarget::RenameSymbol {
                 word: word.text.clone(),
-                from: word.start,
-                to: word.end,
                 line,
             },
         });
@@ -2664,7 +2742,11 @@ impl App {
         else {
             anyhow::bail!("`{word}` is gone; nothing to rename");
         };
-        let path = e.doc.path.clone().unwrap_or_else(|| PathBuf::from("buffer"));
+        let path = e
+            .doc
+            .path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("buffer"));
         // Move the one materialization into the buffers list and borrow
         // it back for the rewrite below — no second full-text copy.
         let buffers = vec![(path, text)];
@@ -2738,7 +2820,11 @@ impl App {
         self.active = self.editors.len() - 1;
         self.focus = Focus::Editor;
         self.toast(
-            format!("Extracted lines {}–{} into a new buffer", start + 1, end + 1),
+            format!(
+                "Extracted lines {}–{} into a new buffer",
+                start + 1,
+                end + 1
+            ),
             ToastKind::Success,
         );
     }
@@ -2763,7 +2849,10 @@ impl App {
             self.toast("Nothing to change", ToastKind::Info);
             return;
         }
-        let changed = text.split('\n').count().saturating_sub(next.split('\n').count());
+        let changed = text
+            .split('\n')
+            .count()
+            .saturating_sub(next.split('\n').count());
         e.replace_document(&next);
         self.toast(
             if dedupe {
@@ -3156,7 +3245,11 @@ impl App {
                         .enumerate()
                         .map(|(i, o)| {
                             if picker.multi {
-                                format!("{} {}", if picker.checked[i] { "[x]" } else { "[ ]" }, o.label)
+                                format!(
+                                    "{} {}",
+                                    if picker.checked[i] { "[x]" } else { "[ ]" },
+                                    o.label
+                                )
                             } else if o.value == picker.current {
                                 format!("✓ {}", o.label)
                             } else {
@@ -3164,24 +3257,33 @@ impl App {
                             }
                         })
                         .collect();
-                    let mut hints: Vec<String> =
-                        picker.options.iter().map(|o| o.description.clone()).collect();
+                    let mut hints: Vec<String> = picker
+                        .options
+                        .iter()
+                        .map(|o| o.description.clone())
+                        .collect();
                     if picker.multi {
                         items.push("✓ Done — apply selection".into());
-                        hints.push("Apply the checked options (none checked = automatic/all)".into());
+                        hints.push(
+                            "Apply the checked options (none checked = automatic/all)".into(),
+                        );
                     }
                     (items, hints)
                 }
                 None => (Vec::new(), Vec::new()),
             },
             PaletteMode::ContextMenu | PaletteMode::Locations | PaletteMode::Inspect => (
-                self.management.context_commands.iter().map(|c| {
-                    crate::commands::COMMANDS
-                        .iter()
-                        .find(|i| i.cmd == *c)
-                        .map(|i| i.title.to_string())
-                        .unwrap_or_else(|| format!("{c:?}"))
-                }).collect(),
+                self.management
+                    .context_commands
+                    .iter()
+                    .map(|c| {
+                        crate::commands::COMMANDS
+                            .iter()
+                            .find(|i| i.cmd == *c)
+                            .map(|i| i.title.to_string())
+                            .unwrap_or_else(|| format!("{c:?}"))
+                    })
+                    .collect(),
                 Vec::new(),
             ),
         };
@@ -3249,9 +3351,10 @@ impl App {
     fn refilter(&mut self) {
         let Some(p) = &mut self.palette else { return };
         let paths = p.mode == PaletteMode::Files;
-        let already_ranked = p.ranked_query.as_ref().is_some_and(|(q, rp, n)| {
-            *rp == paths && *n == p.items.len() && *q == p.input
-        });
+        let already_ranked = p
+            .ranked_query
+            .as_ref()
+            .is_some_and(|(q, rp, n)| *rp == paths && *n == p.items.len() && *q == p.input);
         if !already_ranked {
             // Appending to the query can only narrow the match set:
             // nucleo scores each item independently of the others, and a
@@ -3309,7 +3412,10 @@ impl App {
     }
 
     fn palette_key(&mut self, code: KeyCode, ctrl: bool) {
-        if self.palette.as_ref().is_some_and(|p| p.mode == PaletteMode::Input)
+        if self
+            .palette
+            .as_ref()
+            .is_some_and(|p| p.mode == PaletteMode::Input)
             && matches!(code, KeyCode::Up | KeyCode::Down)
             && self.step_numeric_edit(code == KeyCode::Up)
         {
@@ -3746,7 +3852,11 @@ impl App {
                         Some(kind @ (b'x' | b'u' | b'U')) => {
                             let rest = &q[i + 2..];
                             let digits: String = if rest.starts_with('{') {
-                                rest[1..].chars().take_while(|c| *c != '}').collect()
+                                rest.strip_prefix('{')
+                                    .unwrap_or(rest)
+                                    .chars()
+                                    .take_while(|c| *c != '}')
+                                    .collect()
                             } else {
                                 let n = match kind {
                                     b'x' => 2,
@@ -3793,11 +3903,7 @@ impl App {
     /// position right after a line's '\n' is a slice artifact (the
     /// whole-text scan has no match there — that is the next line's
     /// start) and is neither counted nor pushed.
-    fn scan_find_matches(
-        matches: &mut Vec<(usize, usize)>,
-        rope: &ropey::Rope,
-        re: &Regex,
-    ) {
+    fn scan_find_matches(matches: &mut Vec<(usize, usize)>, rope: &ropey::Rope, re: &Regex) {
         fn scan_line(
             matches: &mut Vec<(usize, usize)>,
             line: &str,
@@ -4099,7 +4205,9 @@ impl App {
         self.find.visible = false;
         self.search.visible = true;
         self.search.replace = replace;
-        if replace { self.search.options.content = true; }
+        if replace {
+            self.search.options.content = true;
+        }
         if self.focus != Focus::Search {
             if let Some(e) = self.editor() {
                 let text = e.selected_text();
@@ -4180,13 +4288,16 @@ impl App {
     /// Schedule a debounced search. No filesystem work or worker join occurs
     /// on the UI thread. Every new keystroke cancels the previous generation.
     pub fn update_search(&mut self) {
-        if !self.search.visible { return; }
+        if !self.search.visible {
+            return;
+        }
         let q = self.search_query();
         let mut versions = self.editors.len() as u64;
         for e in &self.editors {
             if let Some(p) = &e.doc.path {
                 let mut h = DefaultHasher::new();
-                p.hash(&mut h); e.doc.version.hash(&mut h);
+                p.hash(&mut h);
+                e.doc.version.hash(&mut h);
                 versions = versions.rotate_left(9) ^ h.finish();
             }
         }
@@ -4199,10 +4310,18 @@ impl App {
                 _ => self.search.limit_error = true,
             }
         }
-        let key = SearchKey { query: q, filters: self.search.filter.clone(),
-            dirs: self.search.dirs.clone(), root: self.search.root.clone(),
-            options: self.search.options, versions, project: self.explorer.root.clone() };
-        if self.search.key.as_ref() == Some(&key) { return; }
+        let key = SearchKey {
+            query: q,
+            filters: self.search.filter.clone(),
+            dirs: self.search.dirs.clone(),
+            root: self.search.root.clone(),
+            options: self.search.options,
+            versions,
+            project: self.explorer.root.clone(),
+        };
+        if self.search.key.as_ref() == Some(&key) {
+            return;
+        }
         self.search.job = None; // Drop cancels, never joins.
         self.search.key = Some(key);
         self.search.results = search::Results::default();
@@ -4215,7 +4334,10 @@ impl App {
         self.search.root_path = search::resolve_root(&self.explorer.root, &self.search.root);
         self.search.missing_root = false;
         self.search.pending_since = Some(Instant::now());
-        if self.search.limit_error || self.search.query.is_empty() || !self.search.options.any_target() {
+        if self.search.limit_error
+            || self.search.query.is_empty()
+            || !self.search.options.any_target()
+        {
             self.search.pending_since = None;
             return;
         }
@@ -4223,25 +4345,43 @@ impl App {
             self.search.error = true;
             self.search.error_message = Some(e.to_string());
             self.search.pending_since = None;
-            return;
         }
         // The event loop starts this generation after 120 ms of quiet typing.
         // No sleep or filesystem scan happens in the key handler.
     }
 
     fn start_search_if_due(&mut self) {
-        let Some(at) = self.search.pending_since else { return; };
-        if at.elapsed() < Duration::from_millis(120) { return; }
-        let Some(key) = &self.search.key else { return; };
-        let overrides = self.editors.iter().filter_map(|e| {
-            (!e.doc.is_read_only()).then_some(e.doc.path.as_ref()?)
-                .map(|p| (p.clone(), e.doc.rope.to_string()))
-        }).collect();
+        let Some(at) = self.search.pending_since else {
+            return;
+        };
+        if at.elapsed() < Duration::from_millis(120) {
+            return;
+        }
+        let Some(key) = &self.search.key else {
+            return;
+        };
+        let overrides = self
+            .editors
+            .iter()
+            .filter_map(|e| {
+                (!e.doc.is_read_only())
+                    .then_some(e.doc.path.as_ref()?)
+                    .map(|p| (p.clone(), e.doc.rope.to_string()))
+            })
+            .collect();
         let filter = search::FilterSet::parse_parts(&key.dirs, &key.filters);
-        match search::search_async(&self.search.root_path, &key.query, &filter,
-            &overrides, key.options) {
+        match search::search_async(
+            &self.search.root_path,
+            &key.query,
+            &filter,
+            &overrides,
+            key.options,
+        ) {
             Ok(job) => self.search.job = Some(job),
-            Err(e) => { self.search.error = true; self.search.error_message = Some(e.to_string()); }
+            Err(e) => {
+                self.search.error = true;
+                self.search.error_message = Some(e.to_string());
+            }
         }
         self.search.pending_since = None;
     }
@@ -4249,7 +4389,9 @@ impl App {
     /// Nonblocking progress/result delivery, including a bounded merge budget.
     pub fn pump_search(&mut self) -> bool {
         self.start_search_if_due();
-        let Some(job) = &mut self.search.job else { return false; };
+        let Some(job) = &mut self.search.job else {
+            return false;
+        };
         let changed = job.pump(&mut self.search.results);
         if changed {
             self.search.rows_version = self.search.rows_version.wrapping_add(1);
@@ -4259,7 +4401,9 @@ impl App {
             self.search.error_message = Some(error.clone());
             self.search.missing_root = error.starts_with("Folder does not exist:");
         }
-        if self.search.selected.is_none() { self.search.selected = self.first_search_hit(); }
+        if self.search.selected.is_none() {
+            self.search.selected = self.first_search_hit();
+        }
         changed
     }
 
@@ -4279,31 +4423,81 @@ impl App {
     }
 
     pub fn search_progress_label(&self) -> String {
-        if self.search.limit_error { return "Result limit must be 1–100000".into(); }
-        if let Some(e) = &self.search.error_message { return format!("Search error: {e}"); }
-        if !self.search.options.any_target() { return "Choose content, file names, or directory names".into(); }
-        if self.search.query.is_empty() { return "Search content, file names, and directory names".into(); }
+        if self.search.limit_error {
+            return "Result limit must be 1–100000".into();
+        }
+        if let Some(e) = &self.search.error_message {
+            return format!("Search error: {e}");
+        }
+        if !self.search.options.any_target() {
+            return "Choose content, file names, or directory names".into();
+        }
+        if self.search.query.is_empty() {
+            return "Search content, file names, and directory names".into();
+        }
         let p = self.search.job.as_ref().map(|j| &j.progress);
         let scanned = p.map_or(self.search.results.scanned, |p| p.scanned);
         let visited = p.map_or(self.search.results.visited, |p| p.visited);
         if self.search_running() {
-            let spinner = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"];
-            let frame = self.search.job.as_ref().map_or(0, |j| (j.elapsed().as_millis() / 100) as usize % spinner.len());
+            let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let frame = self.search.job.as_ref().map_or(0, |j| {
+                (j.elapsed().as_millis() / 100) as usize % spinner.len()
+            });
             let current = p.map(|p| p.current.as_str()).unwrap_or("");
-            return format!("{} Searching · {} results · {} files · {}", spinner[frame], self.search.results.matches, scanned, current);
+            return format!(
+                "{} Searching · {} results · {} files · {}",
+                spinner[frame], self.search.results.matches, scanned, current
+            );
         }
         if let Some(job) = &self.search.job
-            && job.is_cancelled() && !self.search.results.truncated {
-            return format!("Stopped · {} partial results · {} files scanned", self.search.results.matches, scanned);
+            && job.is_cancelled()
+            && !self.search.results.truncated
+        {
+            return format!(
+                "Stopped · {} partial results · {} files scanned",
+                self.search.results.matches, scanned
+            );
         }
-        let mut label = format!("{} match{} in {} file{} · {} scanned",
-            self.search.results.matches, if self.search.results.matches == 1 { "" } else { "es" },
-            self.search.results.files.len(), if self.search.results.files.len() == 1 { "" } else { "s" }, scanned);
-        if self.search.results.truncated { label.push_str(" · limit reached — raise limit or narrow filters"); }
-        if self.search.results.skipped_binary > 0 { label.push_str(&format!(" · {} binary skipped", self.search.results.skipped_binary)); }
-        if self.search.results.skipped_large > 0 { label.push_str(&format!(" · {} oversized skipped", self.search.results.skipped_large)); }
-        if !self.search.results.warnings.is_empty() { label.push_str(&format!(" · {}+ warnings", self.search.results.warnings.len())); }
-        if visited == 0 && self.search.results.matches == 0 { label = "No results · check the root and filters".into(); }
+        let mut label = format!(
+            "{} match{} in {} file{} · {} scanned",
+            self.search.results.matches,
+            if self.search.results.matches == 1 {
+                ""
+            } else {
+                "es"
+            },
+            self.search.results.files.len(),
+            if self.search.results.files.len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            scanned
+        );
+        if self.search.results.truncated {
+            label.push_str(" · limit reached — raise limit or narrow filters");
+        }
+        if self.search.results.skipped_binary > 0 {
+            label.push_str(&format!(
+                " · {} binary skipped",
+                self.search.results.skipped_binary
+            ));
+        }
+        if self.search.results.skipped_large > 0 {
+            label.push_str(&format!(
+                " · {} oversized skipped",
+                self.search.results.skipped_large
+            ));
+        }
+        if !self.search.results.warnings.is_empty() {
+            label.push_str(&format!(
+                " · {}+ warnings",
+                self.search.results.warnings.len()
+            ));
+        }
+        if visited == 0 && self.search.results.matches == 0 {
+            label = "No results · check the root and filters".into();
+        }
         label
     }
 
@@ -4312,23 +4506,36 @@ impl App {
         prefs.search.max_results = self.search.options.max_results;
         prefs.search.ignore_binary = self.search.options.ignore_binary;
         if prefs.search != self.preferences.search
-            && let Err(e) = self.save_preferences(prefs) {
-            self.toast(format!("Search preference not saved: {e:#}"), ToastKind::Error);
+            && let Err(e) = self.save_preferences(prefs)
+        {
+            self.toast(
+                format!("Search preference not saved: {e:#}"),
+                ToastKind::Error,
+            );
         }
     }
 
     fn search_replacement_ready(&mut self) -> bool {
         self.update_search();
         if self.search_running() || self.search.key.is_none() || self.search.error {
-            self.toast("Wait for a valid, completed content search before replacing", ToastKind::Info);
+            self.toast(
+                "Wait for a valid, completed content search before replacing",
+                ToastKind::Info,
+            );
             return false;
         }
         if !self.search.options.content {
-            self.toast("Enable Content to replace text; names are never renamed", ToastKind::Info);
+            self.toast(
+                "Enable Content to replace text; names are never renamed",
+                ToastKind::Info,
+            );
             return false;
         }
         if self.search.results.truncated {
-            self.toast("Raise the result limit or narrow filters before replacing; the list is capped", ToastKind::Info);
+            self.toast(
+                "Raise the result limit or narrow filters before replacing; the list is capped",
+                ToastKind::Info,
+            );
             return false;
         }
         true
@@ -4337,8 +4544,12 @@ impl App {
     fn toggle_replace_search(&mut self) {
         let replace = !self.search.replace;
         self.search.replace = replace;
-        if replace { self.search.options.content = true; }
-        if !replace && self.search.field == SearchField::Replace { self.search.field = SearchField::Query; }
+        if replace {
+            self.search.options.content = true;
+        }
+        if !replace && self.search.field == SearchField::Replace {
+            self.search.field = SearchField::Query;
+        }
         self.update_search();
     }
 
@@ -4351,7 +4562,9 @@ impl App {
     }
 
     fn cancel_search(&mut self) {
-        if let Some(job) = &self.search.job { job.cancel(); }
+        if let Some(job) = &self.search.job {
+            job.cancel();
+        }
         self.search.pending_since = None;
     }
 
@@ -4382,7 +4595,11 @@ impl App {
         let mut offset = 0;
         for file in &self.search.results.files {
             offsets.push(offset);
-            offset += 1 + if self.search.collapsed.contains(&file.path) { 0 } else { file.matches.len() };
+            offset += 1 + if self.search.collapsed.contains(&file.path) {
+                0
+            } else {
+                file.matches.len()
+            };
         }
         let total = offset;
         let out = f(&offsets, total);
@@ -4397,17 +4614,30 @@ impl App {
     /// Virtualized list: allocate only the rows actually visible, even at
     /// 100,000 results. Binary search locates the first file in O(log files).
     pub fn search_visible_rows(&self, start: usize, count: usize) -> Vec<(usize, Option<usize>)> {
-        if count == 0 { return Vec::new(); }
+        if count == 0 {
+            return Vec::new();
+        }
         self.with_search_rows(|offsets, _| {
-            if offsets.is_empty() { return Vec::new(); }
-            let mut fi = offsets.partition_point(|&offset| offset <= start).saturating_sub(1);
+            if offsets.is_empty() {
+                return Vec::new();
+            }
+            let mut fi = offsets
+                .partition_point(|&offset| offset <= start)
+                .saturating_sub(1);
             let mut out = Vec::with_capacity(count);
             for row in start..start.saturating_add(count) {
-                while fi + 1 < offsets.len() && row >= offsets[fi + 1] { fi += 1; }
-                if fi >= offsets.len() { break; }
+                while fi + 1 < offsets.len() && row >= offsets[fi + 1] {
+                    fi += 1;
+                }
+                if fi >= offsets.len() {
+                    break;
+                }
                 let delta = row - offsets[fi];
                 let f = &self.search.results.files[fi];
-                if delta > f.matches.len() || (delta > 0 && self.search.collapsed.contains(&f.path)) { break; }
+                if delta > f.matches.len() || (delta > 0 && self.search.collapsed.contains(&f.path))
+                {
+                    break;
+                }
                 out.push((fi, delta.checked_sub(1)));
             }
             out
@@ -4419,18 +4649,32 @@ impl App {
         let collapsed = self.search.collapsed.contains(&f.path);
         self.with_search_rows(|offsets, _| {
             let offset = offsets[fi];
-            if collapsed { Some(offset) } else { Some(offset + 1 + mi) }
+            if collapsed {
+                Some(offset)
+            } else {
+                Some(offset + 1 + mi)
+            }
         })
     }
 
     fn search_move(&mut self, delta: isize) {
         let total = self.search_row_count();
-        if total == 0 { self.search.selected = None; return; }
-        let current = self.search.selected.and_then(|(fi, mi)| self.search_row_position(fi, mi)).unwrap_or(0);
+        if total == 0 {
+            self.search.selected = None;
+            return;
+        }
+        let current = self
+            .search
+            .selected
+            .and_then(|(fi, mi)| self.search_row_position(fi, mi))
+            .unwrap_or(0);
         let row = current.saturating_add_signed(delta).min(total - 1);
         let page = self.layout.search_list.height.max(1) as usize;
-        if row < self.search.scroll { self.search.scroll = row; }
-        else if row >= self.search.scroll + page { self.search.scroll = row + 1 - page; }
+        if row < self.search.scroll {
+            self.search.scroll = row;
+        } else if row >= self.search.scroll + page {
+            self.search.scroll = row + 1 - page;
+        }
         if let Some((fi, mi)) = self.search_visible_rows(row, 1).first().copied() {
             self.search.selected = mi.map(|mi| (fi, mi)).or(Some((fi, 0)));
         }
@@ -4474,7 +4718,9 @@ impl App {
             return;
         }
         self.open_file(&path);
-        if kind == search::MatchKind::Content && let Some(e) = self.editor_mut() {
+        if kind == search::MatchKind::Content
+            && let Some(e) = self.editor_mut()
+        {
             let line = line.min(e.doc.len_lines().saturating_sub(1));
             let len = e.doc.line_len(line);
             let s = e.doc.idx(line, start.min(len));
@@ -4560,7 +4806,9 @@ impl App {
     }
 
     fn search_replace_all(&mut self) {
-        if !self.search_replacement_ready() { return; }
+        if !self.search_replacement_ready() {
+            return;
+        }
         let Some(re) = self.search_regex() else {
             return;
         };
@@ -4588,7 +4836,9 @@ impl App {
     }
 
     fn search_replace_file(&mut self) {
-        if !self.search_replacement_ready() { return; }
+        if !self.search_replacement_ready() {
+            return;
+        }
         if !self.search_hit_valid() {
             self.toast("Select a result first", ToastKind::Info);
             return;
@@ -4612,9 +4862,21 @@ impl App {
 
     /// Replace just the selected occurrence.
     pub fn search_replace_one(&mut self, fi: usize, mi: usize) {
-        if !self.search_replacement_ready() { return; }
-        if !self.search.results.files.get(fi).and_then(|f| f.matches.get(mi)).is_some_and(|m| m.kind == search::MatchKind::Content) {
-            self.toast("Name matches are read-only; select a content match to replace", ToastKind::Info);
+        if !self.search_replacement_ready() {
+            return;
+        }
+        if !self
+            .search
+            .results
+            .files
+            .get(fi)
+            .and_then(|f| f.matches.get(mi))
+            .is_some_and(|m| m.kind == search::MatchKind::Content)
+        {
+            self.toast(
+                "Name matches are read-only; select a content match to replace",
+                ToastKind::Info,
+            );
             return;
         }
         let Some(re) = self.search_regex() else {
@@ -4699,7 +4961,10 @@ impl App {
                 self.search_replace_file();
                 return;
             }
-            5 => { self.close_search(); return; }
+            5 => {
+                self.close_search();
+                return;
+            }
             6 => self.search.options.content = !self.search.options.content,
             7 => self.search.options.file_names = !self.search.options.file_names,
             8 => self.search.options.directory_names = !self.search.options.directory_names,
@@ -4708,10 +4973,17 @@ impl App {
                 self.persist_search_preferences();
             }
             10 => {
-                if self.search_running() { self.cancel_search(); } else { self.refresh_search(); }
+                if self.search_running() {
+                    self.cancel_search();
+                } else {
+                    self.refresh_search();
+                }
                 return;
             }
-            11 => { self.toggle_replace_search(); return; }
+            11 => {
+                self.toggle_replace_search();
+                return;
+            }
             _ => return,
         }
         self.update_search();
@@ -4733,7 +5005,9 @@ impl App {
             .position(|f| *f == self.search.field)
             .unwrap_or(0);
         let n = fields.len();
-        if self.search.field == SearchField::Limit && !self.search.limit_error { self.persist_search_preferences(); }
+        if self.search.field == SearchField::Limit && !self.search.limit_error {
+            self.persist_search_preferences();
+        }
         self.search.field = fields[if back { (i + n - 1) % n } else { (i + 1) % n }];
     }
 
@@ -4741,17 +5015,14 @@ impl App {
         match (code, ctrl, shift, alt) {
             (KeyCode::Esc, ..) => {
                 self.close_search();
-                return;
             }
             (KeyCode::Tab, ..) | (KeyCode::BackTab, ..) => {
                 self.cycle_search_field(code == KeyCode::BackTab || shift);
-                return;
             }
             (KeyCode::Enter, true, true, _) => {
                 if self.search.replace {
                     self.search_replace_one_selected();
                 }
-                return;
             }
             (KeyCode::Enter, true, false, _) => {
                 if self.search.replace {
@@ -4759,18 +5030,18 @@ impl App {
                 } else {
                     self.open_selected_search_hit();
                 }
-                return;
             }
             (KeyCode::Enter, false, false, true) => {
                 if self.search.replace {
                     self.search_replace_file();
                 }
-                return;
             }
             (KeyCode::Enter, false, false, false) => {
                 if self.search.field == SearchField::Limit {
                     self.update_search();
-                    if !self.search.limit_error { self.persist_search_preferences(); }
+                    if !self.search.limit_error {
+                        self.persist_search_preferences();
+                    }
                     return;
                 }
                 if self.search.replace && self.search.field == SearchField::Replace {
@@ -4778,44 +5049,48 @@ impl App {
                 } else {
                     self.open_selected_search_hit();
                 }
-                return;
             }
-            (KeyCode::F(5), ..) => { self.refresh_search(); return; }
-            (KeyCode::Char('1'), _, _, true) => { self.search_button(6); return; }
-            (KeyCode::Char('2'), _, _, true) => { self.search_button(7); return; }
-            (KeyCode::Char('3'), _, _, true) => { self.search_button(8); return; }
-            (KeyCode::Char('b'), _, _, true) => { self.search_button(9); return; }
-            (KeyCode::Char('l'), _, _, true) => { self.search.field = SearchField::Limit; return; }
+            (KeyCode::F(5), ..) => {
+                self.refresh_search();
+            }
+            (KeyCode::Char('1'), _, _, true) => {
+                self.search_button(6);
+            }
+            (KeyCode::Char('2'), _, _, true) => {
+                self.search_button(7);
+            }
+            (KeyCode::Char('3'), _, _, true) => {
+                self.search_button(8);
+            }
+            (KeyCode::Char('b'), _, _, true) => {
+                self.search_button(9);
+            }
+            (KeyCode::Char('l'), _, _, true) => {
+                self.search.field = SearchField::Limit;
+            }
             (KeyCode::Up, ..) => {
                 self.search_move(-1);
-                return;
             }
             (KeyCode::Down, ..) => {
                 self.search_move(1);
-                return;
             }
             (KeyCode::PageUp, ..) => {
                 self.search_move(-10);
-                return;
             }
             (KeyCode::PageDown, ..) => {
                 self.search_move(10);
-                return;
             }
             (KeyCode::Char('c'), _, _, true) => {
                 self.search.case_sensitive = !self.search.case_sensitive;
                 self.update_search();
-                return;
             }
             (KeyCode::Char('w'), _, _, true) => {
                 self.search.whole_word = !self.search.whole_word;
                 self.update_search();
-                return;
             }
             (KeyCode::Char('r'), _, _, true) => {
                 self.search.regex = !self.search.regex;
                 self.update_search();
-                return;
             }
             _ => {
                 // Field editing.
@@ -5035,20 +5310,20 @@ impl App {
                     if let Some(index) = context {
                         self.active = index;
                     }
-                    if method == "ui.toast" {
-                        if let Some(text) = params.get("message").and_then(Value::as_str) {
-                            for call in self
-                                .automation
-                                .plugins
-                                .values_mut()
-                                .filter(|c| c.pi == plugin)
-                            {
-                                if call.messages.len() < 20 {
-                                    call.messages.push(text.chars().take(2000).collect());
-                                }
-                                if params.get("kind").and_then(Value::as_str) == Some("error") {
-                                    call.error = Some(text.chars().take(2000).collect());
-                                }
+                    if method == "ui.toast"
+                        && let Some(text) = params.get("message").and_then(Value::as_str)
+                    {
+                        for call in self
+                            .automation
+                            .plugins
+                            .values_mut()
+                            .filter(|c| c.pi == plugin)
+                        {
+                            if call.messages.len() < 20 {
+                                call.messages.push(text.chars().take(2000).collect());
+                            }
+                            if params.get("kind").and_then(Value::as_str) == Some("error") {
+                                call.error = Some(text.chars().take(2000).collect());
                             }
                         }
                     }
@@ -5092,7 +5367,10 @@ impl App {
         let pos = Position::new(m.column, m.row);
         let l = self.layout.clone();
         let (cw, ch) = self.image_cell_pixels;
-        let image_viewport = (u32::from(cw) * u32::from(l.text.width), u32::from(ch) * u32::from(l.text.height));
+        let image_viewport = (
+            u32::from(cw) * u32::from(l.text.width),
+            u32::from(ch) * u32::from(l.text.height),
+        );
         match m.kind {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let wheel = self.preferences.editor.mouse_wheel_lines.max(1) as isize;
@@ -5128,7 +5406,11 @@ impl App {
                         (self.explorer.scroll as isize + d).clamp(0, max as isize) as usize;
                 } else if let Some(e) = self.editor_mut() {
                     if let Some(crate::document::Preview::Image(image)) = e.doc.preview.as_mut() {
-                        image.zoom_at_size(if d > 0 { -1 } else { 1 }, image_viewport.0, image_viewport.1);
+                        image.zoom_at_size(
+                            if d > 0 { -1 } else { 1 },
+                            image_viewport.0,
+                            image_viewport.1,
+                        );
                         return;
                     }
                     if m.modifiers.contains(KeyModifiers::SHIFT) {
@@ -5193,7 +5475,14 @@ impl App {
     fn mouse_down(&mut self, pos: Position, mods: KeyModifiers) {
         let l = self.layout.clone();
         // Click on a dockable terminal window focuses it (topmost wins).
-        if let Some(id) = self.dock.windows.iter().rev().find(|w| w.rect.contains(pos)).map(|w| w.id) {
+        if let Some(id) = self
+            .dock
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.rect.contains(pos))
+            .map(|w| w.id)
+        {
             self.focus_terminal(id);
             return;
         }
@@ -5590,7 +5879,9 @@ impl App {
 
     /// Copy the transcript selection to the clipboard.
     fn agent_copy_selection(&mut self) {
-        let Some(sel) = self.agent_selection else { return };
+        let Some(sel) = self.agent_selection else {
+            return;
+        };
         if sel.start == sel.end {
             return;
         }
@@ -5750,9 +6041,7 @@ impl App {
             self.agent.input = text.clone();
             let mut reasons = errors;
             if untitled > 0 {
-                reasons.push(format!(
-                    "{untitled} untitled buffer(s) require Save As"
-                ));
+                reasons.push(format!("{untitled} untitled buffer(s) require Save As"));
             }
             self.toast(
                 format!(
@@ -5848,9 +6137,7 @@ impl App {
                 matches!(e, agent::Entry::Permission(p)
                     if p.options.iter().any(|(id, _, _)| matches!(id.as_str(), "never" | "always")))
             });
-        if never
-            && self.preferences.agent.commands != crate::config::CommandPolicy::Allow
-        {
+        if never && self.preferences.agent.commands != crate::config::CommandPolicy::Allow {
             self.persist_never_ask();
         }
     }
@@ -5923,11 +6210,7 @@ impl App {
                 }
             }
             AgentTarget::OpenOnnxLog => {
-                if let Some(path) = self
-                    .local_diagnostics
-                    .as_ref()
-                    .map(|d| d.log_path.clone())
-                {
+                if let Some(path) = self.local_diagnostics.as_ref().map(|d| d.log_path.clone()) {
                     self.open_file(&path);
                 } else {
                     self.toast(
@@ -6147,16 +6430,11 @@ impl App {
         let had_errors = !errors.is_empty();
         let mut problems = errors;
         if untitled > 0 {
-            problems.push(format!(
-                "{untitled} untitled buffer(s) still need Save As"
-            ));
+            problems.push(format!("{untitled} untitled buffer(s) still need Save As"));
         }
         if !problems.is_empty() {
             self.toast(
-                format!(
-                    "Autosave: {saved} file(s) saved; {}",
-                    problems.join("; ")
-                ),
+                format!("Autosave: {saved} file(s) saved; {}", problems.join("; ")),
                 if had_errors {
                     ToastKind::Error
                 } else {
@@ -6232,10 +6510,9 @@ impl App {
             if let Some(e) = self.editor_mut() {
                 let line = file["line"].as_u64().unwrap_or(0) as usize;
                 let col = file["col"].as_u64().unwrap_or(0) as usize;
-                let at = e.doc.idx(
-                    line.min(e.doc.len_lines().saturating_sub(1)),
-                    col,
-                );
+                let at = e
+                    .doc
+                    .idx(line.min(e.doc.len_lines().saturating_sub(1)), col);
                 e.sel = Selection::caret(at);
                 e.scroll_line = file["scroll"].as_u64().unwrap_or(0) as usize;
             }
@@ -6254,7 +6531,10 @@ impl App {
         };
         if !self.preferences.ludicrous.allows(id) {
             self.toast(
-                format!("{} {} is disabled in Settings (ludicrous)", feature.id, feature.name),
+                format!(
+                    "{} {} is disabled in Settings (ludicrous)",
+                    feature.id, feature.name
+                ),
                 ToastKind::Info,
             );
             return;
@@ -6336,7 +6616,17 @@ impl App {
                 None => "Starts automatically on first chat or embedding use; first run downloads the model (progress in agent panel)".into(),
             },
         ));
-        for language in ["rust", "typescript", "python", "go", "c", "csharp", "toml", "json", "yaml"] {
+        for language in [
+            "rust",
+            "typescript",
+            "python",
+            "go",
+            "c",
+            "csharp",
+            "toml",
+            "json",
+            "yaml",
+        ] {
             let server = crate::lsp::resolve_server(language, &self.preferences.intellisense);
             rows.push((
                 format!(
@@ -6382,7 +6672,10 @@ impl App {
             "Empty = first model the local server loads".into(),
         ));
         rows.push((
-            format!("Embedding model: {}", self.preferences.agent.embedding_model),
+            format!(
+                "Embedding model: {}",
+                self.preferences.agent.embedding_model
+            ),
             "Empty = default BGE model".into(),
         ));
         self.open_info_list("Model Manager", rows);
@@ -6433,7 +6726,14 @@ pub fn human_error(error: &anyhow::Error) -> String {
     let text = format!("{error:#}");
     let first = text.lines().next().unwrap_or("Something went wrong");
     if first.len() > 180 {
-        format!("{}…", &first[..first.char_indices().nth(180).map(|(i, _)| i).unwrap_or(first.len())])
+        format!(
+            "{}…",
+            &first[..first
+                .char_indices()
+                .nth(180)
+                .map(|(i, _)| i)
+                .unwrap_or(first.len())]
+        )
     } else {
         first.to_string()
     }

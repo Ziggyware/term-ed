@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -457,16 +457,12 @@ impl Agent {
         let spec = match options.backend.as_str() {
             // Local ONNX inference (the default) is served by the built-in
             // worker, so a missing external agent never blocks it.
-            "auto" if options.uses_local() => {
-                Some(builtin_spec())
-            }
+            "auto" if options.uses_local() => Some(builtin_spec()),
             "auto" => available.first().cloned(),
             "builtin" => Some(builtin_spec()),
             "custom" => {
                 let argv = crate::plugin::split_command(&options.command);
-                let Some(program) = argv
-                    .first()
-                    .filter(|program| !program.trim().is_empty())
+                let Some(program) = argv.first().filter(|program| !program.trim().is_empty())
                 else {
                     return Err("A custom ACP agent needs a non-empty command".into());
                 };
@@ -715,7 +711,10 @@ impl Agent {
     pub fn session_history(&self, exclude_trailing_user: bool) -> Vec<Value> {
         let mut end = self.entries.len();
         if exclude_trailing_user
-            && let Some(pos) = self.entries.iter().rposition(|e| matches!(e, Entry::User(_)))
+            && let Some(pos) = self
+                .entries
+                .iter()
+                .rposition(|e| matches!(e, Entry::User(_)))
             && self.entries[pos + 1..]
                 .iter()
                 .all(|e| !matches!(e, Entry::Agent(_)))
@@ -734,7 +733,10 @@ impl Agent {
                         matches!(e, Entry::Notice { text, .. } if text.starts_with("Stopped") || text.starts_with("Overwatch"))
                     });
                     let content = if stopped_after {
-                        format!("{}\n[generation stopped before completion]", text.trim_end())
+                        format!(
+                            "{}\n[generation stopped before completion]",
+                            text.trim_end()
+                        )
                     } else {
                         text.clone()
                     };
@@ -844,8 +846,7 @@ impl Agent {
             if self.session_id.is_none() && !prior_history.is_empty() {
                 // Cap the replay: an interrupted long session must not
                 // resend its entire past at full price every resume.
-                let prior_history =
-                    crate::ai::compact_messages(&prior_history, 192 * 1024, 0);
+                let prior_history = crate::ai::compact_messages(&prior_history, 192 * 1024, 0);
                 let mut transcript = String::new();
                 for m in &prior_history {
                     let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
@@ -1491,9 +1492,7 @@ impl Agent {
                         l
                     }
                 };
-                let label = self
-                    .model_label()
-                    .unwrap_or_else(|| self.name());
+                let label = self.model_label().unwrap_or_else(|| self.name());
                 self.status_text = Some(format!("Streaming reply from {label} ({len} chars)…"));
             }
             "agent_thought_chunk" => {
@@ -1502,9 +1501,7 @@ impl Agent {
                     Some(Entry::Thought(s)) => s.push_str(&t),
                     _ => self.entries.push(Entry::Thought(t)),
                 }
-                let label = self
-                    .model_label()
-                    .unwrap_or_else(|| self.name());
+                let label = self.model_label().unwrap_or_else(|| self.name());
                 self.status_text = Some(format!("Reasoning with {label}…"));
             }
             "tool_call" | "tool_call_update" => {
@@ -1739,6 +1736,9 @@ mod tests {
 
     fn agent() -> Agent {
         let mut a = Agent::new(PathBuf::from("/tmp"));
+        // Autodiscovery may seed a notice entry depending on the
+        // host's config files; tests start from a clean transcript.
+        a.entries.clear();
         a.session_id = Some("s1".into());
         a.state = State::Working;
         a
@@ -1749,13 +1749,18 @@ mod tests {
         let mut a = agent();
         let mut ev = Vec::new();
         let push = |a: &mut Agent, ev: &mut Vec<AgentEvent>, text: &str| {
-            a.on_update(
-                &json!({"sessionUpdate": "status", "text": text}),
-                ev,
-            );
+            a.on_update(&json!({"sessionUpdate": "status", "text": text}), ev);
         };
-        push(&mut a, &mut ev, "Querying Local ONNX — waiting for first token…");
-        push(&mut a, &mut ev, "Querying Local ONNX — waiting for first token…");
+        push(
+            &mut a,
+            &mut ev,
+            "Querying Local ONNX — waiting for first token…",
+        );
+        push(
+            &mut a,
+            &mut ev,
+            "Querying Local ONNX — waiting for first token…",
+        );
         push(&mut a, &mut ev, "Still waiting for first token — 30s");
         assert_eq!(a.status_history.len(), 2, "consecutive duplicates collapse");
         for i in 0..5 {

@@ -49,9 +49,9 @@ impl CapabilityPolicy {
                 | "local_inference"
                 | "delegate_task"
                 | "cancel_task"
-                | "call_function"
-                | "define_function"
-                | "ai_patch"
+                | "ai_patch" // define_function/call_function are session-scoped declarative
+                             // text/JSON/regex/template ops with no workspace effect, and
+                             // dispatch already allows them read-only; keep policy in sync.
         )
     }
 
@@ -116,7 +116,12 @@ impl CapabilityPolicy {
             parent
                 .allowed_roots
                 .iter()
-                .filter(|root| child.allowed_roots.iter().any(|other| root.starts_with(other) || other.starts_with(root)))
+                .filter(|root| {
+                    child
+                        .allowed_roots
+                        .iter()
+                        .any(|other| root.starts_with(other) || other.starts_with(root))
+                })
                 .cloned()
                 .collect()
         };
@@ -194,14 +199,27 @@ impl AuditLog {
         }
     }
 
-    pub fn append(&mut self, kind: &str, actor: &str, payload: Value) -> Result<AuditEvent, String> {
-        if kind.trim().is_empty() || kind.len() > 128 || actor.trim().is_empty() || actor.len() > 256 {
+    pub fn append(
+        &mut self,
+        kind: &str,
+        actor: &str,
+        payload: Value,
+    ) -> Result<AuditEvent, String> {
+        if kind.trim().is_empty()
+            || kind.len() > 128
+            || actor.trim().is_empty()
+            || actor.len() > 256
+        {
             return Err("audit event kind and actor must be bounded and nonempty".into());
         }
         if self.events.len() >= self.limit {
             return Err("audit log is full; export and rotate it before continuing".into());
         }
-        let previous_hash = self.events.last().map(|event| event.hash.clone()).unwrap_or_else(|| "0".repeat(16));
+        let previous_hash = self
+            .events
+            .last()
+            .map(|event| event.hash.clone())
+            .unwrap_or_else(|| "0".repeat(16));
         let mut event = AuditEvent {
             sequence: self.events.len() as u64 + 1,
             timestamp_ms: now_ms(),
@@ -300,6 +318,10 @@ impl IdempotencyGuard {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
@@ -452,7 +474,9 @@ impl PatchTransaction {
                         }
                     }
                 }
-                return Err(format!("patch write failed for {path}: {error}; earlier writes rolled back"));
+                return Err(format!(
+                    "patch write failed for {path}: {error}; earlier writes rolled back"
+                ));
             }
             written.push((target, previous));
         }
@@ -488,7 +512,10 @@ impl CircuitBreaker {
     pub fn check(&mut self) -> Result<(), String> {
         if let Some(until) = self.opened_until {
             if Instant::now() < until {
-                return Err("agent circuit is open; wait for cooldown or inspect the failure evidence".into());
+                return Err(
+                    "agent circuit is open; wait for cooldown or inspect the failure evidence"
+                        .into(),
+                );
             }
             self.opened_until = None;
             self.consecutive = 0;
@@ -522,13 +549,29 @@ mod tests {
 
     #[test]
     fn capability_policy_fails_closed_and_intersection_narrows() {
-        let root = Path::new("/workspace");
-        let mut policy = CapabilityPolicy::with_rules(&["read_file", "write_file"], &["write_file"]);
-        assert!(policy.authorize("read_file", Some(Path::new("a.rs")), root).is_ok());
-        assert!(policy.authorize("write_file", Some(Path::new("a.rs")), root).is_err());
+        let root_buf =
+            std::env::temp_dir().join(format!("termed-ai-capability-{}", std::process::id()));
+        std::fs::create_dir_all(&root_buf).unwrap();
+        let root = root_buf.as_path();
+        let mut policy =
+            CapabilityPolicy::with_rules(&["read_file", "write_file"], &["write_file"]);
+        assert!(
+            policy
+                .authorize("read_file", Some(Path::new("a.rs")), root)
+                .is_ok()
+        );
+        assert!(
+            policy
+                .authorize("write_file", Some(Path::new("a.rs")), root)
+                .is_err()
+        );
         assert!(policy.authorize("run_command", None, root).is_err());
         policy.read_only = true;
-        assert!(policy.authorize("write_file", Some(Path::new("a.rs")), root).is_err());
+        assert!(
+            policy
+                .authorize("write_file", Some(Path::new("a.rs")), root)
+                .is_err()
+        );
         let parent = CapabilityPolicy::with_rules(&["read_file", "write_file"], &[]);
         let child = CapabilityPolicy::with_rules(&["read_file"], &[]);
         let narrowed = CapabilityPolicy::intersect(&parent, &child);
@@ -539,7 +582,8 @@ mod tests {
     #[test]
     fn audit_chain_detects_tampering_and_redacts_payloads() {
         let mut log = AuditLog::new(10);
-        log.append("tool", "builtin", json!({"password":"hunter2", "ok":true})).unwrap();
+        log.append("tool", "builtin", json!({"password":"hunter2", "ok":true}))
+            .unwrap();
         log.append("tool", "builtin", json!({"ok":true})).unwrap();
         assert!(log.verify());
         assert!(!log.export().unwrap().contains("hunter2"));
@@ -558,7 +602,10 @@ mod tests {
         let args = json!({"path":"a.rs", "content":"x"});
         assert_eq!(guard.replay("write_file", &args), None);
         guard.remember("write_file", &args, "written".into());
-        assert_eq!(guard.replay("write_file", &args).as_deref(), Some("written"));
+        assert_eq!(
+            guard.replay("write_file", &args).as_deref(),
+            Some("written")
+        );
         assert_eq!(guard.replay("write_file", &json!({"path":"b.rs"})), None);
         guard.clear();
         assert_eq!(guard.len(), 0);
@@ -568,8 +615,18 @@ mod tests {
     fn patch_preview_is_atomic_and_disk_rollback_is_safe() {
         let mut files = BTreeMap::from([("a.rs".into(), "one".into())]);
         let patches = vec![
-            FilePatch { path: "a.rs".into(), old_text: "one".into(), new_text: "two".into(), create: false },
-            FilePatch { path: "b.rs".into(), old_text: "missing".into(), new_text: "new".into(), create: false },
+            FilePatch {
+                path: "a.rs".into(),
+                old_text: "one".into(),
+                new_text: "two".into(),
+                create: false,
+            },
+            FilePatch {
+                path: "b.rs".into(),
+                old_text: "missing".into(),
+                new_text: "new".into(),
+                create: false,
+            },
         ];
         assert!(PatchTransaction::apply(&mut files, &patches).is_err());
         assert_eq!(files.get("a.rs").map(String::as_str), Some("one"));
@@ -577,9 +634,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.rs"), "one").unwrap();
-        let preview = PatchTransaction::preview_disk(&root, &[FilePatch {
-            path: "a.rs".into(), old_text: "one".into(), new_text: "two".into(), create: false,
-        }]).unwrap();
+        let preview = PatchTransaction::preview_disk(
+            &root,
+            &[FilePatch {
+                path: "a.rs".into(),
+                old_text: "one".into(),
+                new_text: "two".into(),
+                create: false,
+            }],
+        )
+        .unwrap();
         assert_eq!(preview.updated.get("a.rs").map(String::as_str), Some("two"));
         assert_eq!(std::fs::read_to_string(root.join("a.rs")).unwrap(), "one");
         let _ = std::fs::remove_dir_all(&root);

@@ -21,8 +21,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -102,8 +102,7 @@ pub fn embedding_only_model(model: &str) -> bool {
         "-embed",
         "embed-",
     ];
-    id.starts_with("sentence-transformers/")
-        || NEEDLES.iter().any(|needle| base.contains(needle))
+    id.starts_with("sentence-transformers/") || NEEDLES.iter().any(|needle| base.contains(needle))
 }
 
 /// True when a model id names a known chat/instruct family (Qwen,
@@ -363,7 +362,10 @@ fn log_tail_text() -> String {
         Err(_) => return String::new(),
     };
     let len = log.metadata().map(|m| m.len()).unwrap_or(0);
-    if log.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).is_err() {
+    if log
+        .seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))
+        .is_err()
+    {
         return String::new();
     }
     let mut text = String::new();
@@ -547,10 +549,7 @@ fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
     // no pip: bootstrap it instead of failing the install obscurely.
     if !pip_runs(&venv_python_string) {
         let mut ensure_pip = Command::new(&venv_python_string);
-        ensure_pip
-            .arg("-m")
-            .arg("ensurepip")
-            .arg("--default-pip");
+        ensure_pip.arg("-m").arg("ensurepip").arg("--default-pip");
         run_setup_command(
             ensure_pip,
             "Could not bootstrap pip in termed's managed Python environment",
@@ -692,9 +691,7 @@ fn tcp_connects(host: &str, port: u16) -> bool {
     let Ok(mut addrs) = (host, port).to_socket_addrs() else {
         return false;
     };
-    addrs.any(|addr| {
-        TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
-    })
+    addrs.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
 }
 
 fn port_bindable(host: &str, port: u16) -> bool {
@@ -742,7 +739,9 @@ fn resolved_override() -> &'static Mutex<Option<(String, String)>> {
 }
 
 pub fn resolved_endpoint(configured: &str) -> Option<String> {
-    let guard = resolved_override().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = resolved_override()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     match &*guard {
         Some((from, to)) if from == configured => Some(to.clone()),
         _ => None,
@@ -750,7 +749,9 @@ pub fn resolved_endpoint(configured: &str) -> Option<String> {
 }
 
 fn set_resolved_override(configured: &str, resolved: &str) {
-    let mut guard = resolved_override().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = resolved_override()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     *guard = Some((configured.to_string(), resolved.to_string()));
 }
 
@@ -811,8 +812,14 @@ pub fn memory_hacks_summary(info: &Value) -> Option<String> {
         .iter()
         .filter_map(|name| {
             let fields = hacks.get(*name)?.as_object()?;
-            let requested = fields.get("requested").and_then(Value::as_bool).unwrap_or(false);
-            let effective = fields.get("effective").and_then(Value::as_bool).unwrap_or(false);
+            let requested = fields
+                .get("requested")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let effective = fields
+                .get("effective")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let detail = fields.get("detail").and_then(Value::as_str).unwrap_or("");
             let state = if effective {
                 "on"
@@ -968,8 +975,8 @@ fn read_log_tail(path: &Path, max_bytes: usize, max_lines: usize) -> Result<Stri
     if max_bytes == 0 || max_lines == 0 {
         return Ok(String::new());
     }
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
     let len = file
         .metadata()
         .map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?
@@ -1075,20 +1082,20 @@ fn diagnostic_findings(
                         let generation =
                             info.get("generation").filter(|g| !g.is_null());
                         match generation {
-                            Some(gsnap) => {
-                                let phase = gsnap
+                            Some(generation) => {
+                                let phase = generation
                                     .get("phase")
                                     .and_then(Value::as_str)
                                     .unwrap_or("?");
-                                let elapsed = gsnap
+                                let elapsed = generation
                                     .get("elapsed_s")
                                     .and_then(Value::as_f64)
                                     .unwrap_or(0.0);
-                                let generated = gsnap
+                                let generated = generation
                                     .get("generated_tokens")
                                     .and_then(Value::as_u64)
                                     .unwrap_or(0);
-                                let in_think = gsnap
+                                let in_think = generation
                                     .get("in_think")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false);
@@ -1133,16 +1140,24 @@ fn diagnostic_findings(
     }
     let log = log_tail.to_ascii_lowercase();
     if log.contains("modulenotfounderror") || log.contains("no module named") {
-        findings.push("The recent log reports a missing Python package; run Setup Check or open the log.".to_string());
+        findings.push(
+            "The recent log reports a missing Python package; run Setup Check or open the log."
+                .to_string(),
+        );
     }
     if log.contains("address already in use") {
-        findings.push("The recent log reports a port conflict; check the local endpoint/port.".to_string());
+        findings.push(
+            "The recent log reports a port conflict; check the local endpoint/port.".to_string(),
+        );
     }
     if log.contains("out of memory") || log.contains("oom") {
         findings.push("The recent log reports memory pressure; try a smaller model or close memory-heavy apps.".to_string());
     }
     if log.contains("download") && (log.contains("failed") || log.contains("error")) {
-        findings.push("The recent log reports a model download failure; check the network/HF_ENDPOINT.".to_string());
+        findings.push(
+            "The recent log reports a model download failure; check the network/HF_ENDPOINT."
+                .to_string(),
+        );
     }
     findings.truncate(6);
     findings
@@ -1151,11 +1166,7 @@ fn diagnostic_findings(
 /// Collect a bounded, read-only diagnostic snapshot. This never starts,
 /// stops, or reconfigures the server. HTTP 503 responses remain readable so
 /// a loading/failed `/healthz` body is not mistaken for a dead endpoint.
-pub fn diagnose(
-    endpoint: &str,
-    requested_model: &str,
-    path: &Path,
-) -> LocalOnnxDiagnostics {
+pub fn diagnose(endpoint: &str, requested_model: &str, path: &Path) -> LocalOnnxDiagnostics {
     let http = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(DIAGNOSTIC_GLOBAL_TIMEOUT))
@@ -1188,7 +1199,13 @@ fn diagnose_with(
     let recognized_health = health.as_ref().filter(|info| is_our_health(info));
     let health_status = recognized_health
         .and_then(|info| info.get("status").and_then(Value::as_str))
-        .unwrap_or_else(|| if health.is_some() { "unrecognized" } else { "unavailable" })
+        .unwrap_or_else(|| {
+            if health.is_some() {
+                "unrecognized"
+            } else {
+                "unavailable"
+            }
+        })
         .to_string();
     let server_error = recognized_health
         .and_then(|info| info.get("error").and_then(Value::as_str))
@@ -1872,12 +1889,18 @@ mod tests {
     fn managed_python_environment_lives_under_the_config_dir() {
         let path = managed_python_path();
         assert!(path.starts_with(crate::config::config_dir()), "{path:?}");
-        assert!(path.ends_with("python-env"), "{path:?}");
+        assert!(
+            path.components().any(|c| c.as_os_str() == "python-env"),
+            "{path:?}"
+        );
         assert!(
             path.ends_with("python") || path.ends_with("python.exe"),
             "{path:?}"
         );
-        assert_eq!(requirements_path().file_name().unwrap(), "onnx-requirements.txt");
+        assert_eq!(
+            requirements_path().file_name().unwrap(),
+            "onnx-requirements.txt"
+        );
         assert!(REQUIREMENTS_SOURCE.contains("onnxruntime"));
         assert!(REQUIREMENTS_SOURCE.contains("tokenizers"));
         assert!(REQUIREMENTS_SOURCE.contains("numpy"));
@@ -1923,7 +1946,14 @@ mod tests {
         for disabled in [Some("1"), Some("true"), Some("yes"), Some("on")] {
             assert!(auto_install_disabled_value(disabled), "{disabled:?}");
         }
-        for enabled in [None, Some(""), Some("0"), Some("false"), Some("no"), Some("off")] {
+        for enabled in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("no"),
+            Some("off"),
+        ] {
             assert!(!auto_install_disabled_value(enabled), "{enabled:?}");
         }
     }
@@ -1963,11 +1993,7 @@ mod tests {
                         let mut buf = [0u8; 4096];
                         let read = stream.read(&mut buf).unwrap_or(0);
                         let request = String::from_utf8_lossy(&buf[..read]);
-                        let path = request
-                            .split_whitespace()
-                            .nth(1)
-                            .unwrap_or("/")
-                            .to_string();
+                        let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                         let _ = stream.write_all(respond(&path).as_bytes());
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1994,11 +2020,7 @@ mod tests {
             if path == "/" {
                 http_response("200 OK", "text/html", "<h1>Hello there</h1>")
             } else {
-                http_response(
-                    "501 Unsupported method",
-                    "text/html",
-                    "Unsupported method",
-                )
+                http_response("501 Unsupported method", "text/html", "Unsupported method")
             }
         });
         let http = ureq::Agent::config_builder()
@@ -2070,10 +2092,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         std::fs::write(&path, "zero\none\ntwo\nthree\nfour\n").unwrap();
-        assert_eq!(
-            read_log_tail(&path, 1024, 2).unwrap(),
-            "three\nfour"
-        );
+        assert_eq!(read_log_tail(&path, 1024, 2).unwrap(), "three\nfour");
         let bounded = read_log_tail(&path, 12, 2).unwrap();
         assert!(bounded.ends_with("four"), "{bounded:?}");
         assert!(bounded.lines().count() <= 2, "{bounded:?}");
@@ -2136,7 +2155,11 @@ mod tests {
             Some("example/chat"),
             "",
         );
-        assert!(findings.iter().any(|finding| finding.contains("still loading")));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("still loading"))
+        );
 
         let failed = serde_json::json!({
             "status": "failed",
@@ -2151,8 +2174,16 @@ mod tests {
             Some("example/chat"),
             "model download failed",
         );
-        assert!(findings.iter().any(|finding| finding.contains("reports failure")));
-        assert!(findings.iter().any(|finding| finding.contains("download failure")));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("reports failure"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("download failure"))
+        );
     }
 
     #[test]
@@ -2175,9 +2206,12 @@ mod tests {
             assert_eq!(report.health_status, status, "{report:?}");
             assert_eq!(report.loaded_model.as_deref(), Some("example/chat"));
             assert_eq!(report.server_error.as_deref(), expected_error);
-            assert!(report.findings.iter().any(|finding| {
-                finding.contains(status) || finding.contains("still loading")
-            }), "{report:?}");
+            assert!(
+                report.findings.iter().any(|finding| {
+                    finding.contains(status) || finding.contains("still loading")
+                }),
+                "{report:?}"
+            );
         }
 
         check(

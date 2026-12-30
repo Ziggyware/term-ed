@@ -48,9 +48,9 @@ pub struct HarvestedLink {
 }
 
 const KNOWN_EXTENSIONS: &[&str] = &[
-    ".rs", ".py", ".js", ".ts", ".tsx", ".jsx", ".c", ".h", ".cpp", ".hpp", ".go",
-    ".java", ".rb", ".php", ".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".sh",
-    ".css", ".html", ".xml", ".csv", ".log",
+    ".rs", ".py", ".js", ".ts", ".tsx", ".jsx", ".c", ".h", ".cpp", ".hpp", ".go", ".java", ".rb",
+    ".php", ".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".sh", ".css", ".html", ".xml",
+    ".csv", ".log",
 ];
 
 fn is_delimiter(c: char) -> bool {
@@ -73,7 +73,10 @@ fn trim_token(token: &str) -> &str {
     let mut end = token.len();
     while end > start {
         let c = token[..end].chars().last().unwrap();
-        if matches!(c, '"' | '\'' | '`' | ')' | ']' | '}' | '>' | '.' | ',' | ';' | ':' | '!' | '?') {
+        if matches!(
+            c,
+            '"' | '\'' | '`' | ')' | ']' | '}' | '>' | '.' | ',' | ';' | ':' | '!' | '?'
+        ) {
             end -= c.len_utf8();
         } else {
             break;
@@ -113,17 +116,14 @@ fn parse_file_line(token: &str) -> Option<(String, u32, Option<u32>)> {
             }
             let line: u32 = digits.parse().ok()?;
             let after = &rest[digits.len()..];
-            let column = after
-                .strip_prefix(':')
-                .and_then(|tail| {
-                    let col_digits: String =
-                        tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-                    if col_digits.is_empty() || col_digits.len() != tail.len() {
-                        None
-                    } else {
-                        col_digits.parse::<u32>().ok()
-                    }
-                });
+            let column = after.strip_prefix(':').and_then(|tail| {
+                let col_digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if col_digits.is_empty() || col_digits.len() != tail.len() {
+                    None
+                } else {
+                    col_digits.parse::<u32>().ok()
+                }
+            });
             return Some((path.to_string(), line, column));
         }
     }
@@ -151,9 +151,8 @@ fn looks_like_path(token: &str) -> bool {
     if token.contains(char::is_whitespace) {
         return false;
     }
-    let windows_drive = token.len() >= 3
-        && token.as_bytes()[0].is_ascii_alphabetic()
-        && &token[1..3] == ":\\";
+    let windows_drive =
+        token.len() >= 3 && token.as_bytes()[0].is_ascii_alphabetic() && &token[1..3] == ":\\";
     token.contains('\\') && windows_drive
         || token.starts_with("~/")
         || token.starts_with('/')
@@ -203,18 +202,20 @@ pub fn harvest(text: &str) -> Vec<HarvestedLink> {
 
 fn record(found: &mut Vec<HarvestedLink>, token: &str, line: usize, column: usize) {
     let lower = token.to_ascii_lowercase();
-    let (target, kind, target_line, target_column) =
-        if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.") {
-            (token.to_string(), LinkKind::Url, None, None)
-        } else if let Some((path, line_no, col_no)) = parse_file_line(token) {
-            (path, LinkKind::FileLine, Some(line_no), col_no)
-        } else if looks_like_email(token) {
-            (token.to_string(), LinkKind::Email, None, None)
-        } else if looks_like_path(token) {
-            (token.to_string(), LinkKind::Path, None, None)
-        } else {
-            return;
-        };
+    let (target, kind, target_line, target_column) = if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("www.")
+    {
+        (token.to_string(), LinkKind::Url, None, None)
+    } else if let Some((path, line_no, col_no)) = parse_file_line(token) {
+        (path, LinkKind::FileLine, Some(line_no), col_no)
+    } else if looks_like_email(token) {
+        (token.to_string(), LinkKind::Email, None, None)
+    } else if looks_like_path(token) {
+        (token.to_string(), LinkKind::Path, None, None)
+    } else {
+        return;
+    };
     if let Some(existing) = found.iter_mut().find(|entry| {
         entry.kind == kind
             && entry.target == target

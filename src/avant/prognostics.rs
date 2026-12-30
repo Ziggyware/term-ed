@@ -55,8 +55,7 @@ pub fn forecast(
     for event in events {
         let weight = recency_weight(today.saturating_sub(event.day));
         *hotness.entry(event.path.clone()).or_insert(0.0) += event.edits as f32 * weight;
-        *failures.entry(event.path.clone()).or_insert(0.0) +=
-            event.failed_tests as f32 * weight;
+        *failures.entry(event.path.clone()).or_insert(0.0) += event.failed_tests as f32 * weight;
         let entry = last_day.entry(event.path.clone()).or_insert(0);
         *entry = (*entry).max(event.day);
     }
@@ -73,11 +72,10 @@ pub fn forecast(
             } else {
                 None
             };
-            if let Some(partner) = partner {
-                if let Some(partner_hot) = hotness.get(partner) {
-                    partner_pressure +=
-                        (*partner_hot * pair.times as f32).min(50.0) * 0.02;
-                }
+            if let Some(partner) = partner
+                && let Some(partner_hot) = hotness.get(partner)
+            {
+                partner_pressure += (*partner_hot * pair.times as f32).min(50.0) * 0.02;
             }
         }
         let failed = failures.get(path).copied().unwrap_or(0.0);
@@ -107,9 +105,14 @@ pub fn forecast(
         });
     }
     out.sort_by(|a, b| {
-        b.risk.partial_cmp(&a.risk)
+        b.risk
+            .partial_cmp(&a.risk)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| b.hotness.partial_cmp(&a.hotness).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                b.hotness
+                    .partial_cmp(&a.hotness)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| a.path.cmp(&b.path))
     });
     out.truncate(limit);
@@ -131,10 +134,7 @@ mod tests {
 
     #[test]
     fn recent_edits_outweigh_old_edits() {
-        let events = vec![
-            event("old.rs", 0, 10, 0),
-            event("hot.rs", 100, 10, 0),
-        ];
+        let events = vec![event("old.rs", 0, 10, 0), event("hot.rs", 100, 10, 0)];
         let forecasts = forecast(&events, &[], 100, 10);
         assert_eq!(forecasts[0].path, "hot.rs");
         assert_eq!(forecasts[0].reasons[0], "edited today");

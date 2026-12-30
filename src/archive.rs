@@ -134,8 +134,9 @@ fn open_zip(path: &Path) -> Result<ZipArchive<File>> {
     }
     if !zip64
         && (tail[end + 8..end + 12]
-            .chunks_exact(2)
-            .any(|v| v == [255, 255]))
+            .as_chunks::<2>()
+            .0
+            .contains(&[255, 255]))
     {
         bail!("Missing ZIP64 directory");
     }

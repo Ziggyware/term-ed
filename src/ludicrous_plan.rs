@@ -295,10 +295,10 @@ fn manifest_from_tsv(text: &str) -> Manifest {
             continue;
         }
         let mut parts = line.split('\t');
-        if let (Some(rel), Some(size), Some(hash)) = (parts.next(), parts.next(), parts.next()) {
-            if let Ok(size) = size.parse::<u64>() {
-                manifest.insert(rel.to_string(), (size, hash.to_string()));
-            }
+        if let (Some(rel), Some(size), Some(hash)) = (parts.next(), parts.next(), parts.next())
+            && let Ok(size) = size.parse::<u64>()
+        {
+            manifest.insert(rel.to_string(), (size, hash.to_string()));
         }
     }
     manifest
@@ -1021,12 +1021,13 @@ fn risky_by_file(patch: &str) -> BTreeMap<String, usize> {
     for line in patch.lines() {
         if let Some(rest) = line.strip_prefix("+++ b/") {
             current = Some(rest.trim().to_string());
-        } else if line.starts_with('+') && !line.starts_with("+++") {
-            if let Some(file) = &current {
-                let n = count_risky(&line[1..]);
-                if n > 0 {
-                    *map.entry(file.clone()).or_insert(0) += n;
-                }
+        } else if line.starts_with('+')
+            && !line.starts_with("+++")
+            && let Some(file) = &current
+        {
+            let n = count_risky(&line[1..]);
+            if n > 0 {
+                *map.entry(file.clone()).or_insert(0) += n;
             }
         }
     }
@@ -1605,10 +1606,10 @@ fn parse_build_errors(output: &str) -> Vec<BuildError> {
         //    or `error[E0308]: ...` followed by ` --> src/main.rs:3:5`
         if let Some(rest) = line.strip_prefix("-->") {
             pending_location = rest.trim().to_string();
-            if let Some(last) = errors.last_mut() {
-                if last.location.is_empty() {
-                    last.location = pending_location.clone();
-                }
+            if let Some(last) = errors.last_mut()
+                && last.location.is_empty()
+            {
+                last.location = pending_location.clone();
             }
             continue;
         }
@@ -1628,8 +1629,8 @@ fn parse_build_errors(output: &str) -> Vec<BuildError> {
                 String::new()
             };
             let message = rest
-                .splitn(2, ": ")
-                .nth(1)
+                .split_once(": ")
+                .map(|x| x.1)
                 .unwrap_or(rest)
                 .trim()
                 .to_string();
@@ -1651,8 +1652,8 @@ fn parse_build_errors(output: &str) -> Vec<BuildError> {
                 .trim_start_matches("error ")
                 .to_string();
             let message = rest
-                .splitn(2, ": ")
-                .nth(1)
+                .split_once(": ")
+                .map(|x| x.1)
                 .unwrap_or(rest)
                 .trim()
                 .to_string();

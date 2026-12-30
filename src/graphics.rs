@@ -72,7 +72,14 @@ pub fn cell_pixels(
     let override_cell = std::env::var("TERMED_CELL_PIXELS")
         .ok()
         .and_then(|v| parse_cell_pixels(&v));
-    cell_pixels_with(window_width, window_height, columns, rows, fallback, override_cell)
+    cell_pixels_with(
+        window_width,
+        window_height,
+        columns,
+        rows,
+        fallback,
+        override_cell,
+    )
 }
 
 fn cell_pixels_with(
@@ -101,12 +108,7 @@ fn cell_pixels_with(
 /// times the DPI scale, stepped down uniformly to fit
 /// [`MAX_NATIVE_PIXELS`]. Returns `(grid_width, grid_height)` in payload
 /// pixels; the placement itself still occupies `columns × rows` cells.
-pub fn native_sample_size(
-    columns: u16,
-    rows: u16,
-    cell: (u16, u16),
-    dpi_scale: f32,
-) -> (u32, u32) {
+pub fn native_sample_size(columns: u16, rows: u16, cell: (u16, u16), dpi_scale: f32) -> (u32, u32) {
     let scale = clamp_dpi_scale(dpi_scale).unwrap_or(DEFAULT_DPI_SCALE);
     let mut width = (f64::from(columns) * f64::from(cell.0) * f64::from(scale)).round();
     let mut height = (f64::from(rows) * f64::from(cell.1) * f64::from(scale)).round();
@@ -216,7 +218,11 @@ impl Protocol {
     /// graphics. TERMED_IMAGE_PROTOCOL=kitty|iterm2|quadrant|half-block is
     /// an override.
     pub fn detect() -> Self {
-        match std::env::var("TERMED_IMAGE_PROTOCOL").unwrap_or_default().to_ascii_lowercase().as_str() {
+        match std::env::var("TERMED_IMAGE_PROTOCOL")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "kitty" => return Self::Kitty,
             "iterm2" | "iterm" => return Self::ITerm2,
             "quadrant" => return Self::Quadrant,
@@ -225,11 +231,16 @@ impl Protocol {
         }
         if std::env::var_os("KITTY_WINDOW_ID").is_some()
             || std::env::var("TERM").is_ok_and(|t| t.contains("kitty"))
-            || std::env::var("TERM_PROGRAM").is_ok_and(|t| matches!(t.as_str(), "ghostty" | "WezTerm"))
-        { return Self::Kitty; }
+            || std::env::var("TERM_PROGRAM")
+                .is_ok_and(|t| matches!(t.as_str(), "ghostty" | "WezTerm"))
+        {
+            return Self::Kitty;
+        }
         if std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "iTerm.app")
             || std::env::var_os("ITERM_SESSION_ID").is_some()
-        { return Self::ITerm2; }
+        {
+            return Self::ITerm2;
+        }
         Self::Quadrant
     }
     /// Native protocols place real pixels over the cell grid; the block
@@ -277,34 +288,64 @@ pub struct GraphicsState {
 
 impl Default for GraphicsState {
     fn default() -> Self {
-        Self { protocol: Protocol::detect(), dpi_scale: env_dpi_scale(), pending: None, active: None, active_protocol: None,
-            last_key: None, encoded: None, next_id: 31 }
+        Self {
+            protocol: Protocol::detect(),
+            dpi_scale: env_dpi_scale(),
+            pending: None,
+            active: None,
+            active_protocol: None,
+            last_key: None,
+            encoded: None,
+            next_id: 31,
+        }
     }
 }
 
 impl GraphicsState {
     pub fn repaint_needed(&self) -> bool {
-        match &self.pending { Some(f) => self.last_key.as_ref() != Some(&f.key), None => self.active.is_some() }
+        match &self.pending {
+            Some(f) => self.last_key.as_ref() != Some(&f.key),
+            None => self.active.is_some(),
+        }
     }
-    pub fn force_repaint(&mut self) { self.last_key = None; }
-    pub fn last_resize(&mut self) { self.last_key = None; }
-    pub fn stage(&mut self, frame: Frame) { self.pending = Some(frame); }
+    pub fn force_repaint(&mut self) {
+        self.last_key = None;
+    }
+    pub fn last_resize(&mut self) {
+        self.last_key = None;
+    }
+    pub fn stage(&mut self, frame: Frame) {
+        self.pending = Some(frame);
+    }
 
     /// Called after Ratatui has painted its cells. Unchanged images are not
     /// transmitted again. Overlays invalidate the key and clear native pixels.
     pub fn present<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         let Some(frame) = self.pending.take() else {
-            if self.active.is_some() { self.clear(out)?; }
+            if self.active.is_some() {
+                self.clear(out)?;
+            }
             self.last_key = None;
             return Ok(());
         };
-        if self.last_key.as_ref() == Some(&frame.key) { return Ok(()); }
+        if self.last_key.as_ref() == Some(&frame.key) {
+            return Ok(());
+        }
         self.clear(out)?;
-        if frame.area.width == 0 || frame.area.height == 0 || !frame.protocol.is_native() { return Ok(()); }
-        let key = format!("{:?}:{}:{}:{}", frame.protocol, frame.key, frame.image.width(), frame.image.height());
-        if self.encoded.as_ref().is_none_or(|(k,_)| *k != key) {
+        if frame.area.width == 0 || frame.area.height == 0 || !frame.protocol.is_native() {
+            return Ok(());
+        }
+        let key = format!(
+            "{:?}:{}:{}:{}",
+            frame.protocol,
+            frame.key,
+            frame.image.width(),
+            frame.image.height()
+        );
+        if self.encoded.as_ref().is_none_or(|(k, _)| *k != key) {
             let mut png = std::io::Cursor::new(Vec::new());
-            image::DynamicImage::ImageRgba8(frame.image.clone()).write_to(&mut png, image::ImageFormat::Png)
+            image::DynamicImage::ImageRgba8(frame.image.clone())
+                .write_to(&mut png, image::ImageFormat::Png)
                 .map_err(io::Error::other)?;
             self.encoded = Some((key, png.into_inner()));
             self.next_id = self.next_id.wrapping_add(1).max(31);
@@ -319,8 +360,14 @@ impl GraphicsState {
                 for (i, chunk) in chunks.iter().enumerate() {
                     let more = u8::from(i + 1 < chunks.len());
                     if i == 0 {
-                        write!(out, "\x1b_Ga=T,f=100,i={},q=2,c={},r={},C=1,m={more};", self.next_id, frame.area.width, frame.area.height)?;
-                    } else { write!(out, "\x1b_Gm={more};")?; }
+                        write!(
+                            out,
+                            "\x1b_Ga=T,f=100,i={},q=2,c={},r={},C=1,m={more};",
+                            self.next_id, frame.area.width, frame.area.height
+                        )?;
+                    } else {
+                        write!(out, "\x1b_Gm={more};")?;
+                    }
                     out.write_all(chunk)?;
                     write!(out, "\x1b\\")?;
                 }
@@ -328,8 +375,13 @@ impl GraphicsState {
             Protocol::ITerm2 => {
                 // width/height are in cells unless suffixed with px or %;
                 // the payload itself carries the supersampled pixels.
-                write!(out, "\x1b]1337;File=inline=1;size={};width={};height={};preserveAspectRatio=0:{payload}\x07",
-                    bytes.len(), frame.area.width, frame.area.height)?;
+                write!(
+                    out,
+                    "\x1b]1337;File=inline=1;size={};width={};height={};preserveAspectRatio=0:{payload}\x07",
+                    bytes.len(),
+                    frame.area.width,
+                    frame.area.height
+                )?;
             }
             Protocol::Quadrant | Protocol::HalfBlock => {}
         }
@@ -360,28 +412,44 @@ mod tests {
     use super::*;
     #[test]
     fn kitty_payload_is_chunked_and_cached() {
-        let mut state = GraphicsState { protocol: Protocol::Kitty, ..Default::default() };
-        let frame = Frame { key: "test".into(), area: Rect::new(1,2,10,5),
-            image: RgbaImage::from_pixel(64,64,image::Rgba([20,40,60,255])), protocol: Protocol::Kitty };
+        let mut state = GraphicsState {
+            protocol: Protocol::Kitty,
+            ..Default::default()
+        };
+        let frame = Frame {
+            key: "test".into(),
+            area: Rect::new(1, 2, 10, 5),
+            image: RgbaImage::from_pixel(64, 64, image::Rgba([20, 40, 60, 255])),
+            protocol: Protocol::Kitty,
+        };
         state.stage(frame.clone());
-        let mut out = Vec::new(); state.present(&mut out).unwrap();
+        let mut out = Vec::new();
+        state.present(&mut out).unwrap();
         assert!(String::from_utf8_lossy(&out).contains("\x1b_Ga=T,f=100"));
         state.stage(frame);
-        let mut again = Vec::new(); state.present(&mut again).unwrap();
+        let mut again = Vec::new();
+        state.present(&mut again).unwrap();
         assert!(again.is_empty());
-        let mut clear = Vec::new(); state.clear(&mut clear).unwrap();
+        let mut clear = Vec::new();
+        state.clear(&mut clear).unwrap();
         assert!(String::from_utf8_lossy(&clear).contains("a=d"));
     }
 
     #[test]
     fn iterm2_placement_is_sized_in_cells_not_payload_pixels() {
-        let mut state = GraphicsState { protocol: Protocol::ITerm2, ..Default::default() };
+        let mut state = GraphicsState {
+            protocol: Protocol::ITerm2,
+            ..Default::default()
+        };
         // A supersampled payload is far larger than the cell placement; the
         // escape must still name the placement, or iTerm2 lays the image out
         // hundreds of cells wide.
-        state.stage(Frame { key: "test".into(), area: Rect::new(0, 0, 40, 12),
+        state.stage(Frame {
+            key: "test".into(),
+            area: Rect::new(0, 0, 40, 12),
             image: RgbaImage::from_pixel(800, 384, image::Rgba([1, 2, 3, 255])),
-            protocol: Protocol::ITerm2 });
+            protocol: Protocol::ITerm2,
+        });
         let mut out = Vec::new();
         state.present(&mut out).unwrap();
         let text = String::from_utf8_lossy(&out);
@@ -392,11 +460,17 @@ mod tests {
     fn missing_pixel_dimensions_keep_the_fallback_cell_size() {
         // Zero pixel dimensions are what Windows consoles and many Unix
         // terminals report; they must not collapse the cell to 1×1.
-        assert_eq!(cell_pixels_with(0, 0, 120, 40, DEFAULT_CELL_PIXELS, None), DEFAULT_CELL_PIXELS);
+        assert_eq!(
+            cell_pixels_with(0, 0, 120, 40, DEFAULT_CELL_PIXELS, None),
+            DEFAULT_CELL_PIXELS
+        );
         assert_eq!(cell_pixels_with(1920, 0, 120, 40, (9, 18), None), (9, 18));
         assert_eq!(cell_pixels_with(1920, 1080, 0, 0, (9, 18), None), (9, 18));
         // Real dimensions divide with rounding, not truncation.
-        assert_eq!(cell_pixels_with(1919, 1079, 192, 54, DEFAULT_CELL_PIXELS, None), (10, 20));
+        assert_eq!(
+            cell_pixels_with(1919, 1079, 192, 54, DEFAULT_CELL_PIXELS, None),
+            (10, 20)
+        );
         assert_eq!(parse_cell_pixels("10x20"), Some((10, 20)));
         assert_eq!(parse_cell_pixels(" 9×19 "), Some((9, 19)));
         assert_eq!(parse_cell_pixels("0x20"), None);

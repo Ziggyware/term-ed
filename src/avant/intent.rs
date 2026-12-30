@@ -37,7 +37,10 @@ pub struct Question {
 
 impl Question {
     pub fn new(id: impl Into<String>, groups: Vec<Vec<String>>) -> Self {
-        Self { id: id.into(), groups }
+        Self {
+            id: id.into(),
+            groups,
+        }
     }
 }
 
@@ -95,13 +98,7 @@ pub fn info_gain(interps: &[Interpretation], question: &Question) -> f32 {
     // Anything the question forgot to partition forms a leftover group.
     let leftover: Vec<String> = interps
         .iter()
-        .filter(|i| {
-            !question
-                .groups
-                .iter()
-                .flatten()
-                .any(|gid| gid == &i.id)
-        })
+        .filter(|i| !question.groups.iter().flatten().any(|gid| gid == &i.id))
         .map(|i| i.id.clone())
         .collect();
     if !leftover.is_empty() {
@@ -125,10 +122,7 @@ pub fn info_gain(interps: &[Interpretation], question: &Question) -> f32 {
 
 /// The question with the highest information gain, if any gains
 /// anything. Ties break toward the earliest question in the list.
-pub fn best_question(
-    interps: &[Interpretation],
-    questions: &[Question],
-) -> Option<(String, f32)> {
+pub fn best_question(interps: &[Interpretation], questions: &[Question]) -> Option<(String, f32)> {
     let mut best: Option<(String, f32)> = None;
     for question in questions {
         let gain = info_gain(interps, question);

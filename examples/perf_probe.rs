@@ -24,10 +24,12 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
 
     // 1. Tool schema construction (rebuilt per agent step today).
-    let mut options = AgentConfig::default();
-    options.plugins = true;
-    options.sub_agents = true;
-    options.generated_tools = true;
+    let options = AgentConfig {
+        plugins: true,
+        sub_agents: true,
+        generated_tools: true,
+        ..AgentConfig::default()
+    };
     let runs: Vec<f64> = (0..7)
         .map(|_| {
             let t = Instant::now();
@@ -48,8 +50,8 @@ fn main() {
                 let filter = termed::search::FilterSet::default();
                 let overrides: HashMap<PathBuf, String> = HashMap::new();
                 let t = Instant::now();
-                let results = termed::search::search(&root, &q, &filter, &overrides)
-                    .expect("search runs");
+                let results =
+                    termed::search::search(&root, &q, &filter, &overrides).expect("search runs");
                 std::hint::black_box(results.matches);
                 t.elapsed().as_secs_f64() * 1000.0
             })
@@ -60,8 +62,15 @@ fn main() {
     // 3. Code intelligence over the largest source file.
     let big = std::fs::read_to_string(root.join("src/builtin_agent.rs")).unwrap();
     for (name, f) in [
-        ("occurrences", termed::code_intel::occurrences as fn(&str, &str) -> Vec<termed::code_intel::Occurrence>),
-        ("references", termed::code_intel::references as fn(&str, &str) -> Vec<termed::code_intel::Occurrence>),
+        (
+            "occurrences",
+            termed::code_intel::occurrences
+                as fn(&str, &str) -> Vec<termed::code_intel::Occurrence>,
+        ),
+        (
+            "references",
+            termed::code_intel::references as fn(&str, &str) -> Vec<termed::code_intel::Occurrence>,
+        ),
     ] {
         let runs: Vec<f64> = (0..5)
             .map(|_| {

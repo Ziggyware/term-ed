@@ -13,8 +13,8 @@
 use std::collections::BTreeMap;
 
 const STOPWORDS: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is",
-    "it", "of", "on", "or", "that", "the", "this", "to", "with",
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on",
+    "or", "that", "the", "this", "to", "with",
 ];
 
 /// Split one identifier-ish token into lowercase parts: snake/kebab
@@ -44,27 +44,19 @@ fn split_token(token: &str) -> Vec<String> {
 }
 
 fn singularize(term: &str) -> String {
-    if term.len() <= 3
-        || term.ends_with("ss")
-        || term.ends_with("is")
-        || term.ends_with("us")
-    {
+    if term.len() <= 3 || term.ends_with("ss") || term.ends_with("is") || term.ends_with("us") {
         return term.to_string();
     }
     if let Some(stem) = term.strip_suffix("ies") {
         return format!("{stem}y");
     }
-    if term.ends_with("es") {
-        let stem = &term[..term.len() - 2];
-        if stem.ends_with(|c: char| matches!(c, 's' | 'x' | 'z'))
-            || stem.ends_with("ch")
-            || stem.ends_with("sh")
-        {
-            return stem.to_string();
-        }
+    if let Some(stem) = term.strip_suffix("es")
+        && (stem.ends_with(['s', 'x', 'z']) || stem.ends_with("ch") || stem.ends_with("sh"))
+    {
+        return stem.to_string();
     }
-    if term.ends_with('s') {
-        return term[..term.len() - 1].to_string();
+    if let Some(stem) = term.strip_suffix('s') {
+        return stem.to_string();
     }
     term.to_string()
 }

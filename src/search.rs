@@ -99,11 +99,17 @@ impl Glob {
     fn matches_folded(&self, text: &[char]) -> bool {
         let mut current = Vec::new();
         let mut next = Vec::new();
-        if self.pattern.matches_chars_with(text, &mut current, &mut next) {
+        if self
+            .pattern
+            .matches_chars_with(text, &mut current, &mut next)
+        {
             return true;
         }
         text.iter().enumerate().any(|(i, c)| {
-            *c == '/' && self.pattern.matches_chars_with(&text[i + 1..], &mut current, &mut next)
+            *c == '/'
+                && self
+                    .pattern
+                    .matches_chars_with(&text[i + 1..], &mut current, &mut next)
         })
     }
 }
@@ -310,10 +316,7 @@ enum GlobToken {
 
 impl GlobToken {
     fn is_variable(&self) -> bool {
-        matches!(
-            self,
-            Self::Star | Self::DoubleStar | Self::DoubleStarSlash
-        )
+        matches!(self, Self::Star | Self::DoubleStar | Self::DoubleStarSlash)
     }
 
     fn matches_one(&self, c: char) -> bool {
@@ -460,15 +463,13 @@ impl GlobPattern {
                 GlobToken::Class { negate, members } => {
                     for j in 1..width {
                         let c = text[j - 1];
-                        next[j] = current[j - 1]
-                            && c != '/'
-                            && {
-                                let matched = members.iter().any(|member| match member {
-                                    ClassMember::Literal(want) => c == *want,
-                                    ClassMember::Range(start, end) => c >= *start && c <= *end,
-                                });
-                                matched != *negate
-                            };
+                        next[j] = current[j - 1] && c != '/' && {
+                            let matched = members.iter().any(|member| match member {
+                                ClassMember::Literal(want) => c == *want,
+                                ClassMember::Range(start, end) => c >= *start && c <= *end,
+                            });
+                            matched != *negate
+                        };
                     }
                 }
                 GlobToken::Star => {
@@ -485,7 +486,7 @@ impl GlobPattern {
                     }
                 }
                 GlobToken::DoubleStarSlash => {
-                    next.copy_from_slice(&current);
+                    next.copy_from_slice(current);
                     let mut reachable = false;
                     for j in 1..width {
                         reachable |= current[j - 1];
@@ -583,7 +584,6 @@ impl TextFile {
     }
 }
 
-
 /// Project-relative path, with `/` separators on every platform.
 pub fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
@@ -678,8 +678,13 @@ pub struct SearchOptions {
 
 impl Default for SearchOptions {
     fn default() -> Self {
-        Self { content: true, file_names: false, directory_names: false,
-            ignore_binary: true, max_results: DEFAULT_RESULT_LIMIT }
+        Self {
+            content: true,
+            file_names: false,
+            directory_names: false,
+            ignore_binary: true,
+            max_results: DEFAULT_RESULT_LIMIT,
+        }
     }
 }
 
@@ -691,7 +696,9 @@ impl SearchOptions {
         self.max_results.clamp(1, MAX_RESULT_LIMIT)
     }
     /// One extra probe distinguishes "exactly at the limit" from "capped".
-    fn probe_limit(&self) -> usize { self.limit().saturating_add(1) }
+    fn probe_limit(&self) -> usize {
+        self.limit().saturating_add(1)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -745,18 +752,26 @@ pub struct Results {
 }
 
 impl Results {
-    pub fn is_empty(&self) -> bool { self.matches == 0 }
+    pub fn is_empty(&self) -> bool {
+        self.matches == 0
+    }
     pub fn progress(&self) -> Progress {
-        Progress { visited: self.visited, scanned: self.scanned,
-            skipped_binary: self.skipped_binary, skipped_large: self.skipped_large,
-            current: String::new() }
+        Progress {
+            visited: self.visited,
+            scanned: self.scanned,
+            skipped_binary: self.skipped_binary,
+            skipped_large: self.skipped_large,
+            current: String::new(),
+        }
     }
     /// Merge a worker batch in path order without rescanning every hit.
     fn merge(&mut self, mut files: Vec<FileHits>, limit: usize) {
         // Incoming batches are sorted once; existing files are already ordered.
         // Only files that receive new hits are re-sorted, not the whole list.
-        for f in &mut files { f.matches.sort_by_key(|m| (m.kind as u8, m.line, m.start)); }
-        files.sort_by(|a,b| a.rel.cmp(&b.rel));
+        for f in &mut files {
+            f.matches.sort_by_key(|m| (m.kind as u8, m.line, m.start));
+        }
+        files.sort_by(|a, b| a.rel.cmp(&b.rel));
         let mut merged = Vec::with_capacity(self.files.len() + files.len());
         let old = std::mem::take(&mut self.files);
         let mut a = old.into_iter().peekable();
@@ -767,11 +782,17 @@ impl Results {
                 (_, Some(_)) => b.next().unwrap(),
                 _ => a.next().unwrap(),
             };
-            if merged.last().is_some_and(|last: &FileHits| last.path == next.path) {
+            if merged
+                .last()
+                .is_some_and(|last: &FileHits| last.path == next.path)
+            {
                 let last = merged.last_mut().unwrap();
                 last.matches.extend(next.matches);
-                last.matches.sort_by_key(|m| (m.kind as u8, m.line, m.start));
-            } else { merged.push(next); }
+                last.matches
+                    .sort_by_key(|m| (m.kind as u8, m.line, m.start));
+            } else {
+                merged.push(next);
+            }
         }
         self.files = merged;
         let total: usize = self.files.iter().map(|f| f.matches.len()).sum();
@@ -819,15 +840,30 @@ pub struct SearchJob {
 }
 
 impl SearchJob {
-    pub fn cancel(&self) { self.counters.cancel.store(true, Ordering::Relaxed); }
-    pub fn elapsed(&self) -> Duration { self.started.elapsed() }
-    pub fn is_cancelled(&self) -> bool { self.counters.cancel.load(Ordering::Relaxed) }
+    pub fn cancel(&self) {
+        self.counters.cancel.store(true, Ordering::Relaxed);
+    }
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.counters.cancel.load(Ordering::Relaxed)
+    }
 
     /// Bounded, nonblocking inbox drain. Call once per UI tick.
     pub fn pump(&mut self, out: &mut Results) -> bool {
-        let before = (out.matches, out.files.len(), self.progress.visited,
-            self.progress.scanned, self.progress.skipped_binary, self.progress.skipped_large,
-            self.progress.current.clone(), self.warnings.len(), self.running, self.error.is_some());
+        let before = (
+            out.matches,
+            out.files.len(),
+            self.progress.visited,
+            self.progress.scanned,
+            self.progress.skipped_binary,
+            self.progress.skipped_large,
+            self.progress.current.clone(),
+            self.warnings.len(),
+            self.running,
+            self.error.is_some(),
+        );
         let mut merged_hits = 0usize;
         for _ in 0..256 {
             let msg = match self.rx.try_recv() {
@@ -842,14 +878,25 @@ impl SearchJob {
                 Update::Batch(files) => {
                     merged_hits += files.iter().map(|f| f.matches.len()).sum::<usize>();
                     out.merge(files, self.options.limit());
-                    if out.truncated { self.cancel(); }
+                    if out.truncated {
+                        self.cancel();
+                    }
                     // Keep a single UI tick bounded even when many worker
                     // batches arrive together; the next tick drains the rest.
-                    if merged_hits >= 8192 { break; }
+                    if merged_hits >= 8192 {
+                        break;
+                    }
                 }
                 Update::Current(path) => self.progress.current = path,
-                Update::Warning(w) => { if self.warnings.len() < 3 { self.warnings.push(w); } }
-                Update::Error(e) => { self.error = Some(e); self.cancel(); }
+                Update::Warning(w) => {
+                    if self.warnings.len() < 3 {
+                        self.warnings.push(w);
+                    }
+                }
+                Update::Error(e) => {
+                    self.error = Some(e);
+                    self.cancel();
+                }
                 Update::Done => self.running = false,
             }
         }
@@ -862,61 +909,110 @@ impl SearchJob {
         out.skipped_binary = self.progress.skipped_binary;
         out.skipped_large = self.progress.skipped_large;
         out.warnings.clone_from(&self.warnings);
-        if !self.running { self.progress.current.clear(); }
-        before != (out.matches, out.files.len(), self.progress.visited,
-            self.progress.scanned, self.progress.skipped_binary, self.progress.skipped_large,
-            self.progress.current.clone(), self.warnings.len(), self.running, self.error.is_some())
+        if !self.running {
+            self.progress.current.clear();
+        }
+        before
+            != (
+                out.matches,
+                out.files.len(),
+                self.progress.visited,
+                self.progress.scanned,
+                self.progress.skipped_binary,
+                self.progress.skipped_large,
+                self.progress.current.clone(),
+                self.warnings.len(),
+                self.running,
+                self.error.is_some(),
+            )
     }
 }
 
 impl Drop for SearchJob {
-    fn drop(&mut self) { self.cancel(); }
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
-pub fn search_async(root: &Path, query: &Query, filter: &FilterSet,
-    overrides: &HashMap<PathBuf, String>, options: SearchOptions) -> Result<SearchJob, regex::Error> {
+pub fn search_async(
+    root: &Path,
+    query: &Query,
+    filter: &FilterSet,
+    overrides: &HashMap<PathBuf, String>,
+    options: SearchOptions,
+) -> Result<SearchJob, regex::Error> {
     let re = query.compile()?;
     let root = absolute_path(root);
-    let overrides: Arc<HashMap<PathBuf, String>> = Arc::new(overrides.iter()
-        .map(|(p,t)| (absolute_path(p), t.clone())).collect());
+    let overrides: Arc<HashMap<PathBuf, String>> = Arc::new(
+        overrides
+            .iter()
+            .map(|(p, t)| (absolute_path(p), t.clone()))
+            .collect(),
+    );
     let filter = filter.clone();
     let counters = Arc::new(Counters::default());
     let (tx, rx) = mpsc::channel();
     let job_counters = counters.clone();
     if !root.is_dir() {
-        let _ = tx.send(Update::Error(format!("Folder does not exist: {}", root.display())));
+        let _ = tx.send(Update::Error(format!(
+            "Folder does not exist: {}",
+            root.display()
+        )));
         let _ = tx.send(Update::Done);
     } else if query.is_empty() || !options.any_target() {
         let _ = tx.send(Update::Done);
     } else {
-        let spawned = std::thread::Builder::new().name("termed-search".into()).spawn(move || {
-            run_search(root, re, filter, overrides, options, counters, tx);
-        });
+        let spawned = std::thread::Builder::new()
+            .name("termed-search".into())
+            .spawn(move || {
+                run_search(root, re, filter, overrides, options, counters, tx);
+            });
         if let Err(e) = spawned {
             let _ = job_counters.cancel.swap(true, Ordering::Relaxed);
             return Err(regex::Error::Syntax(format!("Cannot start search: {e}")));
         }
     }
-    Ok(SearchJob { rx, counters: job_counters, options, progress: Progress::default(),
-        running: true, error: None, warnings: Vec::new(), started: Instant::now() })
+    Ok(SearchJob {
+        rx,
+        counters: job_counters,
+        options,
+        progress: Progress::default(),
+        running: true,
+        error: None,
+        warnings: Vec::new(),
+        started: Instant::now(),
+    })
 }
 
 /// Synchronous API for tools/tests. Interactive callers use `search_async`.
-pub fn search(root: &Path, query: &Query, filter: &FilterSet,
-    overrides: &HashMap<PathBuf, String>) -> Result<Results, regex::Error> {
+pub fn search(
+    root: &Path,
+    query: &Query,
+    filter: &FilterSet,
+    overrides: &HashMap<PathBuf, String>,
+) -> Result<Results, regex::Error> {
     search_with_options(root, query, filter, overrides, &SearchOptions::default())
 }
 
-pub fn search_with_options(root: &Path, query: &Query, filter: &FilterSet,
-    overrides: &HashMap<PathBuf, String>, options: &SearchOptions) -> Result<Results, regex::Error> {
+pub fn search_with_options(
+    root: &Path,
+    query: &Query,
+    filter: &FilterSet,
+    overrides: &HashMap<PathBuf, String>,
+    options: &SearchOptions,
+) -> Result<Results, regex::Error> {
     let mut job = search_async(root, query, filter, overrides, *options)?;
     let mut out = Results::default();
     while job.running {
         job.pump(&mut out);
-        if job.running { std::thread::sleep(Duration::from_millis(1)); }
+        if job.running {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     job.pump(&mut out);
-    if let Some(error) = &job.error { out.warnings.push(error.clone()); }
+    if let Some(error) = &job.error {
+        out.warnings.push(error.clone());
+    }
     Ok(out)
 }
 
@@ -936,7 +1032,9 @@ impl SearchContext {
             || self.counters.matches.load(Ordering::Relaxed) >= self.options.probe_limit()
     }
     fn send_files(&self, files: &mut Vec<FileHits>) {
-        if files.is_empty() { return; }
+        if files.is_empty() {
+            return;
+        }
         let n: usize = files.iter().map(|f| f.matches.len()).sum();
         self.counters.matches.fetch_add(n, Ordering::Relaxed);
         let _ = self.tx.send(Update::Batch(std::mem::take(files)));
@@ -949,26 +1047,51 @@ impl SearchContext {
     fn name_hit(&self, path: &Path, kind: MatchKind) -> Option<FileHits> {
         let name = path.file_name()?.to_string_lossy();
         let m = self.re.find(&name).filter(|m| !m.is_empty())?;
-        Some(FileHits { path: path.to_path_buf(), rel: relative(&self.root, path),
-            matches: vec![Hit { line: 0, start: name[..m.start()].chars().count(),
-                end: name[..m.end()].chars().count(), text: name.into_owned(),
-                text_offset: 0, kind }] })
+        Some(FileHits {
+            path: path.to_path_buf(),
+            rel: relative(&self.root, path),
+            matches: vec![Hit {
+                line: 0,
+                start: name[..m.start()].chars().count(),
+                end: name[..m.end()].chars().count(),
+                text: name.into_owned(),
+                text_offset: 0,
+                kind,
+            }],
+        })
     }
     fn visit(&self, entry: &ignore::DirEntry, batch: &mut Vec<FileHits>) {
-        if self.stopped() { return; }
+        if self.stopped() {
+            return;
+        }
         self.counters.visited.fetch_add(1, Ordering::Relaxed);
         let path = entry.path();
         let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
         let is_file = entry.file_type().is_some_and(|t| t.is_file());
-        if is_file && self.overrides.contains_key(&absolute_path(path)) { return; }
-        if entry.depth() > 0 && is_dir && self.options.directory_names
-            && let Some(hit) = self.name_hit(path, MatchKind::DirectoryName) { batch.push(hit); }
-        if !is_file { self.send_files(batch); return; }
+        if is_file && self.overrides.contains_key(&absolute_path(path)) {
+            return;
+        }
+        if entry.depth() > 0
+            && is_dir
+            && self.options.directory_names
+            && let Some(hit) = self.name_hit(path, MatchKind::DirectoryName)
+        {
+            batch.push(hit);
+        }
+        if !is_file {
+            self.send_files(batch);
+            return;
+        }
         let rel = relative(&self.root, path);
-        if !self.filter.matches_file(&rel) { self.send_files(batch); return; }
+        if !self.filter.matches_file(&rel) {
+            self.send_files(batch);
+            return;
+        }
         let _ = self.tx.send(Update::Current(rel.clone()));
         let mut local = Vec::new();
-        if self.options.file_names && let Some(hit) = self.name_hit(path, MatchKind::FileName) {
+        if self.options.file_names
+            && let Some(hit) = self.name_hit(path, MatchKind::FileName)
+        {
             local.push(hit);
         }
         let live = self.overrides.get(&absolute_path(path));
@@ -978,22 +1101,35 @@ impl SearchContext {
                 if self.options.ignore_binary && text.as_bytes().contains(&0) {
                     self.counters.skipped_binary.fetch_add(1, Ordering::Relaxed);
                     None
-                } else { Some(Cow::Borrowed(text.as_str())) }
+                } else {
+                    Some(Cow::Borrowed(text.as_str()))
+                }
             } else {
                 match read_search_file(path, self.options.ignore_binary, &self.counters) {
                     Ok(Some(text)) => Some(Cow::Owned(text)),
                     Ok(None) => None,
-                    Err(e) => { self.warn(format!("{}: {e}", path.display())); None }
+                    Err(e) => {
+                        self.warn(format!("{}: {e}", path.display()));
+                        None
+                    }
                 }
             };
             if let Some(text) = text {
-                let remaining = self.options.probe_limit().saturating_sub(self.counters.matches.load(Ordering::Relaxed));
-                collect_hits_limit(&mut local, path, rel, &text, &self.re, remaining, || self.stopped());
+                let remaining = self
+                    .options
+                    .probe_limit()
+                    .saturating_sub(self.counters.matches.load(Ordering::Relaxed));
+                collect_hits_limit(&mut local, path, rel, &text, &self.re, remaining, || {
+                    self.stopped()
+                });
             }
         }
         if !local.is_empty() {
-            batch.push(FileHits { path: path.to_path_buf(),
-                rel: local[0].rel.clone(), matches: local.into_iter().flat_map(|f| f.matches).collect() });
+            batch.push(FileHits {
+                path: path.to_path_buf(),
+                rel: local[0].rel.clone(),
+                matches: local.into_iter().flat_map(|f| f.matches).collect(),
+            });
         }
         if batch.len() >= 32 || batch.iter().map(|f| f.matches.len()).sum::<usize>() >= 256 {
             self.send_files(batch);
@@ -1001,22 +1137,45 @@ impl SearchContext {
     }
 }
 
-fn run_search(root: PathBuf, re: Regex, filter: FilterSet, overrides: Arc<HashMap<PathBuf, String>>,
-    options: SearchOptions, counters: Arc<Counters>, tx: Sender<Update>) {
-    let ctx = SearchContext { root: root.clone(), re, filter: filter.clone(),
-        overrides: overrides.clone(), options, counters: counters.clone(), tx: tx.clone() };
+fn run_search(
+    root: PathBuf,
+    re: Regex,
+    filter: FilterSet,
+    overrides: Arc<HashMap<PathBuf, String>>,
+    options: SearchOptions,
+    counters: Arc<Counters>,
+    tx: Sender<Update>,
+) {
+    let ctx = SearchContext {
+        root: root.clone(),
+        re,
+        filter: filter.clone(),
+        overrides: overrides.clone(),
+        options,
+        counters: counters.clone(),
+        tx: tx.clone(),
+    };
     let mut keys: Vec<_> = overrides.keys().collect();
     keys.sort();
     for path in keys {
-        if ctx.stopped() { break; }
-        if !path.starts_with(&root) || crate::credentials::is_private_path(path) { continue; }
+        if ctx.stopped() {
+            break;
+        }
+        if !path.starts_with(&root) || crate::credentials::is_private_path(path) {
+            continue;
+        }
         let rel = relative(&root, path);
-        if rel.split('/').any(|p| p == ".git") || !filter.matches_file(&rel) { continue; }
+        if rel.split('/').any(|p| p == ".git") || !filter.matches_file(&rel) {
+            continue;
+        }
         let _ = tx.send(Update::Current(rel.clone()));
         counters.visited.fetch_add(1, Ordering::Relaxed);
         let mut hits = Results::default();
-        if options.file_names && let Some(f) = ctx.name_hit(path, MatchKind::FileName) {
-            hits.files.push(f); hits.matches += 1;
+        if options.file_names
+            && let Some(f) = ctx.name_hit(path, MatchKind::FileName)
+        {
+            hits.files.push(f);
+            hits.matches += 1;
         }
         if options.content {
             counters.scanned.fetch_add(1, Ordering::Relaxed);
@@ -1024,23 +1183,47 @@ fn run_search(root: PathBuf, re: Regex, filter: FilterSet, overrides: Arc<HashMa
             if options.ignore_binary && memchr::memchr(0, text.as_bytes()).is_some() {
                 counters.skipped_binary.fetch_add(1, Ordering::Relaxed);
             } else {
-                collect_hits_limit(&mut hits.files, path, rel, text, &ctx.re,
-                    options.probe_limit().saturating_sub(counters.matches.load(Ordering::Relaxed)), || ctx.stopped());
+                collect_hits_limit(
+                    &mut hits.files,
+                    path,
+                    rel,
+                    text,
+                    &ctx.re,
+                    options
+                        .probe_limit()
+                        .saturating_sub(counters.matches.load(Ordering::Relaxed)),
+                    || ctx.stopped(),
+                );
                 hits.matches = hits.files.iter().map(|f| f.matches.len()).sum();
             }
         }
         counters.matches.fetch_add(hits.matches, Ordering::Relaxed);
-        if !hits.files.is_empty() { let _ = tx.send(Update::Batch(hits.files)); }
+        if !hits.files.is_empty() {
+            let _ = tx.send(Update::Batch(hits.files));
+        }
     }
     if !ctx.stopped() {
         let walk_root = root.clone();
         let mut builder = WalkBuilder::new(&root);
-        builder.hidden(false).git_ignore(true).git_global(true).git_exclude(true)
-            .require_git(false).follow_links(false)
-            .threads(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8))
+        builder
+            .hidden(false)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .require_git(false)
+            .follow_links(false)
+            .threads(
+                std::thread::available_parallelism()
+                    .map_or(4, |n| n.get())
+                    .clamp(2, 8),
+            )
             .filter_entry(move |e| {
-                if counters.cancel.load(Ordering::Relaxed) || e.file_name() == ".git"
-                    || crate::credentials::is_private_path(e.path()) { return false; }
+                if counters.cancel.load(Ordering::Relaxed)
+                    || e.file_name() == ".git"
+                    || crate::credentials::is_private_path(e.path())
+                {
+                    return false;
+                }
                 if e.depth() > 0 && e.file_type().is_some_and(|t| t.is_dir()) {
                     return filter.allows_dir(&relative(&walk_root, e.path()));
                 }
@@ -1050,10 +1233,19 @@ fn run_search(root: PathBuf, re: Regex, filter: FilterSet, overrides: Arc<HashMa
         struct Builder(SearchContext);
         impl<'s> ignore::ParallelVisitorBuilder<'s> for Builder {
             fn build(&mut self) -> Box<dyn ignore::ParallelVisitor + 's> {
-                let ctx = SearchContext { root: self.0.root.clone(), re: self.0.re.clone(),
-                    filter: self.0.filter.clone(), overrides: self.0.overrides.clone(),
-                    options: self.0.options, counters: self.0.counters.clone(), tx: self.0.tx.clone() };
-                Box::new(Visitor { ctx, batch: Vec::new() })
+                let ctx = SearchContext {
+                    root: self.0.root.clone(),
+                    re: self.0.re.clone(),
+                    filter: self.0.filter.clone(),
+                    overrides: self.0.overrides.clone(),
+                    options: self.0.options,
+                    counters: self.0.counters.clone(),
+                    tx: self.0.tx.clone(),
+                };
+                Box::new(Visitor {
+                    ctx,
+                    batch: Vec::new(),
+                })
             }
         }
         walker.visit(&mut Builder(ctx));
@@ -1061,7 +1253,10 @@ fn run_search(root: PathBuf, re: Regex, filter: FilterSet, overrides: Arc<HashMa
     let _ = tx.send(Update::Done);
 }
 
-struct Visitor { ctx: SearchContext, batch: Vec<FileHits> }
+struct Visitor {
+    ctx: SearchContext,
+    batch: Vec<FileHits>,
+}
 impl ignore::ParallelVisitor for Visitor {
     fn visit(&mut self, entry: Result<ignore::DirEntry, ignore::Error>) -> ignore::WalkState {
         match entry {
@@ -1071,11 +1266,15 @@ impl ignore::ParallelVisitor for Visitor {
         if self.ctx.stopped() {
             self.ctx.send_files(&mut self.batch);
             ignore::WalkState::Quit
-        } else { ignore::WalkState::Continue }
+        } else {
+            ignore::WalkState::Continue
+        }
     }
 }
 impl Drop for Visitor {
-    fn drop(&mut self) { self.ctx.send_files(&mut self.batch); }
+    fn drop(&mut self) {
+        self.ctx.send_files(&mut self.batch);
+    }
 }
 
 /// Normalize CRLF to LF in one pass over the decoded text. A borrowed
@@ -1117,9 +1316,15 @@ fn lf_normalized(text: Cow<'_, str>) -> String {
     }
 }
 
-fn read_search_file(path: &Path, ignore_binary: bool, counters: &Counters) -> std::io::Result<Option<String>> {
+fn read_search_file(
+    path: &Path,
+    ignore_binary: bool,
+    counters: &Counters,
+) -> std::io::Result<Option<String>> {
     use std::io::Read;
-    if crate::credentials::is_private_path(path) { return Ok(None); }
+    if crate::credentials::is_private_path(path) {
+        return Ok(None);
+    }
     let file = std::fs::File::open(path)?;
     if file.metadata()?.len() > MAX_FILE_BYTES {
         counters.skipped_large.fetch_add(1, Ordering::Relaxed);
@@ -1142,21 +1347,35 @@ fn read_search_file(path: &Path, ignore_binary: bool, counters: &Counters) -> st
         counters.skipped_binary.fetch_add(1, Ordering::Relaxed);
         return Ok(None);
     }
-    let text = String::from_utf8(bytes).map_err(|e| std::io::Error::new(
-        std::io::ErrorKind::InvalidData, format!("not UTF-8: {e}")))?;
+    let text = String::from_utf8(bytes).map_err(|e| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("not UTF-8: {e}"))
+    })?;
     Ok(Some(lf_normalized(Cow::Owned(text))))
 }
 
-fn collect_hits_limit(out: &mut Vec<FileHits>, path: &Path, rel: String, text: &str,
-    re: &Regex, limit: usize, cancelled: impl Fn() -> bool) {
+fn collect_hits_limit(
+    out: &mut Vec<FileHits>,
+    path: &Path,
+    rel: String,
+    text: &str,
+    re: &Regex,
+    limit: usize,
+    cancelled: impl Fn() -> bool,
+) {
     let mut hits = Vec::new();
     let mut total = 0;
     for (line_no, raw) in text.split('\n').enumerate() {
-        if line_no % 64 == 0 && cancelled() { break; }
+        if line_no % 64 == 0 && cancelled() {
+            break;
+        }
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         // Count a minified line once, then slide the preview window forward in
         // O(line + matches) instead of rescanning from the start for every hit.
-        let line_chars = if line.len() > MAX_PREVIEW_CHARS { line.chars().count() } else { line.len() };
+        let line_chars = if line.len() > MAX_PREVIEW_CHARS {
+            line.chars().count()
+        } else {
+            line.len()
+        };
         let mut preview_byte = 0;
         let mut preview_char = 0;
         let mut scanned_byte = 0;
@@ -1166,7 +1385,9 @@ fn collect_hits_limit(out: &mut Vec<FileHits>, path: &Path, rel: String, text: &
         // paid k identical trim/copy constructions.
         let mut line_preview: Option<String> = None;
         for m in re.find_iter(line).filter(|m| !m.is_empty()) {
-            if total >= limit { break; }
+            if total >= limit {
+                break;
+            }
             scanned_char += line[scanned_byte..m.start()].chars().count();
             let start = scanned_char;
             let end = start + line[m.start()..m.end()].chars().count();
@@ -1176,25 +1397,49 @@ fn collect_hits_limit(out: &mut Vec<FileHits>, path: &Path, rel: String, text: &
             let (preview, offset) = if line_chars > MAX_PREVIEW_CHARS {
                 let left = start.saturating_sub(MAX_PREVIEW_CHARS / 4);
                 while preview_char < left {
-                    let Some(ch) = line[preview_byte..].chars().next() else { break; };
+                    let Some(ch) = line[preview_byte..].chars().next() else {
+                        break;
+                    };
                     preview_byte += ch.len_utf8();
                     preview_char += 1;
                 }
-                let mut preview: String = line[preview_byte..].chars().take(MAX_PREVIEW_CHARS).collect();
+                let mut preview: String = line[preview_byte..]
+                    .chars()
+                    .take(MAX_PREVIEW_CHARS)
+                    .collect();
                 let trim = preview.trim_end_matches('\r').len();
                 preview.truncate(trim);
                 (preview, preview_char)
             } else {
-                (line_preview.get_or_insert_with(|| line.to_string()).clone(), 0)
+                (
+                    line_preview.get_or_insert_with(|| line.to_string()).clone(),
+                    0,
+                )
             };
-            hits.push(Hit { line: line_no, start, end, text: preview,
-                text_offset: offset, kind: MatchKind::Content });
+            hits.push(Hit {
+                line: line_no,
+                start,
+                end,
+                text: preview,
+                text_offset: offset,
+                kind: MatchKind::Content,
+            });
             total += 1;
-            if total % 256 == 0 && cancelled() { break; }
+            if total % 256 == 0 && cancelled() {
+                break;
+            }
         }
-        if total >= limit { break; }
+        if total >= limit {
+            break;
+        }
     }
-    if !hits.is_empty() { out.push(FileHits { path: path.to_path_buf(), rel, matches: hits }); }
+    if !hits.is_empty() {
+        out.push(FileHits {
+            path: path.to_path_buf(),
+            rel,
+            matches: hits,
+        });
+    }
 }
 
 // ================================================================ replace
@@ -1300,10 +1545,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("late.bin");
         let mut bytes = vec![b'x'; 16 * 1024];
-        bytes.push(0); bytes.extend_from_slice(b"needle");
+        bytes.push(0);
+        bytes.extend_from_slice(b"needle");
         std::fs::write(&path, &bytes).unwrap();
-        assert!(read_search_file(&path, true, &Counters::default()).unwrap().is_none());
-        assert!(read_search_file(&path, false, &Counters::default()).unwrap().is_some());
+        assert!(
+            read_search_file(&path, true, &Counters::default())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            read_search_file(&path, false, &Counters::default())
+                .unwrap()
+                .is_some()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1312,8 +1566,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("termed-budget-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("many.txt"), "needle\n".repeat(600)).unwrap();
-        let options = SearchOptions { max_results: 500, ..Default::default() };
-        let result = search_with_options(&dir, &Query::new("needle"), &FilterSet::default(), &HashMap::new(), &options).unwrap();
+        let options = SearchOptions {
+            max_results: 500,
+            ..Default::default()
+        };
+        let result = search_with_options(
+            &dir,
+            &Query::new("needle"),
+            &FilterSet::default(),
+            &HashMap::new(),
+            &options,
+        )
+        .unwrap();
         assert_eq!(result.matches, 500);
         assert_eq!(result.files[0].matches.len(), 500);
         assert!(result.truncated);
@@ -1325,7 +1589,15 @@ mod tests {
         let line = format!("{}needle{}needle", "é".repeat(3000), "é".repeat(3000));
         let re = Regex::new("needle").unwrap();
         let mut out = Results::default();
-        collect_hits_limit(&mut out.files, Path::new("min.txt"), "min.txt".into(), &line, &re, 10, || false);
+        collect_hits_limit(
+            &mut out.files,
+            Path::new("min.txt"),
+            "min.txt".into(),
+            &line,
+            &re,
+            10,
+            || false,
+        );
         let hits = &out.files[0].matches;
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].start, hits[0].end), (3000, 3006));
@@ -1333,7 +1605,10 @@ mod tests {
         for hit in hits {
             assert!(hit.text.chars().count() <= MAX_PREVIEW_CHARS);
             assert!(hit.text.contains("needle"));
-            assert_eq!(hit.text_offset, hit.start.saturating_sub(MAX_PREVIEW_CHARS / 4));
+            assert_eq!(
+                hit.text_offset,
+                hit.start.saturating_sub(MAX_PREVIEW_CHARS / 4)
+            );
         }
     }
 
@@ -1342,8 +1617,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("termed-exact-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("five.txt"), "needle\n".repeat(5)).unwrap();
-        let options = SearchOptions { max_results: 5, ..Default::default() };
-        let result = search_with_options(&dir, &Query::new("needle"), &FilterSet::default(), &HashMap::new(), &options).unwrap();
+        let options = SearchOptions {
+            max_results: 5,
+            ..Default::default()
+        };
+        let result = search_with_options(
+            &dir,
+            &Query::new("needle"),
+            &FilterSet::default(),
+            &HashMap::new(),
+            &options,
+        )
+        .unwrap();
         assert_eq!(result.matches, 5);
         assert!(!result.truncated);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1423,7 +1708,15 @@ mod tests {
     fn hit_columns_advance_once_through_unicode_lines() {
         let mut out = Results::default();
         let re = Regex::new("é").unwrap();
-        collect_hits_limit(&mut out.files, Path::new("unicode.txt"), "unicode.txt".into(), "aé éé", &re, 100, || false);
+        collect_hits_limit(
+            &mut out.files,
+            Path::new("unicode.txt"),
+            "unicode.txt".into(),
+            "aé éé",
+            &re,
+            100,
+            || false,
+        );
         let columns: Vec<(usize, usize)> = out.files[0]
             .matches
             .iter()

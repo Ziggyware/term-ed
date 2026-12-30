@@ -41,7 +41,10 @@ fn determinant(matrix: &[Vec<f64>]) -> f64 {
     for col in 0..n {
         let pivot = (col..n)
             .max_by(|&r1, &r2| {
-                a[r1][col].abs().partial_cmp(&a[r2][col].abs()).unwrap_or(std::cmp::Ordering::Equal)
+                a[r1][col]
+                    .abs()
+                    .partial_cmp(&a[r2][col].abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
             })
             .unwrap();
         if a[pivot][col].abs() < 1e-12 {
@@ -56,8 +59,9 @@ fn determinant(matrix: &[Vec<f64>]) -> f64 {
         for row in (col + 1)..n {
             let factor = a[row][col] / pivot_value;
             if factor != 0.0 {
-                for k2 in col..n {
-                    a[row][k2] -= factor * a[col][k2];
+                let (head, tail) = a.split_at_mut(row);
+                for (dst, src) in tail[0][col..].iter_mut().zip(&head[col][col..]) {
+                    *dst -= factor * src;
                 }
             }
         }
@@ -65,11 +69,7 @@ fn determinant(matrix: &[Vec<f64>]) -> f64 {
     det
 }
 
-fn subkernel(
-    indices: &[usize],
-    qualities: &[f32],
-    features: &[Vec<f32>],
-) -> Vec<Vec<f64>> {
+fn subkernel(indices: &[usize], qualities: &[f32], features: &[Vec<f32>]) -> Vec<Vec<f64>> {
     indices
         .iter()
         .map(|&i| {

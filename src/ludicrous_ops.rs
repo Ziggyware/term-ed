@@ -136,10 +136,11 @@ fn walk_sources(root: &Path, filter: Option<&str>) -> Vec<PathBuf> {
                     stack.push((path, depth + 1));
                 }
             } else if is_source_ext(&ext_of(&path)) {
-                if let Some(f) = filter {
-                    if !f.is_empty() && !path.display().to_string().contains(f) {
-                        continue;
-                    }
+                if let Some(f) = filter
+                    && !f.is_empty()
+                    && !path.display().to_string().contains(f)
+                {
+                    continue;
                 }
                 if fs::metadata(&path)
                     .map(|m| m.len() <= MAX_FILE_BYTES)
@@ -1100,20 +1101,20 @@ fn scan_quoted_pairs(inner: &str) -> Vec<(String, String)> {
         None
     };
     while i < chars.len() && out.len() < MAX_DEPS {
-        if chars[i] == '"' {
-            if let Some((key, after_key)) = read_string(&chars, i) {
-                let mut j = after_key;
-                while j < chars.len() && (chars[j].is_whitespace() || chars[j] == ':') {
-                    j += 1;
-                }
-                if let Some((value, after_value)) = read_string(&chars, j) {
-                    out.push((key, value));
-                    i = after_value;
-                    continue;
-                }
-                i = after_key;
+        if chars[i] == '"'
+            && let Some((key, after_key)) = read_string(&chars, i)
+        {
+            let mut j = after_key;
+            while j < chars.len() && (chars[j].is_whitespace() || chars[j] == ':') {
+                j += 1;
+            }
+            if let Some((value, after_value)) = read_string(&chars, j) {
+                out.push((key, value));
+                i = after_value;
                 continue;
             }
+            i = after_key;
+            continue;
         }
         i += 1;
     }
@@ -1578,18 +1579,18 @@ fn scan_text_perf(file: &str, text: &str, ext: &str) -> Vec<Finding> {
         let indent = raw.len() - raw.trim_start().len();
         // Track enclosing function for render-context detection.
         for kw in ["fn ", "function ", "def "] {
-            if let Some(pos) = t.find(kw) {
-                if let Some((name, _)) = ident_at(t, pos + kw.len()) {
-                    current_fn = name.to_lowercase();
-                }
+            if let Some(pos) = t.find(kw)
+                && let Some((name, _)) = ident_at(t, pos + kw.len())
+            {
+                current_fn = name.to_lowercase();
             }
         }
         // Expire loop contexts we have left.
         loops.retain(|ctx| {
-            if let Some(exp) = ctx.expires {
-                if lineno > exp {
-                    return false;
-                }
+            if let Some(exp) = ctx.expires
+                && lineno > exp
+            {
+                return false;
             }
             if ext == "py" {
                 indent > ctx.indent || (is_loop_header(code, ext) && indent > ctx.indent)
@@ -2274,7 +2275,7 @@ pub fn natural_language_debugger(
             ranked.push((40, title.to_string(), format!("confirm/falsify: {test}")));
         }
     }
-    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.sort_by_key(|b| std::cmp::Reverse(b.0));
     for (i, (score, title, hint)) in ranked.iter().enumerate() {
         row(
             &mut rows,
@@ -2429,10 +2430,10 @@ fn speaker_of(line: &str) -> Option<(String, String)> {
 fn extract_owner(text: &str, speaker: &str) -> String {
     let lower = text.to_lowercase();
     // @name
-    if let Some(at) = text.find('@') {
-        if let Some((name, _)) = ident_at(text, at + 1) {
-            return name;
-        }
+    if let Some(at) = text.find('@')
+        && let Some((name, _)) = ident_at(text, at + 1)
+    {
+        return name;
     }
     for marker in ["assigned to ", "owner: ", "owner is ", "assignee: "] {
         if let Some(pos) = lower.find(marker) {

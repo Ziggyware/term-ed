@@ -50,7 +50,10 @@ fn all_twenty_features_run_and_report() {
         ("L-15", "add returns wrong result for large numbers"),
         ("L-16", "main"),
         ("L-17", "pub fn ad"),
-        ("L-18", "We decided to ship Friday. Alice will write tests. It must pass CI."),
+        (
+            "L-18",
+            "We decided to ship Friday. Alice will write tests. It must pass CI.",
+        ),
         ("L-19", ""),
         ("L-20", ""),
     ];

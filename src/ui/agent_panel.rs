@@ -43,6 +43,10 @@ struct Row {
     buttons: Vec<(u16, u16, AgentTarget)>,
 }
 
+type SpanList = Vec<(String, Style)>;
+type ButtonList = Vec<(u16, u16, AgentTarget)>;
+type DiffLine = (char, String, Vec<(usize, usize)>);
+
 impl Row {
     fn text(s: impl Into<String>, st: Style) -> Self {
         Row {
@@ -450,11 +454,10 @@ fn highlight_code_line(
         }
     }
     const KEYWORDS: [&str; 42] = [
-        "fn", "let", "mut", "pub", "struct", "enum", "trait", "impl", "for", "in", "if",
-        "else", "match", "return", "loop", "while", "break", "continue", "const", "static",
-        "use", "mod", "crate", "async", "await", "move", "ref", "type", "where", "as", "true",
-        "false", "class", "def", "import", "from", "function", "var", "func", "package", "go",
-        "echo",
+        "fn", "let", "mut", "pub", "struct", "enum", "trait", "impl", "for", "in", "if", "else",
+        "match", "return", "loop", "while", "break", "continue", "const", "static", "use", "mod",
+        "crate", "async", "await", "move", "ref", "type", "where", "as", "true", "false", "class",
+        "def", "import", "from", "function", "var", "func", "package", "go", "echo",
     ];
     let base = Style::default().fg(pal.fg);
     let kw_st = Style::default().fg(pal.accent);
@@ -464,9 +467,11 @@ fn highlight_code_line(
     let com_st = Style::default()
         .fg(pal.popup_dim)
         .add_modifier(Modifier::ITALIC);
-    let hash_comment = ["python", "bash", "sh", "shell", "ruby", "perl", "yaml", "toml", "make"]
-        .iter()
-        .any(|l| lang.contains(l));
+    let hash_comment = [
+        "python", "bash", "sh", "shell", "ruby", "perl", "yaml", "toml", "make",
+    ]
+    .iter()
+    .any(|l| lang.contains(l));
     let chars: Vec<char> = line.chars().collect();
     let mut spans: Vec<(String, Style)> = Vec::new();
     let mut i = 0usize;
@@ -557,15 +562,13 @@ fn highlight_code_line(
 fn guess_fence_lang(line: &str) -> Option<&'static str> {
     let t = line.trim_start();
     if let Some(shebang) = t.strip_prefix("#!") {
-        return Some(
-            if shebang.contains("python") {
-                "python"
-            } else if shebang.contains("node") {
-                "javascript"
-            } else {
-                "bash"
-            },
-        );
+        return Some(if shebang.contains("python") {
+            "python"
+        } else if shebang.contains("node") {
+            "javascript"
+        } else {
+            "bash"
+        });
     }
     if t.starts_with('{') || t.starts_with('[') {
         return Some("json");
@@ -687,16 +690,22 @@ fn file_ref_span(
 /// Declaration name introduced by a diff line (`fn foo`, `class Bar`),
 /// for semantic edit summaries. None for non-declarations.
 fn decl_name(line: &str) -> Option<String> {
-    let mut words = line.trim_start().split_whitespace();
+    let mut words = line.split_whitespace();
     let mut w = words.next()?;
-    loop {
-        match w {
-            "pub" | "pub(crate)" | "async" | "static" | "final" | "abstract" | "export"
-            | "default" | "override" | "virtual" => {
-                w = words.next()?;
-            }
-            _ => break,
-        }
+    while matches!(
+        w,
+        "pub"
+            | "pub(crate)"
+            | "async"
+            | "static"
+            | "final"
+            | "abstract"
+            | "export"
+            | "default"
+            | "override"
+            | "virtual"
+    ) {
+        w = words.next()?;
     }
     if !matches!(
         w,
@@ -718,11 +727,7 @@ fn decl_name(line: &str) -> Option<String> {
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    if ident.is_empty() {
-        None
-    } else {
-        Some(ident)
-    }
+    if ident.is_empty() { None } else { Some(ident) }
 }
 
 /// (position, length) of entry `i` within its consecutive-Thought run.
@@ -875,10 +880,7 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
                 }
                 if k < chars.len() {
                     if !cur.is_empty() {
-                        out.push((
-                            std::mem::take(&mut cur),
-                            style(in_code, in_bold, in_italic),
-                        ));
+                        out.push((std::mem::take(&mut cur), style(in_code, in_bold, in_italic)));
                     }
                     let link_st =
                         style(false, in_bold, in_italic).add_modifier(Modifier::UNDERLINED);
@@ -898,9 +900,7 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
                 cur.push(c);
             }
         } else if (c == '$' || c == '\\') && !in_code {
-            // Icon: `$
-ame$` or bare `
-ame` (see icon_glyph).
+            // Icon: dollar-name-dollar or bare backslash-name (see icon_glyph).
             // Unknown names and stray $/\ stay literal.
             if let Some((glyph, len)) = icon_at(&chars, idx - 1) {
                 if !cur.is_empty() {
@@ -980,8 +980,7 @@ fn align_table(rows: &[Vec<String>], w: usize) -> Vec<String> {
                 let c = r.get(ci).map(|s| s.trim()).unwrap_or("");
                 !c.is_empty()
                     && c.bytes().all(|b| {
-                        b.is_ascii_digit()
-                            || matches!(b, b'.' | b',' | b'%' | b'-' | b'+' | b'$')
+                        b.is_ascii_digit() || matches!(b, b'.' | b',' | b'%' | b'-' | b'+' | b'$')
                     })
             })
         })
@@ -1042,9 +1041,7 @@ fn render_fence(
         return;
     }
     let mut eff_lang = lang.to_string();
-    if !explicit
-        && let Some(g) = lines.first().and_then(|l| guess_fence_lang(l))
-    {
+    if !explicit && let Some(g) = lines.first().and_then(|l| guess_fence_lang(l)) {
         eff_lang = g.to_string();
     }
     if !eff_lang.is_empty() {
@@ -1102,7 +1099,11 @@ fn render_fence(
     rows.push(Row {
         spans,
         bg: Some(code_bg),
-        buttons: vec![(hw, width("⧉ copy"), AgentTarget::CopyFence(lines.join("\n")))],
+        buttons: vec![(
+            hw,
+            width("⧉ copy"),
+            AgentTarget::CopyFence(lines.join("\n")),
+        )],
         ..Default::default()
     });
 }
@@ -1132,7 +1133,7 @@ fn markdown(
         if line.trim_start().starts_with("```") {
             if in_fence {
                 render_fence(
-                    &mut rows,
+                    rows,
                     &fence_buf,
                     &fence_lang,
                     fence_explicit,
@@ -1148,7 +1149,6 @@ fn markdown(
                 fence_lang = line
                     .trim_start()
                     .trim_start_matches('`')
-                    .trim()
                     .split_whitespace()
                     .next()
                     .unwrap_or("")
@@ -1237,13 +1237,13 @@ fn markdown(
                 hst,
                 "",
             )
-        } else if let Some(b) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+        } else if let Some(b) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
             if let Some(rest) = b.strip_prefix("[ ] ") {
                 ("☐ ".to_string(), rest, base, "  ")
-            } else if let Some(rest) = b
-                .strip_prefix("[x] ")
-                .or_else(|| b.strip_prefix("[X] "))
-            {
+            } else if let Some(rest) = b.strip_prefix("[x] ").or_else(|| b.strip_prefix("[X] ")) {
                 (
                     "☑ ".to_string(),
                     rest,
@@ -1258,8 +1258,16 @@ fn markdown(
             let p = format!("{:>2}. ", digits);
             let ind = if p.len() >= 5 { "     " } else { "    " };
             (p, rest, base, ind)
-        } else if let Some(q) = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>')) {
-            ("▎ ".to_string(), q.trim_start(), dim.add_modifier(Modifier::ITALIC), "  ")
+        } else if let Some(q) = trimmed
+            .strip_prefix("> ")
+            .or_else(|| trimmed.strip_prefix('>'))
+        {
+            (
+                "▎ ".to_string(),
+                q.trim_start(),
+                dim.add_modifier(Modifier::ITALIC),
+                "  ",
+            )
         } else {
             (String::new(), line, base, "")
         };
@@ -1361,7 +1369,7 @@ fn markdown(
     }
     if in_fence {
         render_fence(
-            &mut rows,
+            rows,
             &fence_buf,
             &fence_lang,
             fence_explicit,
@@ -1477,9 +1485,8 @@ fn color_tokens(text: &str) -> Vec<(usize, usize, u8, u8, u8)> {
             || (bytes[i - 1] as char).is_whitespace()
             || matches!(bytes[i - 1], b'(' | b'[' | b':' | b',' | b';');
         if bytes[i] == b'#' && boundary {
-            let hex = |k: usize| -> bool {
-                k < bytes.len() && (bytes[k] as char).is_ascii_hexdigit()
-            };
+            let hex =
+                |k: usize| -> bool { k < bytes.len() && (bytes[k] as char).is_ascii_hexdigit() };
             let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(0);
             if (1..=6).all(|k| hex(i + k)) && !hex(i + 7) {
                 let h = &text[i + 1..i + 7];
@@ -1511,10 +1518,14 @@ fn swatch_spans(spans: &[(String, Style)]) -> Vec<(String, Style)> {
     let mut cur: Vec<(String, Style)> = spans.to_vec();
     for &(lo, hi, r, g, b) in toks.iter().rev() {
         let lum = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
-        let fg = if lum > 0.62 { Color::Black } else { Color::White };
+        let fg = if lum > 0.62 {
+            Color::Black
+        } else {
+            Color::White
+        };
         let st = Style::default()
             .fg(fg)
-            .bg(Color::Rgb { r, g, b })
+            .bg(Color::Rgb(r, g, b))
             .add_modifier(Modifier::BOLD);
         cur = restyle_range(&cur, lo, hi, st);
     }
@@ -1531,14 +1542,14 @@ fn ext_color(path: &std::path::Path, pal: &Palette) -> Color {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "rs" => Color::Rgb { r: 230, g: 126, b: 34 },
-        "py" => Color::Rgb { r: 255, g: 209, b: 102 },
-        "js" | "ts" | "tsx" | "jsx" | "mjs" | "cjs" => Color::Rgb { r: 240, g: 220, b: 90 },
-        "md" | "markdown" | "txt" => Color::Rgb { r: 120, g: 200, b: 255 },
-        "json" | "toml" | "yaml" | "yml" | "lock" => Color::Rgb { r: 165, g: 220, b: 165 },
-        "html" | "htm" | "css" | "scss" => Color::Rgb { r: 255, g: 140, b: 160 },
-        "go" => Color::Rgb { r: 90, g: 210, b: 210 },
-        "sh" | "bash" | "zsh" => Color::Rgb { r: 180, g: 230, b: 150 },
+        "rs" => Color::Rgb(230, 126, 34),
+        "py" => Color::Rgb(255, 209, 102),
+        "js" | "ts" | "tsx" | "jsx" | "mjs" | "cjs" => Color::Rgb(240, 220, 90),
+        "md" | "markdown" | "txt" => Color::Rgb(120, 200, 255),
+        "json" | "toml" | "yaml" | "yml" | "lock" => Color::Rgb(165, 220, 165),
+        "html" | "htm" | "css" | "scss" => Color::Rgb(255, 140, 160),
+        "go" => Color::Rgb(90, 210, 210),
+        "sh" | "bash" | "zsh" => Color::Rgb(180, 230, 150),
         _ => pal.accent,
     }
 }
@@ -1612,11 +1623,7 @@ fn percent_bar_spans(row: &str, base: Style, pal: &Palette) -> Vec<(String, Styl
                 && v <= 100.0
             {
                 let filled = ((v / 100.0 * 8.0).round() as usize).min(8);
-                let bar = format!(
-                    " {}{}",
-                    "█".repeat(filled),
-                    "░".repeat(8 - filled)
-                );
+                let bar = format!(" {}{}", "█".repeat(filled), "░".repeat(8 - filled));
                 let st = Style::default().fg(if v >= 50.0 { pal.success } else { pal.warning });
                 return vec![(row.to_string(), base), (bar, st)];
             }
@@ -1645,7 +1652,7 @@ fn indent_guide_spans(spans: &[(String, Style)], pal: &Palette) -> Vec<(String, 
                 ' ' | '\t' => {
                     let reps = if c == '\t' { 2 } else { 1 };
                     for _ in 0..reps {
-                        let g = depth % 2 == 0;
+                        let g = depth.is_multiple_of(2);
                         if g != run_guide && !run.is_empty() {
                             out.push((
                                 std::mem::take(&mut run),
@@ -1684,7 +1691,7 @@ fn linkify_spans(
     spans: &[(String, Style)],
     root: &std::path::Path,
     pal: &Palette,
-) -> (Vec<(String, Style)>, Vec<(u16, u16, AgentTarget)>) {
+) -> (SpanList, ButtonList) {
     let joined: String = spans.iter().map(|(t, _)| t.as_str()).collect();
     if let Some((lo, hi, path, line)) = file_ref_span(&joined, root) {
         let st = Style::default()
@@ -1781,50 +1788,38 @@ fn marked_spans(
 /// up to `limit` changed lines and the total changed count. Each
 /// line carries byte ranges of its changed words (empty outside
 /// replaced-line pairs). Paired -/+ lines sit adjacent.
-fn diff_lines(
-    old: Option<&str>,
-    new: &str,
-    limit: usize,
-) -> (Vec<(char, String, Vec<(usize, usize)>)>, usize) {
+fn diff_lines(old: Option<&str>, new: &str, limit: usize) -> (Vec<DiffLine>, usize) {
     let old = old.unwrap_or("");
     let d = similar::TextDiff::configure()
         .timeout(Duration::from_millis(20))
         .diff_lines(old, new);
     let old_lines: Vec<&str> = old.lines().collect();
     let new_lines: Vec<&str> = new.lines().collect();
-    let clean = |s: &str| s.trim_end_matches(['\n', '\r']);
-    let mut out: Vec<(char, String, Vec<(usize, usize)>)> = Vec::with_capacity(limit.min(16));
+    fn clean(s: &str) -> &str {
+        s.trim_end_matches(['\n', '\r'])
+    }
+    let mut out: Vec<DiffLine> = Vec::with_capacity(limit.min(16));
     let mut total = 0usize;
     for op in d.ops() {
         match *op {
             similar::DiffOp::Equal { .. } => {}
             similar::DiffOp::Insert {
-                new_index,
-                new_len,
+                new_index, new_len, ..
             } => {
                 for k in 0..new_len {
                     total += 1;
                     if out.len() < limit {
-                        out.push((
-                            '+',
-                            clean(new_lines[new_index + k]).to_string(),
-                            Vec::new(),
-                        ));
+                        out.push(('+', clean(new_lines[new_index + k]).to_string(), Vec::new()));
                     }
                 }
             }
             similar::DiffOp::Delete {
-                old_index,
-                old_len,
+                old_index, old_len, ..
             } => {
                 for k in 0..old_len {
                     total += 1;
                     if out.len() < limit {
-                        out.push((
-                            '-',
-                            clean(old_lines[old_index + k]).to_string(),
-                            Vec::new(),
-                        ));
+                        out.push(('-', clean(old_lines[old_index + k]).to_string(), Vec::new()));
                     }
                 }
             }
@@ -1848,11 +1843,7 @@ fn diff_lines(
                             } else {
                                 Vec::new()
                             };
-                            out.push((
-                                '-',
-                                clean(old_lines[old_index + k]).to_string(),
-                                m,
-                            ));
+                            out.push(('-', clean(old_lines[old_index + k]).to_string(), m));
                         }
                     }
                     if k < new_len {
@@ -1867,11 +1858,7 @@ fn diff_lines(
                             } else {
                                 Vec::new()
                             };
-                            out.push((
-                                '+',
-                                clean(new_lines[new_index + k]).to_string(),
-                                m,
-                            ));
+                            out.push(('+', clean(new_lines[new_index + k]).to_string(), m));
                         }
                     }
                 }
@@ -2232,9 +2219,7 @@ fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
                 .entries
                 .iter()
                 .map(|e| match e {
-                    Entry::User(t) | Entry::Agent(t) | Entry::Thought(t) => {
-                        t.chars().count()
-                    }
+                    Entry::User(t) | Entry::Agent(t) | Entry::Thought(t) => t.chars().count(),
                     _ => 0,
                 })
                 .sum();
@@ -2244,11 +2229,7 @@ fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
     if used_est > 0 {
         let pct = ((used_est * 100) / total_win.max(1)).min(100) as usize;
         let filled = (pct * 8 / 100).min(8);
-        let bar = format!(
-            "{}{}",
-            "▓".repeat(filled),
-            "░".repeat(8 - filled)
-        );
+        let bar = format!("{}{}", "▓".repeat(filled), "░".repeat(8 - filled));
         parts.push(format!("ctx {bar} {pct}%"));
     }
     // Parallel supervision stays visible even with the AV-81
@@ -2324,20 +2305,11 @@ fn entry_rows(
                     let mut spans = Vec::with_capacity(4);
                     let is_first = first_row;
                     if slip_open {
-                        spans.push((
-                            "✉ ".into(),
-                            bold(Style::default().fg(pal.accent)),
-                        ));
+                        spans.push(("✉ ".into(), bold(Style::default().fg(pal.accent))));
                         slip_open = false;
                     } else if is_first {
-                        spans.push((
-                            format!("{turn_no:02} "),
-                            Style::default().fg(pal.popup_dim),
-                        ));
-                        spans.push((
-                            "› ".into(),
-                            bold(Style::default().fg(pal.accent)),
-                        ));
+                        spans.push((format!("{turn_no:02} "), Style::default().fg(pal.popup_dim)));
+                        spans.push(("› ".into(), bold(Style::default().fg(pal.accent))));
                     }
                     first_row = false;
                     let bar_st = if is_first {
@@ -2379,10 +2351,7 @@ fn entry_rows(
             // the first occurrence already rendered in full.
             let repeat_pos = agent_repeat_pos(&a.entries, i);
             if repeat_pos > 1 {
-                rows.push(Row::text(
-                    format!("↻ repeated reply ×{repeat_pos}"),
-                    dim,
-                ));
+                rows.push(Row::text(format!("↻ repeated reply ×{repeat_pos}"), dim));
                 return rows;
             }
             if i > 0 && !matches!(a.entries[i - 1], Entry::User(_)) {
@@ -2538,10 +2507,7 @@ fn entry_rows(
             }
             title_spans.push((format!("{mark} "), mark_st));
             if delegate {
-                title_spans.push((
-                    format!("∥{lane} "),
-                    Style::default().fg(pal.accent),
-                ));
+                title_spans.push((format!("∥{lane} "), Style::default().fg(pal.accent)));
             }
             title_spans.push((title, Style::default().fg(pal.fg)));
             title_spans.push((format!(" · {status_word}"), status_st));
@@ -2549,10 +2515,7 @@ fn entry_rows(
                 title_spans.push((" ∥".into(), Style::default().fg(pal.popup_dim)));
             }
             if let Some(len) = batch_tag {
-                title_spans.push((
-                    format!(" ⧉{len}"),
-                    Style::default().fg(pal.popup_dim),
-                ));
+                title_spans.push((format!(" ⧉{len}"), Style::default().fg(pal.popup_dim)));
             }
             rows.push(Row {
                 spans: title_spans,
@@ -2577,8 +2540,7 @@ fn entry_rows(
                     // AV-83: plasma-painted header. Static phase
                     // (seeded by path) keeps cached entry rows stable.
                     let spans = if luxe {
-                        let phase =
-                            rel.bytes().fold(0.0f64, |a, b| a + f64::from(b) * 0.37);
+                        let phase = rel.bytes().fold(0.0f64, |a, b| a + f64::from(b) * 0.37);
                         luxe_spans(&header, phase, 0.0, 1.0)
                     } else {
                         vec![(header, Style::default().fg(pal.accent))]
@@ -2627,8 +2589,7 @@ fn entry_rows(
                         // Classic rows carry word-level marks: the
                         // changed words stand out bold and tinted
                         // toward the sign color.
-                        let body =
-                            marked_spans(text, marks, Style::default().fg(fgc), pal, *sign);
+                        let body = marked_spans(text, marks, Style::default().fg(fgc), pal, *sign);
                         let wrapped = hard_wrap_spans(&body, w.saturating_sub(5));
                         for (k, wsp) in wrapped.into_iter().enumerate() {
                             let pfx = if k == 0 {
@@ -2771,8 +2732,7 @@ fn entry_rows(
                 rows.push(Row::text(ellipsize(&label, w), dim));
             }
             if t.diffs.is_empty()
-                && (!matches!(t.kind.as_str(), "read" | "edit")
-                    || t.status == ToolStatus::Failed)
+                && (!matches!(t.kind.as_str(), "read" | "edit") || t.status == ToolStatus::Failed)
                 && let Some(text) = &t.text
             {
                 let line_st = if t.status == ToolStatus::Failed {
@@ -2790,8 +2750,7 @@ fn entry_rows(
                         _ => collapsed.push(((*l).to_string(), 1)),
                     }
                 }
-                let mut shown: Vec<(String, usize)> =
-                    collapsed.iter().take(4).cloned().collect();
+                let mut shown: Vec<(String, usize)> = collapsed.iter().take(4).cloned().collect();
                 // Pin the first unseen error line into view (marked
                 // with a warning glyph) instead of burying it below
                 // the preview fold.
@@ -2825,8 +2784,9 @@ fn entry_rows(
                         ..Default::default()
                     });
                 }
-                let more =
-                    collapsed.len().saturating_sub(if pinned.is_some() { 5 } else { 4 });
+                let more = collapsed
+                    .len()
+                    .saturating_sub(if pinned.is_some() { 5 } else { 4 });
                 if more > 0 {
                     rows.push(Row::text(format!("  │ … {more} more lines"), dim));
                 }
@@ -2866,7 +2826,10 @@ fn entry_rows(
                     PlanStatus::Done => ("✓", Style::default().fg(pal.popup_dim)),
                 };
                 let expanded = expand_icons_str(c);
-                for (k, l) in wrap_text(&expanded, w.saturating_sub(2)).into_iter().enumerate() {
+                for (k, l) in wrap_text(&expanded, w.saturating_sub(2))
+                    .into_iter()
+                    .enumerate()
+                {
                     let p = if k == 0 { format!("{m} ") } else { "  ".into() };
                     let pst = if k == 0 { st } else { Style::default() };
                     rows.push(Row {
@@ -2945,7 +2908,10 @@ fn entry_rows(
                 text.clone()
             };
             let body = expand_icons_str(&body);
-            for (k, l) in wrap_text(&body, w.saturating_sub(2)).into_iter().enumerate() {
+            for (k, l) in wrap_text(&body, w.saturating_sub(2))
+                .into_iter()
+                .enumerate()
+            {
                 let line = if k == 0 {
                     format!("{glyph}{l}")
                 } else {
@@ -2956,6 +2922,7 @@ fn entry_rows(
                 rows.push(Row {
                     spans: sp,
                     bg,
+                    target: None,
                     buttons,
                 });
             }
@@ -2963,7 +2930,6 @@ fn entry_rows(
     }
     rows
 }
-
 
 /// AV-81: is this tool card a delegated sub-agent at work?
 /// 1-based ordinal of entry `i` among user turns (stable: user
@@ -2988,7 +2954,10 @@ fn notice_run(entries: &[Entry], i: usize) -> usize {
     while j > 0 {
         j -= 1;
         match &entries[j] {
-            Entry::Notice { text: t2, error: e2 } if t2 == text && *e2 == error => {
+            Entry::Notice {
+                text: t2,
+                error: e2,
+            } if t2 == text && *e2 == error => {
                 run += 1;
             }
             _ => break,
@@ -3020,54 +2989,6 @@ fn sub_label(t: &ToolCard) -> String {
     }
 }
 
-/// AV-81: derive the troupe snapshot from the transcript tail —
-/// streaming state, the latest tool, plan progress, permission and
-/// notice state, and every delegate card still on stage.
-/// AV-81 health signals from overwatch records: terminal outcomes
-/// counted; nearest active deadline fraction (0 = expired).
-/// `agent: None` aggregates all records (lead deadline pressure);
-/// `Some(name)` filters to one worker's records.
-fn overwatch_health(
-    records: &std::collections::VecDeque<crate::supervision::Record>,
-    agent: Option<&str>,
-) -> (u64, u64, Option<f64>) {
-    use crate::supervision::Status as TaskStatus;
-    let now = std::time::Instant::now();
-    let mut successes = 0u64;
-    let mut failures = 0u64;
-    let mut frac: Option<f64> = None;
-    for r in records {
-        if agent.is_some_and(|n| r.agent != n) {
-            continue;
-        }
-        match r.status {
-            TaskStatus::Completed => successes += 1,
-            TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => {
-                failures += 1
-            }
-            _ => {}
-        }
-        if matches!(
-            r.status,
-            TaskStatus::Queued
-                | TaskStatus::Running
-                | TaskStatus::WaitingChild
-                | TaskStatus::WaitingPermission
-                | TaskStatus::Stalled
-                | TaskStatus::Orphaned
-        ) {
-            let total = r.deadline.saturating_duration_since(r.started).as_secs_f64();
-            if total > 0.0 {
-                let f = (r.deadline.saturating_duration_since(now).as_secs_f64() / total)
-                    .clamp(0.0, 1.0);
-                frac = Some(frac.map_or(f, |b| b.min(f)));
-            }
-        }
-    }
-    (successes, failures, frac)
-}
-
-
 /// AV-83: per-character plasma-gradient spans over `text`.
 fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
     text.chars()
@@ -3081,10 +3002,6 @@ fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
         })
         .collect()
 }
-
-
-
-
 
 /// Render the on-demand local inference report without putting it in the
 /// cached transcript entries. Actions are separate rows when the panel is
@@ -3142,7 +3059,10 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
         }
     }
     if !report.findings.is_empty() {
-        rows.push(Row::text("Findings / next checks:", bold(Style::default().fg(pal.fg))));
+        rows.push(Row::text(
+            "Findings / next checks:",
+            bold(Style::default().fg(pal.fg)),
+        ));
         for finding in &report.findings {
             for wrapped in wrap_text(&format!("• {finding}"), w) {
                 rows.push(Row::text(wrapped, Style::default().fg(pal.popup_dim)));
@@ -3158,7 +3078,10 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
             rows.push(Row::text(wrapped, Style::default().fg(pal.error)));
         }
     } else if !report.log_tail.is_empty() {
-        rows.push(Row::text("Recent log (last 12 lines):", bold(Style::default().fg(pal.fg))));
+        rows.push(Row::text(
+            "Recent log (last 12 lines):",
+            bold(Style::default().fg(pal.fg)),
+        ));
         for line in report.log_tail.lines() {
             for wrapped in wrap_text(line, w) {
                 rows.push(Row::text(wrapped, Style::default().fg(pal.popup_dim)));
@@ -3188,10 +3111,8 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
             row.bg = Some(mix(panel_bg, pal.fg, 0.08));
             x = 0;
         }
-        row.spans.push((
-            label,
-            fgbg(pal.fg, mix(panel_bg, pal.accent, 0.25)),
-        ));
+        row.spans
+            .push((label, fgbg(pal.fg, mix(panel_bg, pal.accent, 0.25))));
         row.spans.push((" ".into(), Style::default()));
         row.buttons.push((x, button_width, target));
         x = x.saturating_add(button_width).saturating_add(1);
@@ -3201,7 +3122,6 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
     }
     rows
 }
-
 
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
@@ -3433,9 +3353,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         return rows;
     }
 
-    if !route_shown
-        && let Some(strip) = tx_session_row(app, w, pal)
-    {
+    if !route_shown && let Some(strip) = tx_session_row(app, w, pal) {
         rows.push(strip);
     }
     rows.append(&mut cached_entry_rows(app, w, panel_bg, working, dim));
@@ -3549,20 +3467,37 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         }
     }
     put(buf, rx, inner.y, " ⚙ ", fgbg(pal.fg, head_bg), head.right());
-    app.layout
-        .agent_targets
-        .push((Rect::new(rx, inner.y, width(" ⚙ "), 1), AgentTarget::Settings));
+    app.layout.agent_targets.push((
+        Rect::new(rx, inner.y, width(" ⚙ "), 1),
+        AgentTarget::Settings,
+    ));
     let rx = rx + width(" ⚙ ");
-    put(buf, rx, inner.y, " 📋 ", fgbg(pal.fg, head_bg), head.right());
-    app.layout
-        .agent_targets
-        .push((Rect::new(rx, inner.y, width(" 📋 "), 1), AgentTarget::CopyAll));
+    put(
+        buf,
+        rx,
+        inner.y,
+        " 📋 ",
+        fgbg(pal.fg, head_bg),
+        head.right(),
+    );
+    app.layout.agent_targets.push((
+        Rect::new(rx, inner.y, width(" 📋 "), 1),
+        AgentTarget::CopyAll,
+    ));
     let rx = rx + width(" 📋 ");
     let rx = if diagnostics_in_header {
-        put(buf, rx, inner.y, " 🔍 ", fgbg(pal.fg, head_bg), head.right());
-        app.layout
-            .agent_targets
-            .push((Rect::new(rx, inner.y, width(" 🔍 "), 1), AgentTarget::Diagnostics));
+        put(
+            buf,
+            rx,
+            inner.y,
+            " 🔍 ",
+            fgbg(pal.fg, head_bg),
+            head.right(),
+        );
+        app.layout.agent_targets.push((
+            Rect::new(rx, inner.y, width(" 🔍 "), 1),
+            AgentTarget::Diagnostics,
+        ));
         rx + width(" 🔍 ")
     } else {
         rx
@@ -3575,25 +3510,27 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         fgbg(pal.fg, head_bg),
         head.right(),
     );
-    app.layout
-        .agent_targets
-        .push((Rect::new(rx, inner.y, width(" + New "), 1), AgentTarget::NewChat));
+    app.layout.agent_targets.push((
+        Rect::new(rx, inner.y, width(" + New "), 1),
+        AgentTarget::NewChat,
+    ));
     let rx = rx + width(" + New ");
     let expand_glyph = if app.agent_expanded { "⤡" } else { "⤢" };
     let expand_label = format!(" {expand_glyph} ");
-    put(buf, rx, inner.y, &expand_label, fgbg(pal.fg, head_bg), head.right());
-    app.layout
-        .agent_targets
-        .push((Rect::new(rx, inner.y, width(&expand_label), 1), AgentTarget::Expand));
-    let rx = rx + width(&expand_label);
     put(
         buf,
         rx,
         inner.y,
-        " ✕ ",
+        &expand_label,
         fgbg(pal.fg, head_bg),
         head.right(),
     );
+    app.layout.agent_targets.push((
+        Rect::new(rx, inner.y, width(&expand_label), 1),
+        AgentTarget::Expand,
+    ));
+    let rx = rx + width(&expand_label);
+    put(buf, rx, inner.y, " ✕ ", fgbg(pal.fg, head_bg), head.right());
     app.layout
         .agent_targets
         .push((Rect::new(rx, inner.y, width(" ✕ "), 1), AgentTarget::Close));
@@ -3687,7 +3624,14 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     // order, with trailing whitespace trimmed.
     app.agent_transcript_text = rows
         .iter()
-        .map(|r| r.spans.iter().map(|(s, _)| s.as_str()).collect::<String>().trim_end().to_string())
+        .map(|r| {
+            r.spans
+                .iter()
+                .map(|(s, _)| s.as_str())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
@@ -3864,14 +3808,23 @@ mod tests {
             Row::blank(),
             Row::text("hijklm", Style::default()),
         ];
-        let sel = AgentSelection { start: (0, 4), end: (2, 3) };
+        let sel = AgentSelection {
+            start: (0, 4),
+            end: (2, 3),
+        };
         assert_eq!(selection_text(&rows, sel, 10), "efghij\n\nhij");
 
-        let sel = AgentSelection { start: (2, 2), end: (2, 4) };
+        let sel = AgentSelection {
+            start: (2, 2),
+            end: (2, 4),
+        };
         assert_eq!(selection_text(&rows, sel, 10), "jk");
 
         // Backwards drags select the same text.
-        let sel = AgentSelection { start: (2, 1), end: (0, 2) };
+        let sel = AgentSelection {
+            start: (2, 1),
+            end: (0, 2),
+        };
         assert_eq!(selection_text(&rows, sel, 10), "cdefghij\n\nh");
     }
 
@@ -3978,10 +3931,7 @@ mod tests {
             "{spans:?}"
         );
         // The URL path stays hidden; only the dim host chip shows.
-        assert!(
-            spans.iter().all(|(s, _)| !s.contains("/x")),
-            "{spans:?}"
-        );
+        assert!(spans.iter().all(|(s, _)| !s.contains("/x")), "{spans:?}");
         assert!(
             spans.iter().any(|(s, _)| s.contains("↗example.invalid")),
             "{spans:?}"
@@ -4001,7 +3951,11 @@ mod tests {
         assert_eq!(wide.len(), 2);
         assert!(wide[0].starts_with(" name"), "{:?}", wide[0]);
         assert!(wide[0].contains('│'), "{:?}", wide[0]);
-        assert!(wide[1].starts_with(" a-very-long-name │ 1"), "{:?}", wide[1]);
+        assert!(
+            wide[1].starts_with(" a-very-long-name │     1"),
+            "{:?}",
+            wide[1]
+        );
         assert_eq!(
             UnicodeWidthStr::width(wide[0].as_str()),
             UnicodeWidthStr::width(wide[1].as_str()),
@@ -4027,10 +3981,22 @@ mod tests {
     fn ordinals_and_notice_runs_are_stable() {
         let entries = vec![
             Entry::User("a".into()),
-            Entry::Notice { text: "x".into(), error: false },
-            Entry::Notice { text: "x".into(), error: false },
-            Entry::Notice { text: "x".into(), error: false },
-            Entry::Notice { text: "y".into(), error: true },
+            Entry::Notice {
+                text: "x".into(),
+                error: false,
+            },
+            Entry::Notice {
+                text: "x".into(),
+                error: false,
+            },
+            Entry::Notice {
+                text: "x".into(),
+                error: false,
+            },
+            Entry::Notice {
+                text: "y".into(),
+                error: true,
+            },
             Entry::User("b".into()),
         ];
         assert_eq!(user_turn_ordinal(&entries, 0), 1);
@@ -4086,14 +4052,10 @@ mod tests {
             "{spans:?}"
         );
         // Currency and unknown names stay literal.
-        let joined: String = inline_md(
-            "costs $5 and $\\foobar$ here",
-            base,
-            Style::default(),
-        )
-        .iter()
-        .map(|(s, _)| s.as_str())
-        .collect();
+        let joined: String = inline_md("costs $5 and $\\foobar$ here", base, Style::default())
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect();
         assert!(joined.contains("$5"), "{joined}");
         assert!(joined.contains("\\foobar"), "{joined}");
         // Inside code spans, icons stay literal text.
@@ -4127,9 +4089,15 @@ mod tests {
         let pal = crate::theme::load("vs").expect("builtin theme").palette;
         let mut bc = false;
         let kw = highlight_code_line("fn main() {}", &pal, "rust", &mut bc);
-        assert!(kw.iter().any(|(t, s)| t == "fn" && s.fg == Some(pal.accent)));
+        assert!(
+            kw.iter()
+                .any(|(t, s)| t == "fn" && s.fg == Some(pal.accent))
+        );
         let st = highlight_code_line("let x = \"hi\";", &pal, "rust", &mut bc);
-        assert!(st.iter().any(|(t, s)| t == "\"hi\"" && s.fg == Some(pal.success)));
+        assert!(
+            st.iter()
+                .any(|(t, s)| t == "\"hi\"" && s.fg == Some(pal.success))
+        );
         let cm = highlight_code_line("// note", &pal, "rust", &mut bc);
         assert!(cm.iter().all(|(_, s)| s.fg == Some(pal.popup_dim)));
         // Block-comment state carries across fence lines.
@@ -4152,8 +4120,7 @@ mod tests {
 
     #[test]
     fn file_ref_span_finds_path_line_and_bare_paths() {
-        let root =
-            std::env::temp_dir().join(format!("termed_linktest_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("termed_linktest_{}", std::process::id()));
         let dir = root.join("src");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.rs"), "fn main() {}").unwrap();
@@ -4161,8 +4128,7 @@ mod tests {
         assert_eq!(&"see src/x.rs:42 ok"[lo..hi], "src/x.rs:42");
         assert_eq!(line, Some(42));
         assert!(p.ends_with("x.rs"));
-        let (lo2, hi2, _, line2) =
-            file_ref_span("open src/x.rs please", &root).expect("bare path");
+        let (lo2, hi2, _, line2) = file_ref_span("open src/x.rs please", &root).expect("bare path");
         assert_eq!(&"open src/x.rs please"[lo2..hi2], "src/x.rs");
         assert_eq!(line2, None);
         assert!(file_ref_span("no file here", &root).is_none());
@@ -4181,16 +4147,20 @@ mod tests {
     fn swatch_spans_paint_hex_tokens() {
         let spans = vec![("paint #00ff00 lad".to_string(), Style::default())];
         let out = swatch_spans(&spans);
-        assert!(out
-            .iter()
-            .any(|(t, s)| t == "#00ff00" && s.bg == Some(Color::Rgb { r: 0, g: 255, b: 0 })));
+        assert!(
+            out.iter()
+                .any(|(t, s)| t == "#00ff00" && s.bg == Some(Color::Rgb(0, 255, 0)))
+        );
     }
 
     #[test]
     fn decl_name_extracts_declarations() {
         assert_eq!(decl_name("fn render_it() {").as_deref(), Some("render_it"));
         assert_eq!(decl_name("pub struct Row {").as_deref(), Some("Row"));
-        assert_eq!(decl_name("    def handler(self):").as_deref(), Some("handler"));
+        assert_eq!(
+            decl_name("    def handler(self):").as_deref(),
+            Some("handler")
+        );
         assert_eq!(decl_name("let x = 1;"), None);
         assert_eq!(decl_name("// fn fake()"), None);
     }
@@ -4229,8 +4199,11 @@ mod tests {
 
     #[test]
     fn diff_lines_marks_changed_words() {
-        let (lines, total) =
-            diff_lines(Some("fn old_name() {}\nkeep\n"), "fn new_name() {}\nkeep\n", 12);
+        let (lines, total) = diff_lines(
+            Some("fn old_name() {}\nkeep\n"),
+            "fn new_name() {}\nkeep\n",
+            12,
+        );
         assert_eq!(total, 2);
         assert_eq!(lines.len(), 2);
         let (s0, t0, m0) = &lines[0];
@@ -4258,11 +4231,7 @@ mod tests {
             .collect();
         assert_eq!(
             joined,
-            vec![
-                "hello".to_string(),
-                " worl".to_string(),
-                "d".to_string()
-            ]
+            vec!["hello".to_string(), " worl".to_string(), "d".to_string()]
         );
         assert_eq!(hard_wrap_spans(&[], 5).len(), 1);
     }
@@ -4277,9 +4246,10 @@ mod tests {
         let (out, buttons) = linkify_spans(&spans, &root, &pal);
         assert_eq!(buttons.len(), 1);
         assert_eq!(buttons[0].0, 4);
-        assert!(out
-            .iter()
-            .any(|(t, s)| t == "src/y.rs:9" && s.add_modifier.contains(Modifier::UNDERLINED)));
+        assert!(
+            out.iter()
+                .any(|(t, s)| t == "src/y.rs:9" && s.add_modifier.contains(Modifier::UNDERLINED))
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -4313,38 +4283,66 @@ mod tests {
             .iter()
             .map(|r| r.spans.iter().map(|(t, _)| t.as_str()).collect())
             .collect();
-        assert!(texts.iter().any(|t| t.contains("▣ rust ·auto")), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("▣ rust ·auto")),
+            "{texts:?}"
+        );
         assert!(texts.iter().any(|t| t.contains("└ 1 lines")), "{texts:?}");
-        assert!(rows.iter().any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
-            t,
-            AgentTarget::CopyFence(c) if c.as_str() == "fn main() {}"
-        ))));
-        assert!(rows
-            .iter()
-            .any(|r| r.spans.iter().any(|(t, s)| t == "fn" && s.fg == Some(pal.accent))));
+        assert!(
+            rows.iter()
+                .any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
+                    t,
+                    AgentTarget::CopyFence(c) if c.as_str() == "fn main() {}"
+                )))
+        );
+        assert!(rows.iter().any(|r| {
+            r.spans
+                .iter()
+                .any(|(t, s)| t == "fn" && s.fg == Some(pal.accent))
+        }));
     }
 
     #[test]
     fn markdown_h1_uses_gradient_letters() {
         let pal = crate::theme::load("vs").expect("builtin theme").palette;
         let mut rows = Vec::new();
-        markdown("# Title", 40, &pal, Color::Black, &std::env::temp_dir(), &mut rows);
+        markdown(
+            "# Title",
+            40,
+            &pal,
+            Color::Black,
+            &std::env::temp_dir(),
+            &mut rows,
+        );
         let title_row = rows
             .iter()
             .find(|r| r.spans.iter().any(|(t, _)| t.contains('T')))
             .expect("heading row");
         let fgs: Vec<_> = title_row.spans.iter().filter_map(|(_, s)| s.fg).collect();
         assert!(fgs.len() >= 2, "{fgs:?}");
-        assert_ne!(fgs[0], *fgs.last().unwrap(), "gradient should vary: {fgs:?}");
+        assert_ne!(
+            fgs[0],
+            *fgs.last().unwrap(),
+            "gradient should vary: {fgs:?}"
+        );
     }
 
     #[test]
     fn url_span_and_host_parse() {
         let (lo, hi, url) = url_span("see https://example.com/a?b=1, end").unwrap();
-        assert_eq!(&"see https://example.com/a?b=1, end"[lo..hi], "https://example.com/a?b=1");
+        assert_eq!(
+            &"see https://example.com/a?b=1, end"[lo..hi],
+            "https://example.com/a?b=1"
+        );
         assert_eq!(url, "https://example.com/a?b=1");
-        assert_eq!(url_host("https://www.example.com:8080/x"), Some("example.com".to_string()));
-        assert_eq!(url_host("https://example.com"), Some("example.com".to_string()));
+        assert_eq!(
+            url_host("https://www.example.com:8080/x"),
+            Some("example.com".to_string())
+        );
+        assert_eq!(
+            url_host("https://example.com"),
+            Some("example.com".to_string())
+        );
         assert_eq!(url_host("/relative/path"), None);
         assert_eq!(url_host("#anchor"), None);
         assert!(url_span("no links here").is_none());
@@ -4385,7 +4383,7 @@ mod tests {
         let spans = vec![("    code".to_string(), Style::default())];
         let out = indent_guide_spans(&spans, &pal);
         let joined: String = out.iter().map(|(t, _)| t.as_str()).collect();
-        assert_eq!(joined, "┆ ┆code");
+        assert_eq!(joined, "┆ ┆ code");
         let flat = indent_guide_spans(&[("code".to_string(), Style::default())], &pal);
         assert_eq!(flat, vec![("code".to_string(), Style::default())]);
     }
@@ -4399,18 +4397,34 @@ mod tests {
         }
         text.push_str("```");
         let mut rows = Vec::new();
-        markdown(&text, 40, &pal, Color::Black, &std::env::temp_dir(), &mut rows);
+        markdown(
+            &text,
+            40,
+            &pal,
+            Color::Black,
+            &std::env::temp_dir(),
+            &mut rows,
+        );
         let texts: Vec<String> = rows
             .iter()
             .map(|r| r.spans.iter().map(|(t, _)| t.as_str()).collect())
             .collect();
-        assert!(texts.iter().any(|t| t.contains("┆ ⋯ 8 more lines")), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("┆ ⋯ 8 more lines")),
+            "{texts:?}"
+        );
         assert!(texts.iter().any(|t| t.contains("└ 20 lines")), "{texts:?}");
-        assert!(texts.iter().any(|t| t.contains('┆')), "indent guides: {texts:?}");
-        assert!(rows.iter().any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
-            t,
-            AgentTarget::CopyFence(c) if c.lines().count() == 20
-        ))));
+        assert!(
+            texts.iter().any(|t| t.contains('┆')),
+            "indent guides: {texts:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
+                    t,
+                    AgentTarget::CopyFence(c) if c.lines().count() == 20
+                )))
+        );
     }
 
     #[test]
@@ -4431,5 +4445,4 @@ mod tests {
             .collect();
         assert!(texts.iter().any(|t| t.contains("☑1/3")), "{texts:?}");
     }
-
 }

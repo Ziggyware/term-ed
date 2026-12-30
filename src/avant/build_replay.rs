@@ -55,7 +55,10 @@ pub fn plan(nodes: &[BuildNode], changed_inputs: &BTreeSet<String>) -> BuildPlan
     for node in by_id.values() {
         for dep in &node.deps {
             if by_id.contains_key(dep.as_str()) {
-                dependents.entry(dep.as_str()).or_default().push(node.id.as_str());
+                dependents
+                    .entry(dep.as_str())
+                    .or_default()
+                    .push(node.id.as_str());
             } else {
                 errors.push(format!("{} depends on missing {}", node.id, dep));
             }
@@ -65,7 +68,11 @@ pub fn plan(nodes: &[BuildNode], changed_inputs: &BTreeSet<String>) -> BuildPlan
     let mut affected: BTreeSet<&str> = BTreeSet::new();
     let mut queue: VecDeque<&str> = VecDeque::new();
     for node in by_id.values() {
-        if node.inputs.iter().any(|input| changed_inputs.contains(input)) {
+        if node
+            .inputs
+            .iter()
+            .any(|input| changed_inputs.contains(input))
+        {
             queue.push_back(node.id.as_str());
         }
     }
@@ -113,7 +120,11 @@ pub fn plan(nodes: &[BuildNode], changed_inputs: &BTreeSet<String>) -> BuildPlan
     }
     if order.len() < affected.len() {
         let placed: BTreeSet<&str> = order.iter().map(|id| id.as_str()).collect();
-        let stuck: Vec<&str> = affected.iter().filter(|id| !placed.contains(**id)).copied().collect();
+        let stuck: Vec<&str> = affected
+            .iter()
+            .filter(|id| !placed.contains(**id))
+            .copied()
+            .collect();
         errors.push(format!("cycle involving: {}", stuck.join(", ")));
     }
     errors.sort();
@@ -169,7 +180,11 @@ mod tests {
 
     #[test]
     fn missing_dependencies_are_reported() {
-        let nodes = vec![BuildNode::new("app", vec!["app.rs".into()], vec!["ghost".into()])];
+        let nodes = vec![BuildNode::new(
+            "app",
+            vec!["app.rs".into()],
+            vec!["ghost".into()],
+        )];
         let changed: BTreeSet<String> = ["app.rs".to_string()].into_iter().collect();
         let plan = plan(&nodes, &changed);
         assert_eq!(plan.order, vec!["app"]);

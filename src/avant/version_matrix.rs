@@ -25,7 +25,12 @@ pub struct VersionOption {
 }
 
 impl VersionOption {
-    pub fn new(version: impl Into<String>, rank: u32, provides: &[&str], requires: &[&str]) -> Self {
+    pub fn new(
+        version: impl Into<String>,
+        rank: u32,
+        provides: &[&str],
+        requires: &[&str],
+    ) -> Self {
         Self {
             version: version.into(),
             rank,
@@ -106,6 +111,10 @@ pub fn solve(components: &[Component], required: &BTreeSet<String>) -> Option<Ma
         suffix_max,
     };
     let mut assignment: BTreeMap<String, String> = BTreeMap::new();
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "recursive search state; bundling would obscure the bound check"
+    )]
     fn walk(
         search: &mut Search,
         components: &[Component],
@@ -118,10 +127,10 @@ pub fn solve(components: &[Component], required: &BTreeSet<String>) -> Option<Ma
         assignment: &mut BTreeMap<String, String>,
     ) {
         // Bound: even taking every remaining top rank cannot beat best.
-        if let Some(best) = &search.best {
-            if rank.saturating_add(search.suffix_max[index]) < best.total_rank {
-                return;
-            }
+        if let Some(best) = &search.best
+            && rank.saturating_add(search.suffix_max[index]) < best.total_rank
+        {
+            return;
         }
         if index == components.len() {
             if required.iter().all(|cap| provided.contains(cap))

@@ -98,10 +98,7 @@ mod tests {
     #[test]
     fn shown_items_are_penalised_next_time() {
         let mut engine = Serendipity::new();
-        let items = vec![
-            Curiosity::new("a", 0.8, 0.8),
-            Curiosity::new("b", 0.7, 0.7),
-        ];
+        let items = vec![Curiosity::new("a", 0.8, 0.8), Curiosity::new("b", 0.7, 0.7)];
         let first = engine.pick(&items, 1);
         assert_eq!(first[0].id, "a");
         // a's score is now halved (0.32) — b (0.49) should win round two.

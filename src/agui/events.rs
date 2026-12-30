@@ -11,7 +11,11 @@ pub struct AGUIFrame {
 }
 
 impl AGUIFrame {
-    pub fn new(event_type: impl Into<String>, session_id: impl Into<String>, payload: serde_json::Value) -> Self {
+    pub fn new(
+        event_type: impl Into<String>,
+        session_id: impl Into<String>,
+        payload: serde_json::Value,
+    ) -> Self {
         let timestamp_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()

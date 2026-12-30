@@ -115,7 +115,11 @@ impl Report {
 
     /// Proposals of at least the given confidence, strongest first.
     pub fn at_least(&self, level: Confidence) -> Vec<&Proposal> {
-        let mut out: Vec<&Proposal> = self.proposals.iter().filter(|p| p.confidence >= level).collect();
+        let mut out: Vec<&Proposal> = self
+            .proposals
+            .iter()
+            .filter(|p| p.confidence >= level)
+            .collect();
         out.sort_by(|a, b| {
             b.confidence
                 .cmp(&a.confidence)
@@ -172,7 +176,11 @@ pub fn analyze_text(path: &Path, text: &str) -> Vec<Proposal> {
     while i + 2 < lines.len() {
         let block = [lines[i].trim(), lines[i + 1].trim(), lines[i + 2].trim()];
         let trivial = block.iter().filter(|l| l.len() > 4).count();
-        if trivial == 3 && !block.iter().any(|l| l.starts_with("//") || l.starts_with('#')) {
+        if trivial == 3
+            && !block
+                .iter()
+                .any(|l| l.starts_with("//") || l.starts_with('#'))
+        {
             let key = block.join("\n");
             if let Some(&first) = seen.get(&key) {
                 out.push(Proposal {
@@ -241,7 +249,9 @@ pub fn analyze_text(path: &Path, text: &str) -> Vec<Proposal> {
                 kind: Kind::SelfAdmittedBug,
                 confidence: Confidence::Low,
                 line: n,
-                summary: format!("The comment says \"{detail}\"; confirm whether it is still true."),
+                summary: format!(
+                    "The comment says \"{detail}\"; confirm whether it is still true."
+                ),
                 old: raw.to_string(),
                 new: raw.to_string(),
             });
@@ -467,7 +477,9 @@ pub fn limit(mut report: Report, max: usize) -> Report {
             .then_with(|| a.line.cmp(&b.line))
     });
     report.proposals.truncate(max);
-    report.proposals.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+    report
+        .proposals
+        .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
     report
 }
 
@@ -532,7 +544,9 @@ mod tests {
     fn trivial_and_commented_blocks_are_not_duplicates() {
         let text = "}\n}\n}\n\n// a note\n// a note\n// a note\n";
         assert!(
-            !kinds(text).iter().any(|(k, _, _)| *k == Kind::DuplicateBlock),
+            !kinds(text)
+                .iter()
+                .any(|(k, _, _)| *k == Kind::DuplicateBlock),
             "{:?}",
             kinds(text)
         );
@@ -568,7 +582,9 @@ mod tests {
     fn swallowing_an_error_is_medium_confidence() {
         let found = kinds("try {\n    run();\n} catch {\n}\n");
         assert!(
-            found.iter().any(|(k, c, _)| *k == Kind::EmptyBlock && *c == Confidence::Medium),
+            found
+                .iter()
+                .any(|(k, c, _)| *k == Kind::EmptyBlock && *c == Confidence::Medium),
             "{found:?}"
         );
     }
@@ -697,21 +713,24 @@ mod tests {
             4
         );
         // And the result is sorted by path/line for stable display.
-        assert!(limited
-            .proposals
-            .windows(2)
-            .all(|w| (&w[0].path, w[0].line) <= (&w[1].path, w[1].line)));
+        assert!(
+            limited
+                .proposals
+                .windows(2)
+                .all(|w| (&w[0].path, w[0].line) <= (&w[1].path, w[1].line))
+        );
     }
 
     #[test]
     fn missing_and_oversized_files_are_skipped_not_guessed() {
-        let report = analyze_files(
-            &[PathBuf::from("/nonexistent/file.rs")],
-            1024,
-        );
+        let report = analyze_files(&[PathBuf::from("/nonexistent/file.rs")], 1024);
         assert_eq!(report.scanned, 0);
         assert_eq!(report.skipped, 1);
-        assert!(report.summary().contains("nothing to fix"), "{}", report.summary());
+        assert!(
+            report.summary().contains("nothing to fix"),
+            "{}",
+            report.summary()
+        );
     }
 
     #[test]

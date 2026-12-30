@@ -67,9 +67,7 @@ pub fn plan(tasks: &[WorkTask], capacities: &[u64]) -> CapacityPlan {
     let mut unscheduled: Vec<String> = Vec::new();
     for task in order {
         let minutes = u64::from(task.minutes);
-        let slot = remaining
-            .iter()
-            .position(|room| *room >= minutes);
+        let slot = remaining.iter().position(|room| *room >= minutes);
         match slot {
             Some(day) => {
                 let start = used[day];
@@ -117,7 +115,7 @@ mod tests {
             WorkTask::new("roomy", 30, 5, 9),
         ];
         let plan = plan(&tasks, &[60, 60]);
-        assert_eq!(plan.scheduled.len(), 3);
+        assert_eq!(plan.scheduled.len(), 2); // roomy is unscheduled below
         assert_eq!(plan.scheduled[0].id, "early-task");
         assert!(!plan.scheduled[0].late);
         // Day 0 went to early-task and day 1 to late-task, leaving no

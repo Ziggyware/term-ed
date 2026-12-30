@@ -26,8 +26,14 @@ use termed::config::{AvantConfig, Preferences};
 #[test]
 fn registry_lists_eighty_three_features_with_stable_ids() {
     assert_eq!(FEATURES.len(), 83);
-    assert_eq!(by_id("AV-01").unwrap().name, "Counterfactual Futures Tournament");
-    assert_eq!(by_id("AV-20").unwrap().name, "Dwell-to-Invoke Ambient Intent");
+    assert_eq!(
+        by_id("AV-01").unwrap().name,
+        "Counterfactual Futures Tournament"
+    );
+    assert_eq!(
+        by_id("AV-20").unwrap().name,
+        "Dwell-to-Invoke Ambient Intent"
+    );
     assert!(by_id("AV-00").is_none());
 }
 
@@ -42,15 +48,20 @@ fn config_gates_features_and_validates_bounds() {
     prefs.avant.disabled = vec!["AV-99".into()];
     assert!(prefs.validate().is_err());
 
-    let mut bad = AvantConfig::default();
-    bad.speculation_branches = 0;
-    let mut prefs = Preferences::default();
-    prefs.avant = bad;
+    let bad = AvantConfig {
+        speculation_branches: 0,
+        ..AvantConfig::default()
+    };
+    let mut prefs = Preferences {
+        avant: bad,
+        ..Preferences::default()
+    };
     assert!(prefs.validate().is_err());
 
-    let mut bad = AvantConfig::default();
-    bad.enabled = false;
-    prefs.avant = bad;
+    prefs.avant = AvantConfig {
+        enabled: false,
+        ..AvantConfig::default()
+    };
     assert!(enabled_features(&prefs.avant).is_empty());
     assert_eq!(report(&prefs.avant)["enabled_count"], 0);
 }
@@ -91,9 +102,14 @@ fn intent_clarifier_asks_only_when_uncertain() {
         Interpretation::new("fix-memory", 0.33),
         Interpretation::new("fix-startup", 0.34),
     ];
-    let questions = vec![
-        Question::new("resource", vec![vec!["fix-speed".into()], vec!["fix-memory".into()], vec!["fix-startup".into()]]),
-    ];
+    let questions = vec![Question::new(
+        "resource",
+        vec![
+            vec!["fix-speed".into()],
+            vec!["fix-memory".into()],
+            vec!["fix-startup".into()],
+        ],
+    )];
     let (id, gain) = best_question(&flat, &questions).unwrap();
     assert_eq!(id, "resource");
     assert!(gain > 1.0);
@@ -102,12 +118,13 @@ fn intent_clarifier_asks_only_when_uncertain() {
 #[test]
 fn museum_warns_before_repeating_a_past_failure() {
     let mut museum = Museum::new();
-    museum.record("bash", "timeout", "compile failed after minutes waiting network", 0);
-    let warnings = museum.warn(
-        &["run bash compile and wait patiently".into()],
-        1,
-        0.05,
+    museum.record(
+        "bash",
+        "timeout",
+        "compile failed after minutes waiting network",
+        0,
     );
+    let warnings = museum.warn(&["run bash compile and wait patiently".into()], 1, 0.05);
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].signature.contains("compile"));
 }
@@ -125,7 +142,12 @@ fn dreaming_mines_recurring_episodes_into_skills() {
         episode(&["search", "read_file"]),
     ];
     let report = dream(&episodes, 5, 2);
-    assert!(report.skills.iter().any(|s| s.sequence == vec!["search".to_string(), "read_file".to_string()]));
+    assert!(
+        report
+            .skills
+            .iter()
+            .any(|s| s.sequence == vec!["search".to_string(), "read_file".to_string()])
+    );
 }
 
 #[test]
@@ -165,10 +187,29 @@ fn serendipity_spends_a_small_budget_on_tangents() {
 #[test]
 fn prognostics_and_debt_surface_what_to_touch_first() {
     let events = vec![
-        FileEvent { path: "src/hot.rs".into(), day: 50, edits: 8, failed_tests: 1 },
-        FileEvent { path: "src/cold.rs".into(), day: 1, edits: 8, failed_tests: 0 },
+        FileEvent {
+            path: "src/hot.rs".into(),
+            day: 50,
+            edits: 8,
+            failed_tests: 1,
+        },
+        FileEvent {
+            path: "src/cold.rs".into(),
+            day: 1,
+            edits: 8,
+            failed_tests: 0,
+        },
     ];
-    let forecasts = forecast(&events, &[CoChange { a: "src/hot.rs".into(), b: "src/cold.rs".into(), times: 3 }], 50, 5);
+    let forecasts = forecast(
+        &events,
+        &[CoChange {
+            a: "src/hot.rs".into(),
+            b: "src/cold.rs".into(),
+            times: 3,
+        }],
+        50,
+        5,
+    );
     assert_eq!(forecasts[0].path, "src/hot.rs");
 
     let items = vec![
@@ -223,7 +264,11 @@ fn energy_choreography_defers_background_work_on_low_battery() {
         Job::new("rebuild-index", 2_000.0, true, false),
         Job::new("answer-user", 100.0, true, true),
     ];
-    let power = Power { battery_pct: 5, plugged: false, thermal: Thermal::Cool };
+    let power = Power {
+        battery_pct: 5,
+        plugged: false,
+        thermal: Thermal::Cool,
+    };
     let plan = choreograph(&jobs, &power);
     assert_eq!(plan.run_now, vec!["answer-user".to_string()]);
     assert_eq!(plan.deferred, vec!["rebuild-index".to_string()]);
@@ -245,7 +290,12 @@ fn sonify_polyphony_presence_and_dwell_cover_the_senses() {
     assert_eq!(presence.roster(120, 60).len(), 1);
     assert!(presence.roster(500, 60).is_empty());
 
-    let dwell = DwellSample { symbol: "render".into(), dwell_ms: 3_000, selection_len: 0, oscillation: 0.0 };
+    let dwell = DwellSample {
+        symbol: "render".into(),
+        dwell_ms: 3_000,
+        selection_len: 0,
+        oscillation: 0.0,
+    };
     assert_eq!(dwell_infer(&dwell), Some(MicroIntent::Explain));
     assert_eq!(dwell_menu(&dwell)[0], MicroIntent::Explain);
 }

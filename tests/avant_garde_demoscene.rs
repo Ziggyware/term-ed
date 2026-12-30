@@ -2,8 +2,8 @@
 //! (docs/avant-garde-demoscene.md) and the eighty-three-feature registry.
 
 use termed::avant::demoscene::{
-    CHROME_STOPS, COPPER_STOPS, PLASMA_STOPS, chrome_color, copper_color, dim_rgb,
-    gradient, plasma_value, sparkle_suffix, LUXE_TITLE,
+    CHROME_STOPS, COPPER_STOPS, LUXE_TITLE, PLASMA_STOPS, chrome_color, copper_color, dim_rgb,
+    gradient, plasma_value, sparkle_suffix,
 };
 use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
@@ -27,7 +27,11 @@ fn registry_now_spans_eighty_three_features() {
 fn luxe_ramps_wrap_and_span_the_spectrum() {
     for stops in [&CHROME_STOPS[..], &PLASMA_STOPS[..], &COPPER_STOPS[..]] {
         assert_eq!(gradient(stops, 0.0), stops[0]);
-        assert_eq!(gradient(stops, 1.0), stops[0], "cycle wraps to the first stop");
+        assert_eq!(
+            gradient(stops, 1.0),
+            stops[0],
+            "cycle wraps to the first stop"
+        );
         assert_eq!(gradient(stops, 2.5), gradient(stops, 0.5));
         assert_eq!(gradient(stops, -0.25), gradient(stops, 0.75));
     }

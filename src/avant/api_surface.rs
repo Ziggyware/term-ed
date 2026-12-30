@@ -83,9 +83,13 @@ fn kind_for(keyword: &str) -> Option<DeclKind> {
 }
 
 fn clean_name(token: &str) -> String {
+    // Name ends at the first non-identifier char: `render(w:` -> `render`,
+    // `Widget<T>` -> `Widget`. Trimming only the ends left `render(w`.
+    let token = token.trim_start_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
     token
-        .trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .to_string()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
 }
 
 /// Extract public declarations from source text, line by line. A line is
@@ -228,7 +232,10 @@ class _Hidden {}
 ";
         let decls = extract(source);
         let names: Vec<&str> = decls.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, vec!["Widget", "build_site", "draw", "render", "Node"]);
+        assert_eq!(
+            names,
+            vec!["Widget", "build_site", "draw", "render", "Node"]
+        );
         assert!(decls.iter().all(|d| !d.signature.ends_with('{')));
     }
 
@@ -238,8 +245,20 @@ class _Hidden {}
         let after = extract("pub fn a(x: u32);\npub fn c(y: u32);");
         let diff = diff(&before, &after);
         assert!(diff.breaking);
-        assert_eq!(diff.added.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), vec!["c"]);
-        assert_eq!(diff.removed.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(
+            diff.added
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["c"]
+        );
+        assert_eq!(
+            diff.removed
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["b"]
+        );
         assert!(diff.changed.is_empty());
     }
 

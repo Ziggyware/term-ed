@@ -53,12 +53,10 @@ impl Future {
     /// True when `self` is no worse than `other` on risk, cost and
     /// coverage, and strictly better on at least one of them.
     pub fn dominates(&self, other: &Future) -> bool {
-        let no_worse = self.risk <= other.risk
-            && self.cost <= other.cost
-            && self.coverage >= other.coverage;
-        let strictly_better = self.risk < other.risk
-            || self.cost < other.cost
-            || self.coverage > other.coverage;
+        let no_worse =
+            self.risk <= other.risk && self.cost <= other.cost && self.coverage >= other.coverage;
+        let strictly_better =
+            self.risk < other.risk || self.cost < other.cost || self.coverage > other.coverage;
         no_worse && strictly_better
     }
 }

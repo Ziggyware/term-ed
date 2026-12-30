@@ -75,9 +75,7 @@ fn parse_template(template: &str) -> Vec<TemplateToken> {
                 } else {
                     TemplateToken::Slot(inner.to_string())
                 }
-            } else if let Some(inner) =
-                token.strip_prefix('(').and_then(|t| t.strip_suffix(')'))
-            {
+            } else if let Some(inner) = token.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
                 TemplateToken::Optional(inner.to_string())
             } else {
                 TemplateToken::Literal(token.to_string())
@@ -104,10 +102,11 @@ fn matches(
         }
         TemplateToken::Optional(word) => {
             // Try consuming the token, then skipping it.
-            if pi < tokens.len() && &tokens[pi] == word {
-                if matches(template, tokens, ti + 1, pi + 1, slots) {
-                    return true;
-                }
+            if pi < tokens.len()
+                && &tokens[pi] == word
+                && matches(template, tokens, ti + 1, pi + 1, slots)
+            {
+                return true;
             }
             matches(template, tokens, ti + 1, pi, slots)
         }

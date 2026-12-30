@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// What one discovery pass found in a workspace.
 #[derive(Clone, Debug, Default)]
@@ -109,10 +109,7 @@ pub fn cached(root: &Path) -> Discovery {
     if !hit {
         *guard = Some((root.to_path_buf(), discover(root)));
     }
-    guard
-        .as_ref()
-        .map(|(_, d)| d.clone())
-        .unwrap_or_default()
+    guard.as_ref().map(|(_, d)| d.clone()).unwrap_or_default()
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -236,7 +233,9 @@ fn collect_instructions(root: &Path, home: Option<&Path>, found: &mut Vec<String
         }
         used += 1;
         found.push(format!("instructions: {label}"));
-        out.push_str(&format!("\n\n# Workspace instructions (from {label})\n{body}"));
+        out.push_str(&format!(
+            "\n\n# Workspace instructions (from {label})\n{body}"
+        ));
     }
     out
 }
@@ -347,7 +346,11 @@ mod tests {
         let root = tempdir("full");
         std::fs::write(root.join("AGENTS.md"), "Always run cargo test.").unwrap();
         std::fs::write(root.join("CLAUDE.md"), "Be terse.").unwrap();
-        std::fs::write(root.join(".env"), "KEY=val1\n# comment\nOTHER=val2\nPLAIN\n").unwrap();
+        std::fs::write(
+            root.join(".env"),
+            "KEY=val1\n# comment\nOTHER=val2\nPLAIN\n",
+        )
+        .unwrap();
         std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let d = discover_with(&root, None);

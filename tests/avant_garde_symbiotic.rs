@@ -3,9 +3,11 @@
 use std::collections::BTreeSet;
 
 use termed::avant::anomaly::{Direction, MetricPoint, detect};
-use termed::avant::api_surface::{Declaration, DeclKind, diff, extract as extract_surface};
+use termed::avant::api_surface::{
+    DeclKind, Declaration, diff as api_diff, extract as extract_surface,
+};
 use termed::avant::archaeology::{HistoryEvent, HistoryKind, excavate};
-use termed::avant::build_replay::{BuildNode, plan};
+use termed::avant::build_replay::{BuildNode, plan as build_plan};
 use termed::avant::capacity::{WorkTask, plan as plan_capacity};
 use termed::avant::chorded_text::{ChordDecoder, ChordLayout, decode_presses};
 use termed::avant::commit_splitter::{Hunk, HunkKind, split, validate};
@@ -18,7 +20,9 @@ use termed::avant::pattern_forge::{forge, matches};
 use termed::avant::refactor_portfolio::{RefactorItem, optimize};
 use termed::avant::review_triage::{ChangedFile, RiskBand, triage};
 use termed::avant::search_rescue::rescue;
-use termed::avant::selection_algebra::{CharRange, complement, covered_len, intersect, subtract, union};
+use termed::avant::selection_algebra::{
+    CharRange, complement, covered_len, intersect, subtract, union,
+};
 use termed::avant::tour::{TourNode, tour};
 use termed::avant::transcript_tasks::{ExtractKind, actionable, extract};
 use termed::avant::version_matrix::{Component, VersionOption, solve};
@@ -30,7 +34,10 @@ fn registry_now_spans_eighty_three_features() {
     assert_eq!(FEATURES.len(), 83);
     assert_eq!(by_id("AV-61").unwrap().name, "API Surface Cartographer");
     assert_eq!(by_id("AV-70").unwrap().name, "Refactor Portfolio Optimizer");
-    assert_eq!(by_id("AV-80").unwrap().name, "Transcript-to-Tasks Extractor");
+    assert_eq!(
+        by_id("AV-80").unwrap().name,
+        "Transcript-to-Tasks Extractor"
+    );
     assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
     assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
     assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
@@ -45,7 +52,8 @@ fn registry_now_spans_eighty_three_features() {
 
 #[test]
 fn api_surface_extracts_and_diffs_public_declarations() {
-    let before = extract_surface("pub fn render() -> bool { true }\npub struct Widget { pub id: u64 }");
+    let before =
+        extract_surface("pub fn render() -> bool { true }\npub struct Widget { pub id: u64 }");
     let names: Vec<&str> = before.iter().map(|d| d.name.as_str()).collect();
     assert!(names.contains(&"render"));
     assert!(names.contains(&"Widget"));
@@ -54,7 +62,7 @@ fn api_surface_extracts_and_diffs_public_declarations() {
     let after = extract_surface(
         "pub fn render(w: u32) -> bool { w > 0 }\npub struct Widget { pub id: u64 }\npub fn draw() {}",
     );
-    let diff = diff(&before, &after);
+    let diff = api_diff(&before, &after);
     assert!(diff.changed.iter().any(|c| c.name == "render"));
     assert!(diff.added.iter().any(|d| d.name == "draw"));
     assert!(diff.breaking);
@@ -65,7 +73,7 @@ fn api_surface_extracts_and_diffs_public_declarations() {
         name: "render".to_string(),
         signature: "fn render()".to_string(),
     }];
-    let removal = diff(&gone, &[]);
+    let removal = api_diff(&gone, &[]);
     assert_eq!(removal.removed.len(), 1);
     assert!(removal.breaking);
 }
@@ -73,25 +81,40 @@ fn api_surface_extracts_and_diffs_public_declarations() {
 #[test]
 fn build_replay_orders_dependencies_first_and_reports_cycles() {
     let nodes = vec![
-        BuildNode::new("app", vec!["src/main.rs"], vec!["lib".to_string()]),
-        BuildNode::new("lib", vec!["src/lib.rs"], vec!["core".to_string()]),
-        BuildNode::new("core", vec!["src/core.rs"], vec![]),
-        BuildNode::new("docs", vec!["README.md"], vec![]),
+        BuildNode::new(
+            "app",
+            vec!["src/main.rs".to_string()],
+            vec!["lib".to_string()],
+        ),
+        BuildNode::new(
+            "lib",
+            vec!["src/lib.rs".to_string()],
+            vec!["core".to_string()],
+        ),
+        BuildNode::new("core", vec!["src/core.rs".to_string()], vec![]),
+        BuildNode::new("docs", vec!["README.md".to_string()], vec![]),
     ];
     let changed: BTreeSet<String> = ["src/core.rs".to_string()].into_iter().collect();
-    let plan = plan(&nodes, &changed);
+    let plan = build_plan(&nodes, &changed);
     assert!(plan.errors.is_empty(), "{:?}", plan.errors);
     assert_eq!(plan.order.first().map(String::as_str), Some("core"));
-    assert!(plan.order.iter().position(|n| n == "lib").unwrap() < plan.order.iter().position(|n| n == "app").unwrap());
+    assert!(
+        plan.order.iter().position(|n| n == "lib").unwrap()
+            < plan.order.iter().position(|n| n == "app").unwrap()
+    );
     assert!(!plan.affected.contains(&"docs".to_string()));
 
     let cyclic = vec![
-        BuildNode::new("a", vec!["a.in"], vec!["b".to_string()]),
-        BuildNode::new("b", vec!["b.in"], vec!["a".to_string()]),
+        BuildNode::new("a", vec!["a.in".to_string()], vec!["b".to_string()]),
+        BuildNode::new("b", vec!["b.in".to_string()], vec!["a".to_string()]),
     ];
     let changed_a: BTreeSet<String> = ["a.in".to_string()].into_iter().collect();
-    let broken = plan(&cyclic, &changed_a);
-    assert!(broken.errors.iter().any(|e| e.contains("cycle")), "{:?}", broken.errors);
+    let broken = build_plan(&cyclic, &changed_a);
+    assert!(
+        broken.errors.iter().any(|e| e.contains("cycle")),
+        "{:?}",
+        broken.errors
+    );
 }
 
 #[test]
@@ -123,7 +146,10 @@ fn narration_scales_with_level_and_estimates_speaking_time() {
     assert!(!headline.is_empty());
     assert!(headline.len() <= detail.len());
     assert!(detail.iter().all(|s| s.seconds >= 1));
-    assert_eq!(total_seconds(&detail), detail.iter().map(|s| s.seconds).sum::<u64>());
+    assert_eq!(
+        total_seconds(&detail),
+        detail.iter().map(|s| s.seconds).sum::<u64>()
+    );
     assert!(detail.iter().any(|s| s.text.contains("new.rs")));
 }
 
@@ -209,7 +235,11 @@ fn commit_splitter_partitions_hunks_without_loss() {
     assert_eq!(seen, vec!["h1", "h2", "h3", "h4"]);
     assert!(commits.iter().all(|c| !c.title.is_empty()));
     // The test hunk rides with its implementation concern.
-    assert!(commits.iter().any(|c| c.hunks.contains(&"h1".to_string()) && c.hunks.contains(&"h2".to_string())));
+    assert!(
+        commits
+            .iter()
+            .any(|c| c.hunks.contains(&"h1".to_string()) && c.hunks.contains(&"h2".to_string()))
+    );
 }
 
 #[test]
@@ -263,7 +293,12 @@ fn search_rescue_repairs_failed_queries() {
 #[test]
 fn tour_walks_breadth_first_and_reports_gaps() {
     let nodes = vec![
-        TourNode::new("main", "entry", "Program entry", vec!["router".to_string(), "ghost".to_string()]),
+        TourNode::new(
+            "main",
+            "entry",
+            "Program entry",
+            vec!["router".to_string(), "ghost".to_string()],
+        ),
         TourNode::new("router", "module", "Routing", vec!["store".to_string()]),
         TourNode::new("store", "module", "State", vec![]),
         TourNode::new("orphan", "module", "Unreached", vec![]),
@@ -361,7 +396,9 @@ fn version_matrix_backtracks_to_compatible_assignment() {
             ],
         ),
     ];
-    let required: BTreeSet<String> = ["new".to_string(), "legacy".to_string()].into_iter().collect();
+    let required: BTreeSet<String> = ["new".to_string(), "legacy".to_string()]
+        .into_iter()
+        .collect();
     let solution = solve(&components, &required).expect("a compatible assignment exists");
     assert_eq!(solution.assignment["a"], "v2");
     assert_eq!(solution.assignment["b"], "v1");
@@ -408,6 +445,9 @@ Ben: TODO: update the docs, owner: Ben, due Friday";
     assert!(task.owner.is_some() || task.text.contains("fix"));
 
     let open = actionable(transcript);
-    assert!(open.iter().all(|i| i.kind == ExtractKind::Task || i.kind == ExtractKind::Question));
+    assert!(
+        open.iter()
+            .all(|i| i.kind == ExtractKind::Task || i.kind == ExtractKind::Question)
+    );
     assert!(!open.is_empty());
 }

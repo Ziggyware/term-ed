@@ -258,7 +258,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
     // Windows are z-ascending: draw each frame with its content so upper windows occlude lower ones.
     for w in &app.dock.windows {
         let crate::dock::WindowKind::Terminal(tid) = w.kind;
-        let Some(t) = app.terminals.iter_mut().find(|t| t.id == tid) else { continue };
+        let Some(t) = app.terminals.iter_mut().find(|t| t.id == tid) else {
+            continue;
+        };
         t.rect = w.rect;
         t.focused = w.focused;
         t.z = w.z;
@@ -275,7 +277,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
         app,
         toasts_top,
     );
-    if app.palette.is_some() || app.dialog.is_some() || app.search.visible || app.find.visible || !app.toasts.is_empty() {
+    if app.palette.is_some()
+        || app.dialog.is_some()
+        || app.search.visible
+        || app.find.visible
+        || !app.toasts.is_empty()
+    {
         app.graphics.pending = None;
     }
     if app.palette.is_some() {
@@ -367,7 +374,7 @@ fn render_title(buf: &mut Buffer, area: Rect, app: &mut App) {
     let rx = area.right().saturating_sub(width(right));
     let ai = " ✦ Agent ";
     let ax = rx.saturating_sub(width(ai) + 1);
-    if ax >= x + 1 {
+    if ax > x {
         let (abg, afg) = if app.show_agent {
             (pal.accent, pal.accent_fg)
         } else {
@@ -741,11 +748,9 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::them
             (page * page / total).max(1)
         };
         let max_scroll = total.saturating_sub(page);
-        let thumb_top = if max_scroll == 0 {
-            0
-        } else {
-            ex.scroll.min(max_scroll) * page.saturating_sub(thumb) / max_scroll
-        };
+        let thumb_top = (ex.scroll.min(max_scroll) * page.saturating_sub(thumb))
+            .checked_div(max_scroll)
+            .unwrap_or(0);
         for row in 0..page {
             let glyph = if (thumb_top..thumb_top + thumb).contains(&row) {
                 "█"
@@ -758,7 +763,11 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::them
                 scrollbar.y + row as u16,
                 glyph,
                 fgbg(
-                    if glyph == "█" { pal.accent } else { pal.sidebar_dim },
+                    if glyph == "█" {
+                        pal.accent
+                    } else {
+                        pal.sidebar_dim
+                    },
                     pal.sidebar_bg,
                 ),
                 scrollbar.right(),
@@ -1119,8 +1128,7 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
                         9,
                     ));
                     segs.push(
-                        Seg::new("Overview · Read-only", SegTone::Locked, 8)
-                            .click(Command::SaveAs),
+                        Seg::new("Overview · Read-only", SegTone::Locked, 8).click(Command::SaveAs),
                     );
                 }
                 crate::document::Preview::Text(text) => {
@@ -1217,8 +1225,7 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
         segs.push(Seg::new(app.lsp.status.clone(), SegTone::Setting, 2));
     }
     segs.push(
-        Seg::new(format!("◐ {}", app.theme.name), SegTone::Setting, 2)
-            .click(Command::SelectTheme),
+        Seg::new(format!("◐ {}", app.theme.name), SegTone::Setting, 2).click(Command::SelectTheme),
     );
     let budget = area.right().saturating_sub(left_end + 1);
     while segs.iter().map(|s| width(&s.text) + 2).sum::<u16>() > budget && !segs.is_empty() {
@@ -1235,7 +1242,14 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
     let mut rx = area.right().saturating_sub(total);
     for seg in segs {
         let start = rx;
-        rx = put(buf, rx + 1, area.y, &seg.text, seg_style(pal, seg.tone), area.right()) + 1;
+        rx = put(
+            buf,
+            rx + 1,
+            area.y,
+            &seg.text,
+            seg_style(pal, seg.tone),
+            area.right(),
+        ) + 1;
         if let Some(c) = seg.cmd {
             app.layout
                 .click_items

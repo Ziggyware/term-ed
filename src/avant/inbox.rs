@@ -80,7 +80,11 @@ pub fn classify_kind(text: &str) -> CaptureKind {
     {
         return CaptureKind::Task;
     }
-    if trimmed.ends_with('?') || lower.starts_with("ask ") || lower.starts_with("why ") || lower.starts_with("how ") {
+    if trimmed.ends_with('?')
+        || lower.starts_with("ask ")
+        || lower.starts_with("why ")
+        || lower.starts_with("how ")
+    {
         return CaptureKind::Question;
     }
     CaptureKind::Note
@@ -240,7 +244,10 @@ mod tests {
         assert_eq!(classify_kind("https://example.com/a"), CaptureKind::Link);
         assert_eq!(classify_kind("TODO: ship it"), CaptureKind::Task);
         assert_eq!(classify_kind("fn go() {}"), CaptureKind::Snippet);
-        assert_eq!(classify_kind("why is the cache cold?"), CaptureKind::Question);
+        assert_eq!(
+            classify_kind("why is the cache cold?"),
+            CaptureKind::Question
+        );
         assert_eq!(classify_kind("a stray thought"), CaptureKind::Note);
         assert_eq!(classify_priority("URGENT: outage"), Priority::Urgent);
         assert_eq!(classify_priority("important cleanup"), Priority::High);
@@ -277,9 +284,6 @@ mod tests {
         assert_eq!(ids, vec![urgent.as_str(), task.as_str()]);
         assert_eq!(inbox.open_count(3), 2);
         assert_eq!(inbox.open_count(5), 3);
-        assert_eq!(
-            inbox.kind_counts().get(&CaptureKind::Task),
-            Some(&1)
-        );
+        assert_eq!(inbox.kind_counts().get(&CaptureKind::Task), Some(&1));
     }
 }

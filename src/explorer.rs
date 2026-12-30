@@ -265,10 +265,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "termed-explorer-{}-{nonce}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("termed-explorer-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(root.join("folder")).unwrap();
         for name in ["a.txt", "b.txt", "c.txt"] {
             std::fs::write(root.join(name), "").unwrap();

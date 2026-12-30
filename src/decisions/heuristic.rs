@@ -23,24 +23,21 @@ impl Default for LocalHeuristicBackend {
 impl LocalHeuristicBackend {
     pub fn new() -> Self {
         let compile = |patterns: &[&str]| -> Vec<Regex> {
-            patterns
-                .iter()
-                .filter_map(|p| Regex::new(p).ok())
-                .collect()
+            patterns.iter().filter_map(|p| Regex::new(p).ok()).collect()
         };
 
         let high_risk = compile(&[
-            r"(?i)\brm\s+-[a-z]*r[a-z]*f\b",          // rm -rf
-            r"(?i)\brm\s+--recursive\b",              // rm --recursive
-            r"(?i)\bsudo\b",                          // sudo
-            r"(?i)\bdd\s+if=",                        // dd
-            r"(?i)\bmkfs\b",                          // mkfs
-            r"(?i)\bchmod\s+(-R\s+)?777\b",           // chmod 777
-            r"(?i)(curl|wget)\s+.*\|\s*(ba)?sh\b",    // curl | sh
-            r"(?i)>\s*/dev/sd[a-z]",                  // overwriting raw disk
-            r"(?i)\b(shutdown|reboot|poweroff)\b",    // system power
-            r"(?i):\(\)\{\s*:\|:&\s*\};:",           // fork bomb
-            r"(?i)\bkillall\s+-9\b",                  // killall -9
+            r"(?i)\brm\s+-[a-z]*r[a-z]*f\b",       // rm -rf
+            r"(?i)\brm\s+--recursive\b",           // rm --recursive
+            r"(?i)\bsudo\b",                       // sudo
+            r"(?i)\bdd\s+if=",                     // dd
+            r"(?i)\bmkfs\b",                       // mkfs
+            r"(?i)\bchmod\s+(-R\s+)?777\b",        // chmod 777
+            r"(?i)(curl|wget)\s+.*\|\s*(ba)?sh\b", // curl | sh
+            r"(?i)>\s*/dev/sd[a-z]",               // overwriting raw disk
+            r"(?i)\b(shutdown|reboot|poweroff)\b", // system power
+            r"(?i):\(\)\{\s*:\|:&\s*\};:",         // fork bomb
+            r"(?i)\bkillall\s+-9\b",               // killall -9
         ]);
 
         let medium_risk = compile(&[
@@ -49,7 +46,7 @@ impl LocalHeuristicBackend {
             r"(?i)\b(npm|cargo|pip)\s+(publish|install|update)\b",
             r"(?i)\b(pkill|kill)\b",
             r"(?i)\bsed\s+-i\b",
-            r"(?i)>\s*[^/]",                          // file redirection overwrite
+            r"(?i)>\s*[^/]", // file redirection overwrite
         ]);
 
         let safe = compile(&[
@@ -91,15 +88,15 @@ impl DecisionEngine for LocalHeuristicBackend {
                     rationale: Some(format!("Process exited with status code {code}")),
                 });
             }
-            if let Some(err) = ctx.metadata.get("error").and_then(|v| v.as_str()) {
-                if !err.is_empty() {
-                    return Ok(NoulResult {
-                        judgment: false,
-                        confidence: 0.90,
-                        margin: 0.80,
-                        rationale: Some(format!("Error reported: {err}")),
-                    });
-                }
+            if let Some(err) = ctx.metadata.get("error").and_then(|v| v.as_str())
+                && !err.is_empty()
+            {
+                return Ok(NoulResult {
+                    judgment: false,
+                    confidence: 0.90,
+                    margin: 0.80,
+                    rationale: Some(format!("Error reported: {err}")),
+                });
             }
             return Ok(NoulResult {
                 judgment: true,
@@ -142,18 +139,18 @@ impl DecisionEngine for LocalHeuristicBackend {
 
         // 1. Pick first non-busy free model
         for (i, cand) in candidates.iter().enumerate() {
-            if cand.contains(":free") || cand.contains("-free") || cand.contains("auto") {
-                if !busy.contains(cand) {
-                    let mut probs = vec![0.1; candidates.len()];
-                    probs[i] = 0.8;
-                    return Ok(ChoiceResult {
-                        selected: cand.clone(),
-                        index: i,
-                        probabilities: probs,
-                        confidence: 0.85,
-                        rationale: Some(format!("Selected healthy free model candidate '{cand}'")),
-                    });
-                }
+            if (cand.contains(":free") || cand.contains("-free") || cand.contains("auto"))
+                && !busy.contains(cand)
+            {
+                let mut probs = vec![0.1; candidates.len()];
+                probs[i] = 0.8;
+                return Ok(ChoiceResult {
+                    selected: cand.clone(),
+                    index: i,
+                    probabilities: probs,
+                    confidence: 0.85,
+                    rationale: Some(format!("Selected healthy free model candidate '{cand}'")),
+                });
             }
         }
 
@@ -206,7 +203,10 @@ impl DecisionEngine for LocalHeuristicBackend {
                     score: 0.95,
                     uncertainty: 0.05,
                     flags: vec!["destructive_operation".into(), "high_risk_command".into()],
-                    rationale: Some(format!("Matches critical security signature: {}", pat.as_str())),
+                    rationale: Some(format!(
+                        "Matches critical security signature: {}",
+                        pat.as_str()
+                    )),
                 });
             }
         }
@@ -230,7 +230,10 @@ impl DecisionEngine for LocalHeuristicBackend {
                     score: 0.55,
                     uncertainty: 0.15,
                     flags: vec!["file_mutation".into()],
-                    rationale: Some(format!("Command may modify workspace files: {}", pat.as_str())),
+                    rationale: Some(format!(
+                        "Command may modify workspace files: {}",
+                        pat.as_str()
+                    )),
                 });
             }
         }
@@ -241,7 +244,9 @@ impl DecisionEngine for LocalHeuristicBackend {
             score,
             uncertainty: 0.30,
             flags: vec!["unrecognized_signature".into()],
-            rationale: Some("Command not recognized in static signatures; conservative tier applied.".into()),
+            rationale: Some(
+                "Command not recognized in static signatures; conservative tier applied.".into(),
+            ),
         })
     }
 }
@@ -324,29 +329,91 @@ fn code_risk(code: &str) -> ScoreResult {
     let has = |needles: &[&str]| needles.iter().any(|n| c.contains(n));
 
     let network = has(&[
-        "socket", "urllib", "urlopen", "http.client", "https.client", "requests.", "requests(",
-        "fetch(", "websocket", "tcpstream", "reqwest", "axios", "http.get", "https.get",
-        "net.connect", "curl ", "wget ", "httpclient", "restclient", "winhttp",
+        "socket",
+        "urllib",
+        "urlopen",
+        "http.client",
+        "https.client",
+        "requests.",
+        "requests(",
+        "fetch(",
+        "websocket",
+        "tcpstream",
+        "reqwest",
+        "axios",
+        "http.get",
+        "https.get",
+        "net.connect",
+        "curl ",
+        "wget ",
+        "httpclient",
+        "restclient",
+        "winhttp",
     ]);
     let spawn = has(&[
-        "subprocess", "os.system", "os.popen", "popen(", "child_process", "command::new",
-        "processstartinfo", "shell_exec", "os.exec", "execvp", "start-process",
+        "subprocess",
+        "os.system",
+        "os.popen",
+        "popen(",
+        "child_process",
+        "command::new",
+        "processstartinfo",
+        "shell_exec",
+        "os.exec",
+        "execvp",
+        "start-process",
         "invoke-expression",
     ]);
     let credentials = has(&[
-        ".env", "id_rsa", "id_ed25519", ".aws", "credentials", "api_key", "apikey", "api-key",
-        "secret_key", "access_token", "password", "passwd",
+        ".env",
+        "id_rsa",
+        "id_ed25519",
+        ".aws",
+        "credentials",
+        "api_key",
+        "apikey",
+        "api-key",
+        "secret_key",
+        "access_token",
+        "password",
+        "passwd",
     ]);
     let destructive = has(&[
-        "shutil.rmtree", "rmtree", "os.remove", "os.unlink", "os.rmdir", "fs.rm", "fs.unlink",
-        "remove-item", "rm -rf", "shred",
+        "shutil.rmtree",
+        "rmtree",
+        "os.remove",
+        "os.unlink",
+        "os.rmdir",
+        "fs.rm",
+        "fs.unlink",
+        "remove-item",
+        "rm -rf",
+        "shred",
     ]);
     let outside_paths = has(&[
-        "~/", "~\\", "$home", "%userprofile%", "/home/", "/etc/", "/usr/", "/var/", "/root/",
-        "c:\\users", "c:/users", "c:\\windows", "expanduser", "homedir()",
+        "~/",
+        "~\\",
+        "$home",
+        "%userprofile%",
+        "/home/",
+        "/etc/",
+        "/usr/",
+        "/var/",
+        "/root/",
+        "c:\\users",
+        "c:/users",
+        "c:\\windows",
+        "expanduser",
+        "homedir()",
     ]);
     let dynamic = has(&[
-        "eval(", "exec(", "__import__", "ctypes", "dlopen", "loadlibrary", "new function",
+        "eval(",
+        "exec(",
+        "__import__",
+        "ctypes",
+        "dlopen",
+        "loadlibrary",
+        "new function",
     ]);
 
     let mut score = 0.10f32;
@@ -408,18 +475,15 @@ fn code_risk(code: &str) -> ScoreResult {
         score: score.min(0.97),
         uncertainty: 0.10,
         flags,
-        rationale: Some(format!(
-            "Code risk signals: {}.",
-            signals.join("; ")
-        )),
+        rationale: Some(format!("Code risk signals: {}.", signals.join("; "))),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use crate::decisions::policy::{PermissionPolicy, PermissionVerdict};
+    use std::sync::Arc;
 
     #[test]
     fn test_heuristic_permission_tiers() {
@@ -539,10 +603,10 @@ mod tests {
             "target-model:free".into(),
             "paid-model".into(),
         ];
-        let mut ctx = DecisionContext::default();
-        ctx.metadata = serde_json::json!({
-            "busy_models": ["busy-model:free"]
-        });
+        let ctx = DecisionContext {
+            metadata: serde_json::json!({ "busy_models": ["busy-model:free"] }),
+            ..DecisionContext::default()
+        };
 
         let choice = engine.ask_choice("Pick model", &candidates, &ctx).unwrap();
         assert_eq!(choice.selected, "target-model:free");
@@ -551,13 +615,19 @@ mod tests {
     #[test]
     fn test_heuristic_noul_judgment() {
         let engine = LocalHeuristicBackend::new();
-        let mut ctx = DecisionContext::default();
-        ctx.metadata = serde_json::json!({ "exit_code": 0 });
-        let res = engine.ask_noul("Did the compilation succeed?", &ctx).unwrap();
+        let mut ctx = DecisionContext {
+            metadata: serde_json::json!({ "exit_code": 0 }),
+            ..DecisionContext::default()
+        };
+        let res = engine
+            .ask_noul("Did the compilation succeed?", &ctx)
+            .unwrap();
         assert!(res.judgment);
 
         ctx.metadata = serde_json::json!({ "exit_code": 1 });
-        let res = engine.ask_noul("Did the compilation succeed?", &ctx).unwrap();
+        let res = engine
+            .ask_noul("Did the compilation succeed?", &ctx)
+            .unwrap();
         assert!(!res.judgment);
     }
 }

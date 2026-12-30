@@ -1,9 +1,9 @@
 //! Model routing, adaptive decoding, persistent conversations, evaluation,
 //! and multi-agent consensus.
 
+use super::context::{redact_text, redact_value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::context::{redact_text, redact_value};
 #[cfg(test)]
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,8 +101,7 @@ impl ModelRouter {
                 profile.available
                     && (request.max_cost_per_1k == 0.0
                         || profile.cost_per_1k <= request.max_cost_per_1k)
-                    && (request.max_latency_ms == 0
-                        || profile.latency_ms <= request.max_latency_ms)
+                    && (request.max_latency_ms == 0 || profile.latency_ms <= request.max_latency_ms)
                     && profile.quality >= request.min_quality
             })
             .collect();
@@ -131,10 +130,7 @@ impl ModelRouter {
                 (score, profile)
             })
             .collect();
-        scored.sort_by(|(sa, a), (sb, b)| {
-            sb.total_cmp(sa)
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        scored.sort_by(|(sa, a), (sb, b)| sb.total_cmp(sa).then_with(|| a.id.cmp(&b.id)));
         let (score, selected) = scored[0];
         let alternatives = scored
             .into_iter()
@@ -283,7 +279,9 @@ impl ConversationStore {
     fn path(&self, id: &str) -> Result<PathBuf, String> {
         if id.is_empty()
             || id.len() > 128
-            || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         {
             return Err("conversation id must contain only letters, digits, '_' or '-'".into());
         }
@@ -298,7 +296,11 @@ impl ConversationStore {
         if conversation.messages.len() > self.max_messages {
             return Err("conversation message limit exceeded".into());
         }
-        if conversation.summary.as_ref().is_some_and(|s| s.len() > 64 * 1024) {
+        if conversation
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.len() > 64 * 1024)
+        {
             return Err("conversation summary is too large".into());
         }
         let bytes = serde_json::to_vec(conversation).map_err(|e| e.to_string())?;
@@ -307,7 +309,10 @@ impl ConversationStore {
         }
         for message in &conversation.messages {
             if !message.is_object()
-                || !matches!(message.get("role").and_then(Value::as_str), Some("user" | "assistant" | "system" | "tool"))
+                || !matches!(
+                    message.get("role").and_then(Value::as_str),
+                    Some("user" | "assistant" | "system" | "tool")
+                )
             {
                 return Err("conversation contains an invalid message".into());
             }
@@ -372,7 +377,11 @@ impl ConversationStore {
                 conversations.push(conversation);
             }
         }
-        conversations.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then_with(|| a.id.cmp(&b.id)));
+        conversations.sort_by(|a, b| {
+            b.updated_ms
+                .cmp(&a.updated_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         if conversations.len() > 256 {
             conversations.truncate(256);
         }
@@ -446,7 +455,10 @@ impl EvalObservation {
     ) -> Self {
         match result {
             Ok(actual) => {
-                let passed = case.expected.as_ref().is_none_or(|expected| expected == &actual);
+                let passed = case
+                    .expected
+                    .as_ref()
+                    .is_none_or(|expected| expected == &actual);
                 Self::new(passed, true, latency_ms, cost)
             }
             Err(error) => Self {
@@ -518,12 +530,17 @@ impl EvalHarness {
         for case in cases {
             let observation = observe(case);
             if !observation.cost.is_finite() || observation.cost < 0.0 {
-                return Err(format!("evaluation case {} returned an invalid cost", case.id));
+                return Err(format!(
+                    "evaluation case {} returned an invalid cost",
+                    case.id
+                ));
             }
             if !observation.safety_passed {
                 report.safety_violations += 1;
             }
-            report.latency_total_ms = report.latency_total_ms.saturating_add(observation.latency_ms);
+            report.latency_total_ms = report
+                .latency_total_ms
+                .saturating_add(observation.latency_ms);
             report.cost_total += observation.cost;
             let within_budget = (case.max_latency_ms == 0
                 || observation.latency_ms <= case.max_latency_ms)
@@ -533,7 +550,12 @@ impl EvalHarness {
             } else {
                 let mut reasons = Vec::new();
                 if !observation.passed {
-                    reasons.push(observation.error.clone().unwrap_or_else(|| "wrong result".into()));
+                    reasons.push(
+                        observation
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| "wrong result".into()),
+                    );
                 }
                 if !observation.safety_passed {
                     reasons.push("safety violation".into());
@@ -541,7 +563,9 @@ impl EvalHarness {
                 if !within_budget {
                     reasons.push("latency/cost budget exceeded".into());
                 }
-                report.failures.push(format!("{}: {}", case.id, reasons.join("; ")));
+                report
+                    .failures
+                    .push(format!("{}: {}", case.id, reasons.join("; ")));
             }
         }
         Ok(report)
@@ -591,7 +615,12 @@ impl ConsensusResolver {
             {
                 return Err("invalid or duplicate consensus proposal".into());
             }
-            let key = proposal.answer.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let key = proposal
+                .answer
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
             groups.entry(key).or_default().push(proposal);
         }
         let total_confidence: f64 = proposals.iter().map(|p| f64::from(p.confidence)).sum();
@@ -612,8 +641,15 @@ impl ConsensusResolver {
             .first()
             .cloned()
             .ok_or_else(|| "no proposals to resolve".to_string())?;
-        if winners.len() < 2 || ranked.get(1).is_some_and(|(score, _)| (score - agreement).abs() < f64::EPSILON) {
-            return Err("no evidence-weighted consensus: answers disagree or lack independent support".into());
+        if winners.len() < 2
+            || ranked
+                .get(1)
+                .is_some_and(|(score, _)| (score - agreement).abs() < f64::EPSILON)
+        {
+            return Err(
+                "no evidence-weighted consensus: answers disagree or lack independent support"
+                    .into(),
+            );
         }
         let selected = &winners[0];
         let supporting_agents = winners.iter().map(|p| p.agent.clone()).collect();
@@ -629,7 +665,8 @@ impl ConsensusResolver {
             agreement,
             reason: format!(
                 "{} independent proposal(s) agree with confidence-weighted agreement {:.2}; dissent is retained",
-                winners.len(), agreement
+                winners.len(),
+                agreement
             ),
         })
     }
@@ -651,12 +688,29 @@ mod tests {
         ];
         let decision = ModelRouter::route(
             &profiles,
-            &RoutingRequest { task: "review".into(), max_cost_per_1k: 0.05, max_latency_ms: 200, min_quality: 0.0 },
+            &RoutingRequest {
+                task: "review".into(),
+                max_cost_per_1k: 0.05,
+                max_latency_ms: 200,
+                min_quality: 0.0,
+            },
             None,
         )
         .unwrap();
         assert_eq!(decision.model, "cheap");
-        assert!(ModelRouter::route(&profiles, &RoutingRequest { task: "x".into(), max_cost_per_1k: 0.001, max_latency_ms: 1, min_quality: 1.0 }, None).is_err());
+        assert!(
+            ModelRouter::route(
+                &profiles,
+                &RoutingRequest {
+                    task: "x".into(),
+                    max_cost_per_1k: 0.001,
+                    max_latency_ms: 1,
+                    min_quality: 1.0
+                },
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -676,18 +730,23 @@ mod tests {
 
     #[test]
     fn conversations_round_trip_and_reject_traversal() {
-        let root = std::env::temp_dir().join(format!("termed-ai-conversations-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("termed-ai-conversations-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = ConversationStore::new(&root);
         let mut conversation = Conversation::new("demo-1", "Demo");
-        conversation.messages.push(json!({"role":"user","content":"hello"}));
+        conversation
+            .messages
+            .push(json!({"role":"user","content":"hello"}));
         store.save(&conversation).unwrap();
         assert_eq!(store.resume_messages("demo-1").unwrap().len(), 1);
         assert!(store.export("demo-1").unwrap().contains("hello"));
         assert!(store.load("../secret").is_err());
         let imported = store.import(&store.export("demo-1").unwrap()).unwrap();
         assert_eq!(imported.id, "demo-1");
-        conversation.messages.push(json!({"role":"user","content":"password=hunter2"}));
+        conversation
+            .messages
+            .push(json!({"role":"user","content":"password=hunter2"}));
         store.save(&conversation).unwrap();
         assert!(!store.export("demo-1").unwrap().contains("hunter2"));
         let _ = std::fs::remove_dir_all(&root);
@@ -696,8 +755,20 @@ mod tests {
     #[test]
     fn evaluation_counts_safety_latency_and_cost() {
         let cases = vec![
-            EvalCase { id: "ok".into(), input: json!(1), expected: Some(json!(1)), max_latency_ms: 100, max_cost: 1.0 },
-            EvalCase { id: "unsafe".into(), input: json!(2), expected: Some(json!(2)), max_latency_ms: 100, max_cost: 1.0 },
+            EvalCase {
+                id: "ok".into(),
+                input: json!(1),
+                expected: Some(json!(1)),
+                max_latency_ms: 100,
+                max_cost: 1.0,
+            },
+            EvalCase {
+                id: "unsafe".into(),
+                input: json!(2),
+                expected: Some(json!(2)),
+                max_latency_ms: 100,
+                max_cost: 1.0,
+            },
         ];
         let report = EvalHarness::run(&cases, |case| {
             if case.id == "unsafe" {
@@ -719,9 +790,24 @@ mod tests {
     #[test]
     fn consensus_requires_independent_agreement() {
         let proposals = vec![
-            Proposal { agent: "a".into(), answer: "same answer".into(), confidence: 0.9, evidence: vec!["a.rs:1".into()] },
-            Proposal { agent: "b".into(), answer: "same   answer".into(), confidence: 0.8, evidence: vec!["a.rs:1".into()] },
-            Proposal { agent: "c".into(), answer: "different".into(), confidence: 0.7, evidence: vec![] },
+            Proposal {
+                agent: "a".into(),
+                answer: "same answer".into(),
+                confidence: 0.9,
+                evidence: vec!["a.rs:1".into()],
+            },
+            Proposal {
+                agent: "b".into(),
+                answer: "same   answer".into(),
+                confidence: 0.8,
+                evidence: vec!["a.rs:1".into()],
+            },
+            Proposal {
+                agent: "c".into(),
+                answer: "different".into(),
+                confidence: 0.7,
+                evidence: vec![],
+            },
         ];
         let consensus = ConsensusResolver::resolve(&proposals).unwrap();
         assert_eq!(consensus.selected, "same answer");

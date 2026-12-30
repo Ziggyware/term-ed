@@ -26,7 +26,12 @@ pub struct AnchoredNote {
 }
 
 impl AnchoredNote {
-    pub fn new(id: impl Into<String>, file: impl Into<String>, line: u32, text: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        file: impl Into<String>,
+        line: u32,
+        text: impl Into<String>,
+    ) -> Self {
         Self {
             id: id.into(),
             file: file.into(),

@@ -90,11 +90,7 @@ pub struct TaintHit {
 /// defs become clean (reassignment clears). A hit is recorded when
 /// a statement *defines* a sink while tainted, or *uses* a sink
 /// while taint is live.
-pub fn taint(
-    stmts: &[DefUse],
-    sources: &[String],
-    sinks: &[String],
-) -> Vec<TaintHit> {
+pub fn taint(stmts: &[DefUse], sources: &[String], sinks: &[String]) -> Vec<TaintHit> {
     let mut tainted: BTreeSet<String> = sources.iter().cloned().collect();
     let sink_set: BTreeSet<String> = sinks.iter().cloned().collect();
     let mut hits: Vec<TaintHit> = Vec::new();
@@ -137,11 +133,11 @@ mod tests {
 
     fn program() -> Vec<DefUse> {
         vec![
-            DefUse::new(&["a"], &["input"]),      // 0
-            DefUse::new(&["b"], &["a"]),          // 1
-            DefUse::new(&["noise"], &["clock"]),  // 2 unrelated
-            DefUse::new(&["c"], &["b", "const2"]),// 3
-            DefUse::new(&["out"], &["c"]),        // 4
+            DefUse::new(&["a"], &["input"]),       // 0
+            DefUse::new(&["b"], &["a"]),           // 1
+            DefUse::new(&["noise"], &["clock"]),   // 2 unrelated
+            DefUse::new(&["c"], &["b", "const2"]), // 3
+            DefUse::new(&["out"], &["c"]),         // 4
         ]
     }
 
@@ -162,11 +158,7 @@ mod tests {
 
     #[test]
     fn taint_reaches_sink_through_chain() {
-        let hits = taint(
-            &program(),
-            &["input".into()],
-            &["out".into()],
-        );
+        let hits = taint(&program(), &["input".into()], &["out".into()]);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].stmt, 4);
         assert_eq!(hits[0].sink, "out");

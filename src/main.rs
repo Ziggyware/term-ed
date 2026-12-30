@@ -323,7 +323,11 @@ fn main() -> Result<()> {
     result
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, detected_truecolor: bool) -> Result<()> {
+fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    detected_truecolor: bool,
+) -> Result<()> {
     let env_truecolor = std::env::var_os("TERMED_TRUECOLOR").is_some();
     let mut dirty = true;
     loop {

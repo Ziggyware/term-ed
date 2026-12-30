@@ -45,7 +45,12 @@ pub struct Hunk {
 }
 
 impl Hunk {
-    pub fn new(id: impl Into<String>, path: impl Into<String>, kind: HunkKind, group: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        path: impl Into<String>,
+        kind: HunkKind,
+        group: impl Into<String>,
+    ) -> Self {
         Self {
             id: id.into(),
             path: path.into(),
@@ -155,7 +160,12 @@ mod tests {
 
     #[test]
     fn empty_group_derives_from_the_path() {
-        let hunks = vec![Hunk::new("x", "src/widget.rs", HunkKind::Implementation, "")];
+        let hunks = vec![Hunk::new(
+            "x",
+            "src/widget.rs",
+            HunkKind::Implementation,
+            "",
+        )];
         let commits = split(&hunks);
         assert_eq!(commits[0].groups, vec!["src"]);
     }

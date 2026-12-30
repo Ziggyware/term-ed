@@ -220,10 +220,7 @@ pub(crate) struct SalvagedWrite {
 /// string, and whether the closing quote was present. An unterminated
 /// string (the stream was cut) yields the text decoded so far; a trailing
 /// incomplete escape sequence is dropped rather than guessed.
-fn parse_json_string(
-    chars: &[char],
-    from: usize,
-) -> Option<(String, usize, bool)> {
+fn parse_json_string(chars: &[char], from: usize) -> Option<(String, usize, bool)> {
     let mut i = from;
     while i < chars.len() && chars[i] != '"' {
         i += 1;
@@ -360,7 +357,9 @@ fn textual_call(body: &str) -> Option<ToolCall> {
     };
     let valid = !name.is_empty()
         && name.len() <= 128
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
     (valid && args.is_object()).then(|| (String::new(), name, args.to_string()))
 }
 
@@ -483,12 +482,25 @@ mod tests {
         r.push(&json!({"choices":[{"delta":{"content":"Listing.\n<tool_call>list_files\n</think><tool_call>list_files<param_key>path</param_key><param_value>.</param_value></tool_call>"},"finish_reason":"stop"}]})).unwrap();
         let (content, calls) = r.finish().unwrap();
         assert_eq!(content, "Listing.");
-        assert_eq!(calls, vec![(String::new(), "list_files".into(), json!({"path":"."}).to_string())]);
+        assert_eq!(
+            calls,
+            vec![(
+                String::new(),
+                "list_files".into(),
+                json!({"path":"."}).to_string()
+            )]
+        );
 
         let (_, calls) = textual_tool_calls("<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"a\",\"end_line\":5}}</tool_call>\n<tool_call>search\n<arg_key>pattern</arg_key>\n<arg_value>x</arg_value>\n</tool_call>").unwrap();
         assert_eq!(calls[0].1, "read_file");
-        assert_eq!(serde_json::from_str::<Value>(&calls[0].2).unwrap(), json!({"path":"a","end_line":5}));
-        assert_eq!(serde_json::from_str::<Value>(&calls[1].2).unwrap(), json!({"pattern":"x"}));
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].2).unwrap(),
+            json!({"path":"a","end_line":5})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[1].2).unwrap(),
+            json!({"pattern":"x"})
+        );
         assert!(textual_tool_calls("<tool_call>rm -rf /</tool_call>").is_none());
         assert!(textual_tool_calls("plain answer").is_none());
     }
@@ -637,9 +649,11 @@ mod tests {
         response
             .push(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"write_file","arguments":"{\"path\":\"a.txt\",\"content\":\"line\\"}}]}}]}))
             .unwrap();
-        assert!(response
-            .push(&json!({"choices":[{"finish_reason":"length"}]}))
-            .is_err());
+        assert!(
+            response
+                .push(&json!({"choices":[{"finish_reason":"length"}]}))
+                .is_err()
+        );
         let salvaged = response.salvage_write().expect("prefix before cut escape");
         assert_eq!(salvaged.content, "line");
 
@@ -657,18 +671,22 @@ mod tests {
         response
             .push(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]}}]}))
             .unwrap();
-        assert!(response
-            .push(&json!({"choices":[{"finish_reason":"length"}]}))
-            .is_err());
+        assert!(
+            response
+                .push(&json!({"choices":[{"finish_reason":"length"}]}))
+                .is_err()
+        );
         assert!(response.salvage_write().is_none());
 
         let mut response = ModelResponse::default();
         response
             .push(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"write_file","arguments":"{\"path\":\"docs/a"}}]}}]}))
             .unwrap();
-        assert!(response
-            .push(&json!({"choices":[{"finish_reason":"length"}]}))
-            .is_err());
+        assert!(
+            response
+                .push(&json!({"choices":[{"finish_reason":"length"}]}))
+                .is_err()
+        );
         assert!(response.salvage_write().is_none());
     }
 

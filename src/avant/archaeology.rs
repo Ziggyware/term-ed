@@ -57,7 +57,11 @@ pub fn parse_intent(message: &str) -> Intent {
         Intent::Docs
     } else if m.contains("refactor") || m.contains("cleanup") || m.contains("rename") {
         Intent::Refactor
-    } else if m.contains("feat") || m.contains("add") || m.contains("introduce") || m.contains("new") {
+    } else if m.contains("feat")
+        || m.contains("add")
+        || m.contains("introduce")
+        || m.contains("new")
+    {
         Intent::Feature
     } else {
         Intent::Other
@@ -122,7 +126,9 @@ pub fn excavate(symbol: &str, events: &[HistoryEvent]) -> Excavation {
     days.dedup();
     let mut intent_counts: BTreeMap<String, usize> = BTreeMap::new();
     for event in &mine {
-        *intent_counts.entry(event.intent.as_str().to_string()).or_insert(0) += 1;
+        *intent_counts
+            .entry(event.intent.as_str().to_string())
+            .or_insert(0) += 1;
     }
     let mut gaps = Vec::new();
     for pair in days.windows(2) {
@@ -136,7 +142,10 @@ pub fn excavate(symbol: &str, events: &[HistoryEvent]) -> Excavation {
         .iter()
         .filter(|e| e.kind == HistoryKind::Introduced)
         .count();
-    let removals = mine.iter().filter(|e| e.kind == HistoryKind::Removed).count();
+    let removals = mine
+        .iter()
+        .filter(|e| e.kind == HistoryKind::Removed)
+        .count();
     let summary = format!(
         "{symbol} first appeared on day {}, was touched on {} active day{}, \
          with {} introduction{} and {} removal{}.",
@@ -169,7 +178,12 @@ mod tests {
         vec![
             HistoryEvent::new(300, "render", HistoryKind::Modified, "fix: nil node crash"),
             HistoryEvent::new(1, "render", HistoryKind::Introduced, "feat: initial render"),
-            HistoryEvent::new(10, "render", HistoryKind::Modified, "refactor: split passes"),
+            HistoryEvent::new(
+                10,
+                "render",
+                HistoryKind::Modified,
+                "refactor: split passes",
+            ),
             HistoryEvent::new(12, "parse", HistoryKind::Introduced, "add parser"),
         ]
     }

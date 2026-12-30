@@ -25,7 +25,11 @@ pub enum McpContent {
     #[serde(rename = "text")]
     Text { text: String },
     #[serde(rename = "resource")]
-    Resource { uri: String, mime_type: Option<String>, text: Option<String> },
+    Resource {
+        uri: String,
+        mime_type: Option<String>,
+        text: Option<String>,
+    },
 }
 
 /// Result returned from an MCP tool execution.

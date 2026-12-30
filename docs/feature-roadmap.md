@@ -1,6 +1,6 @@
 | # | Feature | Why | First milestone |
 |---|---|---|---|
-| 1 | Language-server integration | Practical IDE support | Per-language LSP config, diagnostics, go-to-def/rename |
+| 1 | ~~Language-server integration~~ | Done: per-language LSP config, diagnostics, go-to-def/rename (docs/intellisense.md) | — |
 | 2 | AI change-review queue | Granular diff review/rollback | Accept/reject hunks, revert entire AI task |
 | 3 | Workspace trust & plugin capabilities | Plugins have full FS/process access | Untrusted mode, declared permissions, sandbox later |
 | 4 | Background, cancellable search | Large trees stall UI | Debounced workers, cancel stale, streaming results |

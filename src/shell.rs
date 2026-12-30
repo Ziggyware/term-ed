@@ -434,7 +434,8 @@ pub fn analyze_command(command: &str, cwd: &Path) -> ShellAnalysis {
 
         // Reject `../` traversal in any argument that would leave the workspace.
         for &arg in seg.tokens.iter().skip(1) {
-            let clean = arg.trim_start_matches(|c: char| c == '-' || c.is_ascii_alphanumeric() || c == '=');
+            let clean =
+                arg.trim_start_matches(|c: char| c == '-' || c.is_ascii_alphanumeric() || c == '=');
             for candidate in [arg, clean] {
                 if (candidate == ".."
                     || candidate.starts_with("../")
@@ -487,9 +488,7 @@ pub fn analyze_command(command: &str, cwd: &Path) -> ShellAnalysis {
                             .into(),
                     );
                 }
-                "cat" | "head" | "tail" | "type" | "less" | "more"
-                    if !references_external_path =>
-                {
+                "cat" | "head" | "tail" | "type" | "less" | "more" if !references_external_path => {
                     let file = first_operand("<path>");
                     return ShellAnalysis::Redirect(format!(
                         "Use the native `read_file` tool (`{{\"path\": \"{file}\"}}` with optional `start_line`/`end_line`) or `read_editor` instead of `{prog}`."
@@ -525,12 +524,14 @@ fn git_bash_shells() -> Vec<Shell> {
         .into_iter()
         .filter_map(|var| std::env::var_os(var).map(|v| PathBuf::from(v).join("Git")))
         .chain(
-            std::env::var_os("LOCALAPPDATA")
-                .map(|v| PathBuf::from(v).join("Programs").join("Git")),
+            std::env::var_os("LOCALAPPDATA").map(|v| PathBuf::from(v).join("Programs").join("Git")),
         );
     let mut out: Vec<Shell> = Vec::new();
     for root in roots {
-        for path in [root.join("bin").join("bash.exe"), root.join("usr").join("bin").join("bash.exe")] {
+        for path in [
+            root.join("bin").join("bash.exe"),
+            root.join("usr").join("bin").join("bash.exe"),
+        ] {
             let shell = Shell::new(&path.to_string_lossy(), &["-c"], false);
             if !out.contains(&shell) {
                 out.push(shell);

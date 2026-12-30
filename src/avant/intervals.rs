@@ -127,7 +127,10 @@ fn mul(a: Interval, b: Interval) -> Interval {
     ];
     let lo = *products.iter().min().unwrap();
     let hi = *products.iter().max().unwrap();
-    Interval::new(lo.clamp(i64::MIN as i128, i64::MAX as i128) as i64, hi.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+    Interval::new(
+        lo.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+        hi.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+    )
 }
 
 fn div(a: Interval, b: Interval) -> (Interval, bool) {
@@ -191,8 +194,14 @@ pub fn run(
                     }
                 };
                 match stmt.op {
-                    Op::Add => Interval::new(left.lo.saturating_add(right.lo), left.hi.saturating_add(right.hi)),
-                    Op::Sub => Interval::new(left.lo.saturating_sub(right.hi), left.hi.saturating_sub(right.lo)),
+                    Op::Add => Interval::new(
+                        left.lo.saturating_add(right.lo),
+                        left.hi.saturating_add(right.hi),
+                    ),
+                    Op::Sub => Interval::new(
+                        left.lo.saturating_sub(right.hi),
+                        left.hi.saturating_sub(right.lo),
+                    ),
                     Op::Mul => mul(left, right),
                     Op::Div => {
                         let (value, danger) = div(left, right);
@@ -252,9 +261,11 @@ mod tests {
             Operand::Var("d".into()),
         )];
         let (_, warnings) = run(&stmts, &inputs(&[("d", Interval::new(-1, 2))]));
-        assert!(warnings
-            .iter()
-            .any(|w| w.kind == WarnKind::DivByZeroPossible));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.kind == WarnKind::DivByZeroPossible)
+        );
     }
 
     #[test]
@@ -272,7 +283,11 @@ mod tests {
                 ("y", Interval::new(100_000, 100_000)),
             ]),
         );
-        assert!(warnings.iter().any(|w| w.kind == WarnKind::OverflowPossible));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.kind == WarnKind::OverflowPossible)
+        );
         assert_eq!(env["big"].hi, I32_BOUND);
     }
 
@@ -281,9 +296,11 @@ mod tests {
         let stmts = vec![Stmt::copy("a", Operand::Var("ghost".into()))];
         let (env, warnings) = run(&stmts, &BTreeMap::new());
         assert_eq!(env["a"], TOP);
-        assert!(warnings
-            .iter()
-            .any(|w| w.kind == WarnKind::UnknownVariable("ghost".into())));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.kind == WarnKind::UnknownVariable("ghost".into()))
+        );
     }
 
     #[test]

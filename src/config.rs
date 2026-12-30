@@ -660,10 +660,7 @@ impl AgentConfig {
         }
         if self.backend == "custom" {
             let argv = crate::plugin::split_command(&self.command);
-            if argv
-                .first()
-                .is_none_or(|program| program.trim().is_empty())
-            {
+            if argv.first().is_none_or(|program| program.trim().is_empty()) {
                 bail!("A custom ACP agent needs a non-empty command");
             }
         }
@@ -698,9 +695,7 @@ impl AgentConfig {
             || !(0.0..=1.0).contains(&self.block_threshold)
             || self.auto_allow_threshold > self.block_threshold
         {
-            bail!(
-                "Risk thresholds must be 0–1 with auto-allow at or below the block threshold"
-            );
+            bail!("Risk thresholds must be 0–1 with auto-allow at or below the block threshold");
         }
         Ok(())
     }
@@ -736,11 +731,9 @@ impl AgentConfig {
             if child.allowed_plugins.is_empty() {
                 child.allowed_plugins.clone_from(&parent.allowed_plugins);
             } else {
-                child.allowed_plugins = child
+                child
                     .allowed_plugins
-                    .into_iter()
-                    .filter(|p| parent.allowed_plugins.contains(p))
-                    .collect();
+                    .retain(|p| parent.allowed_plugins.contains(p));
             }
             // An empty intersection must not turn into "all plugins".
             if child.allowed_plugins.is_empty() {
@@ -1185,7 +1178,7 @@ pub fn valid_id(id: &str) -> bool {
 
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.version, 1 | 2 | 3 | 4 | 5) {
+        if !matches!(self.version, 1..=5) {
             bail!("Unsupported settings version {}", self.version);
         }
         self.agent.validate()?;
@@ -1217,13 +1210,14 @@ impl Preferences {
             bail!("Editor dpi_scale must be between 1.0 and 4.0");
         }
         if !matches!(
-            self.editor.image_protocol.trim().to_ascii_lowercase().as_str(),
-            "" | "auto" | "kitty" | "iterm2" | "iterm" | "quadrant" | "half-block" | "none"
-                | "off"
+            self.editor
+                .image_protocol
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "" | "auto" | "kitty" | "iterm2" | "iterm" | "quadrant" | "half-block" | "none" | "off"
         ) {
-            bail!(
-                "Editor image_protocol must be auto, kitty, iterm2, quadrant or half-block"
-            );
+            bail!("Editor image_protocol must be auto, kitty, iterm2, quadrant or half-block");
         }
         if !self.editor.cell_pixels.trim().is_empty()
             && crate::graphics::parse_cell_pixels(&self.editor.cell_pixels).is_none()
@@ -1234,7 +1228,11 @@ impl Preferences {
             bail!("IntelliSense completion_max_items must be 1–1000");
         }
         if !matches!(
-            self.intellisense.rust_check.trim().to_ascii_lowercase().as_str(),
+            self.intellisense
+                .rust_check
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
             "clippy" | "check" | "none"
         ) {
             bail!("IntelliSense rust_check must be clippy, check or none");
@@ -1339,7 +1337,7 @@ impl Preferences {
             prefs.agent.provider = "auto".into();
             environment_agent = true;
         }
-        if !matches!(prefs.version, 1 | 2 | 3 | 4 | 5) {
+        if !matches!(prefs.version, 1..=5) {
             bail!("Unsupported settings version {}", prefs.version);
         }
         migrate_removed_backend(&mut prefs.agent, !environment_agent, legacy_schema);

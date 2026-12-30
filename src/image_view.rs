@@ -143,7 +143,9 @@ impl ImageView {
     }
 
     pub fn scale_for(&self, width: u32, height: u32) -> f64 {
-        if self.actual_pixels { return 1.0; }
+        if self.actual_pixels {
+            return 1.0;
+        }
         let w = f64::from(self.pixels.width());
         let h = f64::from(self.pixels.height());
         (f64::from(width.max(1)) / w).min(f64::from(height.max(1)) / h)
@@ -231,13 +233,25 @@ impl ImageView {
         let out_h = height.min(scaled_h);
         self.pan_x = self.pan_x.clamp(0, scaled_w.saturating_sub(out_w) as i32);
         self.pan_y = self.pan_y.clamp(0, scaled_h.saturating_sub(out_h) as i32);
-        let key = ViewKey { width, height, phys_width, phys_height, zoom: self.zoom,
-            actual: self.actual_pixels, x: self.pan_x, y: self.pan_y };
-        if self.cache.as_ref().is_none_or(|(k,_)| *k != key) {
+        let key = ViewKey {
+            width,
+            height,
+            phys_width,
+            phys_height,
+            zoom: self.zoom,
+            actual: self.actual_pixels,
+            x: self.pan_x,
+            y: self.pan_y,
+        };
+        if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let sx = ((f64::from(self.pan_x) * px_per_sample_x / scale).floor() as u32).min(iw - 1);
             let sy = ((f64::from(self.pan_y) * px_per_sample_y / scale).floor() as u32).min(ih - 1);
-            let sw = ((f64::from(out_w) * px_per_sample_x / scale).ceil() as u32).saturating_add(1).min(iw - sx);
-            let sh = ((f64::from(out_h) * px_per_sample_y / scale).ceil() as u32).saturating_add(1).min(ih - sy);
+            let sw = ((f64::from(out_w) * px_per_sample_x / scale).ceil() as u32)
+                .saturating_add(1)
+                .min(iw - sx);
+            let sh = ((f64::from(out_h) * px_per_sample_y / scale).ceil() as u32)
+                .saturating_add(1)
+                .min(ih - sy);
             let crop = image::imageops::crop_imm(&self.pixels, sx, sy, sw, sh).to_image();
             // Filter choice follows samples per source pixel, not physical
             // scale: a 2× supersampled payload at 1:1 magnifies each source
@@ -253,15 +267,25 @@ impl ImageView {
             } else {
                 let source = if sample_scale_x.min(sample_scale_y) < 0.5 {
                     if self.mipmap.is_none() {
-                        self.mipmap = Some(resize_premultiplied(&self.pixels,
-                            (iw / 2).max(1), (ih / 2).max(1), image::imageops::FilterType::Triangle));
+                        self.mipmap = Some(resize_premultiplied(
+                            &self.pixels,
+                            (iw / 2).max(1),
+                            (ih / 2).max(1),
+                            image::imageops::FilterType::Triangle,
+                        ));
                     }
                     let small = self.mipmap.as_ref().unwrap();
-                    image::imageops::crop_imm(small, (sx / 2).min(small.width() - 1),
+                    image::imageops::crop_imm(
+                        small,
+                        (sx / 2).min(small.width() - 1),
                         (sy / 2).min(small.height() - 1),
                         sw.div_ceil(2).max(1).min(small.width() - sx / 2),
-                        sh.div_ceil(2).max(1).min(small.height() - sy / 2)).to_image()
-                } else { crop };
+                        sh.div_ceil(2).max(1).min(small.height() - sy / 2),
+                    )
+                    .to_image()
+                } else {
+                    crop
+                };
                 resize_premultiplied(&source, out_w, out_h, image::imageops::FilterType::Lanczos3)
             };
             self.cache = Some((key, result));
@@ -275,17 +299,26 @@ impl ImageView {
     }
 }
 
-fn resize_premultiplied(image: &RgbaImage, width: u32, height: u32, filter: image::imageops::FilterType) -> RgbaImage {
+fn resize_premultiplied(
+    image: &RgbaImage,
+    width: u32,
+    height: u32,
+    filter: image::imageops::FilterType,
+) -> RgbaImage {
     let mut premultiplied = image.clone();
     for p in premultiplied.pixels_mut() {
         let a = u16::from(p[3]);
-        for c in &mut p.0[..3] { *c = ((u16::from(*c) * a + 127) / 255) as u8; }
+        for c in &mut p.0[..3] {
+            *c = ((u16::from(*c) * a + 127) / 255) as u8;
+        }
     }
     let mut result = image::imageops::resize(&premultiplied, width, height, filter);
     for p in result.pixels_mut() {
         let a = u32::from(p[3]);
         if a > 0 && a < 255 {
-            for c in &mut p.0[..3] { *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8; }
+            for c in &mut p.0[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
         }
     }
     result

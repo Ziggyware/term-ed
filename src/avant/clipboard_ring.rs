@@ -35,20 +35,23 @@ impl ClipKind {
 }
 
 const CODE_HINTS: &[&str] = &[
-    "fn ", "pub ", "let ", "return", "if ", "for ", "while ", "import ", "class ",
-    "#include", "=>", "->", "{}", "()", ";", "=",
+    "fn ", "pub ", "let ", "return", "if ", "for ", "while ", "import ", "class ", "#include",
+    "=>", "->", "{}", "()", ";", "=",
 ];
 
 const KNOWN_EXTENSIONS: &[&str] = &[
-    ".rs", ".py", ".js", ".ts", ".c", ".h", ".cpp", ".go", ".java", ".md", ".txt",
-    ".json", ".toml", ".yaml", ".yml", ".sh",
+    ".rs", ".py", ".js", ".ts", ".c", ".h", ".cpp", ".go", ".java", ".md", ".txt", ".json",
+    ".toml", ".yaml", ".yml", ".sh",
 ];
 
 /// Classify a clip by shape. Order matters: URL and path win over
 /// code (paths contain slashes and dots), numbers over text.
 pub fn classify(text: &str) -> ClipKind {
     let trimmed = text.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("www.") {
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("www.")
+    {
         return ClipKind::Url;
     }
     let looks_like_path = !trimmed.contains(char::is_whitespace)
@@ -150,14 +153,7 @@ impl ClipboardRing {
             return false;
         }
         let kind = classify(&text);
-        self.clips.insert(
-            0,
-            Clip {
-                text,
-                kind,
-                tick,
-            },
-        );
+        self.clips.insert(0, Clip { text, kind, tick });
         self.clips.truncate(self.capacity);
         true
     }
@@ -170,17 +166,19 @@ impl ClipboardRing {
     /// for code files, text for prose, paths/urls anywhere — most
     /// recent first within the preferred kind, else the freshest clip.
     pub fn paste_candidate(&self, target_extension: &str) -> Option<&Clip> {
-        let ext = target_extension.trim_start_matches('.').to_ascii_lowercase();
+        let ext = target_extension
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
         let preferred = match ext.as_str() {
             "rs" | "py" | "js" | "ts" | "c" | "h" | "cpp" | "go" | "java" | "sh" | "toml"
             | "json" | "yaml" | "yml" => Some(ClipKind::Code),
             "md" | "txt" | "text" => Some(ClipKind::Text),
             _ => None,
         };
-        if let Some(kind) = preferred {
-            if let Some(clip) = self.clips.iter().find(|c| c.kind == kind) {
-                return Some(clip);
-            }
+        if let Some(kind) = preferred
+            && let Some(clip) = self.clips.iter().find(|c| c.kind == kind)
+        {
+            return Some(clip);
         }
         self.clips.first()
     }

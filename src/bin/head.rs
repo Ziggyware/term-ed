@@ -122,7 +122,7 @@ fn run() -> io::Result<bool> {
                 if idx > 0 {
                     out.write_all(b"\n")?;
                 }
-                write!(out, "==> {display_name} <==\n")?;
+                writeln!(out, "==> {display_name} <==")?;
             }
             let stdin = io::stdin();
             process_stream(stdin.lock(), &mut out, &args, &mut scratch)?;
@@ -133,7 +133,7 @@ fn run() -> io::Result<bool> {
                         if idx > 0 {
                             out.write_all(b"\n")?;
                         }
-                        write!(out, "==> {display_name} <==\n")?;
+                        writeln!(out, "==> {display_name} <==")?;
                     }
                     process_stream(file, &mut out, &args, &mut scratch)?;
                 }

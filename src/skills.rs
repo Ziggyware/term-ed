@@ -154,7 +154,9 @@ fn discover_cached(root: &Path) -> Vec<Skill> {
             cache.entries.clear();
         }
         cache.entries.retain(|(r, _, _)| r != root);
-        cache.entries.push((root.to_path_buf(), fingerprint, skills.clone()));
+        cache
+            .entries
+            .push((root.to_path_buf(), fingerprint, skills.clone()));
     }
     skills
 }
@@ -337,61 +339,6 @@ pub fn required_context(skills: &[Skill], selected: &[String]) -> Result<String>
     Ok(context)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn discovery_cache_tracks_direct_edits_and_explicit_mutations() {
-        let root =
-            std::env::temp_dir().join(format!("termed-skills-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(workspace_dir(&root)).unwrap();
-        // Direct on-disk creation (no API call) is picked up via stamps.
-        let dir = workspace_dir(&root).join("cache-probe");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("SKILL.md"),
-            "---\nname: Probe\ndescription: first\n---\n",
-        )
-        .unwrap();
-        let found = discover(&root, &[]);
-        let skill = found.iter().find(|s| s.id == "cache-probe").unwrap();
-        assert_eq!(skill.description, "first");
-        // A repeat call with unchanged stamps returns the same listing.
-        assert_eq!(discover(&root, &[]).len(), found.len());
-        // Editing the file changes its stamp and forces a re-walk.
-        std::fs::write(
-            dir.join("SKILL.md"),
-            "---\nname: Probe\ndescription: second, longer\n---\n",
-        )
-        .unwrap();
-        let found = discover(&root, &[]);
-        assert_eq!(
-            found.iter().find(|s| s.id == "cache-probe").unwrap().description,
-            "second, longer"
-        );
-        // Explicit mutations invalidate immediately, same session.
-        create(&root, "cache-made").unwrap();
-        assert!(discover(&root, &[]).iter().any(|s| s.id == "cache-made"));
-        let made = discover(&root, &[])
-            .into_iter()
-            .find(|s| s.id == "cache-made")
-            .unwrap();
-        remove(&root, &made).unwrap();
-        assert!(!discover(&root, &[]).iter().any(|s| s.id == "cache-made"));
-        // Disabled flags apply per call on top of the cached walk.
-        assert!(
-            !discover(&root, &["cache-probe".to_string()])
-                .iter()
-                .find(|s| s.id == "cache-probe")
-                .unwrap()
-                .enabled
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
 /// Renders the complete, prioritized instruction block for an agent configuration.
 pub fn format_instructions(options: &AgentConfig, skill_context: &str) -> String {
     let mut sections = Vec::new();
@@ -421,4 +368,62 @@ pub fn format_instructions(options: &AgentConfig, skill_context: &str) -> String
         ));
     }
     sections.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_cache_tracks_direct_edits_and_explicit_mutations() {
+        let root = std::env::temp_dir().join(format!("termed-skills-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(workspace_dir(&root)).unwrap();
+        // Direct on-disk creation (no API call) is picked up via stamps.
+        let dir = workspace_dir(&root).join("cache-probe");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: Probe\ndescription: first\n---\n",
+        )
+        .unwrap();
+        let found = discover(&root, &[]);
+        let skill = found.iter().find(|s| s.id == "cache-probe").unwrap();
+        assert_eq!(skill.description, "first");
+        // A repeat call with unchanged stamps returns the same listing.
+        assert_eq!(discover(&root, &[]).len(), found.len());
+        // Editing the file changes its stamp and forces a re-walk.
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: Probe\ndescription: second, longer\n---\n",
+        )
+        .unwrap();
+        let found = discover(&root, &[]);
+        assert_eq!(
+            found
+                .iter()
+                .find(|s| s.id == "cache-probe")
+                .unwrap()
+                .description,
+            "second, longer"
+        );
+        // Explicit mutations invalidate immediately, same session.
+        create(&root, "cache-made").unwrap();
+        assert!(discover(&root, &[]).iter().any(|s| s.id == "cache-made"));
+        let made = discover(&root, &[])
+            .into_iter()
+            .find(|s| s.id == "cache-made")
+            .unwrap();
+        remove(&root, &made).unwrap();
+        assert!(!discover(&root, &[]).iter().any(|s| s.id == "cache-made"));
+        // Disabled flags apply per call on top of the cached walk.
+        assert!(
+            !discover(&root, &["cache-probe".to_string()])
+                .iter()
+                .find(|s| s.id == "cache-probe")
+                .unwrap()
+                .enabled
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

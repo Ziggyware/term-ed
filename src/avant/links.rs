@@ -153,7 +153,10 @@ mod tests {
     #[test]
     fn backlinks_and_broken_links_are_computed() {
         let graph = LinkGraph::build(&notebook());
-        assert_eq!(graph.links_from("Parser"), vec!["AST".to_string(), "Lexer".to_string()]);
+        assert_eq!(
+            graph.links_from("Parser"),
+            vec!["AST".to_string(), "Lexer".to_string()]
+        );
         assert_eq!(graph.backlinks("Parser"), vec!["Lexer".to_string()]);
         assert_eq!(
             graph.broken_links(),

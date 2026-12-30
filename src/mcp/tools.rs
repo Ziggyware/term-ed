@@ -1,12 +1,13 @@
-use serde_json::json;
 use crate::mcp::types::McpTool;
+use serde_json::json;
 
 /// Returns the standard set of MCP tools provided by termed.
 pub fn standard_mcp_tools() -> Vec<McpTool> {
     vec![
         McpTool {
             name: "list_files".into(),
-            description: "List files in the workspace respecting .gitignore. Returns relative paths.".into(),
+            description:
+                "List files in the workspace respecting .gitignore. Returns relative paths.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -29,7 +30,9 @@ pub fn standard_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "search".into(),
-            description: "Search workspace file contents with a regular expression. Returns file:line: text.".into(),
+            description:
+                "Search workspace file contents with a regular expression. Returns file:line: text."
+                    .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -41,7 +44,8 @@ pub fn standard_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "edit_file".into(),
-            description: "Replace old_text with new_text in a workspace file (AEP atomic patch).".into(),
+            description: "Replace old_text with new_text in a workspace file (AEP atomic patch)."
+                .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -66,7 +70,8 @@ pub fn standard_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "run_command".into(),
-            description: "Execute a shell command evaluated against the Jev security risk policy.".into(),
+            description: "Execute a shell command evaluated against the Jev security risk policy."
+                .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {

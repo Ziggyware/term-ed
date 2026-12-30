@@ -22,7 +22,12 @@ pub struct TourNode {
 }
 
 impl TourNode {
-    pub fn new(id: impl Into<String>, kind: impl Into<String>, summary: impl Into<String>, deps: Vec<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        kind: impl Into<String>,
+        summary: impl Into<String>,
+        deps: Vec<String>,
+    ) -> Self {
         Self {
             id: id.into(),
             kind: kind.into(),
@@ -102,9 +107,19 @@ mod tests {
 
     fn fixture() -> Vec<TourNode> {
         vec![
-            TourNode::new("main", "entry", "process entry", vec!["app".into(), "cli".into()]),
+            TourNode::new(
+                "main",
+                "entry",
+                "process entry",
+                vec!["app".into(), "cli".into()],
+            ),
             TourNode::new("app", "module", "editor shell", vec!["editor".into()]),
-            TourNode::new("cli", "module", "argument parsing", vec!["editor".into(), "ghost".into()]),
+            TourNode::new(
+                "cli",
+                "module",
+                "argument parsing",
+                vec!["editor".into(), "ghost".into()],
+            ),
             TourNode::new("editor", "module", "document model", vec![]),
             TourNode::new("orphan", "module", "never wired in", vec![]),
         ]

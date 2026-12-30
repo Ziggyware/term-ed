@@ -62,7 +62,8 @@ impl Apprentice {
         } else {
             current * 0.6
         };
-        self.scores.insert(concept.to_string(), next.clamp(0.0, 1.0));
+        self.scores
+            .insert(concept.to_string(), next.clamp(0.0, 1.0));
     }
 
     /// Fade all mastery after `days` without practice (30-day
@@ -151,7 +152,10 @@ mod tests {
     fn posture_adjustment_is_bounded() {
         let mut apprentice = Apprentice::new();
         // Unknown concept + brevity posture still floors at Walkthrough.
-        assert_eq!(apprentice.adjusted_depth("new-thing", 0.0), Depth::Walkthrough);
+        assert_eq!(
+            apprentice.adjusted_depth("new-thing", 0.0),
+            Depth::Walkthrough
+        );
         apprentice.observe("new-thing", true);
         apprentice.observe("new-thing", true);
         // Score 0.4375 = Guided; a thoroughness posture (+1 notch) = Hint.

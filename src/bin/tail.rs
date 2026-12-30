@@ -229,7 +229,7 @@ fn run() -> io::Result<bool> {
                 if idx > 0 {
                     out.write_all(b"\n")?;
                 }
-                write!(out, "==> {display_name} <==\n")?;
+                writeln!(out, "==> {display_name} <==")?;
             }
             let stdin = io::stdin();
             if let Some(bytes) = args.bytes {
@@ -244,7 +244,7 @@ fn run() -> io::Result<bool> {
                         if idx > 0 {
                             out.write_all(b"\n")?;
                         }
-                        write!(out, "==> {display_name} <==\n")?;
+                        writeln!(out, "==> {display_name} <==")?;
                     }
                     process_file(file, &mut out, &args, &mut scratch)?;
                 }

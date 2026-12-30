@@ -79,7 +79,10 @@ pub fn server_candidates(language: &str) -> &'static [&'static [&'static str]] {
         "c" | "cpp" => &[&["clangd"]],
         "csharp" => &[&["csharp-ls"], &["omnisharp", "-lsp"]],
         "toml" => &[&["taplo", "lsp", "stdio"]],
-        "json" => &[&["vscode-json-languageserver", "--stdio"], &["taplo", "lsp", "stdio"]],
+        "json" => &[
+            &["vscode-json-languageserver", "--stdio"],
+            &["taplo", "lsp", "stdio"],
+        ],
         "yaml" => &[&["yaml-language-server", "--stdio"]],
         _ => &[],
     }
@@ -121,11 +124,7 @@ pub fn find_root(path: &Path, language: &str, workspace: &Path) -> PathBuf {
         for marker in markers {
             if let Some(ext) = marker.strip_prefix("*.") {
                 if std::fs::read_dir(d).is_ok_and(|mut entries| {
-                    entries.any(|e| {
-                        e.is_ok_and(|e| {
-                            e.path().extension().is_some_and(|x| x == ext)
-                        })
-                    })
+                    entries.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == ext)))
                 }) {
                     return d.to_path_buf();
                 }
@@ -532,7 +531,11 @@ fn parse_tabstop(chars: &[char], at: usize) -> (Option<u64>, String, Option<usiz
         while i < chars.len() && chars[i].is_ascii_digit() {
             i += 1;
         }
-        let num: u64 = chars[start..i].iter().collect::<String>().parse().unwrap_or(0);
+        let num: u64 = chars[start..i]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0);
         return (Some(num), String::new(), Some(i));
     }
     if chars[i] != '{' {
@@ -773,7 +776,12 @@ impl LspClient {
                     "capabilities": client_capabilities(&client.inner.config),
                     "initializationOptions": configuration_for(&client.language, &client.inner.config)
                 });
-                match client.request_blocking_inner("initialize", params, Duration::from_secs(30), true) {
+                match client.request_blocking_inner(
+                    "initialize",
+                    params,
+                    Duration::from_secs(30),
+                    true,
+                ) {
                     Ok(result) => {
                         if let Some(enc) = result
                             .get("capabilities")
@@ -784,7 +792,9 @@ impl LspClient {
                         }
                         *client.inner.capabilities.lock().unwrap() =
                             result.get("capabilities").cloned().unwrap_or(Value::Null);
-                        client.write(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+                        client.write(
+                            &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+                        );
                         *client.inner.ready.lock().unwrap() = true;
                         let queued: Vec<Value> =
                             std::mem::take(&mut client.inner.queued.lock().unwrap());
@@ -828,7 +838,8 @@ impl LspClient {
 
     pub fn supports(&self, capability: &str) -> bool {
         let caps = self.inner.capabilities.lock().unwrap();
-        caps.get(capability).is_some_and(|v| !v.is_null() && v != &json!(false))
+        caps.get(capability)
+            .is_some_and(|v| !v.is_null() && v != &json!(false))
     }
 
     fn write(&self, message: &Value) {
@@ -998,7 +1009,9 @@ fn reader_loop(
 /// Read one Content-Length framed message. Oversize or malformed frames
 /// are errors (the server is then treated as crashed), never allocations
 /// sized by an untrusted length beyond the cap.
-fn read_message(reader: &mut BufReader<std::process::ChildStdout>) -> Result<Option<Value>, String> {
+fn read_message(
+    reader: &mut BufReader<std::process::ChildStdout>,
+) -> Result<Option<Value>, String> {
     let mut content_length: Option<usize> = None;
     loop {
         let mut line = String::new();
@@ -1028,7 +1041,9 @@ fn read_message(reader: &mut BufReader<std::process::ChildStdout>) -> Result<Opt
     reader
         .read_exact(&mut body)
         .map_err(|e| format!("server read failed: {e}"))?;
-    serde_json::from_slice(&body).map(Some).map_err(|e| format!("malformed server JSON: {e}"))
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(|e| format!("malformed server JSON: {e}"))
 }
 
 fn handle_message(message: &Value, inner: &Arc<Inner>, events: &Sender<LspEvent>, language: &str) {
@@ -1037,7 +1052,8 @@ fn handle_message(message: &Value, inner: &Arc<Inner>, events: &Sender<LspEvent>
     match (id, method) {
         (Some(id), Some(method)) => {
             // Server -> client request.
-            let (result, error) = answer_server_request(method, message.get("params"), inner, events, language);
+            let (result, error) =
+                answer_server_request(method, message.get("params"), inner, events, language);
             let response = if let Some(error) = error {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": error}})
             } else {
@@ -1117,6 +1133,9 @@ fn answer_server_request(
             });
             (json!({"applied": false}), None)
         }
-        other => (Value::Null, Some(format!("unsupported client method {other}"))),
+        other => (
+            Value::Null,
+            Some(format!("unsupported client method {other}")),
+        ),
     }
 }

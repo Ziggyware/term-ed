@@ -588,16 +588,27 @@ fn unreadable_roots_report_an_error_instead_of_a_clean_empty_result() {
     assert!(!result.warnings.is_empty());
 }
 
-
 #[test]
 fn async_search_reports_progress_and_cancels_without_blocking() {
-    if common::isolate("async_search_reports_progress_and_cancels_without_blocking") { return; }
+    if common::isolate("async_search_reports_progress_and_cancels_without_blocking") {
+        return;
+    }
     let root = project("async-progress");
     for i in 0..120 {
-        std::fs::write(root.join(format!("file-{i:03}.txt")), format!("needle {i}\n")).unwrap();
+        std::fs::write(
+            root.join(format!("file-{i:03}.txt")),
+            format!("needle {i}\n"),
+        )
+        .unwrap();
     }
-    let mut job = termed::search::search_async(&root, &Query::new("needle"),
-        &FilterSet::default(), &HashMap::new(), termed::search::SearchOptions::default()).unwrap();
+    let mut job = termed::search::search_async(
+        &root,
+        &Query::new("needle"),
+        &FilterSet::default(),
+        &HashMap::new(),
+        termed::search::SearchOptions::default(),
+    )
+    .unwrap();
     let mut results = termed::search::Results::default();
     let mut saw_running = false;
     let mut saw_progress = false;
@@ -613,11 +624,20 @@ fn async_search_reports_progress_and_cancels_without_blocking() {
     // The fixture's original files do not contain "needle".
     assert_eq!(results.matches, 120);
 
-    let mut cancelled = termed::search::search_async(&root, &Query::new("needle"),
-        &FilterSet::default(), &HashMap::new(), termed::search::SearchOptions::default()).unwrap();
+    let mut cancelled = termed::search::search_async(
+        &root,
+        &Query::new("needle"),
+        &FilterSet::default(),
+        &HashMap::new(),
+        termed::search::SearchOptions::default(),
+    )
+    .unwrap();
     cancelled.cancel();
     let mut partial = termed::search::Results::default();
-    while cancelled.running { cancelled.pump(&mut partial); std::thread::yield_now(); }
+    while cancelled.running {
+        cancelled.pump(&mut partial);
+        std::thread::yield_now();
+    }
     cancelled.pump(&mut partial);
     assert!(cancelled.is_cancelled());
     assert!(partial.matches <= 120);
@@ -625,7 +645,9 @@ fn async_search_reports_progress_and_cancels_without_blocking() {
 
 #[test]
 fn content_file_and_directory_targets_are_independently_selectable() {
-    if common::isolate("content_file_and_directory_targets_are_independently_selectable") { return; }
+    if common::isolate("content_file_and_directory_targets_are_independently_selectable") {
+        return;
+    }
     let root = std::env::temp_dir().join(format!("termed-targets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("needle-dir")).unwrap();
@@ -633,27 +655,71 @@ fn content_file_and_directory_targets_are_independently_selectable() {
     std::fs::write(root.join("content.txt"), "needle\n").unwrap();
     let query = Query::new("needle");
     let filters = FilterSet::default();
-    let content = termed::search::search_with_options(&root, &query, &filters, &HashMap::new(),
-        &termed::search::SearchOptions { content: true, file_names: false, directory_names: false, ..Default::default() }).unwrap();
+    let content = termed::search::search_with_options(
+        &root,
+        &query,
+        &filters,
+        &HashMap::new(),
+        &termed::search::SearchOptions {
+            content: true,
+            file_names: false,
+            directory_names: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(content.matches, 1);
     assert_eq!(content.files[0].rel, "content.txt");
-    assert_eq!(content.files[0].matches[0].kind, termed::search::MatchKind::Content);
-    let files = termed::search::search_with_options(&root, &query, &filters, &HashMap::new(),
-        &termed::search::SearchOptions { content: false, file_names: true, directory_names: false, ..Default::default() }).unwrap();
+    assert_eq!(
+        content.files[0].matches[0].kind,
+        termed::search::MatchKind::Content
+    );
+    let files = termed::search::search_with_options(
+        &root,
+        &query,
+        &filters,
+        &HashMap::new(),
+        &termed::search::SearchOptions {
+            content: false,
+            file_names: true,
+            directory_names: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(files.matches, 1);
     assert_eq!(files.files[0].rel, "needle.txt");
-    assert_eq!(files.files[0].matches[0].kind, termed::search::MatchKind::FileName);
-    let dirs = termed::search::search_with_options(&root, &query, &filters, &HashMap::new(),
-        &termed::search::SearchOptions { content: false, file_names: false, directory_names: true, ..Default::default() }).unwrap();
+    assert_eq!(
+        files.files[0].matches[0].kind,
+        termed::search::MatchKind::FileName
+    );
+    let dirs = termed::search::search_with_options(
+        &root,
+        &query,
+        &filters,
+        &HashMap::new(),
+        &termed::search::SearchOptions {
+            content: false,
+            file_names: false,
+            directory_names: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(dirs.matches, 1);
     assert_eq!(dirs.files[0].rel, "needle-dir");
-    assert_eq!(dirs.files[0].matches[0].kind, termed::search::MatchKind::DirectoryName);
+    assert_eq!(
+        dirs.files[0].matches[0].kind,
+        termed::search::MatchKind::DirectoryName
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn nul_anywhere_skips_binary_content_and_limit_is_configurable() {
-    if common::isolate("nul_anywhere_skips_binary_content_and_limit_is_configurable") { return; }
+    if common::isolate("nul_anywhere_skips_binary_content_and_limit_is_configurable") {
+        return;
+    }
     let root = std::env::temp_dir().join(format!("termed-binary-limit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -662,9 +728,18 @@ fn nul_anywhere_skips_binary_content_and_limit_is_configurable() {
     binary.extend_from_slice(b"needle");
     std::fs::write(root.join("late.bin"), binary).unwrap();
     std::fs::write(root.join("many.txt"), "needle\n".repeat(20)).unwrap();
-    let options = termed::search::SearchOptions { max_results: 5, ..Default::default() };
-    let result = termed::search::search_with_options(&root, &Query::new("needle"),
-        &FilterSet::default(), &HashMap::new(), &options).unwrap();
+    let options = termed::search::SearchOptions {
+        max_results: 5,
+        ..Default::default()
+    };
+    let result = termed::search::search_with_options(
+        &root,
+        &Query::new("needle"),
+        &FilterSet::default(),
+        &HashMap::new(),
+        &options,
+    )
+    .unwrap();
     assert_eq!(result.matches, 5);
     assert!(result.truncated);
     assert_eq!(result.skipped_binary, 1);
@@ -675,9 +750,16 @@ fn nul_anywhere_skips_binary_content_and_limit_is_configurable() {
 
 #[test]
 fn result_limit_field_validates_and_persists() {
-    if common::isolate("result_limit_field_validates_and_persists") { return; }
+    if common::isolate("result_limit_field_validates_and_persists") {
+        return;
+    }
     let root = project("limit-persist");
-    let mut app = App::new(root.clone(), vec![root.join("src/Program.cs")], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![root.join("src/Program.cs")],
+        "Visual Studio Dark",
+        false,
+    );
     app.run(Command::FindInFiles);
     app.search.field = SearchField::Limit;
     app.search.limit_input.clear();
@@ -697,11 +779,18 @@ fn result_limit_field_validates_and_persists() {
 
 #[test]
 fn replace_refuses_a_truncated_result_list() {
-    if common::isolate("replace_refuses_a_truncated_result_list") { return; }
+    if common::isolate("replace_refuses_a_truncated_result_list") {
+        return;
+    }
     let root = project("replace-capped");
     let path = root.join("many.txt");
     std::fs::write(&path, "needle\n".repeat(10)).unwrap();
-    let mut app = App::new(root.clone(), vec![path.clone()], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![path.clone()],
+        "Visual Studio Dark",
+        false,
+    );
     app.run(Command::ReplaceInFiles);
     app.search.options.max_results = 3;
     app.search.limit_input = "3".into();
@@ -709,7 +798,10 @@ fn replace_refuses_a_truncated_result_list() {
     app.search.replacement = "changed".into();
     assert!(app.search.results.truncated);
     key(&mut app, KeyCode::Enter, KeyModifiers::CONTROL);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "needle\n".repeat(10));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "needle\n".repeat(10)
+    );
 }
 
 #[test]
@@ -724,7 +816,10 @@ fn bracketed_paste_saves_exact_whitespace_and_undoes_in_one_step() {
     app.run(Command::SelectAll);
     app.handle_event(Event::Paste("    α  \r\n\t(beta)\r\n\0".into()));
     app.run(Command::Save);
-    assert_eq!(std::fs::read_to_string(file).unwrap(), "    α  \r\n\t(beta)\r\n");
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "    α  \r\n\t(beta)\r\n"
+    );
     app.run(Command::Undo);
     assert_eq!(app.editor().unwrap().doc.rope.to_string(), "old\ntext");
 }
@@ -744,7 +839,10 @@ fn command_menu_alt_letters_work_without_consuming_search_letters() {
     let mut term = Terminal::new(TestBackend::new(100, 34)).unwrap();
     term.draw(|f| termed::ui::draw(f, &mut app, true)).unwrap();
     assert!(screen(&term).contains("Alt+N File: New File"));
-    app.handle_event(press(KeyCode::Char('N'), KeyModifiers::ALT | KeyModifiers::SHIFT));
+    app.handle_event(press(
+        KeyCode::Char('N'),
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    ));
     assert!(app.palette.is_none());
     assert!(app.editor().is_some());
 }

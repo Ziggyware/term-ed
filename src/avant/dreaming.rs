@@ -130,7 +130,12 @@ mod tests {
         assert_eq!(report.skills[0].sequence, vec!["search", "read_file"]);
         assert_eq!(report.skills[0].support, 3);
         assert!(report.skills.iter().any(|s| s.sequence.len() == 3));
-        assert!(!report.skills.iter().any(|s| s.sequence == vec!["open", "type"]));
+        assert!(
+            !report
+                .skills
+                .iter()
+                .any(|s| s.sequence == vec!["open", "type"])
+        );
         assert_eq!(report.decayed, 0);
         assert_eq!(report.kept, 4);
     }

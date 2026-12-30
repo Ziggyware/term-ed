@@ -59,12 +59,11 @@ pub fn skeleton(symbols: &[Symbol], budget_lines: u32, focus: Option<&str>) -> V
         }
     }
     // 2. The focused symbol, next.
-    if let Some(focus_name) = focus {
-        if let Some(index) = symbols.iter().position(|s| s.name == focus_name) {
-            if chosen.insert(index) {
-                spent += symbols[index].lines;
-            }
-        }
+    if let Some(focus_name) = focus
+        && let Some(index) = symbols.iter().position(|s| s.name == focus_name)
+        && chosen.insert(index)
+    {
+        spent += symbols[index].lines;
     }
     // 3. Greedy by importance density, name-stable on ties.
     let mut candidates: Vec<usize> = (0..symbols.len())
@@ -120,10 +119,7 @@ mod tests {
     fn budget_limits_nonessential_symbols() {
         let names = skeleton(&sample(), 55, None);
         // main (40) + helper_a (10) = 50; parse_config (25) would bust.
-        assert_eq!(
-            names,
-            vec!["main".to_string(), "helper_a".to_string()]
-        );
+        assert_eq!(names, vec!["main".to_string(), "helper_a".to_string()]);
     }
 
     #[test]

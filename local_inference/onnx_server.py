@@ -640,6 +640,7 @@ def _open(req: urllib.request.Request, *, timeout: int, label: str,
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             if exc.code == 429 or exc.code >= 500:
+                exc.close()
                 last = exc
             else:
                 raise HubError(

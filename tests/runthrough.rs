@@ -48,14 +48,26 @@ fn every_screen_renders_and_navigates() {
         return;
     }
     let root = project("screens");
-    std::fs::write(root.join("main.rs"), "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+    std::fs::write(
+        root.join("main.rs"),
+        "fn main() {\n    println!(\"hi\");\n}\n",
+    )
+    .unwrap();
     std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
-    let mut app = App::new(root.clone(), vec![root.join("main.rs")], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![root.join("main.rs")],
+        "Visual Studio Dark",
+        false,
+    );
 
     // Editor + explorer + agent panel at every size.
     for (w, h) in SIZES {
         let screen = render(&mut app, w, h);
-        assert!(screen.contains("main.rs") || w < 60, "editor renders at {w}x{h}");
+        assert!(
+            screen.contains("main.rs") || w < 60,
+            "editor renders at {w}x{h}"
+        );
     }
     app.run(Command::AgentToggle);
     for (w, h) in SIZES {
@@ -116,7 +128,9 @@ fn every_screen_renders_and_navigates() {
     key(&mut app, KeyCode::Esc);
     // IntelliSense popups with injected state.
     app.lsp.hover = Some(termed::intellisense::HoverState {
-        text: "fn main() — entry point".into(), line: 0, col: 0,
+        text: "fn main() — entry point".into(),
+        line: 0,
+        col: 0,
     });
     let screen = render(&mut app, 100, 30);
     assert!(screen.contains("Hover"), "hover popup renders");
@@ -149,7 +163,10 @@ fn config_screens_every_row_selectable_with_description() {
         assert_eq!(items.len(), hints.len(), "{mode:?} rows/hints drift");
         for (i, (item, hint)) in items.iter().zip(&hints).enumerate() {
             assert!(!item.is_empty(), "{mode:?} row {i} empty label");
-            assert!(!hint.is_empty(), "{mode:?} row {i} ({item}) empty description");
+            assert!(
+                !hint.is_empty(),
+                "{mode:?} row {i} ({item}) empty description"
+            );
             app.palette.as_mut().unwrap().selected = i;
             render(&mut app, 110, 30);
         }
@@ -164,7 +181,12 @@ fn seeded_key_fuzz_no_panic() {
     }
     let root = project("fuzz");
     std::fs::write(root.join("a.rs"), "fn a() { let x = 1; }\n".repeat(50)).unwrap();
-    let mut app = App::new(root.clone(), vec![root.join("a.rs")], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![root.join("a.rs")],
+        "Visual Studio Dark",
+        false,
+    );
     // xorshift64*, fixed seed: deterministic across runs/platforms.
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = move || {
@@ -174,12 +196,28 @@ fn seeded_key_fuzz_no_panic() {
         state.wrapping_mul(0x2545_F491_4F6C_DD1D)
     };
     let codes = [
-        KeyCode::Char('a'), KeyCode::Char('z'), KeyCode::Char('.'),
-        KeyCode::Char('('), KeyCode::Char(' '), KeyCode::Enter,
-        KeyCode::Backspace, KeyCode::Delete, KeyCode::Up, KeyCode::Down,
-        KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End,
-        KeyCode::PageUp, KeyCode::PageDown, KeyCode::Tab, KeyCode::Esc,
-        KeyCode::F(1), KeyCode::F(2), KeyCode::F(8), KeyCode::F(12),
+        KeyCode::Char('a'),
+        KeyCode::Char('z'),
+        KeyCode::Char('.'),
+        KeyCode::Char('('),
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::Tab,
+        KeyCode::Esc,
+        KeyCode::F(1),
+        KeyCode::F(2),
+        KeyCode::F(8),
+        KeyCode::F(12),
     ];
     let started = Instant::now();
     for i in 0..6000 {
@@ -224,7 +262,12 @@ fn perf_budgets() {
     std::fs::write(root.join("big.rs"), &big).unwrap();
 
     let t0 = Instant::now();
-    let mut app = App::new(root.clone(), vec![root.join("big.rs")], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![root.join("big.rs")],
+        "Visual Studio Dark",
+        false,
+    );
     render(&mut app, 160, 50);
     let startup = t0.elapsed();
     println!("startup+first frame: {startup:?}");
@@ -278,7 +321,10 @@ fn perf_budgets() {
     render(&mut app, 160, 50);
     let flood = t0.elapsed();
     println!("10k diagnostics frame: {flood:?}");
-    assert!(flood < Duration::from_secs(2), "diagnostics flood {flood:?}");
+    assert!(
+        flood < Duration::from_secs(2),
+        "diagnostics flood {flood:?}"
+    );
     app.lsp.diagnostics.clear();
 
     // Screen open/close churn (leak smoke: time stays flat).

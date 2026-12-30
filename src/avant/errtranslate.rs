@@ -50,7 +50,11 @@ const RULES: &[Rule] = &[
         hint: "Clone it before the move (`.clone()`), borrow it (`&value`), or restructure so ownership flows to the last user.",
     },
     Rule {
-        needles: &["permission denied", "Permission denied", "Operation not permitted"],
+        needles: &[
+            "permission denied",
+            "Permission denied",
+            "Operation not permitted",
+        ],
         summary: "The OS refused access to a file or port.",
         hint: "Check file ownership/permissions, whether a read-only filesystem or sandbox is in play, and whether another process already holds the port or file.",
     },
@@ -65,7 +69,12 @@ const RULES: &[Rule] = &[
         hint: "Check the URL or file path for typos, and confirm the server or directory actually contains that resource at that address.",
     },
     Rule {
-        needles: &["panicked at", "thread panicked", "SIGSEGV", "segmentation fault"],
+        needles: &[
+            "panicked at",
+            "thread panicked",
+            "SIGSEGV",
+            "segmentation fault",
+        ],
         summary: "The program crashed at runtime rather than failing to compile.",
         hint: "Read the backtrace top-down: the first frame in *your* code is where the bad state entered. Reproduce with the smallest input that crashes.",
     },
@@ -75,7 +84,12 @@ const RULES: &[Rule] = &[
         hint: "Look for accidental huge allocations (repeat counts, read-whole-file, unbounded caches) and lower batch sizes; add streaming where a whole dataset is loaded at once.",
     },
     Rule {
-        needles: &["No such file", "no such file", "file not found", "cannot find the file"],
+        needles: &[
+            "No such file",
+            "no such file",
+            "file not found",
+            "cannot find the file",
+        ],
         summary: "A path the program needs does not exist.",
         hint: "Verify the working directory the tool runs from — relative paths resolve there, not beside your editor. Print the absolute path it tried.",
     },
@@ -188,13 +202,21 @@ mod tests {
 
     #[test]
     fn crashes_and_missing_files_are_recognised() {
-        assert!(explain("thread panicked at src/lib.rs:9")
-            .summary
-            .contains("crashed"));
-        assert!(explain("open failed: No such file or directory")
-            .summary
-            .contains("does not exist"));
-        assert!(explain("the process was OOM Killed").summary.contains("memory"));
+        assert!(
+            explain("thread panicked at src/lib.rs:9")
+                .summary
+                .contains("crashed")
+        );
+        assert!(
+            explain("open failed: No such file or directory")
+                .summary
+                .contains("does not exist")
+        );
+        assert!(
+            explain("the process was OOM Killed")
+                .summary
+                .contains("memory")
+        );
     }
 
     #[test]

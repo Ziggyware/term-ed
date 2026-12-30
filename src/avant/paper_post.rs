@@ -173,11 +173,7 @@ pub fn courier_route(
 /// courier's satchel state, and the lead — or, once every courier
 /// is done, the filed stamp. Same leg math as [`courier_route`]
 /// (legs cycle post → couriers → lead); `None` without couriers.
-pub fn route_detail(
-    couriers: &[CourierSnap],
-    lead_label: &str,
-    tick: f64,
-) -> Option<String> {
+pub fn route_detail(couriers: &[CourierSnap], lead_label: &str, tick: f64) -> Option<String> {
     if couriers.is_empty() {
         return None;
     }
@@ -276,7 +272,10 @@ mod tests {
         let early = pos(&route(0.01));
         let mid = pos(&route(LEG_SECS + 0.01));
         let late = pos(&route(2.0 * LEG_SECS + 0.01));
-        assert!(early < mid && mid < late, "envelope must travel: {early} {mid} {late}");
+        assert!(
+            early < mid && mid < late,
+            "envelope must travel: {early} {mid} {late}"
+        );
         assert_eq!(route(1.0).chars().filter(|c| *c == ENVELOPE).count(), 1);
         // Deterministic per tick.
         assert_eq!(route(2.37), route(2.37));
@@ -284,7 +283,7 @@ mod tests {
         // gap just before the lead, label intact.
         let done = [courier("helper", false)];
         let row = courier_route("post", &done, "termed", 99.0).unwrap();
-        let lead_at = row.find("termed").unwrap();
+        let lead_at = row[..row.find("termed").unwrap()].chars().count();
         assert_eq!(pos(&row), lead_at - 1, "{row}");
         // Empty names fall back to a generic helper.
         let anon = [courier("", true)];

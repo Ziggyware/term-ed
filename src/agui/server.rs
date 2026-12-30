@@ -81,7 +81,8 @@ fn handle_client(mut stream: TcpStream, hub: Arc<AGUIHub>) -> std::io::Result<()
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         // Keepalive heartbeat
-                        if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
+                        if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err()
+                        {
                             break;
                         }
                     }

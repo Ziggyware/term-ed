@@ -395,11 +395,10 @@ impl App {
                         _ => { self.reply_tool(reply, Err("Plugin target must be an existing file inside the workspace".into())); return; }
                     }
                 } else { self.editor().and_then(|e| e.doc.path.clone()) };
-                if let Some(path) = &file {
-                    if workspace_path(&self.explorer.root, &path.to_string_lossy()).is_err() {
+                if let Some(path) = &file
+                    && workspace_path(&self.explorer.root, &path.to_string_lossy()).is_err() {
                         self.reply_tool(reply, Err("Plugin target is outside the workspace".into())); return;
                     }
-                }
                 let untitled = if file.is_none() { self.editor().map(|e| e.doc.id) } else { None };
                 let target = if let Some(path) = &file {
                     self.editors.iter().find(|e| e.doc.path.as_ref() == Some(path))
@@ -448,9 +447,8 @@ impl App {
             }
             "cancel_task" => {
                 let Some(id)=args.get("task_id").and_then(Value::as_u64) else {self.reply_tool(reply,Err("Supply a task_id from task_status".into()));return;};
-                if let Source::Sub(owner)=source {
-                    if id==owner||!self.automation.overwatch.descendant_of(id,owner) {self.reply_tool(reply,Err("Workers may cancel only their own descendants, not themselves, ancestors or sibling tasks".into()));return;}
-                }
+                if let Source::Sub(owner)=source
+                    && (id==owner||!self.automation.overwatch.descendant_of(id,owner)) {self.reply_tool(reply,Err("Workers may cancel only their own descendants, not themselves, ancestors or sibling tasks".into()));return;}
                 if !self.automation.tasks.iter().any(|t|t.id==id) {self.reply_tool(reply,Err("Task is no longer active; inspect task_status for its terminal result".into()));return;}
                 self.finish_task_tree(id,TaskStatus::Cancelled,"Cancelled by supervising agent; inspect partial edits before retrying");
                 self.reply_tool(reply,Ok(json!({"cancelled":id,"descendants_cancelled":true})));
@@ -497,24 +495,37 @@ impl App {
         args: &Value,
         options: &AgentConfig,
     ) {
-        let (profile, config, brief, deadline) = match self.prepare_delegation(source, args, options) {
-            Ok(v) => v,
-            Err(e) => {
-                self.reply_tool(reply, Err(e));
-                return;
-            }
+        let (profile, config, brief, deadline) =
+            match self.prepare_delegation(source, args, options) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.reply_tool(reply, Err(e));
+                    return;
+                }
+            };
+        self.automation
+            .overwatch
+            .add(&brief, &profile.name, deadline);
+        let job = Queued {
+            source,
+            reply,
+            profile,
+            config,
+            brief,
+            deadline,
+            options: options.clone(),
         };
-        self.automation.overwatch.add(&brief, &profile.name, deadline);
-        let job = Queued { source, reply, profile, config, brief, deadline, options: options.clone() };
         if self.has_capacity(source, options) {
             self.start_task(job);
             return;
         }
         // Over capacity: wait for a slot instead of failing the caller. The
         // budget, deadline and ancestry still bound how long and how many.
-        self.automation
-            .overwatch
-            .update(job.brief.task_id, TaskStatus::Queued, Some("Waiting for a concurrency slot"));
+        self.automation.overwatch.update(
+            job.brief.task_id,
+            TaskStatus::Queued,
+            Some("Waiting for a concurrency slot"),
+        );
         self.agent.entries.push(Entry::Notice {
             text: format!(
                 "Overwatch · #{} {} queued · {} ahead.",
@@ -546,8 +557,15 @@ impl App {
     }
 
     fn waiting_on_children(&self, id: u64) -> bool {
-        self.automation.tasks.iter().any(|c| c.brief.parent_id == Some(id))
-            || self.automation.queued.iter().any(|q| q.source == Source::Sub(id))
+        self.automation
+            .tasks
+            .iter()
+            .any(|c| c.brief.parent_id == Some(id))
+            || self
+                .automation
+                .queued
+                .iter()
+                .any(|q| q.source == Source::Sub(id))
     }
 
     /// Start queued work in FIFO order while slots are free; drop entries
@@ -562,9 +580,15 @@ impl App {
             if gone || now >= q.deadline {
                 let q = self.automation.queued.remove(i).expect("index in bounds");
                 let (status, reason) = if gone {
-                    (TaskStatus::Orphaned, "Caller ended before a concurrency slot opened")
+                    (
+                        TaskStatus::Orphaned,
+                        "Caller ended before a concurrency slot opened",
+                    )
                 } else {
-                    (TaskStatus::TimedOut, "Deadline expired while queued for a concurrency slot")
+                    (
+                        TaskStatus::TimedOut,
+                        "Deadline expired while queued for a concurrency slot",
+                    )
                 };
                 self.reject_queued(q, status, reason);
                 changed = true;
@@ -588,7 +612,10 @@ impl App {
         self.automation.overwatch.update(id, status, Some(reason));
         self.reply_tool(q.reply, Err(format!("Task #{id} {:?}: {reason}", status)));
         self.agent.entries.push(Entry::Notice {
-            text: format!("Overwatch · #{id} {} {:?}: {reason}", q.profile.name, status),
+            text: format!(
+                "Overwatch · #{id} {} {:?}: {reason}",
+                q.profile.name, status
+            ),
             error: true,
         });
     }
@@ -605,10 +632,20 @@ impl App {
     }
 
     fn start_task(&mut self, job: Queued) {
-        let Queued { source, reply, profile, mut config, brief, deadline, options } = job;
+        let Queued {
+            source,
+            reply,
+            profile,
+            mut config,
+            brief,
+            deadline,
+            options,
+        } = job;
         let id = brief.task_id;
         let fail = |app: &mut Self, reply: Reply, e: String| {
-            app.automation.overwatch.update(id, TaskStatus::Failed, Some(&e));
+            app.automation
+                .overwatch
+                .update(id, TaskStatus::Failed, Some(&e));
             app.reply_tool(reply, Err(e));
         };
         // A leaf's advertised tools agree with the actual depth boundary. The
@@ -637,7 +674,12 @@ impl App {
                 .tasks
                 .iter()
                 .find(|t| t.id == id)
-                .map(|t| format!("{}{}", t.agent.skill_context, t.agent.workspace_instructions))
+                .map(|t| {
+                    format!(
+                        "{}{}",
+                        t.agent.skill_context, t.agent.workspace_instructions
+                    )
+                })
                 .unwrap_or_default(),
         };
         let extra: Vec<_> = config
@@ -668,7 +710,11 @@ impl App {
             .unwrap_or_default();
         self.automation.functions.insert(Source::Sub(id), functions);
         self.automation.delegations += 1;
-        self.automation.overwatch.update(id, TaskStatus::Running, Some("Started with inherited instructions and a scoped task brief"));
+        self.automation.overwatch.update(
+            id,
+            TaskStatus::Running,
+            Some("Started with inherited instructions and a scoped task brief"),
+        );
         self.agent.entries.push(Entry::Notice {
             text: format!(
                 "Overwatch · #{} {} started at depth {}{} · {}s remaining · {} steps.",
@@ -1040,15 +1086,14 @@ impl App {
                     );
                     return;
                 }
-                if let Some(id) = action.untitled {
-                    if !self
+                if let Some(id) = action.untitled
+                    && !self
                         .editors
                         .iter()
                         .any(|e| e.doc.id == id && e.doc.path.is_none())
-                    {
-                        self.reply_tool(action.reply, Err("The original untitled buffer was closed or saved; request approval again".into()));
-                        return;
-                    }
+                {
+                    self.reply_tool(action.reply, Err("The original untitled buffer was closed or saved; request approval again".into()));
+                    return;
                 }
                 if let Some(path) = &action.file {
                     let (active, focus) = (self.active, self.focus);
@@ -1460,7 +1505,11 @@ impl App {
                 .map(|t| t.id)
                 .collect();
             let abandoned = !children.is_empty()
-                || self.automation.queued.iter().any(|q| q.source == Source::Sub(id));
+                || self
+                    .automation
+                    .queued
+                    .iter()
+                    .any(|q| q.source == Source::Sub(id));
             self.reject_queued_under(
                 id,
                 TaskStatus::Orphaned,
@@ -1577,10 +1626,11 @@ impl App {
 
     fn close_permission_card(&mut self, id: &str) {
         for entry in &mut self.agent.entries {
-            if let Entry::Permission(card) = entry {
-                if card.rpc_id.as_str() == Some(id) && card.chosen.is_none() {
-                    card.chosen = Some("Cancelled".into());
-                }
+            if let Entry::Permission(card) = entry
+                && card.rpc_id.as_str() == Some(id)
+                && card.chosen.is_none()
+            {
+                card.chosen = Some("Cancelled".into());
             }
         }
     }
@@ -1637,7 +1687,11 @@ impl App {
             );
         }
         for q in std::mem::take(&mut self.automation.queued) {
-            self.reject_queued(q, TaskStatus::Cancelled, "Turn cancelled or session replaced");
+            self.reject_queued(
+                q,
+                TaskStatus::Cancelled,
+                "Turn cancelled or session replaced",
+            );
         }
         self.automation.overwatch.owned_turn = false;
         self.automation.overwatch.root_deadline = None;
@@ -1706,10 +1760,7 @@ mod tests {
         // comparison still resolves correctly.
         let big = json!({"payload": "x".repeat(300_000)});
         assert!(json_serialized_len(&big, 256 * 1024) > 256 * 1024);
-        assert_eq!(
-            json_serialized_len(&big, usize::MAX),
-            big.to_string().len()
-        );
+        assert_eq!(json_serialized_len(&big, usize::MAX), big.to_string().len());
     }
 
     #[test]
@@ -2380,18 +2431,40 @@ mod supervision_tests {
         let options = a.agent.options.clone();
         let delegate = |a: &mut App, agent: &str| {
             let (tx, rx) = mpsc::channel();
-            a.delegate_supervised(Source::Main, Reply::Mcp(tx), &json!({"agent":agent,"task":"Wait for a slot"}), &options);
+            a.delegate_supervised(
+                Source::Main,
+                Reply::Mcp(tx),
+                &json!({"agent":agent,"task":"Wait for a slot"}),
+                &options,
+            );
             rx
         };
         let first = delegate(&mut a, "tester");
-        assert!(first.try_recv().is_err(), "over capacity must queue, not fail");
+        assert!(
+            first.try_recv().is_err(),
+            "over capacity must queue, not fail"
+        );
         let queued = a.automation.queued[0].brief.task_id;
-        let status = |a: &App, id| a.automation.overwatch.records.iter().find(|r| r.task_id == id).unwrap().status;
+        let status = |a: &App, id| {
+            a.automation
+                .overwatch
+                .records
+                .iter()
+                .find(|r| r.task_id == id)
+                .unwrap()
+                .status
+        };
         assert_eq!(status(&a, queued), TaskStatus::Queued);
         // One running + two queued exhaust a budget of three.
         let second = delegate(&mut a, "reviewer");
         assert_eq!(a.automation.queued.len(), 2);
-        assert!(delegate(&mut a, "reviewer").try_recv().unwrap().unwrap_err().contains("budget"));
+        assert!(
+            delegate(&mut a, "reviewer")
+                .try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("budget")
+        );
         assert!(!a.has_capacity(Source::Main, &options));
         // A coordinator blocked on its own queued child holds no slot.
         a.automation.queued[0].source = Source::Sub(coordinator);

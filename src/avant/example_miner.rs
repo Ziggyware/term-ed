@@ -66,9 +66,7 @@ pub fn generalize(before: &str, after: &str) -> EditTemplate {
         prefix: before_tokens[..prefix_len].to_vec(),
         suffix: before_tokens[suffix_start_before..].to_vec(),
         before_hole: suffix_start_before > prefix_len,
-        after_replacement: after_tokens
-            [prefix_len..after_tokens.len() - suffix_len]
-            .to_vec(),
+        after_replacement: after_tokens[prefix_len..after_tokens.len() - suffix_len].to_vec(),
     }
 }
 
@@ -119,7 +117,11 @@ pub fn find_sites(template: &EditTemplate, candidates: &[&str]) -> Vec<EditSite>
                 index,
                 before: (*candidate).to_string(),
                 capture,
-                after: render(&template.prefix, &template.after_replacement, &template.suffix),
+                after: render(
+                    &template.prefix,
+                    &template.after_replacement,
+                    &template.suffix,
+                ),
             });
         }
     }
@@ -130,7 +132,11 @@ pub fn find_sites(template: &EditTemplate, candidates: &[&str]) -> Vec<EditSite>
 pub fn transfer(template: &EditTemplate, candidate: &str) -> Option<String> {
     let tokens = tokenize(candidate);
     match_at(template, &tokens).map(|_| {
-        render(&template.prefix, &template.after_replacement, &template.suffix)
+        render(
+            &template.prefix,
+            &template.after_replacement,
+            &template.suffix,
+        )
     })
 }
 
@@ -155,7 +161,10 @@ mod tests {
         assert_eq!(sites[0].capture, vec!["log"]);
         assert_eq!(sites[0].after, "trace ( level )");
         assert_eq!(sites[2].capture, vec!["warn"]);
-        assert_eq!(transfer(&template, "log ( level )"), Some("trace ( level )".to_string()));
+        assert_eq!(
+            transfer(&template, "log ( level )"),
+            Some("trace ( level )".to_string())
+        );
     }
 
     #[test]

@@ -22,7 +22,11 @@ pub struct AepPatch {
 }
 
 impl AepPatch {
-    pub fn from_replace(path: impl Into<String>, old_text: impl Into<String>, new_text: impl Into<String>) -> Self {
+    pub fn from_replace(
+        path: impl Into<String>,
+        old_text: impl Into<String>,
+        new_text: impl Into<String>,
+    ) -> Self {
         let path = path.into();
         let old_text = old_text.into();
         let new_text = new_text.into();
@@ -70,13 +74,19 @@ impl AepPatch {
 }
 
 /// Applies an exact replacement patch to a target document string.
-pub fn apply_patch_to_string(content: &str, old_text: &str, new_text: &str) -> Result<String, String> {
+pub fn apply_patch_to_string(
+    content: &str,
+    old_text: &str,
+    new_text: &str,
+) -> Result<String, String> {
     let count = content.matches(old_text).count();
     if count == 0 {
         return Err("old_text not found in file".into());
     }
     if count > 1 {
-        return Err(format!("old_text matches {count} times; provide more context to make it unique"));
+        return Err(format!(
+            "old_text matches {count} times; provide more context to make it unique"
+        ));
     }
     Ok(content.replacen(old_text, new_text, 1))
 }

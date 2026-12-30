@@ -41,7 +41,12 @@ pub struct FocusSprint {
 impl FocusSprint {
     /// `work_mins` clamped to 1..=480, `break_mins` to 0..=120,
     /// `total_cycles` to 1..=24.
-    pub fn new(task: impl Into<String>, work_mins: u32, break_mins: u32, total_cycles: u32) -> Self {
+    pub fn new(
+        task: impl Into<String>,
+        work_mins: u32,
+        break_mins: u32,
+        total_cycles: u32,
+    ) -> Self {
         Self {
             task: task.into(),
             work_mins: work_mins.clamp(1, 480),

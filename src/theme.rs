@@ -652,10 +652,7 @@ mod tests {
         assert_eq!(hex_rgb("#12"), (0, 0, 0));
         assert_eq!(hex_rgb("#gg0000"), (0, 0, 0));
         assert_eq!(hex_rgb("é12345"), (0, 0, 0));
-        assert_eq!(
-            hex("#00ff00"),
-            ratatui::style::Color::Rgb(0, 255, 0)
-        );
+        assert_eq!(hex("#00ff00"), ratatui::style::Color::Rgb(0, 255, 0));
     }
 
     #[test]

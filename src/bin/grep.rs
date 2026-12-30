@@ -16,7 +16,11 @@ const READ_CHUNK: usize = 64 * 1024;
 const MAX_LINE_CAP: usize = 16 * 1024 * 1024;
 
 #[derive(Parser, Debug, Clone)]
-#[command(name = "grep", version, about = "Search for PATTERN in each FILE or standard input")]
+#[command(
+    name = "grep",
+    version,
+    about = "Search for PATTERN in each FILE or standard input"
+)]
 struct Args {
     /// Ignore case distinctions in patterns and input data
     #[arg(short = 'i', long = "ignore-case")]
@@ -126,12 +130,7 @@ fn check_line(re: &Regex, line: &[u8], invert: bool) -> bool {
 }
 
 #[inline]
-fn format_match_line(
-    out: &mut Vec<u8>,
-    label: Option<&str>,
-    line_no: Option<usize>,
-    line: &[u8],
-) {
+fn format_match_line(out: &mut Vec<u8>, label: Option<&str>, line_no: Option<usize>, line: &[u8]) {
     if let Some(name) = label {
         out.extend_from_slice(name.as_bytes());
         out.push(b':');

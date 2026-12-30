@@ -108,20 +108,25 @@ pub fn word_at(line: &str, col: usize) -> Option<Word> {
     let byte_i = byte_of(line, i);
     // The word extends over the contiguous word characters around the
     // caret; both walks are bounded by the word's own length.
-    let start = i
-        - line[..byte_i]
-            .chars()
-            .rev()
-            .take_while(|c| is_word_char(*c))
-            .count();
-    let end = i + 1
+    let start = i - line[..byte_i]
+        .chars()
+        .rev()
+        .take_while(|c| is_word_char(*c))
+        .count();
+    let end = i
+        + 1
         + line[byte_i..]
             .chars()
             .skip(1)
             .take_while(|c| is_word_char(*c))
             .count();
     // A leading digit run is a number literal, not an identifier.
-    if line[byte_of(line, start)..].chars().next().unwrap().is_ascii_digit() {
+    if line[byte_of(line, start)..]
+        .chars()
+        .next()
+        .unwrap()
+        .is_ascii_digit()
+    {
         return None;
     }
     let text = line[byte_of(line, start)..byte_of(line, end)].to_string();
@@ -153,7 +158,10 @@ fn classify(line: &str, start: usize, end: usize) -> SymbolKind {
     let after_trim = after.trim_start();
     let first = word.chars().next().unwrap_or(' ');
 
-    if first.is_uppercase() && word.chars().all(|c| c.is_uppercase() || c.is_numeric() || c == '_')
+    if first.is_uppercase()
+        && word
+            .chars()
+            .all(|c| c.is_uppercase() || c.is_numeric() || c == '_')
         && word.chars().any(|c| c.is_ascii_uppercase())
     {
         return SymbolKind::Constant;
@@ -161,7 +169,7 @@ fn classify(line: &str, start: usize, end: usize) -> SymbolKind {
     match prev_token(before) {
         "fn" | "def" | "func" | "function" | "sub" => return SymbolKind::Function,
         "struct" | "class" | "enum" | "trait" | "interface" | "type" | "impl" | "record" => {
-            return SymbolKind::Type
+            return SymbolKind::Type;
         }
         "macro_rules!" | "#define" => return SymbolKind::Macro,
         "const" | "static" => return SymbolKind::Constant,
@@ -405,7 +413,10 @@ pub fn rename(
     if new_name.is_empty() {
         return Err(Refusal("The new name is empty.".into()));
     }
-    if !new_name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+    if !new_name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
         || !new_name.chars().all(is_word_char)
     {
         return Err(Refusal(format!(
@@ -457,13 +468,79 @@ pub fn rename(
 
 fn is_reserved(name: &str) -> bool {
     const RESERVED: &[&str] = &[
-        "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "crate",
-        "def", "default", "delete", "do", "dyn", "else", "enum", "export", "extends", "extern",
-        "false", "final", "finally", "fn", "for", "from", "func", "function", "go", "if", "impl",
-        "import", "in", "interface", "is", "lambda", "let", "loop", "match", "mod", "move", "mut",
-        "new", "nil", "none", "null", "package", "pass", "pub", "raise", "ref", "return", "self",
-        "static", "struct", "super", "switch", "this", "throw", "trait", "true", "try", "type",
-        "typeof", "union", "unsafe", "use", "var", "void", "where", "while", "with", "yield",
+        "as",
+        "async",
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "crate",
+        "def",
+        "default",
+        "delete",
+        "do",
+        "dyn",
+        "else",
+        "enum",
+        "export",
+        "extends",
+        "extern",
+        "false",
+        "final",
+        "finally",
+        "fn",
+        "for",
+        "from",
+        "func",
+        "function",
+        "go",
+        "if",
+        "impl",
+        "import",
+        "in",
+        "interface",
+        "is",
+        "lambda",
+        "let",
+        "loop",
+        "match",
+        "mod",
+        "move",
+        "mut",
+        "new",
+        "nil",
+        "none",
+        "null",
+        "package",
+        "pass",
+        "pub",
+        "raise",
+        "ref",
+        "return",
+        "self",
+        "static",
+        "struct",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "trait",
+        "true",
+        "try",
+        "type",
+        "typeof",
+        "union",
+        "unsafe",
+        "use",
+        "var",
+        "void",
+        "where",
+        "while",
+        "with",
+        "yield",
     ];
     RESERVED.contains(&name.to_ascii_lowercase().as_str())
 }
@@ -499,8 +576,7 @@ pub fn enclosing_block(text: &str, line: usize) -> Option<(usize, usize)> {
                 .sum()
         })
         .collect();
-    let (start, mut end) = brace_block(&net, anchor)
-        .or_else(|| indent_block(&lines, anchor))?;
+    let (start, mut end) = brace_block(&net, anchor).or_else(|| indent_block(&lines, anchor))?;
     // Blank lines the caret is standing on, directly under the block, are
     // part of the range the user means.
     if line > end && lines[end + 1..=line].iter().all(|l| l.trim().is_empty()) {
@@ -662,7 +738,7 @@ pub fn outline(text: &str) -> Vec<Occurrence> {
         // The declared name is the first identifier after the keyword.
         let rest = trimmed.split_once(' ').map(|(_, r)| r).unwrap_or("");
         let name: String = rest
-            .trim_start_matches(|c: char| c == '&' || c == '*' || c == '!')
+            .trim_start_matches(['&', '*', '!'])
             .chars()
             .take_while(|c| is_word_char(*c))
             .collect();
@@ -674,7 +750,11 @@ pub fn outline(text: &str) -> Vec<Occurrence> {
             col: offset + trimmed.chars().count() - rest.chars().count() + rest.chars().count()
                 - rest.trim_start().chars().count()
                 + (rest.trim_start().chars().count()
-                    - rest.trim_start().trim_start_matches(|c: char| c == '&' || c == '*').chars().count()),
+                    - rest
+                        .trim_start()
+                        .trim_start_matches(['&', '*'])
+                        .chars()
+                        .count()),
             text: name,
             kind,
             preview: trimmed.to_string(),
@@ -708,10 +788,10 @@ fn header_kind(trimmed: &str) -> Option<SymbolKind> {
         ("static ", SymbolKind::Constant),
         ("macro_rules! ", SymbolKind::Macro),
     ] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            if rest.chars().next().is_some_and(is_word_char) {
-                return Some(kind);
-            }
+        if let Some(rest) = trimmed.strip_prefix(prefix)
+            && rest.chars().next().is_some_and(is_word_char)
+        {
+            return Some(kind);
         }
     }
     None
@@ -839,15 +919,18 @@ fn main() {
     #[test]
     fn classifies_declarations_and_uses() {
         let w = word_at("fn magnitude(p: Point) -> i32 {", 4).unwrap();
-        assert_eq!((w.text.as_str(), w.kind), ("magnitude", SymbolKind::Function));
         assert_eq!(
-            word_at("struct Point {", 8).unwrap().kind,
-            SymbolKind::Type
+            (w.text.as_str(), w.kind),
+            ("magnitude", SymbolKind::Function)
         );
+        assert_eq!(word_at("struct Point {", 8).unwrap().kind, SymbolKind::Type);
         let mut w = word_at("    let _ = magnitude(origin);", 20).unwrap();
         assert_eq!(w.kind, SymbolKind::Function);
         w.kind = SymbolKind::Function;
-        assert_eq!(word_at("const MAX: usize = 4;", 7).unwrap().kind, SymbolKind::Constant);
+        assert_eq!(
+            word_at("const MAX: usize = 4;", 7).unwrap().kind,
+            SymbolKind::Constant
+        );
     }
 
     #[test]

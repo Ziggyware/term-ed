@@ -101,9 +101,21 @@ fn ddmin_shrinks_a_failing_trace() {
 #[test]
 fn invariants_and_intervals_surface_program_facts() {
     let samples = vec![
-        Sample { point: "p".into(), var: "n".into(), value: 7 },
-        Sample { point: "p".into(), var: "n".into(), value: 7 },
-        Sample { point: "p".into(), var: "n".into(), value: 7 },
+        Sample {
+            point: "p".into(),
+            var: "n".into(),
+            value: 7,
+        },
+        Sample {
+            point: "p".into(),
+            var: "n".into(),
+            value: 7,
+        },
+        Sample {
+            point: "p".into(),
+            var: "n".into(),
+            value: 7,
+        },
     ];
     let mined = mine_invariants(&samples, &[], 2);
     assert!(mined.iter().any(|i| i.kind == InvariantKind::Constant(7)));
@@ -117,7 +129,11 @@ fn invariants_and_intervals_surface_program_facts() {
     inputs.insert("d".to_string(), Interval::new(-1, 2));
     let (env, warnings) = run_intervals(&stmts, &inputs);
     assert_eq!(env["y"], Interval::new(3, 30));
-    assert!(warnings.iter().any(|w| w.kind == WarnKind::DivByZeroPossible));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind == WarnKind::DivByZeroPossible)
+    );
 }
 
 #[test]
@@ -164,7 +180,10 @@ fn collective_intelligence_assigns_signals_and_rewards() {
 
     let mut trails = Trails::new();
     trails.deposit("proven", 2.0);
-    let biased = trails.bias(&[("proven".to_string(), 0.4), ("new".to_string(), 0.9)], 0.5);
+    let biased = trails.bias(
+        &[("proven".to_string(), 0.4), ("new".to_string(), 0.9)],
+        0.5,
+    );
     assert_eq!(biased[0].0, "proven");
 
     let outcomes: Vec<(String, String)> = (0..10)
@@ -180,9 +199,14 @@ fn guarantees_hold_for_sets_merges_and_moves() {
     let kept = prediction_set(&[("ok", 2.0), ("bad", 9.0)], &set);
     assert_eq!(kept, vec!["ok"]);
 
-    let base: BTreeMap<String, String> = [("f".to_string(), "old".to_string())].into_iter().collect();
-    let ours: BTreeMap<String, String> = [("f".to_string(), "ours".to_string())].into_iter().collect();
-    let theirs: BTreeMap<String, String> = [("f".to_string(), "theirs".to_string())].into_iter().collect();
+    let base: BTreeMap<String, String> =
+        [("f".to_string(), "old".to_string())].into_iter().collect();
+    let ours: BTreeMap<String, String> = [("f".to_string(), "ours".to_string())]
+        .into_iter()
+        .collect();
+    let theirs: BTreeMap<String, String> = [("f".to_string(), "theirs".to_string())]
+        .into_iter()
+        .collect();
     let outcome: MergeOutcome = intent_merge(&base, &ours, &theirs, Prefer::MarkConflict);
     assert_eq!(outcome.conflicts, vec!["f".to_string()]);
 
@@ -223,9 +247,24 @@ fn diversity_harvest_spectrum_and_plans_compose() {
     assert_eq!(picked, vec![0, 2]);
 
     let traces = vec![
-        Trace { instruction: "fix a".into(), response: "done".into(), success: true, steps: 2 },
-        Trace { instruction: "fix a".into(), response: "done".into(), success: true, steps: 2 },
-        Trace { instruction: "break".into(), response: "boom".into(), success: false, steps: 9 },
+        Trace {
+            instruction: "fix a".into(),
+            response: "done".into(),
+            success: true,
+            steps: 2,
+        },
+        Trace {
+            instruction: "fix a".into(),
+            response: "done".into(),
+            success: true,
+            steps: 2,
+        },
+        Trace {
+            instruction: "break".into(),
+            response: "boom".into(),
+            success: false,
+            steps: 9,
+        },
     ];
     let harvest = harvest(&traces, 0.0);
     assert_eq!(harvest.pairs.len(), 1);

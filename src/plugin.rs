@@ -310,10 +310,11 @@ pub fn parse_manifest(dir: &Path, text: &str, origin: Origin) -> Option<Plugin> 
 pub fn path_candidates(program: &str) -> Vec<PathBuf> {
     let path = Path::new(program);
     if path.components().count() > 1 || path.is_absolute() {
-        return path
-            .is_file()
-            .then(|| vec![path.to_path_buf()])
-            .unwrap_or_default();
+        return if path.is_file() {
+            vec![path.to_path_buf()]
+        } else {
+            Default::default()
+        };
     }
     let dirs = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
@@ -482,7 +483,10 @@ fn load_disabled(path: &Path) -> Result<HashSet<String>, std::io::Error> {
     let object = v.as_object().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("plugin settings in {} must be a JSON object", path.display()),
+            format!(
+                "plugin settings in {} must be a JSON object",
+                path.display()
+            ),
         )
     })?;
     let Some(value) = object.get("disabled") else {
@@ -494,7 +498,10 @@ fn load_disabled(path: &Path) -> Result<HashSet<String>, std::io::Error> {
     let disabled = value.as_array().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("plugin settings in {} have an invalid disabled field", path.display()),
+            format!(
+                "plugin settings in {} have an invalid disabled field",
+                path.display()
+            ),
         )
     })?;
     disabled
@@ -503,7 +510,10 @@ fn load_disabled(path: &Path) -> Result<HashSet<String>, std::io::Error> {
             entry.as_str().map(str::to_string).ok_or_else(|| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    format!("plugin settings in {} contain a non-string disabled entry", path.display()),
+                    format!(
+                        "plugin settings in {} contain a non-string disabled entry",
+                        path.display()
+                    ),
                 )
             })
         })
@@ -1004,27 +1014,27 @@ impl Host {
                         .and_then(|o| o.remove("params"))
                         .unwrap_or(Value::Null),
                 });
-            } else if let Some(id) = id {
-                if self.pending.get(&id).is_some_and(|(owner, _)| *owner == pi) {
-                    self.pending.remove(&id);
-                    self.dec_pending(pi);
-                    let result = if let Some(error) = v.get("error") {
-                        Err(error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Plugin command failed")
-                            .to_string())
-                    } else {
-                        Ok(v.as_object_mut()
-                            .and_then(|o| o.remove("result"))
-                            .unwrap_or(Value::Null))
-                    };
-                    out.push(Msg::Response {
-                        plugin: pi,
-                        id,
-                        result,
-                    });
-                }
+            } else if let Some(id) = id
+                && self.pending.get(&id).is_some_and(|(owner, _)| *owner == pi)
+            {
+                self.pending.remove(&id);
+                self.dec_pending(pi);
+                let result = if let Some(error) = v.get("error") {
+                    Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Plugin command failed")
+                        .to_string())
+                } else {
+                    Ok(v.as_object_mut()
+                        .and_then(|o| o.remove("result"))
+                        .unwrap_or(Value::Null))
+                };
+                out.push(Msg::Response {
+                    plugin: pi,
+                    id,
+                    result,
+                });
             }
         }
         // Reap dead processes so the manager can show them as stopped.
@@ -1074,10 +1084,7 @@ impl Host {
             ));
         };
         let mut disabled = load_disabled(&self.config_path).map_err(|err| {
-            std::io::Error::new(
-                err.kind(),
-                format!("Cannot read plugin preferences: {err}"),
-            )
+            std::io::Error::new(err.kind(), format!("Cannot read plugin preferences: {err}"))
         })?;
         let key = slug(&p.name);
         if enabled {
@@ -1328,14 +1335,15 @@ for line in sys.stdin:
         // Windows than on a Unix CI box, and a bare `sleep` turns that into a
         // flaky failure that looks like a protocol bug.
         assert!(
-            host.start_errors.get(&0).is_none(),
+            !host.start_errors.contains_key(&0),
             "plugin failed to start: {:?}",
             host.start_errors.get(&0)
         );
         host.run(0, 0, None);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        let (mut methods, mut results, mut junk, mut exited) = (Vec::new(), 0usize, Vec::new(), None);
+        let (mut methods, mut results, mut junk, mut exited) =
+            (Vec::new(), 0usize, Vec::new(), None);
         while std::time::Instant::now() < deadline {
             for msg in host.pump() {
                 match msg {

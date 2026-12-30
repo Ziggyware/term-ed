@@ -81,10 +81,7 @@ pub fn choreograph(jobs: &[Job], power: &Power) -> Choreography {
     let mut run_now: Vec<String> = Vec::new();
     let mut deferred: Vec<String> = Vec::new();
     for job in jobs {
-        if job.urgent || !job.deferrable {
-            run_now.push(job.id.clone());
-            remaining -= job.joules;
-        } else if job.joules <= remaining {
+        if job.urgent || !job.deferrable || job.joules <= remaining {
             run_now.push(job.id.clone());
             remaining -= job.joules;
         } else {
@@ -139,7 +136,11 @@ mod tests {
 
     #[test]
     fn heat_throttles_the_budget() {
-        assert!(budget(&power(100, false, Thermal::Hot)) < budget(&power(100, false, Thermal::Warm)));
-        assert!(budget(&power(100, false, Thermal::Warm)) < budget(&power(100, false, Thermal::Cool)));
+        assert!(
+            budget(&power(100, false, Thermal::Hot)) < budget(&power(100, false, Thermal::Warm))
+        );
+        assert!(
+            budget(&power(100, false, Thermal::Warm)) < budget(&power(100, false, Thermal::Cool))
+        );
     }
 }

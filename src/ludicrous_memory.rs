@@ -296,7 +296,7 @@ const CUSTOM_MODEL: ModelSpec = ModelSpec {
 };
 
 fn estimate_tokens(text: &str) -> usize {
-    (text.chars().count() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
+    text.chars().count().div_ceil(CHARS_PER_TOKEN)
 }
 
 /// Predicted (seconds, USD) for one task on `spec`.
@@ -334,10 +334,8 @@ fn parse_budget(input: &str) -> Option<f64> {
                 }
                 j += 1;
             }
-            if seen_digit {
-                if let Ok(v) = num.parse::<f64>() {
-                    return Some(v);
-                }
+            if seen_digit && let Ok(v) = num.parse::<f64>() {
+                return Some(v);
             }
         }
         i += 1;
@@ -593,16 +591,15 @@ fn json_parse_string(s: &str, start: usize) -> Option<(String, usize)> {
                         let mut code = u32::from_str_radix(hex, 16).ok()?;
                         i += 4;
                         // Surrogate pair?
-                        if (0xD800..0xDC00).contains(&code) && s.get(i + 1..i + 3) == Some("\\u") {
-                            if let Some(lo) = s
+                        if (0xD800..0xDC00).contains(&code)
+                            && s.get(i + 1..i + 3) == Some("\\u")
+                            && let Some(lo) = s
                                 .get(i + 3..i + 7)
                                 .and_then(|h| u32::from_str_radix(h, 16).ok())
-                            {
-                                if (0xDC00..0xE000).contains(&lo) {
-                                    code = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
-                                    i += 6;
-                                }
-                            }
+                            && (0xDC00..0xE000).contains(&lo)
+                        {
+                            code = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
+                            i += 6;
                         }
                         out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
                     }
@@ -643,10 +640,10 @@ fn json_get_string(line: &str, key: &str) -> Option<String> {
         if let Some(rest) = rest.strip_prefix(':') {
             let rest = rest.trim_start();
             let quote_at = line.len() - rest.len();
-            if rest.starts_with('"') {
-                if let Some((value, _)) = json_parse_string(line, quote_at) {
-                    return Some(value);
-                }
+            if rest.starts_with('"')
+                && let Some((value, _)) = json_parse_string(line, quote_at)
+            {
+                return Some(value);
             }
             return None;
         }
@@ -1006,15 +1003,15 @@ fn normalize_action(line: &str) -> Option<String> {
     const SUBCOMMAND_TOOLS: [&str; 8] = [
         "git", "cargo", "npm", "docker", "kubectl", "gh", "pip", "dotnet",
     ];
-    if SUBCOMMAND_TOOLS.contains(&first) {
-        if let Some(second) = tokens.next() {
-            let second: String = second
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .collect();
-            if !second.is_empty() {
-                return Some(format!("{} {}", first, second));
-            }
+    if SUBCOMMAND_TOOLS.contains(&first)
+        && let Some(second) = tokens.next()
+    {
+        let second: String = second
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        if !second.is_empty() {
+            return Some(format!("{} {}", first, second));
         }
     }
     Some(first.to_string())
@@ -1026,7 +1023,7 @@ fn sovereignty_actions(root: &Path) -> Vec<String> {
     let content = read_state_file(&path).unwrap_or_default();
     content
         .lines()
-        .filter_map(|line| line.split('\t').nth(1).map(|f| tsv_unescape(f)))
+        .filter_map(|line| line.split('\t').nth(1).map(tsv_unescape))
         .filter(|f| !f.is_empty())
         .take(MAX_HISTORY_LINES)
         .collect()
@@ -1072,14 +1069,14 @@ fn git_subjects(root: &Path) -> Vec<String> {
         .arg(root)
         .args(["log", "--format=%s", "-n", &MAX_GIT_SUBJECTS.to_string()])
         .output();
-    if let Ok(out) = output {
-        if out.status.success() {
-            return String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-        }
+    if let Ok(out) = output
+        && out.status.success()
+    {
+        return String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
     }
     // Fallback: reflog lines end with "\t<action>: <subject>".
     let reflog = root.join(".git/logs/HEAD");
@@ -1166,10 +1163,11 @@ pub fn skill_forge(
     ];
     let mut best_seq: Option<(&str, (String, String), usize)> = None;
     for (label, actions) in sequences.iter() {
-        if let Some((pair, n)) = best_bigram(actions) {
-            if n >= 2 && best_seq.as_ref().map(|(_, _, bn)| n > *bn).unwrap_or(true) {
-                best_seq = Some((label, pair, n));
-            }
+        if let Some((pair, n)) = best_bigram(actions)
+            && n >= 2
+            && best_seq.as_ref().map(|(_, _, bn)| n > *bn).unwrap_or(true)
+        {
+            best_seq = Some((label, pair, n));
         }
     }
 
@@ -1188,10 +1186,11 @@ pub fn skill_forge(
     } else {
         let mut best_one: Option<(&str, String, usize)> = None;
         for (label, actions) in sequences.iter() {
-            if let Some((action, n)) = best_single(actions) {
-                if n >= 3 && best_one.as_ref().map(|(_, _, bn)| n > *bn).unwrap_or(true) {
-                    best_one = Some((label, action, n));
-                }
+            if let Some((action, n)) = best_single(actions)
+                && n >= 3
+                && best_one.as_ref().map(|(_, _, bn)| n > *bn).unwrap_or(true)
+            {
+                best_one = Some((label, action, n));
             }
         }
         if let Some((label, action, n)) = best_one {
@@ -1244,7 +1243,7 @@ pub fn skill_forge(
         title = format!("Skill proposal: {}", truncate(desc, 60));
         // Split a description like "run tests, fix failures, commit" into steps.
         steps = desc
-            .split(|c| c == ',' || c == ';' || c == '\n')
+            .split([',', ';', '\n'])
             .map(|s| s.trim().trim_start_matches("then ").to_string())
             .filter(|s| !s.is_empty())
             .map(|s| {

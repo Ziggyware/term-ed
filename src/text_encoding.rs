@@ -28,11 +28,12 @@ pub fn decode(bytes: &[u8]) -> Result<(TextEncoding, String), String> {
 /// without a BOM) borrows the input buffer; only UTF-16 materializes a
 /// new string. Callers that normalize or transform the text can work on
 /// the `Cow` and pay for at most one owned result.
-pub fn decode_cow<'a>(bytes: &'a [u8]) -> Result<(TextEncoding, std::borrow::Cow<'a, str>), String> {
+pub fn decode_cow<'a>(
+    bytes: &'a [u8],
+) -> Result<(TextEncoding, std::borrow::Cow<'a, str>), String> {
     use std::borrow::Cow;
     if bytes.starts_with(b"\xEF\xBB\xBF") {
-        let text = std::str::from_utf8(&bytes[3..])
-            .map_err(|e| format!("not UTF-8: {e}"))?;
+        let text = std::str::from_utf8(&bytes[3..]).map_err(|e| format!("not UTF-8: {e}"))?;
         return Ok((TextEncoding::Utf8, Cow::Borrowed(text)));
     }
     if bytes.starts_with(b"\xFF\xFE") {
@@ -44,10 +45,10 @@ pub fn decode_cow<'a>(bytes: &'a [u8]) -> Result<(TextEncoding, std::borrow::Cow
         return Ok((TextEncoding::Utf16Be, Cow::Owned(text)));
     }
     // UTF-8 is tried first: valid UTF-8 with no BOM wins.
-    if bytes.iter().all(|&b| b != 0x00) {
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            return Ok((TextEncoding::Utf8, Cow::Borrowed(text)));
-        }
+    if bytes.iter().all(|&b| b != 0x00)
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        return Ok((TextEncoding::Utf8, Cow::Borrowed(text)));
     }
     // BOM-less UTF-16: char high bytes are zero, so NULs dominate the odd
     // (LE) or even (BE) positions.
@@ -86,7 +87,7 @@ fn looks_like_text(text: &str) -> bool {
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, String> {
     let mut units = Vec::with_capacity(bytes.len() / 2 + 1);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let u = if little_endian {
             pair[0] as u16 | (pair[1] as u16) << 8
         } else {

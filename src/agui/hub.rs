@@ -1,6 +1,6 @@
-use std::sync::{Arc, Mutex};
-use std::sync::mpsc::{Sender, Receiver, channel};
 use serde_json::Value;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use crate::agui::events::AGUIFrame;
 
@@ -93,10 +93,18 @@ mod tests {
         let rx = hub.subscribe();
         assert_eq!(hub.subscriber_count(), 1);
 
-        hub.emit("decision:evaluated", "s1", serde_json::json!({ "verdict": "AutoAllow" }));
+        hub.emit(
+            "decision:evaluated",
+            "s1",
+            serde_json::json!({ "verdict": "AutoAllow" }),
+        );
         let frame = rx.recv().expect("should receive frame");
         assert_eq!(frame.event_type, "decision:evaluated");
         assert_eq!(frame.session_id, "s1");
-        assert!(frame.to_sse().starts_with("event: decision:evaluated\ndata: "));
+        assert!(
+            frame
+                .to_sse()
+                .starts_with("event: decision:evaluated\ndata: ")
+        );
     }
 }

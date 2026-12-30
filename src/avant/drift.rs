@@ -110,7 +110,10 @@ mod tests {
             claim("docs/b.md", "healthy", "fn healthy()", 95),
         ];
         let symbols = vec![
-            ("render".to_string(), "fn render(ctx: &Ctx) -> Frame".to_string()),
+            (
+                "render".to_string(),
+                "fn render(ctx: &Ctx) -> Frame".to_string(),
+            ),
             ("stable".to_string(), "fn stable()".to_string()),
             ("healthy".to_string(), "fn healthy()".to_string()),
         ];

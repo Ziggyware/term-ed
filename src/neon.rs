@@ -23,7 +23,9 @@ pub struct Neon {
 
 impl Neon {
     pub fn new() -> Self {
-        Self { started: Instant::now() }
+        Self {
+            started: Instant::now(),
+        }
     }
 
     /// Seconds since creation.
@@ -44,7 +46,10 @@ impl Neon {
     /// Glow center in 0..1 space, drifting slowly.
     pub fn glow_pos(&self) -> (f32, f32) {
         let t = self.t();
-        ((t * 0.13).sin() * 0.45 + 0.5, (t * 0.09 + 1.2).cos() * 0.45 + 0.5)
+        (
+            (t * 0.13).sin() * 0.45 + 0.5,
+            (t * 0.09 + 1.2).cos() * 0.45 + 0.5,
+        )
     }
 
     /// Primary neon color at the current hue (saturated, bright).
@@ -72,6 +77,12 @@ impl Neon {
         }
         let strength = (1.0 - dist / radius) * self.intensity() * 0.65;
         Some((strength, self.neon_color()))
+    }
+}
+
+impl Default for Neon {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -297,16 +308,12 @@ pub fn render_aurora(buf: &mut Buffer, area: Rect, neon: &Neon) {
 }
 
 /// Render a single creature at a position relative to `area`.
-pub fn render_creature(
-    buf: &mut Buffer,
-    area: Rect,
-    creature: &Creature,
-    neon: &Neon,
-) {
+pub fn render_creature(buf: &mut Buffer, area: Rect, creature: &Creature, neon: &Neon) {
     if area.width < 2 || area.height < 1 {
         return;
     }
-    let x = (area.x as f32 + creature.position.0 * area.width.max(1) as f32
+    let x = (area.x as f32
+        + creature.position.0 * area.width.max(1) as f32
         + creature.wander * area.width.max(1) as f32) as u16;
     let y = (area.y as f32 + creature.position.1 * area.height.max(1) as f32) as u16;
     let x = x.clamp(area.left(), area.right().saturating_sub(1));
@@ -320,7 +327,11 @@ pub fn render_creature(
         cell.modifier.insert(Modifier::BOLD);
         // A faint halo around active creatures.
         if creature.mood != Mood::Idle {
-            cell.set_bg(mix(Color::Black, creature.color(neon), creature.pulse * 0.25));
+            cell.set_bg(mix(
+                Color::Black,
+                creature.color(neon),
+                creature.pulse * 0.25,
+            ));
         }
     }
 }

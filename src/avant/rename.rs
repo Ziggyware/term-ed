@@ -63,10 +63,8 @@ fn key(path: &str, case_sensitive: bool) -> String {
 
 /// Plan `requests` against the `existing` paths on disk.
 pub fn plan(requests: &[RenameRequest], existing: &[&str], case_sensitive: bool) -> RenamePlan {
-    let existing_keys: std::collections::BTreeSet<String> = existing
-        .iter()
-        .map(|p| key(p, case_sensitive))
-        .collect();
+    let existing_keys: std::collections::BTreeSet<String> =
+        existing.iter().map(|p| key(p, case_sensitive)).collect();
 
     let mut problems: Vec<String> = Vec::new();
     let mut noops: Vec<RenameRequest> = Vec::new();
@@ -85,7 +83,9 @@ pub fn plan(requests: &[RenameRequest], existing: &[&str], case_sensitive: bool)
         *source_counts
             .entry(key(&request.from, case_sensitive))
             .or_default() += 1;
-        *dest_counts.entry(key(&request.to, case_sensitive)).or_default() += 1;
+        *dest_counts
+            .entry(key(&request.to, case_sensitive))
+            .or_default() += 1;
     }
     for (name, count) in &source_counts {
         if *count > 1 {
@@ -232,16 +232,20 @@ mod tests {
         assert!(plan.problems.iter().any(|p| p.contains("not being moved")));
 
         // Missing source.
-        let plan = plan(&reqs(&[("ghost.txt", "x.txt")]), &["a.txt"], true);
+        let plan = super::plan(&reqs(&[("ghost.txt", "x.txt")]), &["a.txt"], true);
         assert!(plan.problems.iter().any(|p| p.contains("does not exist")));
 
         // Duplicate destination (also under case folding).
-        let plan = plan(
+        let plan = super::plan(
             &reqs(&[("a.txt", "X.txt"), ("b.txt", "x.txt")]),
             &["a.txt", "b.txt"],
             false,
         );
-        assert!(plan.problems.iter().any(|p| p.contains("duplicate rename destination")));
+        assert!(
+            plan.problems
+                .iter()
+                .any(|p| p.contains("duplicate rename destination"))
+        );
     }
 
     #[test]
@@ -274,7 +278,11 @@ mod tests {
         .collect();
         for step in &plan.steps {
             let value = fs.remove(&step.from).expect("step source must exist");
-            assert!(!fs.contains_key(&step.to), "step would overwrite {}", step.to);
+            assert!(
+                !fs.contains_key(&step.to),
+                "step would overwrite {}",
+                step.to
+            );
             fs.insert(step.to.clone(), value);
         }
         assert_eq!(fs["a.txt"], "B");

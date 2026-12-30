@@ -187,11 +187,17 @@ fn custom_models(http: &ureq::Agent, options: &AgentConfig) -> Result<Vec<(Strin
     if let Some(key) = &key {
         request = request.header("Authorization", format!("Bearer {}", key.expose()));
     }
-    let fail = |detail: &str, status| Step::Failed(
-        format!("Could not discover a model from /models ({detail}). Check the API base URL and server, or set Model explicitly."),
-        status,
-    );
-    let response = request.call().map_err(|_| fail("connection failed", None))?;
+    let fail = |detail: &str, status| {
+        Step::Failed(
+            format!(
+                "Could not discover a model from /models ({detail}). Check the API base URL and server, or set Model explicitly."
+            ),
+            status,
+        )
+    };
+    let response = request
+        .call()
+        .map_err(|_| fail("connection failed", None))?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(fail(&format!("HTTP {status}"), Some(status)));
@@ -206,7 +212,8 @@ fn custom_models(http: &ureq::Agent, options: &AgentConfig) -> Result<Vec<(Strin
     if data.len() > 1024 * 1024 {
         return Err(fail("model list exceeds 1 MiB", None));
     }
-    let list: Value = serde_json::from_slice(&data).map_err(|_| fail("invalid model list", None))?;
+    let list: Value =
+        serde_json::from_slice(&data).map_err(|_| fail("invalid model list", None))?;
     let models: Vec<_> = list
         .get("data")
         .and_then(Value::as_array)
@@ -404,7 +411,13 @@ fn tools_schema(options: &AgentConfig) -> Value {
         !(options.read_only
             && matches!(
                 name,
-                "edit_file" | "write_file" | "append_file" | "run_command" | "run_code" | "local_inference" | "ai_patch"
+                "edit_file"
+                    | "write_file"
+                    | "append_file"
+                    | "run_command"
+                    | "run_code"
+                    | "local_inference"
+                    | "ai_patch"
             )
             || options.commands == CommandPolicy::Deny
                 && matches!(name, "run_command" | "run_code"))
@@ -560,14 +573,14 @@ fn fuzzy_replace_once(text: &str, old: &str, new: &str, crlf: bool) -> Option<St
     Some(joined)
 }
 
-
 /// Read a text file, decoding UTF-8/UTF-16 (with or without BOM). The
 /// detected encoding is returned so callers can re-encode on write and keep
 /// the file in its original encoding.
-fn read_text(path: &std::path::Path) -> Result<(crate::text_encoding::TextEncoding, String), String> {
+fn read_text(
+    path: &std::path::Path,
+) -> Result<(crate::text_encoding::TextEncoding, String), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    crate::text_encoding::decode(&bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))
+    crate::text_encoding::decode(&bytes).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 /// Interpret the local server's live generation state (from
@@ -587,7 +600,10 @@ fn describe_generation(health: &Value) -> String {
     let Some(generation) = health.get("generation").filter(|g| !g.is_null()) else {
         return format!("server health: status={status}, no generation active");
     };
-    let phase = generation.get("phase").and_then(Value::as_str).unwrap_or("?");
+    let phase = generation
+        .get("phase")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
     let prompt_tokens = generation
         .get("prompt_tokens")
         .and_then(Value::as_u64)
@@ -596,8 +612,14 @@ fn describe_generation(health: &Value) -> String {
         .get("generated_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let elapsed = generation.get("elapsed_s").and_then(Value::as_f64).unwrap_or(0.0);
-    let in_think = generation.get("in_think").and_then(Value::as_bool).unwrap_or(false);
+    let elapsed = generation
+        .get("elapsed_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let in_think = generation
+        .get("in_think")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if phase == "prefill" {
         format!(
             "server is still prefilling the prompt ({prompt_tokens} tokens, \
@@ -634,10 +656,7 @@ fn format_local_diagnostics(endpoint: &str) -> String {
         format!(" Log tail: {tail}")
     };
     match crate::local_server::probe(&http, endpoint) {
-        Some(info) => format!(
-            "Diagnostics: {}.{tail_suffix}",
-            describe_generation(&info)
-        ),
+        Some(info) => format!("Diagnostics: {}.{tail_suffix}", describe_generation(&info)),
         None => format!(
             "Diagnostics: local server did not answer a health probe at \
              {endpoint}.{tail_suffix}"
@@ -1060,8 +1079,17 @@ impl Worker {
         }
         let query = combined.to_ascii_lowercase();
         let broad_inspection = [
-            "lyric", "lyrics", "readme", "review", "read", "check", "summary", "summarize",
-            "content", "contents", "inside",
+            "lyric",
+            "lyrics",
+            "readme",
+            "review",
+            "read",
+            "check",
+            "summary",
+            "summarize",
+            "content",
+            "contents",
+            "inside",
         ]
         .iter()
         .any(|kw| query.contains(kw));
@@ -1091,12 +1119,52 @@ impl Worker {
                 .unwrap_or("");
             if matches!(
                 ext,
-                "mp3" | "mp4" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" | "avi" | "mkv"
-                    | "mov" | "webm" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico"
-                    | "pdf" | "zip" | "tar" | "gz" | "7z" | "rar" | "exe" | "dll" | "so"
-                    | "dylib" | "pdb" | "obj" | "o" | "a" | "lib" | "onnx" | "bin" | "pt"
-                    | "pth" | "safetensors" | "gguf" | "db" | "sqlite" | "sqlite3" | "wasm"
-                    | "pyc" | "class"
+                "mp3"
+                    | "mp4"
+                    | "wav"
+                    | "flac"
+                    | "ogg"
+                    | "m4a"
+                    | "aac"
+                    | "wma"
+                    | "avi"
+                    | "mkv"
+                    | "mov"
+                    | "webm"
+                    | "png"
+                    | "jpg"
+                    | "jpeg"
+                    | "gif"
+                    | "webp"
+                    | "bmp"
+                    | "ico"
+                    | "pdf"
+                    | "zip"
+                    | "tar"
+                    | "gz"
+                    | "7z"
+                    | "rar"
+                    | "exe"
+                    | "dll"
+                    | "so"
+                    | "dylib"
+                    | "pdb"
+                    | "obj"
+                    | "o"
+                    | "a"
+                    | "lib"
+                    | "onnx"
+                    | "bin"
+                    | "pt"
+                    | "pth"
+                    | "safetensors"
+                    | "gguf"
+                    | "db"
+                    | "sqlite"
+                    | "sqlite3"
+                    | "wasm"
+                    | "pyc"
+                    | "class"
             ) {
                 continue;
             }
@@ -1115,8 +1183,21 @@ impl Worker {
             if broad_inspection
                 && matches!(
                     ext,
-                    "md" | "lyrics" | "txt" | "rst" | "toml" | "json" | "yaml" | "yml" | "csv"
-                        | "ini" | "cfg" | "py" | "rs" | "js" | "ts" | "sh"
+                    "md" | "lyrics"
+                        | "txt"
+                        | "rst"
+                        | "toml"
+                        | "json"
+                        | "yaml"
+                        | "yml"
+                        | "csv"
+                        | "ini"
+                        | "cfg"
+                        | "py"
+                        | "rs"
+                        | "js"
+                        | "ts"
+                        | "sh"
                 )
             {
                 score += if matches!(ext, "md" | "lyrics" | "txt") {
@@ -1234,8 +1315,7 @@ impl Worker {
         // snippets selected from the latest history, so it is always
         // built fresh. The remote branch is a pure function of the keyed
         // state above and is cached across steps.
-        let local_prompt = self.local.is_some()
-            || self.options.uses_local();
+        let local_prompt = self.local.is_some() || self.options.uses_local();
         if local_prompt {
             return self.build_system_prompt();
         }
@@ -1256,9 +1336,7 @@ impl Worker {
         } else {
             std::env::consts::OS
         };
-        if self.local.is_some()
-            || self.options.uses_local()
-        {
+        if self.local.is_some() || self.options.uses_local() {
             let mut prompt = format!(
                 "You are termed AI running on a local on-device ONNX model inside the termed code editor.\n\
                  Project root: {}\n\
@@ -1372,9 +1450,8 @@ impl Worker {
                         && let Ok(content) = std::fs::read_to_string(&safe)
                     {
                         let snippet: String = content.chars().take(4096).collect();
-                        context_notes.push(format!(
-                            "Active editor file ({rel}):\n```\n{snippet}\n```"
-                        ));
+                        context_notes
+                            .push(format!("Active editor file ({rel}):\n```\n{snippet}\n```"));
                     } else {
                         context_notes.push(format!("Active editor file: {rel}"));
                     }
@@ -1418,8 +1495,10 @@ impl Worker {
                 &self.cwd,
                 &user_content,
                 &move |text| {
-                    out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                        "update":{"sessionUpdate":"status","text":text}}}));
+                    out(
+                        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                        "update":{"sessionUpdate":"status","text":text}}}),
+                    );
                 },
             );
             self.status("Attaching project context…");
@@ -1481,7 +1560,10 @@ impl Worker {
             // into an answer instead of returning nothing to the caller.
             let finalize = steps >= self.options.max_steps;
             if finalize && resets == 0 && tried_models.len() == 1 {
-                self.notice("Step budget reached; requesting a final answer from the evidence gathered.", false);
+                self.notice(
+                    "Step budget reached; requesting a final answer from the evidence gathered.",
+                    false,
+                );
             }
             let step_result = self.step(finalize);
             match &step_result {
@@ -1511,15 +1593,14 @@ impl Worker {
                 Err(Step::Failed(msg, status))
                     if length_recovery_nudge(length_retries, &msg, status).is_some() =>
                 {
-                    let nudge = length_recovery_nudge(length_retries, &msg, status)
-                        .unwrap_or_default();
+                    let nudge =
+                        length_recovery_nudge(length_retries, &msg, status).unwrap_or_default();
                     length_retries += 1;
                     self.notice(
                         "That reply hit the output limit and its tool calls were discarded. Retrying the step with chunked output…",
                         false,
                     );
-                    self.history
-                        .push(json!({"role": "user", "content": nudge}));
+                    self.history.push(json!({"role": "user", "content": nudge}));
                 }
                 // Local inference failed: fall back to the configured
                 // provider instead of failing the turn on the machine.
@@ -1538,7 +1619,9 @@ impl Worker {
                         return "end_turn";
                     }
                     self.notice(
-                        &format!("Local ONNX inference failed ({msg}). Back to the custom provider."),
+                        &format!(
+                            "Local ONNX inference failed ({msg}). Back to the custom provider."
+                        ),
                         true,
                     );
                     self.local = None;
@@ -1648,8 +1731,7 @@ impl Worker {
                     // there is no other model to fail over to when the
                     // on-device server cannot load the model, so report the
                     // real error instead of re-trying the same server.
-                    let busy = matches!(status, Some(429) | Some(500..=599))
-                        || status.is_none();
+                    let busy = matches!(status, Some(429) | Some(500..=599)) || status.is_none();
                     let busy = busy && !self.options.uses_local() && self.local.is_none();
                     let busy_set: HashSet<String> = tried_models.iter().cloned().collect();
                     let next = self
@@ -1770,11 +1852,14 @@ impl Worker {
                 // Keep the custom model list first so a local failure can
                 // restore it exactly, then advertise what the local server
                 // actually loaded in the picker.
-                self.saved_custom =
-                    Some((std::mem::take(&mut self.model), std::mem::take(&mut self.models)));
+                self.saved_custom = Some((
+                    std::mem::take(&mut self.model),
+                    std::mem::take(&mut self.models),
+                ));
                 self.models = crate::provider::local_models();
                 if !self.models.iter().any(|(id, _)| *id == model) {
-                    self.models.insert(0, (model.clone(), format!("Local ONNX · {model}")));
+                    self.models
+                        .insert(0, (model.clone(), format!("Local ONNX · {model}")));
                 }
                 self.model = model.clone();
                 self.local = Some(crate::config::LocalInference { endpoint, model });
@@ -1844,10 +1929,14 @@ impl Worker {
                     "Waiting for the local ONNX server ({}s); the first run downloads the model.",
                     elapsed.as_secs()
                 );
-                out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                    "update":{"sessionUpdate":"status","text":title}}}));
-                out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                    "update":{"sessionUpdate":"notice","severity":"info","title":title}}}));
+                out(
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                    "update":{"sessionUpdate":"status","text":title}}}),
+                );
+                out(
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                    "update":{"sessionUpdate":"notice","severity":"info","title":title}}}),
+                );
             };
             let ensured = crate::local_server::ensure_running(
                 &self.http,
@@ -1954,8 +2043,7 @@ impl Worker {
                 (endpoint, key, label)
             }
         };
-        let key = key
-            .map_err(|e| Step::Failed(e, Some(401)))?;
+        let key = key.map_err(|e| Step::Failed(e, Some(401)))?;
         let body_chars = body.len();
         self.status(&format!(
             "Querying {source_label} ({}) — waiting for first token{}…",
@@ -2004,13 +2092,13 @@ impl Worker {
                             started.elapsed().as_secs()
                         );
                         let text = match &probe_endpoint {
-                            Some(ep) => {
-                                format!("{text} {}", format_local_diagnostics(ep))
-                            }
+                            Some(ep) => format!("{text} {}", format_local_diagnostics(ep)),
                             None => text,
                         };
-                        out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                            "update":{"sessionUpdate":"status","text":text}}}));
+                        out(
+                            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                            "update":{"sessionUpdate":"status","text":text}}}),
+                        );
                         next += Duration::from_secs(30);
                     }
                     std::thread::sleep(Duration::from_millis(250));
@@ -2099,15 +2187,16 @@ impl Worker {
         let mut response = crate::model_response::ModelResponse::default();
         response.allow_truncation(self.local.is_some());
         let mut reader = BufReader::new(resp.into_body().into_reader());
-        let save_partial_on_cancel = |history: &mut Vec<Value>, resp: &crate::model_response::ModelResponse| {
-            let partial = resp.partial_content().trim_end();
-            if !partial.trim().is_empty() {
-                history.push(json!({
-                    "role": "assistant",
-                    "content": format!("{partial}\n[generation stopped before completion]")
-                }));
-            }
-        };
+        let save_partial_on_cancel =
+            |history: &mut Vec<Value>, resp: &crate::model_response::ModelResponse| {
+                let partial = resp.partial_content().trim_end();
+                if !partial.trim().is_empty() {
+                    history.push(json!({
+                        "role": "assistant",
+                        "content": format!("{partial}\n[generation stopped before completion]")
+                    }));
+                }
+            };
         let mut salvaged_write: Option<crate::model_response::SalvagedWrite> = None;
         if is_json {
             let mut text = String::new();
@@ -2252,7 +2341,10 @@ impl Worker {
                 if truncated {
                     return Ok(false);
                 }
-                return Err(Step::Failed("Model kept calling tools after its step budget".into(), Some(502)));
+                return Err(Step::Failed(
+                    "Model kept calling tools after its step budget".into(),
+                    Some(502),
+                ));
             }
             calls.clear();
         }
@@ -2287,7 +2379,10 @@ impl Worker {
             results[i] = Some(match parsed {
                 Some(args) => {
                     if concurrent && name == "delegate_task" {
-                        pending.insert(self.host_send(id, name, &args), (i, id.clone(), name.clone()));
+                        pending.insert(
+                            self.host_send(id, name, &args),
+                            (i, id.clone(), name.clone()),
+                        );
                         continue;
                     }
                     self.run_tool(id, name, &args)
@@ -2301,8 +2396,9 @@ impl Worker {
             results[i] = Some(self.tool_outcome(&id, outcome));
         }
         for ((id, _, _), result) in calls.iter().zip(results) {
-            self.history
-                .push(json!({"role":"tool","tool_call_id":id,"content":result.unwrap_or_default()}));
+            self.history.push(
+                json!({"role":"tool","tool_call_id":id,"content":result.unwrap_or_default()}),
+            );
         }
         if let Some(w) = salvaged_write {
             let tail_start = w
@@ -2492,9 +2588,7 @@ impl Worker {
                 | "call_function"
         ) || (name == "ai_patch"
             && !a.get("dry_run").and_then(Value::as_bool).unwrap_or(true));
-        if replayable
-            && let Some(cached) = self.runtime.idempotency.replay(name, a)
-        {
+        if replayable && let Some(cached) = self.runtime.idempotency.replay(name, a) {
             let ok = !cached.starts_with("Error:") && !cached.starts_with("Denied:");
             self.tool_start(id, name, "other", None);
             self.tool_end(id, ok, vec![Self::text_block(&cached)]);
@@ -2552,7 +2646,9 @@ impl Worker {
                 id,
                 &s("pattern"),
                 &s("path"),
-                a.get("count_only").and_then(Value::as_bool).unwrap_or(false),
+                a.get("count_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             ),
             "edit_file" => self.edit_file(id, &s("path"), &s("old_text"), &s("new_text")),
             "write_file" => self.write_file(id, &s("path"), &s("content")),
@@ -2572,9 +2668,7 @@ impl Worker {
             host if self
                 .cached_tools_schema()
                 .iter()
-                .any(|t| {
-                    t.pointer("/function/name").and_then(Value::as_str) == Some(host)
-                })
+                .any(|t| t.pointer("/function/name").and_then(Value::as_str) == Some(host))
                 || (self.options.generated_tools && host.starts_with("fn_")) =>
             {
                 self.host_tool(id, host, a)
@@ -2669,7 +2763,11 @@ impl Worker {
                 }
             };
             if let Some(e) = failure {
-                done.extend(pending.drain().map(|(_, (tag, id, _))| (tag, id, Err(e.into()))));
+                done.extend(
+                    pending
+                        .drain()
+                        .map(|(_, (tag, id, _))| (tag, id, Err(e.into()))),
+                );
             }
         }
         done
@@ -2686,23 +2784,25 @@ impl Worker {
             return Err(error.into());
         }
         let value = v.get("result").cloned().unwrap_or(Value::Null);
-        if name == "define_function" && self.options.generated_tools {
-            if let Some(schema) = value.get("dynamic_function") {
-                let fn_name = schema
-                    .pointer("/function/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                self.dynamic_tools
-                    .retain(|t| t["function"]["name"].as_str() != Some(fn_name));
-                if self.dynamic_tools.len() < 16 {
-                    self.dynamic_tools.push(schema.clone());
-                }
+        if name == "define_function"
+            && self.options.generated_tools
+            && let Some(schema) = value.get("dynamic_function")
+        {
+            let fn_name = schema
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            self.dynamic_tools
+                .retain(|t| t["function"]["name"].as_str() != Some(fn_name));
+            if self.dynamic_tools.len() < 16 {
+                self.dynamic_tools.push(schema.clone());
             }
         }
-        if name == "list_functions" && self.options.generated_tools {
-            if let Some(schemas) = value.as_array() {
-                self.dynamic_tools = schemas.iter().take(16).cloned().collect();
-            }
+        if name == "list_functions"
+            && self.options.generated_tools
+            && let Some(schemas) = value.as_array()
+        {
+            self.dynamic_tools = schemas.iter().take(16).cloned().collect();
         }
         let text = value
             .as_str()
@@ -2830,24 +2930,21 @@ impl Worker {
         if paths.is_empty() {
             return Err("read_files requires a non-empty paths array".into());
         }
-        self.tool_start(
-            id,
-            &format!("Read {} files", paths.len()),
-            "read",
-            None,
-        );
+        self.tool_start(id, &format!("Read {} files", paths.len()), "read", None);
         let start = a
             .get("start_line")
             .and_then(Value::as_u64)
             .map(|n| n.max(1) as usize);
-        let end = a.get("end_line").and_then(Value::as_u64).map(|n| n as usize);
+        let end = a
+            .get("end_line")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
         let mut budget = 60_000usize;
         let mut sections: Vec<String> = Vec::new();
         let mut ok = 0usize;
         for path in &paths {
             let (section, is_error) = match self.resolve_read(path).and_then(|p| {
-                let meta = std::fs::metadata(&p)
-                    .map_err(|e| format!("cannot read {path}: {e}"))?;
+                let meta = std::fs::metadata(&p).map_err(|e| format!("cannot read {path}: {e}"))?;
                 if meta.is_dir() {
                     return Err(format!("{path} is a directory; use list_files"));
                 }
@@ -2858,9 +2955,7 @@ impl Worker {
                 }
                 let (_, text) = read_text(&p)?;
                 let skip = start.unwrap_or(1).saturating_sub(1);
-                let take = end
-                    .map(|e| e.saturating_sub(skip))
-                    .unwrap_or(usize::MAX);
+                let take = end.map(|e| e.saturating_sub(skip)).unwrap_or(usize::MAX);
                 let body: String = text
                     .lines()
                     .skip(skip)
@@ -2914,8 +3009,7 @@ impl Worker {
         let literal = !pattern.chars().any(|c| {
             matches!(
                 c,
-                '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}'
-                    | '|'
+                '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
             )
         });
         let re = if literal {
@@ -2963,15 +3057,16 @@ impl Worker {
             }
         }
         if count_only {
-            let mut rows: Vec<(usize, String)> =
-                counts.into_iter().map(|(p, c)| (c, p)).collect();
+            let mut rows: Vec<(usize, String)> = counts.into_iter().map(|(p, c)| (c, p)).collect();
             rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
             let total: usize = rows.iter().map(|(c, _)| *c).sum();
             let files = rows.len();
             self.tool_end(
                 id,
                 true,
-                vec![Self::text_block(&format!("{total} matches in {files} files"))],
+                vec![Self::text_block(&format!(
+                    "{total} matches in {files} files"
+                ))],
             );
             if rows.is_empty() {
                 return Ok("No matches.".into());
@@ -3051,9 +3146,8 @@ impl Worker {
                 "Write order #{seq} blocked by policy (risk {score:.2}): {reason}"
             )),
             PermissionVerdict::PromptUser { score, rationale } => {
-                let desc = format!(
-                    "write order #{seq}: {kind} {rel} (risk {score:.2}: {rationale})"
-                );
+                let desc =
+                    format!("write order #{seq}: {kind} {rel} (risk {score:.2}: {rationale})");
                 if self.permission(tool_id, &desc) {
                     Ok(seq)
                 } else {
@@ -3088,12 +3182,7 @@ impl Worker {
     fn ai_review(&mut self, id: &str, a: &Value) -> Result<String, String> {
         self.tool_start(id, "Adversarial diff review", "other", None);
         let result = (|| -> Result<Value, String> {
-            let string = |key: &str| {
-                a.get(key)
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string()
-            };
+            let string = |key: &str| a.get(key).and_then(Value::as_str).unwrap_or("").to_string();
             let path = string("path");
             if path.trim().is_empty() || path.len() > 1024 {
                 return Err("ai_review requires a bounded path".into());
@@ -3200,7 +3289,9 @@ impl Worker {
             if budget > 480 * 1024 || system > 480 * 1024 {
                 return Err("context budgets are limited to 480 KiB".into());
             }
-            Ok(json!(crate::ai::compact_messages(&messages, budget, system)))
+            Ok(json!(crate::ai::compact_messages(
+                &messages, budget, system
+            )))
         })();
         self.ai_json_tool(id, result)
     }
@@ -3225,9 +3316,9 @@ impl Worker {
             }
             let mut observations = observations.into_iter();
             let report = crate::ai::EvalHarness::run(&cases, |_| {
-                observations.next().unwrap_or_else(|| {
-                    crate::ai::EvalObservation::new(false, false, 0, 0.0)
-                })
+                observations
+                    .next()
+                    .unwrap_or_else(|| crate::ai::EvalObservation::new(false, false, 0, 0.0))
             })?;
             Ok(json!(report))
         })();
@@ -3238,10 +3329,7 @@ impl Worker {
     /// workspace line. The returned excerpt is read from disk, not copied from
     /// the model's claim, and the path is normalized back to a workspace-relative
     /// path before entering the cognition engine.
-    fn verify_cognition_evidence(
-        &self,
-        value: &Value,
-    ) -> Result<Vec<crate::ai::Evidence>, String> {
+    fn verify_cognition_evidence(&self, value: &Value) -> Result<Vec<crate::ai::Evidence>, String> {
         let supplied: Vec<crate::ai::Evidence> = if value.is_null() {
             Vec::new()
         } else {
@@ -3257,8 +3345,9 @@ impl Worker {
             let path = self.resolve(&candidate.path)?;
             self.runtime
                 .authorize("ai_cognition", Some(&path), &self.cwd)?;
-            let metadata = std::fs::metadata(&path)
-                .map_err(|error| format!("cannot read cognition evidence {}: {error}", candidate.path))?;
+            let metadata = std::fs::metadata(&path).map_err(|error| {
+                format!("cannot read cognition evidence {}: {error}", candidate.path)
+            })?;
             if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
                 return Err("cognition evidence must be a text file no larger than 2 MiB".into());
             }
@@ -3267,10 +3356,9 @@ impl Worker {
                 .line
                 .checked_sub(1)
                 .ok_or_else(|| "cognition evidence line must be positive".to_string())?;
-            let line = text
-                .lines()
-                .nth(line_index)
-                .ok_or_else(|| format!("cognition evidence line {} does not exist", candidate.line))?;
+            let line = text.lines().nth(line_index).ok_or_else(|| {
+                format!("cognition evidence line {} does not exist", candidate.line)
+            })?;
             let excerpt = candidate.excerpt.trim();
             if excerpt.is_empty() || !line.contains(excerpt) {
                 return Err(format!(
@@ -3351,12 +3439,11 @@ impl Worker {
                 );
             }
             if self.model.is_empty() && !self.options.uses_local() && self.local.is_none() {
-                self.models = custom_models(&self.http, &self.options).map_err(|step| {
-                    match step {
+                self.models =
+                    custom_models(&self.http, &self.options).map_err(|step| match step {
                         Step::Cancelled => "cognition model discovery was cancelled".to_string(),
                         Step::Failed(message, _) => message,
-                    }
-                })?;
+                    })?;
                 self.model = self.models[0].0.clone();
             }
             let model = match &self.local {
@@ -3370,13 +3457,8 @@ impl Worker {
             } else {
                 crate::provider::authorization(&self.options, &endpoint)?
             };
-            let transport = crate::ai::HttpCognitionModel::new(
-                &self.http,
-                endpoint,
-                model,
-                key,
-            )
-            .with_timeout(Duration::from_secs(self.options.task_timeout_secs.max(1)));
+            let transport = crate::ai::HttpCognitionModel::new(&self.http, endpoint, model, key)
+                .with_timeout(Duration::from_secs(self.options.task_timeout_secs.max(1)));
             let engine = crate::ai::CognitionEngine::new(transport);
             let response = engine.execute(operation, input)?;
             serde_json::to_value(response)
@@ -3417,11 +3499,7 @@ impl Worker {
                 let rel = self.rel(&path);
                 // Govern the complete transaction before applying any
                 // patch. A rejected later file cannot leave earlier writes.
-                self.govern_write(
-                    id,
-                    &rel,
-                    if patch.create { "create" } else { "edit" },
-                )?;
+                self.govern_write(id, &rel, if patch.create { "create" } else { "edit" })?;
             }
             crate::ai::PatchTransaction::apply_disk(&self.cwd, &patches)
         })();
@@ -3432,11 +3510,7 @@ impl Worker {
                     "changed": preview.changed.clone(),
                     "planned_files": preview.updated.len(),
                 });
-                self.tool_end(
-                    id,
-                    true,
-                    vec![Self::text_block(&output.to_string())],
-                );
+                self.tool_end(id, true, vec![Self::text_block(&output.to_string())]);
                 Ok(output.to_string())
             }
             Err(error) => Err(error),
@@ -3481,11 +3555,8 @@ impl Worker {
                 "old_text matched {count} times in {rel}; it must match exactly once (copy it exactly from read_file and add more context)"
             ));
         };
-        std::fs::write(
-            &p,
-            crate::text_encoding::encode(encoding, &updated),
-        )
-        .map_err(|e| e.to_string())?;
+        std::fs::write(&p, crate::text_encoding::encode(encoding, &updated))
+            .map_err(|e| e.to_string())?;
 
         // Structured AEP patch tracking & AG-UI emission
         let patch = AepPatch::from_replace(&rel, old, new);
@@ -3790,7 +3861,11 @@ impl Worker {
                         cmd_line.push(' ');
                         cmd_line.push_str(arg);
                     }
-                    return build_shell_command_with(&self.options.shell_command, &cmd_line, &work_dir);
+                    return build_shell_command_with(
+                        &self.options.shell_command,
+                        &cmd_line,
+                        &work_dir,
+                    );
                 }
             };
             cmd.current_dir(&work_dir);
@@ -3894,7 +3969,7 @@ impl Worker {
                 .recv_timeout(Duration::from_millis(500))
                 .unwrap_or_else(|_| "[stderr pipe still held open by an escaped process]".into()),
         );
-        let mut out = crate::ai::elide_middle(&out, 8000);
+        let out = crate::ai::elide_middle(&out, 8000);
         let code_status = match status {
             Some(s) => format!("exit code {}", s.code().unwrap_or(-1)),
             None => "stopped (timeout or cancelled)".into(),
@@ -4069,7 +4144,9 @@ impl Worker {
             if let Ok(Some(status)) = child.try_wait() {
                 break Some(status);
             }
-            if self.cancel.load(Ordering::SeqCst) || started.elapsed() > Duration::from_secs(self.options.task_timeout_secs) {
+            if self.cancel.load(Ordering::SeqCst)
+                || started.elapsed() > Duration::from_secs(self.options.task_timeout_secs)
+            {
                 crate::process_guard::terminate(&mut child);
                 break None;
             }
@@ -4239,13 +4316,16 @@ impl Worker {
                         // The user asked for on-device inference, so keep it
                         // across turns instead of reverting to the provider.
                         if self.local.is_none() {
-                            self.saved_custom =
-                                Some((std::mem::take(&mut self.model), std::mem::take(&mut self.models)));
+                            self.saved_custom = Some((
+                                std::mem::take(&mut self.model),
+                                std::mem::take(&mut self.models),
+                            ));
                         }
                         self.local_sticky = true;
                         self.models = crate::provider::local_models();
                         if !self.models.iter().any(|(id, _)| *id == model) {
-                            self.models.insert(0, (model.clone(), format!("Local ONNX · {model}")));
+                            self.models
+                                .insert(0, (model.clone(), format!("Local ONNX · {model}")));
                         }
                         let out = format!(
                             "Local ONNX server is running ({model}). On-device inference is now active for this session."
@@ -4261,7 +4341,9 @@ impl Worker {
                     Err(e) => Err(e),
                 }
             }
-            other => Err(format!("unknown local_inference action '{other}' (expected status, download or start)")),
+            other => Err(format!(
+                "unknown local_inference action '{other}' (expected status, download or start)"
+            )),
         }
     }
 }
@@ -4310,13 +4392,23 @@ mod tests {
         assert!(local_load_failure(
             "Local ONNX server failed to load onnx-community/SmolLM2-135M-Instruct: the Hub answered HTTP 404"
         ));
-        assert!(local_load_failure("no .onnx file in /tmp/cache/owner--model"));
+        assert!(local_load_failure(
+            "no .onnx file in /tmp/cache/owner--model"
+        ));
         assert!(local_load_failure("no tokenizer.json found in /tmp/cache"));
-        assert!(local_load_failure("Local ONNX server is not reachable at http://127.0.0.1:8080/v1"));
+        assert!(local_load_failure(
+            "Local ONNX server is not reachable at http://127.0.0.1:8080/v1"
+        ));
         // Generic outages are NOT model-load failures.
-        assert!(!local_load_failure("Provider request failed. Check the connection"));
-        assert!(!local_load_failure("Authentication failed. Check the provider key"));
-        assert!(!local_load_failure("The model's output exceeded its size limit"));
+        assert!(!local_load_failure(
+            "Provider request failed. Check the connection"
+        ));
+        assert!(!local_load_failure(
+            "Authentication failed. Check the provider key"
+        ));
+        assert!(!local_load_failure(
+            "The model's output exceeded its size limit"
+        ));
     }
 
     #[test]
@@ -4355,10 +4447,7 @@ mod tests {
 
     #[test]
     fn always_allow_grant_is_inherited_by_later_workers() {
-        let dir = std::env::temp_dir().join(format!(
-            "termed-builtin-grant-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("termed-builtin-grant-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         // Parent worker whose replies the test controls. The user answers
@@ -4381,7 +4470,8 @@ mod tests {
         // this) and therefore runs a prompt-tier script without asking:
         // no permission request is emitted and the code executes.
         let (child_tx, child_rx) = channel();
-        let child_sent: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let child_sent: Arc<std::sync::Mutex<Vec<Value>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
         let child_sent2 = child_sent.clone();
         let mut child = Worker::new(
             dir.clone(),
@@ -4397,12 +4487,14 @@ mod tests {
             &json!({"code": "import subprocess\nprint(subprocess.run(['echo', 'inherited-ok'], capture_output=True, text=True).stdout.strip())"}),
         );
         assert!(out.contains("inherited-ok"), "{out}");
-        let asked = child_sent
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|v| v.get("method").and_then(Value::as_str) == Some("session/request_permission"));
-        assert!(!asked, "the inherited worker must not re-ask for permission");
+        let asked =
+            child_sent.lock().unwrap().iter().any(|v| {
+                v.get("method").and_then(Value::as_str) == Some("session/request_permission")
+            });
+        assert!(
+            !asked,
+            "the inherited worker must not re-ask for permission"
+        );
     }
 
     #[test]
@@ -4418,7 +4510,11 @@ mod tests {
         assert!(out.contains("Redirected to native tool"), "{out}");
         assert!(out.contains("list_files"), "{out}");
 
-        let out = w.run_tool("c3", "run_command", &json!({"command": "cd .. && cargo test"}));
+        let out = w.run_tool(
+            "c3",
+            "run_command",
+            &json!({"command": "cd .. && cargo test"}),
+        );
         assert!(out.contains("Error:"), "{out}");
         assert!(out.contains("escapes the workspace root"), "{out}");
     }
@@ -4480,20 +4576,13 @@ mod tests {
         );
         assert!(r.contains("write_file"), "{r}");
         // Appends are governed write orders: sensitive paths block.
-        let r = w.run_tool(
-            "a5",
-            "append_file",
-            &json!({"path":".env","content":"x"}),
-        );
+        let r = w.run_tool("a5", "append_file", &json!({"path":".env","content":"x"}));
         assert!(r.contains("blocked by policy"), "{r}");
     }
 
     #[test]
     fn utf16_files_read_edit_and_write_preserve_encoding() {
-        let dir = std::env::temp_dir().join(format!(
-            "termed-builtin-utf16-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("termed-builtin-utf16-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let path = dir.join("src/readme.md");
         std::fs::write(
@@ -4625,7 +4714,14 @@ mod configured_tests {
             Arc::new(AtomicBool::new(false)),
         );
         worker.options = options;
-        for name in ["edit_file", "write_file", "append_file", "run_command", "run_plugin", "local_inference"] {
+        for name in [
+            "edit_file",
+            "write_file",
+            "append_file",
+            "run_command",
+            "run_plugin",
+            "local_inference",
+        ] {
             assert!(
                 worker
                     .run_tool("denied", name, &json!({}))
@@ -4710,7 +4806,10 @@ mod configured_tests {
             joined.contains("File contents (`ffmpeg.readme.md`):"),
             "{joined}"
         );
-        assert!(joined.contains("Normalize audio with loudnorm."), "{joined}");
+        assert!(
+            joined.contains("Normalize audio with loudnorm."),
+            "{joined}"
+        );
         assert!(!joined.contains("track01.mp3"), "{joined}");
 
         // Asking only to list files must not dump partial 6-file excerpts that
@@ -4791,7 +4890,9 @@ mod stream_tests {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = [0u8; 4096];
             let _ = std::io::Read::read(&mut s, &mut buf);
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
+            let _ = s.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            );
             for i in 0..lines {
                 std::thread::sleep(gap);
                 if s.write_all(format!("data: {i}\n\n").as_bytes()).is_err() {
@@ -4817,10 +4918,17 @@ mod stream_tests {
     #[test]
     fn idle_bound_lets_long_streams_finish_and_cuts_silent_ones() {
         // 6 × 400 ms = 2.4 s total, well past the 1 s idle bound, never idle that long.
-        let long = read_stream(&sse_server(Duration::from_millis(400), 6), Duration::from_secs(1)).unwrap();
+        let long = read_stream(
+            &sse_server(Duration::from_millis(400), 6),
+            Duration::from_secs(1),
+        )
+        .unwrap();
         assert_eq!(long.matches("data:").count(), 6);
         // A 2.5 s silence before the first byte must trip the same 1 s bound.
-        let silent = read_stream(&sse_server(Duration::from_millis(2500), 1), Duration::from_secs(1));
+        let silent = read_stream(
+            &sse_server(Duration::from_millis(2500), 1),
+            Duration::from_secs(1),
+        );
         assert!(silent.is_err());
     }
     #[test]
@@ -4887,7 +4995,9 @@ mod ai_tool_tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|tool| tool.pointer("/function/name").and_then(Value::as_str) == Some("ai_cognition"))
+            .find(|tool| {
+                tool.pointer("/function/name").and_then(Value::as_str) == Some("ai_cognition")
+            })
             .expect("ai_cognition schema");
         let operations = tool
             .pointer("/function/parameters/properties/operation/enum")
@@ -4920,7 +5030,8 @@ mod ai_tool_tests {
 
     #[test]
     fn cognition_evidence_must_match_a_workspace_line() {
-        let dir = std::env::temp_dir().join(format!("termed-cognition-evidence-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("termed-cognition-evidence-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.rs"), "fn answer() { 42 }\n").unwrap();
@@ -4950,7 +5061,9 @@ mod ai_tool_tests {
         assert!(is_loopback_cognition_endpoint("https://localhost/v1"));
         assert!(is_loopback_cognition_endpoint("http://[::1]:8080/v1"));
         assert!(is_loopback_cognition_endpoint("http://127.0.0.2:8080/v1"));
-        assert!(!is_loopback_cognition_endpoint("https://127.0.0.1.example.com/v1"));
+        assert!(!is_loopback_cognition_endpoint(
+            "https://127.0.0.1.example.com/v1"
+        ));
         assert!(!is_loopback_cognition_endpoint("https://example.com/v1"));
         assert!(!is_loopback_cognition_endpoint(
             "http://127.0.0.1:80@example.com/v1"
@@ -4980,7 +5093,10 @@ mod ai_tool_tests {
             "ai_cognition",
             &json!({"operation":"CX-15", "input":{"text":"a@example.com"}, "evidence":"a@example.com"}),
         );
-        assert!(malformed.contains("does not accept evidence"), "{malformed}");
+        assert!(
+            malformed.contains("does not accept evidence"),
+            "{malformed}"
+        );
         assert!(!malformed.contains("a@example.com"), "{malformed}");
         let unknown = worker.run_tool(
             "unknown-pii-operation",
@@ -5006,7 +5122,11 @@ mod ai_tool_tests {
         let preview = worker.run_tool("preview", "ai_patch", &patch(true));
         assert!(preview.contains("\"dry_run\":true"), "{preview}");
         assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), "one");
-        assert_eq!(worker.runtime.idempotency.len(), 0, "dry runs must not be replayed");
+        assert_eq!(
+            worker.runtime.idempotency.len(),
+            0,
+            "dry runs must not be replayed"
+        );
         worker.always_allow_commands.store(true, Ordering::SeqCst);
         let applied = worker.run_tool("apply", "ai_patch", &patch(false));
         assert!(applied.contains("\"dry_run\":false"), "{applied}");
@@ -5041,8 +5161,13 @@ mod ai_tool_tests {
     #[test]
     fn fuzzy_replace_once_matches_unique_whitespace_variant() {
         let text = "fn a() {\n    let x = 1;\n}\n";
-        let out = fuzzy_replace_once(text, "fn a() {\n    let x = 1;   \n}", "fn a() {\n    let x = 2;\n}", false)
-            .unwrap();
+        let out = fuzzy_replace_once(
+            text,
+            "fn a() {\n    let x = 1;   \n}",
+            "fn a() {\n    let x = 2;\n}",
+            false,
+        )
+        .unwrap();
         assert!(out.contains("let x = 2"), "{out}");
         // Absent -> None (fail closed).
         assert!(fuzzy_replace_once(text, "nope", "x", false).is_none());
@@ -5067,10 +5192,11 @@ mod ai_tool_tests {
     #[test]
     fn history_budget_respects_configured_context() {
         let mut opts = AgentConfig::default();
-        // Default config: the historical 320 KiB ceiling (minus any
+        // No context cap: the historical 320 KiB ceiling (minus any
         // default output reserve, floored well above zero).
+        opts.onnx.context_length = 0;
         let base = history_budget(&opts);
-        assert!(base >= 48 * 1024 && base <= 320 * 1024, "{base}");
+        assert!((48 * 1024..=320 * 1024).contains(&base), "{base}");
         opts.onnx.context_length = 8192;
         let small = history_budget(&opts);
         assert!(small < base, "{small} !< {base}");

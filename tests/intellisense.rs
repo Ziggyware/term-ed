@@ -146,7 +146,12 @@ while True:
         send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "unknown"}})
 "#;
 
-fn spawn_fake(root: &PathBuf) -> (std::sync::Arc<LspClient>, std::sync::mpsc::Receiver<LspEvent>) {
+fn spawn_fake(
+    root: &std::path::Path,
+) -> (
+    std::sync::Arc<LspClient>,
+    std::sync::mpsc::Receiver<LspEvent>,
+) {
     let script = root.join("fake_lsp.py");
     std::fs::write(&script, FAKE_SERVER).unwrap();
     let python = if cfg!(windows) { "python" } else { "python3" };
@@ -154,12 +159,15 @@ fn spawn_fake(root: &PathBuf) -> (std::sync::Arc<LspClient>, std::sync::mpsc::Re
     let client = LspClient::spawn(
         "rust",
         vec![python.into(), script.to_string_lossy().into_owned()],
-        root.clone(),
+        root.to_path_buf(),
         IntellisenseConfig::default(),
         tx,
     )
     .expect("spawn fake server");
-    assert!(client.wait_ready(Duration::from_secs(10)), "initialize handshake");
+    assert!(
+        client.wait_ready(Duration::from_secs(10)),
+        "initialize handshake"
+    );
     (client, rx)
 }
 
@@ -195,7 +203,11 @@ fn fake_server_full_protocol_round_trip() {
 
     let pos = json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 3}});
     let completion = client
-        .request_blocking("textDocument/completion", pos.clone(), Duration::from_secs(5))
+        .request_blocking(
+            "textDocument/completion",
+            pos.clone(),
+            Duration::from_secs(5),
+        )
         .unwrap();
     let items = lsp::parse_completion_items(&completion, 100);
     assert_eq!(items.len(), 2);
@@ -209,10 +221,19 @@ fn fake_server_full_protocol_round_trip() {
     let hover = client
         .request_blocking("textDocument/hover", pos.clone(), Duration::from_secs(5))
         .unwrap();
-    assert!(hover["contents"]["value"].as_str().unwrap().contains("fn main"));
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("fn main")
+    );
 
     let definition = client
-        .request_blocking("textDocument/definition", pos.clone(), Duration::from_secs(5))
+        .request_blocking(
+            "textDocument/definition",
+            pos.clone(),
+            Duration::from_secs(5),
+        )
         .unwrap();
     let locations = lsp::parse_locations(&definition);
     assert_eq!(locations.len(), 1);
@@ -228,7 +249,11 @@ fn fake_server_full_protocol_round_trip() {
     assert_eq!(edits[0].1[0].new_text, "start");
 
     let signature = client
-        .request_blocking("textDocument/signatureHelp", pos.clone(), Duration::from_secs(5))
+        .request_blocking(
+            "textDocument/signatureHelp",
+            pos.clone(),
+            Duration::from_secs(5),
+        )
         .unwrap();
     assert_eq!(signature["activeParameter"], 1);
 
@@ -248,7 +273,10 @@ fn fake_server_full_protocol_round_trip() {
             Duration::from_secs(5),
         )
         .unwrap();
-    assert_eq!(lsp::parse_text_edits(&formatting)[0].new_text, "// formatted\n");
+    assert_eq!(
+        lsp::parse_text_edits(&formatting)[0].new_text,
+        "// formatted\n"
+    );
 
     // Crash: pending + event surface, client reports dead.
     client.notify("fake/crash", json!({}));
@@ -271,7 +299,10 @@ fn fake_server_full_protocol_round_trip() {
 fn malformed_and_oversize_frames_are_rejected() {
     let root = temp_dir("malformed");
     for (tag, body) in [
-        ("garbage", "print('not json-rpc')\nimport time; time.sleep(5)\n"),
+        (
+            "garbage",
+            "print('not json-rpc')\nimport time; time.sleep(5)\n",
+        ),
         (
             "oversize",
             "import sys; sys.stdout.buffer.write(b'Content-Length: 999999999\\r\\n\\r\\n'); sys.stdout.buffer.flush()\nimport time; time.sleep(5)\n",
@@ -300,7 +331,10 @@ fn malformed_and_oversize_frames_are_rejected() {
                 Err(_) => {}
             }
         }
-        assert!(crashed, "{tag}: malformed/oversize must crash the client, not hang or OOM");
+        assert!(
+            crashed,
+            "{tag}: malformed/oversize must crash the client, not hang or OOM"
+        );
         client.kill();
     }
 }
@@ -314,9 +348,18 @@ fn uri_and_position_conversions() {
     assert_eq!(lsp::char_col_to_lsp("aé𝄞b", 3, "utf-16"), 4);
     assert_eq!(lsp::lsp_col_to_char("aé𝄞b", 4, "utf-16"), 3);
     assert_eq!(lsp::char_col_to_lsp("aé𝄞b", 2, "utf-8"), 3);
-    assert_eq!(lsp::language_for_path(std::path::Path::new("x.cs")), Some("csharp"));
-    assert_eq!(lsp::language_for_path(std::path::Path::new("Cargo.toml")), Some("toml"));
-    assert_eq!(lsp::language_for_path(std::path::Path::new("x.unknown")), None);
+    assert_eq!(
+        lsp::language_for_path(std::path::Path::new("x.cs")),
+        Some("csharp")
+    );
+    assert_eq!(
+        lsp::language_for_path(std::path::Path::new("Cargo.toml")),
+        Some("toml")
+    );
+    assert_eq!(
+        lsp::language_for_path(std::path::Path::new("x.unknown")),
+        None
+    );
 }
 
 #[test]
@@ -385,8 +428,13 @@ fn cargo_index_fixture_cache_no_network() {
     assert_eq!(info.versions[0], "1.0.219");
     // Unknown crate, offline: None, no panic, no network.
     assert!(
-        cargo_intel::crate_info("definitely-not-a-crate-xyz", &cache_dir, Duration::ZERO, false)
-            .is_none()
+        cargo_intel::crate_info(
+            "definitely-not-a-crate-xyz",
+            &cache_dir,
+            Duration::ZERO,
+            false
+        )
+        .is_none()
     );
 }
 
@@ -450,7 +498,10 @@ fn intellisense_settings_rows_edit_and_persist() {
             .iter()
             .position(|s| p.items[s.index].starts_with(prefix))
             .unwrap_or_else(|| panic!("{prefix}: {:?}", p.items));
-        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )));
     };
     assert!(app.preferences.intellisense.enabled);
     choose(&mut app, "IntelliSense (LSP):");
@@ -459,14 +510,24 @@ fn intellisense_settings_rows_edit_and_persist() {
     assert!(app.preferences.intellisense.enabled);
     choose(&mut app, "IntelliSense server commands:");
     app.handle_event(Event::Paste("rust=rust-analyzer; python=pylsp".into()));
-    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
     assert_eq!(
-        app.preferences.intellisense.servers.get("python").map(String::as_str),
+        app.preferences
+            .intellisense
+            .servers
+            .get("python")
+            .map(String::as_str),
         Some("pylsp")
     );
     choose(&mut app, "Rust: check command:");
     app.handle_event(Event::Paste("check".into()));
-    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
     assert_eq!(app.preferences.intellisense.rust_check, "check");
 }
 

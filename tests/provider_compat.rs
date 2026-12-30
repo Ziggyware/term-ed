@@ -29,13 +29,15 @@ fn custom_provider_handles_json_and_streamed_tool_calls() {
         let port = std::env::var("TERMED_COMPAT_PORT").unwrap();
         let file = root.join("calc.py");
         std::fs::write(&file, "def add(a, b):\n    return a - b\n").unwrap();
-        let mut prefs = Preferences::default();
-        prefs.agent = AgentConfig {
-            backend: "builtin".into(),
-            provider: "custom".into(),
-            endpoint: format!("http://127.0.0.1:{port}"),
-            api_key_env: "TERMED_COMPAT_TEST_KEY".into(),
-            ..Default::default()
+        let prefs = Preferences {
+            agent: AgentConfig {
+                backend: "builtin".into(),
+                provider: "custom".into(),
+                endpoint: format!("http://127.0.0.1:{port}"),
+                api_key_env: "TERMED_COMPAT_TEST_KEY".into(),
+                ..Default::default()
+            },
+            ..Preferences::default()
         };
         prefs.save(&root).unwrap();
         let mut app = App::new(root, vec![file.clone()], "Visual Studio Dark", false);

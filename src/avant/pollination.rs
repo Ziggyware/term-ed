@@ -59,7 +59,8 @@ pub fn propose(cards: &[PatternCard], gaps: &[Gap], min_fit: f32) -> Vec<Proposa
         }
     }
     proposals.sort_by(|a, b| {
-        b.fit.partial_cmp(&a.fit)
+        b.fit
+            .partial_cmp(&a.fit)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.pattern.cmp(&b.pattern))
             .then_with(|| a.gap_path.cmp(&b.gap_path))

@@ -756,15 +756,18 @@ fn read_only_previews_block_every_text_command_and_do_not_pollute_project_search
     );
 }
 
-
 #[test]
 fn actual_size_mode_preserves_source_pixels_and_native_graphics_stage_once() {
-    if common::isolate("actual_size_mode_preserves_source_pixels_and_native_graphics_stage_once") { return; }
+    if common::isolate("actual_size_mode_preserves_source_pixels_and_native_graphics_stage_once") {
+        return;
+    }
     let root = project("actual-size");
     let file = root.join("art.png");
     fs::write(&file, png()).unwrap();
     let mut a = app(&root, &file);
-    let Some(Preview::Image(p)) = a.editor_mut().unwrap().doc.preview.as_mut() else { panic!() };
+    let Some(Preview::Image(p)) = a.editor_mut().unwrap().doc.preview.as_mut() else {
+        panic!()
+    };
     p.actual_size();
     let (before, scale) = p.sample_pixels(4, 3);
     assert_eq!(scale, 1.0);
@@ -780,18 +783,24 @@ fn actual_size_mode_preserves_source_pixels_and_native_graphics_stage_once() {
 
     a.graphics.protocol = termed::graphics::Protocol::Kitty;
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|f| termed::ui::draw(f, &mut a, true)).unwrap();
+    terminal
+        .draw(|f| termed::ui::draw(f, &mut a, true))
+        .unwrap();
     assert!(a.graphics.pending.is_some());
     let mut out = Vec::new();
     a.graphics.present(&mut out).unwrap();
     assert!(String::from_utf8_lossy(&out).contains("\x1b_Ga=T,f=100"));
-    terminal.draw(|f| termed::ui::draw(f, &mut a, true)).unwrap();
+    terminal
+        .draw(|f| termed::ui::draw(f, &mut a, true))
+        .unwrap();
     let mut again = Vec::new();
     a.graphics.present(&mut again).unwrap();
     assert!(again.is_empty());
     // An overlay removes native pixels and invalidates the cell diff.
     a.run(Command::FindInFiles);
-    terminal.draw(|f| termed::ui::draw(f, &mut a, true)).unwrap();
+    terminal
+        .draw(|f| termed::ui::draw(f, &mut a, true))
+        .unwrap();
     assert!(a.graphics.pending.is_none());
     assert!(a.graphics.repaint_needed());
     let mut cleared = Vec::new();

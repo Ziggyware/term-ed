@@ -1,7 +1,7 @@
 mod common;
 
 use serde_json::json;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -55,20 +55,22 @@ fn provider_shaped_stream_runs_generated_function_child_and_grandchild_with_corr
         "# Project\nINHERITED-SKILL-MARKER: cite evidence and distinguish checks actually run.\n",
     )
     .unwrap();
-    let mut prefs = Preferences::default();
-    prefs.agent = AgentConfig {
-        backend: "builtin".into(),
-        provider: "custom".into(),
-        endpoint: format!("http://127.0.0.1:{}/v1", port.trim()),
-        model: "test/provider-contract".into(),
-        instructions:
-            "ROOT-RULE-MARKER: Preserve the root goal and never claim checks not actually run."
-                .into(),
-        skills: vec!["project".into()],
-        read_only: true,
-        commands: CommandPolicy::Deny,
-        plugins: false,
-        ..Default::default()
+    let mut prefs = Preferences {
+        agent: AgentConfig {
+            backend: "builtin".into(),
+            provider: "custom".into(),
+            endpoint: format!("http://127.0.0.1:{}/v1", port.trim()),
+            model: "test/provider-contract".into(),
+            instructions:
+                "ROOT-RULE-MARKER: Preserve the root goal and never claim checks not actually run."
+                    .into(),
+            skills: vec!["project".into()],
+            read_only: true,
+            commands: CommandPolicy::Deny,
+            plugins: false,
+            ..Default::default()
+        },
+        ..Preferences::default()
     };
     prefs.sub_agents.iter_mut().find(|p|p.id=="coordinator").unwrap().agent.instructions="COORDINATOR-RULE-MARKER: Collect a focused reviewer result, preserve constraints and scope, and verify evidence.".into();
     prefs
@@ -272,12 +274,9 @@ fn saved_key_file_is_private_and_unreadable_by_file_tools() {
     assert!(app.agent.options.uses_local());
     // No credential is ever attached to the local endpoint.
     assert!(
-        termed::provider::authorization(
-            &app.agent.options,
-            termed::provider::LOCAL_ENDPOINT
-        )
-        .unwrap()
-        .is_none()
+        termed::provider::authorization(&app.agent.options, termed::provider::LOCAL_ENDPOINT)
+            .unwrap()
+            .is_none()
     );
     #[cfg(unix)]
     {
@@ -325,14 +324,19 @@ fn https_bearer_auth_redacts_errors_and_refuses_cross_origin_redirects() {
             .read_line(&mut port)
             .unwrap();
         let _server = Server(server);
-        let mut prefs = Preferences::default();
-        prefs.agent = AgentConfig {
-            backend: "builtin".into(),
-            provider: "custom".into(),
-            endpoint: format!("https://127.0.0.1:{}/v1", port.trim()),
-            api_key_env: "TERMED_TEST_PROVIDER_KEY".into(),
-            model: "test/security".into(),
-            ..Default::default()
+        let prefs = Preferences {
+            agent: AgentConfig {
+                backend: "builtin".into(),
+                provider: "custom".into(),
+                endpoint: format!("https://127.0.0.1:{}/v1", port.trim()),
+                api_key_env: "TERMED_TEST_PROVIDER_KEY".into(),
+                model: "test/security".into(),
+                // Hermetic: https loopback is rejected by ensure_running, so the
+                // 403 failover cannot spawn/download a real local ONNX server.
+                local_endpoint: "https://127.0.0.1:9/v1".into(),
+                ..Default::default()
+            },
+            ..Preferences::default()
         };
         prefs.save(&root).unwrap();
         let mut app = App::new(root.clone(), vec![], "Visual Studio Dark", false);

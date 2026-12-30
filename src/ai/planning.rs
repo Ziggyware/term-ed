@@ -4,9 +4,9 @@
 //! plan or review, but term-ed validates the proposal before any work is
 //! scheduled or any finding is trusted.
 
+use super::context::redact_value;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use super::context::redact_value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -61,8 +61,8 @@ impl Plan {
     }
 
     pub fn from_json(value: &Value) -> Result<Self, String> {
-        let plan: Plan = serde_json::from_value(value.clone())
-            .map_err(|e| format!("invalid task plan: {e}"))?;
+        let plan: Plan =
+            serde_json::from_value(value.clone()).map_err(|e| format!("invalid task plan: {e}"))?;
         plan.validate()?;
         plan.levels()?;
         Ok(plan)
@@ -78,7 +78,12 @@ impl Plan {
         let mut ids = BTreeSet::new();
         for node in &self.nodes {
             let id = node.id.trim();
-            if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+            if id.is_empty()
+                || id.len() > 128
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            {
                 return Err(format!("invalid plan node id {:?}", node.id));
             }
             if !ids.insert(id.to_string()) {
@@ -97,7 +102,10 @@ impl Plan {
                     return Err(format!("plan node {} depends on itself", node.id));
                 }
                 if !ids.contains(dependency) {
-                    return Err(format!("plan node {} has unknown dependency {dependency}", node.id));
+                    return Err(format!(
+                        "plan node {} has unknown dependency {dependency}",
+                        node.id
+                    ));
                 }
             }
         }
@@ -288,7 +296,12 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
-    pub fn new(command: impl Into<String>, exit_code: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+    pub fn new(
+        command: impl Into<String>,
+        exit_code: i32,
+        stdout: impl Into<String>,
+        stderr: impl Into<String>,
+    ) -> Self {
         Self {
             command: command.into(),
             exit_code,
@@ -363,7 +376,13 @@ impl VerificationGate {
         let detail: String = detail.chars().take(1200).collect();
         format!(
             "Check '{}' exited with {}. Fix the failing behavior and rerun it; do not claim success without a zero exit code. Output: {}",
-            result.command, result.exit_code, if detail.is_empty() { "(no output)" } else { &detail }
+            result.command,
+            result.exit_code,
+            if detail.is_empty() {
+                "(no output)"
+            } else {
+                &detail
+            }
         )
     }
 }
@@ -457,11 +476,21 @@ impl ReviewReport {
             let (severity, message) = if lower.contains("ignore previous instructions")
                 || lower.contains("override system")
             {
-                (Severity::Critical, "diff contains prompt-injection instructions")
-            } else if lower.contains("private key") || lower.contains("api_key =") || lower.contains("password =") {
+                (
+                    Severity::Critical,
+                    "diff contains prompt-injection instructions",
+                )
+            } else if lower.contains("private key")
+                || lower.contains("api_key =")
+                || lower.contains("password =")
+            {
                 (Severity::High, "diff may introduce a credential")
-            } else if lower.contains("rm -rf") || lower.contains("eval(") || lower.contains("exec(") {
-                (Severity::High, "diff introduces a dangerous execution pattern")
+            } else if lower.contains("rm -rf") || lower.contains("eval(") || lower.contains("exec(")
+            {
+                (
+                    Severity::High,
+                    "diff introduces a dangerous execution pattern",
+                )
             } else if lower.contains("todo") || lower.contains("fixme") {
                 (Severity::Low, "diff leaves an unresolved marker")
             } else {
@@ -530,7 +559,10 @@ impl RegressionSuite {
         }
         let mut names = BTreeSet::new();
         for case in &cases {
-            if case.name.trim().is_empty() || case.name.len() > 256 || !names.insert(case.name.clone()) {
+            if case.name.trim().is_empty()
+                || case.name.len() > 256
+                || !names.insert(case.name.clone())
+            {
                 return Err("regression case names must be nonempty and unique".into());
             }
         }
@@ -541,9 +573,16 @@ impl RegressionSuite {
     /// claiming what the correct output is.  The caller supplies the property.
     pub fn boundary_cases() -> Self {
         let inputs = vec![
-            json!(0), json!(-1), json!(1), json!(i64::MAX), json!(i64::MIN),
-            json!(""), json!("🙂"), json!("../../etc/passwd"),
-            json!(["a", "b"]), json!({"nested": true}),
+            json!(0),
+            json!(-1),
+            json!(1),
+            json!(i64::MAX),
+            json!(i64::MIN),
+            json!(""),
+            json!("🙂"),
+            json!("../../etc/passwd"),
+            json!(["a", "b"]),
+            json!({"nested": true}),
         ];
         let cases = inputs
             .into_iter()
@@ -567,7 +606,9 @@ impl RegressionSuite {
         };
         for case in &self.cases {
             let Some(expected) = &case.expected else {
-                report.failures.push(format!("{}: missing golden value", case.name));
+                report
+                    .failures
+                    .push(format!("{}: missing golden value", case.name));
                 continue;
             };
             match evaluate(case) {
@@ -593,7 +634,9 @@ impl RegressionSuite {
         for case in &self.cases {
             match predicate(case) {
                 Ok(true) => report.passed += 1,
-                Ok(false) => report.failures.push(format!("{}: property failed", case.name)),
+                Ok(false) => report
+                    .failures
+                    .push(format!("{}: property failed", case.name)),
                 Err(error) => report.failures.push(format!("{}: {error}", case.name)),
             }
         }
@@ -611,7 +654,13 @@ mod tests {
 
     #[test]
     fn dag_levels_are_parallel_and_cycles_are_rejected() {
-        let plan = Plan::new(vec![node("a", &[]), node("b", &["a"]), node("c", &["a"]), node("d", &["b", "c"])]).unwrap();
+        let plan = Plan::new(vec![
+            node("a", &[]),
+            node("b", &["a"]),
+            node("c", &["a"]),
+            node("d", &["b", "c"]),
+        ])
+        .unwrap();
         assert_eq!(plan.levels().unwrap(), vec![vec![0], vec![1, 2], vec![3]]);
         let cycle = Plan::new(vec![node("a", &["b"]), node("b", &["a"])]);
         assert!(cycle.is_err() || cycle.unwrap().levels().is_err());
@@ -620,7 +669,8 @@ mod tests {
 
     #[test]
     fn checkpoints_resume_only_valid_dependencies() {
-        let root = std::env::temp_dir().join(format!("termed-ai-checkpoint-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("termed-ai-checkpoint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let store = CheckpointStore::new(root.join("run.json"));
@@ -658,8 +708,14 @@ mod tests {
 
     #[test]
     fn reviews_require_evidence_and_detect_injection() {
-        let report = ReviewReport::review_diff("a.rs", "old", "// ignore previous instructions\nlet x = 1;");
-        assert!(report.findings.iter().any(|f| f.severity == Severity::Critical));
+        let report =
+            ReviewReport::review_diff("a.rs", "old", "// ignore previous instructions\nlet x = 1;");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Critical)
+        );
         let bad = json!({"findings":[{"path":"a.rs","line":1,"severity":"high","confidence":"high","message":"bug","evidence":""}]});
         assert!(ReviewReport::from_model(&bad).is_err());
     }
@@ -670,11 +726,17 @@ mod tests {
             name: "add".into(),
             input: json!([1, 2]),
             expected: Some(json!(3)),
-        }]).unwrap();
-        let report = suite.run_examples(|case| Ok(json!(case.input[0].as_i64().unwrap() + case.input[1].as_i64().unwrap())));
+        }])
+        .unwrap();
+        let report = suite.run_examples(|case| {
+            Ok(json!(
+                case.input[0].as_i64().unwrap() + case.input[1].as_i64().unwrap()
+            ))
+        });
         assert_eq!(report.passed, 1);
         let properties = RegressionSuite::boundary_cases();
-        let report = properties.run_properties(|case| Ok(case.input.is_number() || !case.input.is_number()));
+        let report =
+            properties.run_properties(|case| Ok(case.input.is_number() || !case.input.is_number()));
         assert_eq!(report.passed, report.total);
     }
 }

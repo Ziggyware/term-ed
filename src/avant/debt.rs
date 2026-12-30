@@ -23,12 +23,7 @@ pub struct DebtItem {
 }
 
 impl DebtItem {
-    pub fn new(
-        id: impl Into<String>,
-        principal: f32,
-        daily_rate: f32,
-        age_days: u64,
-    ) -> Self {
+    pub fn new(id: impl Into<String>, principal: f32, daily_rate: f32, age_days: u64) -> Self {
         Self {
             id: id.into(),
             principal: principal.max(0.0),

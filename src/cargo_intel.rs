@@ -14,13 +14,23 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CargoContext {
     /// Typing a dependency name (the key) in a dependencies table.
-    DependencyName { prefix: String },
+    DependencyName {
+        prefix: String,
+    },
     /// Typing a version string for `crate_name`.
-    Version { crate_name: String, prefix: String },
+    Version {
+        crate_name: String,
+        prefix: String,
+    },
     /// Typing inside `features = [...]` for `crate_name`.
-    Feature { crate_name: String, prefix: String },
+    Feature {
+        crate_name: String,
+        prefix: String,
+    },
     /// Cursor is on a dependency key (hover/diagnostics).
-    OnDependency { crate_name: String },
+    OnDependency {
+        crate_name: String,
+    },
     None,
 }
 
@@ -66,7 +76,8 @@ pub fn context_at(text: &str, line: usize, col: usize) -> CargoContext {
             let prefix = before.trim().trim_matches('"').to_string();
             return CargoContext::DependencyName { prefix };
         }
-        if before.contains("features") && before.matches('[').count() > before.matches(']').count() {
+        if before.contains("features") && before.matches('[').count() > before.matches(']').count()
+        {
             let prefix = before
                 .rsplit(['"', '\'', ',', '['])
                 .next()
@@ -82,13 +93,7 @@ pub fn context_at(text: &str, line: usize, col: usize) -> CargoContext {
             let prefix = before
                 .rsplit('"')
                 .nth(1)
-                .map(|_| {
-                    before
-                        .rsplit('"')
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                })
+                .map(|_| before.rsplit('"').next().unwrap_or("").to_string())
                 .unwrap_or_default();
             // Only when the cursor is inside a quoted string after '='.
             if before.matches('"').count() % 2 == 1 {
@@ -107,10 +112,16 @@ pub fn context_at(text: &str, line: usize, col: usize) -> CargoContext {
         .or_else(|| section.strip_prefix("build-dependencies."))
     {
         let name = name.trim_matches('"').to_string();
-        if before.contains("features") && before.matches('[').count() > before.matches(']').count() {
+        if before.contains("features") && before.matches('[').count() > before.matches(']').count()
+        {
             return CargoContext::Feature {
                 crate_name: name,
-                prefix: before.rsplit(['"', ',', '[']).next().unwrap_or("").trim().into(),
+                prefix: before
+                    .rsplit(['"', ',', '['])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .into(),
             };
         }
         if before.trim_start().starts_with("version") && before.matches('"').count() % 2 == 1 {
@@ -223,7 +234,10 @@ pub fn registry_cache_packages(cargo_home: &Path) -> BTreeMap<String, Vec<String
                 let stem = file.strip_suffix(".crate").unwrap_or(&file);
                 // name-version: version starts at the last '-' followed by a digit.
                 if let Some(at) = stem.rfind('-')
-                    && stem[at + 1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+                    && stem[at + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_digit())
                 {
                     out.entry(stem[..at].to_string())
                         .or_default()
@@ -371,15 +385,16 @@ pub fn crate_info(
     let cache = index_cache_path(cache_dir, crate_name);
     let fresh = std::fs::metadata(&cache)
         .and_then(|m| m.modified())
-        .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age < ttl));
+        .is_ok_and(|t| {
+            SystemTime::now()
+                .duration_since(t)
+                .is_ok_and(|age| age < ttl)
+        });
     if fresh && let Ok(text) = std::fs::read_to_string(&cache) {
         return parse_index_lines(&text);
     }
     if allow_network {
-        let url = format!(
-            "https://index.crates.io/{}",
-            sparse_index_path(crate_name)
-        );
+        let url = format!("https://index.crates.io/{}", sparse_index_path(crate_name));
         let fetched = (|| -> Option<String> {
             use std::io::Read;
             let agent = ureq::Agent::config_builder()
@@ -445,24 +460,34 @@ pub fn cargo_diagnostics(
         }
         let line = lines
             .iter()
-            .position(|l| {
-                l.trim_start().starts_with(&name)
-                    && l.contains('=')
-            })
+            .position(|l| l.trim_start().starts_with(&name) && l.contains('='))
             .unwrap_or(0);
         if !known.is_empty()
             && !known.contains_key(&name)
             && crate_info(&name, cache_dir, Duration::from_secs(0), false).is_none()
         {
-            out.push((line, format!("unknown crate `{name}` (not in Cargo.lock, registry cache or index cache)")));
+            out.push((
+                line,
+                format!(
+                    "unknown crate `{name}` (not in Cargo.lock, registry cache or index cache)"
+                ),
+            ));
             continue;
         }
         if let Some(info) = crate_info(&name, cache_dir, Duration::from_secs(0), false) {
             let wanted = version.trim_start_matches(['^', '~', '=', '>', '<', ' ']);
             if !wanted.is_empty()
-                && !info.versions.iter().any(|v| v == wanted || v.starts_with(&format!("{wanted}.")))
+                && !info
+                    .versions
+                    .iter()
+                    .any(|v| v == wanted || v.starts_with(&format!("{wanted}.")))
             {
-                out.push((line, format!("crate `{name}` has no version matching `{version}` in the index cache")));
+                out.push((
+                    line,
+                    format!(
+                        "crate `{name}` has no version matching `{version}` in the index cache"
+                    ),
+                ));
             }
             for feature in &features {
                 if feature != "default" && !info.features.contains(feature) {

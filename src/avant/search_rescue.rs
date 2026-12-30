@@ -28,8 +28,7 @@ pub struct RescueSuggestion {
 }
 
 const STOPWORDS: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "for", "in", "is", "of", "on", "or",
-    "the", "to", "with",
+    "a", "an", "and", "are", "as", "at", "for", "in", "is", "of", "on", "or", "the", "to", "with",
 ];
 
 fn split_identifier(token: &str) -> Vec<String> {
@@ -63,17 +62,13 @@ fn singularize(token: &str) -> String {
     if let Some(stem) = token.strip_suffix("ies") {
         return format!("{stem}y");
     }
-    if token.ends_with("es") {
-        let stem = &token[..token.len() - 2];
-        if stem.ends_with(|c: char| matches!(c, 's' | 'x' | 'z'))
-            || stem.ends_with("ch")
-            || stem.ends_with("sh")
-        {
-            return stem.to_string();
-        }
+    if let Some(stem) = token.strip_suffix("es")
+        && (stem.ends_with(['s', 'x', 'z']) || stem.ends_with("ch") || stem.ends_with("sh"))
+    {
+        return stem.to_string();
     }
-    if token.ends_with('s') {
-        return token[..token.len() - 1].to_string();
+    if let Some(stem) = token.strip_suffix('s') {
+        return stem.to_string();
     }
     token.to_string()
 }
@@ -125,7 +120,10 @@ pub fn rescue(query: &str) -> Vec<RescueSuggestion> {
         );
     }
 
-    let singular: Vec<String> = tokens.iter().map(|t| singularize(&t.to_ascii_lowercase())).collect();
+    let singular: Vec<String> = tokens
+        .iter()
+        .map(|t| singularize(&t.to_ascii_lowercase()))
+        .collect();
     let singular_query = singular.join(" ");
     if singular_query != query {
         push_unique(
@@ -189,9 +187,12 @@ mod tests {
     #[test]
     fn camel_and_snake_identifiers_split() {
         let suggestions = rescue("SessionTokenValidator");
-        assert!(suggestions
-            .iter()
-            .any(|s| s.kind == RescueKind::SplitIdentifier && s.query == "session token validator"));
+        assert!(
+            suggestions
+                .iter()
+                .any(|s| s.kind == RescueKind::SplitIdentifier
+                    && s.query == "session token validator")
+        );
         let snake = rescue("session_token");
         assert!(snake.iter().any(|s| s.query == "session token"));
     }
@@ -208,6 +209,10 @@ mod tests {
     fn empty_and_tiny_queries_are_safe() {
         assert!(rescue("  ").is_empty());
         // A 2-char query gets no prefix rescue.
-        assert!(rescue("ab").iter().all(|s| s.kind != RescueKind::PrefixSearch));
+        assert!(
+            rescue("ab")
+                .iter()
+                .all(|s| s.kind != RescueKind::PrefixSearch)
+        );
     }
 }

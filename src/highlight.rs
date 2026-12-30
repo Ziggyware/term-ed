@@ -71,10 +71,12 @@ fn modeline_syntax(first_line: &str) -> Option<&'static SyntaxReference> {
     let tokens: Vec<&str> = normalized.split_whitespace().collect();
     for pair in tokens.windows(2) {
         let key = pair[0].trim_matches(|c| matches!(c, '#' | '/' | '*' | '-'));
-        if matches!(key.to_ascii_lowercase().as_str(), "ft" | "filetype" | "syntax" | "mode") {
-            if let Some(syntax) = syntax_named(ss, pair[1]) {
-                return Some(syntax);
-            }
+        if matches!(
+            key.to_ascii_lowercase().as_str(),
+            "ft" | "filetype" | "syntax" | "mode"
+        ) && let Some(syntax) = syntax_named(ss, pair[1])
+        {
+            return Some(syntax);
         }
     }
     None
@@ -97,12 +99,16 @@ pub fn detect_syntax(path: Option<&std::path::Path>, first_line: &str) -> &'stat
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let lower_name = name.to_ascii_lowercase();
-        if let Some(s) = ss.find_syntax_by_extension(&name)
+        if let Some(s) = ss
+            .find_syntax_by_extension(&name)
             .or_else(|| ss.find_syntax_by_extension(&lower_name))
         {
             return s;
         }
-        if let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) {
+        if let Some(ext) = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        {
             if let Some(s) = ss.find_syntax_by_extension(&ext) {
                 return s;
             }
@@ -595,10 +601,7 @@ mod tests {
 
     #[test]
     fn vim_and_emacs_modelines_override_the_filename() {
-        assert_eq!(
-            detect_syntax(None, "# vim: set ft=python:").name,
-            "Python"
-        );
+        assert_eq!(detect_syntax(None, "# vim: set ft=python:").name, "Python");
         assert_eq!(
             detect_syntax(
                 Some(std::path::Path::new("x.rs")),
@@ -607,14 +610,14 @@ mod tests {
             .name,
             "JavaScript"
         );
-        assert_eq!(
-            detect_syntax(None, "# -*- mode: python -*-").name,
-            "Python"
-        );
+        assert_eq!(detect_syntax(None, "# -*- mode: python -*-").name, "Python");
         // A modeline-like string away from a comment header is not honored.
         assert_ne!(
-            detect_syntax(Some(std::path::Path::new("x.rs")), "let s = \"vim: set ft=python:\";")
-                .name,
+            detect_syntax(
+                Some(std::path::Path::new("x.rs")),
+                "let s = \"vim: set ft=python:\";"
+            )
+            .name,
             "Python"
         );
     }

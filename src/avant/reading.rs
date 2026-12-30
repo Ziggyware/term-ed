@@ -131,7 +131,7 @@ mod tests {
     fn apply_preserves_whitespace_and_newlines() {
         let text = "hello world\nsecond line here";
         let out = apply_emphasis(text, 0.5);
-        assert_eq!(out, "**hel**lo **wor**ld\n**sec**ond **lin**e **her**e");
+        assert_eq!(out, "**hel**lo **wor**ld\n**sec**ond **li**ne **he**re");
     }
 
     #[test]

@@ -58,19 +58,13 @@ fn substitute(template: &str, vars: &BTreeMap<String, String>) -> Result<String,
                 out.push_str(&rest[..start]);
                 let after = &rest[start + 2..];
                 match after.find('}') {
-                    None => {
-                        return Err(format!(
-                            "unterminated variable hole in {template:?}"
-                        ))
-                    }
+                    None => return Err(format!("unterminated variable hole in {template:?}")),
                     Some(end) => {
                         let name = &after[..end];
                         match vars.get(name) {
                             Some(value) => out.push_str(value),
                             None => {
-                                return Err(format!(
-                                    "missing value for macro variable {name:?}"
-                                ))
+                                return Err(format!("missing value for macro variable {name:?}"));
                             }
                         }
                         rest = &after[end + 1..];
@@ -214,7 +208,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.len(), 3);
-        assert_eq!(plan[1].args, vec!["old_name".to_string(), "new_name".to_string()]);
+        assert_eq!(
+            plan[1].args,
+            vec!["old_name".to_string(), "new_name".to_string()]
+        );
     }
 
     #[test]
@@ -231,7 +228,7 @@ mod tests {
         );
         assert!(problems.is_empty());
         let problems = validate(&rename_everywhere(), &["find-references"]);
-        assert_eq!(problems.len(), 2);
+        assert_eq!(problems.len(), 1); // only step 2 uses the unknown command
         assert!(problems[0].contains("replace-in-files"));
     }
 

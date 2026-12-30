@@ -180,7 +180,11 @@ mod tests {
     fn thermostat_holds_ambient_during_deep_typing() {
         let mut t = Thermostat::new();
         t.push(Notice::new("build", Urgency::Ambient, "build passed"));
-        t.push(Notice::new("agent", Urgency::Normal, "agent finished a step"));
+        t.push(Notice::new(
+            "agent",
+            Urgency::Normal,
+            "agent finished a step",
+        ));
         t.push(Notice::new("security", Urgency::Urgent, "approval needed"));
         let released = t.release(Activity::DeepTyping);
         assert_eq!(released.len(), 1);
@@ -206,9 +210,15 @@ mod tests {
     #[test]
     fn flow_classification_reads_rhythm() {
         assert_eq!(classify_flow(&[]), FlowState::Away);
-        assert_eq!(classify_flow(&[100, 110, 95, 105, 100]), FlowState::DeepFlow);
+        assert_eq!(
+            classify_flow(&[100, 110, 95, 105, 100]),
+            FlowState::DeepFlow
+        );
         assert_eq!(classify_flow(&[900, 1100, 800, 1000]), FlowState::Steady);
-        assert_eq!(classify_flow(&[100, 900, 120, 1400, 90]), FlowState::Hesitant);
+        assert_eq!(
+            classify_flow(&[100, 900, 120, 1400, 90]),
+            FlowState::Hesitant
+        );
         assert_eq!(classify_flow(&[100, 100, 100, 9_000]), FlowState::Away);
     }
 

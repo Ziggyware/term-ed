@@ -41,7 +41,8 @@ const WEEKDAYS: &[&str] = &[
 
 fn find_owner(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
-        let token = token.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'));
+        let token =
+            token.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'));
         if let Some(name) = token.strip_prefix('@')
             && !name.is_empty()
         {
@@ -74,7 +75,10 @@ fn find_due(text: &str) -> Option<String> {
         if bytes.len() == 10
             && bytes[4] == '-'
             && bytes[7] == '-'
-            && bytes.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
         {
             return Some(token.to_string());
         }
@@ -94,9 +98,16 @@ fn classify(text: &str) -> ExtractKind {
     if trimmed.ends_with('?') || starts_question {
         return ExtractKind::Question;
     }
-    if ["decided", "decision:", "agreed", "going with", "we ship", "will ship"]
-        .iter()
-        .any(|marker| lower.contains(marker))
+    if [
+        "decided",
+        "decision:",
+        "agreed",
+        "going with",
+        "we ship",
+        "will ship",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
     {
         return ExtractKind::Decision;
     }
@@ -104,8 +115,8 @@ fn classify(text: &str) -> ExtractKind {
         .iter()
         .any(|marker| lower.contains(marker))
         || [
-            "add", "fix", "write", "send", "update", "check", "book", "prepare", "draft",
-            "review", "ship",
+            "add", "fix", "write", "send", "update", "check", "book", "prepare", "draft", "review",
+            "ship",
         ]
         .iter()
         .any(|verb| trimmed.starts_with(&format!("{verb} ")))
@@ -125,7 +136,10 @@ pub fn extract(transcript: &str) -> Vec<ExtractedItem> {
             continue;
         }
         let (speaker, text) = match line.split_once(':') {
-            Some((who, rest)) if !who.is_empty() && who.len() <= 40 && !who.contains(' ') || who.split_whitespace().count() <= 3 => {
+            Some((who, rest))
+                if !who.is_empty() && who.len() <= 40 && !who.contains(' ')
+                    || who.split_whitespace().count() <= 3 =>
+            {
                 (who.trim().to_string(), rest.trim().to_string())
             }
             _ => (String::new(), line.to_string()),
@@ -190,7 +204,11 @@ mod tests {
     fn actionable_filters_to_tasks_and_questions() {
         let items = actionable(sample());
         assert_eq!(items.len(), 3);
-        assert!(items.iter().all(|i| i.kind == ExtractKind::Task || i.kind == ExtractKind::Question));
+        assert!(
+            items
+                .iter()
+                .all(|i| i.kind == ExtractKind::Task || i.kind == ExtractKind::Question)
+        );
     }
 
     #[test]

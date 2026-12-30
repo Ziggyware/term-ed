@@ -694,8 +694,7 @@ pub fn call(app: &mut App, options: &AgentConfig, name: &str, args: &Value) -> T
                         "matches": matches,
                     }));
                 }
-                let text =
-                    std::fs::read_to_string(&resolved).map_err(|e| e.to_string())?;
+                let text = std::fs::read_to_string(&resolved).map_err(|e| e.to_string())?;
                 let matches =
                     collect_grep_matches(&re, text.lines().map(Cow::Borrowed), max_results);
                 return Ok(json!({
@@ -871,7 +870,9 @@ pub fn call(app: &mut App, options: &AgentConfig, name: &str, args: &Value) -> T
                         .take_while(|c| c.is_alphanumeric() || *c == '_')
                         .collect();
                     if word.is_empty() {
-                        return Err("No symbol at that position and no language server available".into());
+                        return Err(
+                            "No symbol at that position and no language server available".into(),
+                        );
                     }
                     let defs = crate::code_intel::definitions(&text, &word);
                     Ok(json!({
@@ -971,14 +972,8 @@ pub fn call(app: &mut App, options: &AgentConfig, name: &str, args: &Value) -> T
                 return Err("Agent is read-only".into());
             }
             let path = workspace_path(&app.explorer.root, s("path"))?;
-            let old_text = args
-                .get("old_text")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let new_text = args
-                .get("new_text")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let old_text = args.get("old_text").and_then(Value::as_str).unwrap_or("");
+            let new_text = args.get("new_text").and_then(Value::as_str).unwrap_or("");
             let save = args.get("save").and_then(Value::as_bool).unwrap_or(true);
             if old_text.is_empty() {
                 return Err("old_text must not be empty".into());

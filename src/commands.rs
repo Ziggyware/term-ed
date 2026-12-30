@@ -271,12 +271,18 @@ const MENU_KEYS: &[(char, Command)] = &[
 ];
 
 pub(crate) fn menu_command(letter: char) -> Option<Command> {
-    MENU_KEYS.iter().find(|(key, _)| *key == letter).map(|&(_, cmd)| cmd)
+    MENU_KEYS
+        .iter()
+        .find(|(key, _)| *key == letter)
+        .map(|&(_, cmd)| cmd)
 }
 
 pub(crate) fn menu_letter(index: usize) -> Option<char> {
     let cmd = COMMANDS.get(index)?.cmd;
-    MENU_KEYS.iter().find(|(_, action)| *action == cmd).map(|&(key, _)| key)
+    MENU_KEYS
+        .iter()
+        .find(|(_, action)| *action == cmd)
+        .map(|&(key, _)| key)
 }
 
 #[cfg(test)]
@@ -297,8 +303,10 @@ mod tests {
             Command::AgentStop,
             Command::ToggleTerminalDock,
         ];
-        assert!(contextual
-            .iter()
-            .all(|cmd| !COMMANDS.iter().any(|entry| entry.cmd == *cmd)));
+        assert!(
+            contextual
+                .iter()
+                .all(|cmd| !COMMANDS.iter().any(|entry| entry.cmd == *cmd))
+        );
     }
 }

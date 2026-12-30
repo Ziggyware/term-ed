@@ -71,11 +71,7 @@ pub struct Invariant {
 /// nonzero, positivity — all could break on the next run) and 1.0
 /// for exact constants/relations seen without exception... in
 /// practice all are reported with their support so hosts can rank.
-pub fn mine(
-    samples: &[Sample],
-    pair_samples: &[PairSample],
-    min_support: usize,
-) -> Vec<Invariant> {
+pub fn mine(samples: &[Sample], pair_samples: &[PairSample], min_support: usize) -> Vec<Invariant> {
     let min_support = min_support.max(1);
     let mut out: Vec<Invariant> = Vec::new();
 
@@ -103,10 +99,7 @@ pub fn mine(
             });
             continue;
         }
-        let (min, max) = (
-            *values.iter().min().unwrap(),
-            *values.iter().max().unwrap(),
-        );
+        let (min, max) = (*values.iter().min().unwrap(), *values.iter().max().unwrap());
         out.push(Invariant {
             point: point.clone(),
             subject: var.clone(),
@@ -148,11 +141,17 @@ pub fn mine(
         }
         let confidence = n as f32 / (n as f32 + 1.0);
         let kinds: Vec<InvariantKind> = if values.iter().all(|(l, r)| l == r) {
-            vec![InvariantKind::AlwaysEqual { other: right.clone() }]
+            vec![InvariantKind::AlwaysEqual {
+                other: right.clone(),
+            }]
         } else if values.iter().all(|(l, r)| l < r) {
-            vec![InvariantKind::AlwaysLess { other: right.clone() }]
+            vec![InvariantKind::AlwaysLess {
+                other: right.clone(),
+            }]
         } else if values.iter().all(|(l, r)| l <= r) {
-            vec![InvariantKind::AlwaysLessOrEqual { other: right.clone() }]
+            vec![InvariantKind::AlwaysLessOrEqual {
+                other: right.clone(),
+            }]
         } else {
             Vec::new()
         };
@@ -201,9 +200,11 @@ mod tests {
         ];
         let mined = mine(&samples, &[], 2);
         assert!(mined.iter().any(|i| i.kind == InvariantKind::Constant(80)));
-        assert!(mined
-            .iter()
-            .any(|i| i.kind == InvariantKind::Range { min: 3, max: 9 }));
+        assert!(
+            mined
+                .iter()
+                .any(|i| i.kind == InvariantKind::Range { min: 3, max: 9 })
+        );
         assert!(mined.iter().any(|i| i.kind == InvariantKind::Positive));
         assert!(mined.iter().any(|i| i.kind == InvariantKind::NonZero));
         // Below min_support: not mined.
@@ -222,19 +223,26 @@ mod tests {
             })
             .collect();
         let mined = mine(&[], &pairs, 2);
-        assert!(mined
-            .iter()
-            .any(|i| i.kind == InvariantKind::AlwaysLess { other: "len".into() }));
+        assert!(mined.iter().any(|i| i.kind
+            == InvariantKind::AlwaysLess {
+                other: "len".into()
+            }));
     }
 
     #[test]
     fn zero_crossing_suppresses_nonzero_and_positive() {
-        let samples = vec![sample("p", "v", -2), sample("p", "v", 0), sample("p", "v", 5)];
+        let samples = vec![
+            sample("p", "v", -2),
+            sample("p", "v", 0),
+            sample("p", "v", 5),
+        ];
         let mined = mine(&samples, &[], 2);
         assert!(!mined.iter().any(|i| i.kind == InvariantKind::NonZero));
         assert!(!mined.iter().any(|i| i.kind == InvariantKind::Positive));
-        assert!(mined
-            .iter()
-            .any(|i| i.kind == InvariantKind::Range { min: -2, max: 5 }));
+        assert!(
+            mined
+                .iter()
+                .any(|i| i.kind == InvariantKind::Range { min: -2, max: 5 })
+        );
     }
 }

@@ -109,6 +109,9 @@ mod tests {
     fn prediction_set_filters_candidates() {
         let set = ConformalSet::calibrate(&scores_1_to_10(), 0.5);
         let candidates = [("safe", 3.0), ("risky", 9.0), ("borderline", 6.0)];
-        assert_eq!(prediction_set(&candidates, &set), vec!["safe", "borderline"]);
+        assert_eq!(
+            prediction_set(&candidates, &set),
+            vec!["safe", "borderline"]
+        );
     }
 }

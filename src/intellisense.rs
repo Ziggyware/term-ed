@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::KeyCode;
@@ -15,9 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Focus, Palette, PaletteMode, ToastKind};
 use crate::document::Selection;
-use crate::lsp::{
-    CompletionItem, Diagnostic, Location, LspClient, LspEvent, TextEdit,
-};
+use crate::lsp::{CompletionItem, Diagnostic, Location, LspClient, LspEvent, TextEdit};
 
 #[derive(Clone, Debug)]
 pub struct SemanticToken {
@@ -53,19 +51,41 @@ pub enum ListAction {
 }
 
 enum Pending {
-    Completion { path: PathBuf, line: usize, prefix_start: usize, prefix: String, manual: bool },
-    Hover { line: usize, col: usize },
+    Completion {
+        path: PathBuf,
+        line: usize,
+        prefix_start: usize,
+        prefix: String,
+        manual: bool,
+    },
+    Hover {
+        line: usize,
+        col: usize,
+    },
     Signature,
-    Definition { word: String },
-    References { word: String },
+    Definition {
+        word: String,
+    },
+    References {
+        word: String,
+    },
     Rename,
     CodeActions,
-    Format { path: PathBuf, save_after: bool },
+    Format {
+        path: PathBuf,
+        save_after: bool,
+    },
     Symbols,
     WorkspaceSymbols,
-    Inlay { path: PathBuf },
-    Semantic { path: PathBuf },
-    ResolveCompletion { index: usize },
+    Inlay {
+        path: PathBuf,
+    },
+    Semantic {
+        path: PathBuf,
+    },
+    ResolveCompletion {
+        index: usize,
+    },
 }
 
 struct OpenDoc {
@@ -210,7 +230,9 @@ impl App {
         match LspClient::spawn(language, command, root, config, self.lsp.events_tx.clone()) {
             Ok(client) => {
                 self.lsp.status = format!("{language} server starting…");
-                self.lsp.clients.insert(language.to_string(), client.clone());
+                self.lsp
+                    .clients
+                    .insert(language.to_string(), client.clone());
                 Some(client)
             }
             Err(_) => {
@@ -239,7 +261,10 @@ impl App {
             self.cargo_diagnostics_refresh(path);
             return;
         };
-        let Some(editor) = self.editors.iter().find(|e| e.doc.path.as_deref() == Some(path))
+        let Some(editor) = self
+            .editors
+            .iter()
+            .find(|e| e.doc.path.as_deref() == Some(path))
         else {
             return;
         };
@@ -300,7 +325,10 @@ impl App {
     /// Send didChange for one document if its text changed (incremental
     /// single-range diff when the server supports it, else full text).
     fn lsp_flush_change(&mut self, path: &Path, force: bool) {
-        let Some(editor) = self.editors.iter().find(|e| e.doc.path.as_deref() == Some(path))
+        let Some(editor) = self
+            .editors
+            .iter()
+            .find(|e| e.doc.path.as_deref() == Some(path))
         else {
             return;
         };
@@ -363,7 +391,12 @@ impl App {
             .unwrap_or(0);
         if config.inlay_hints && client.supports("inlayHintProvider") {
             let tag = self.lsp.next_tag("inlay");
-            self.lsp.pending.insert(tag.clone(), Pending::Inlay { path: path.to_path_buf() });
+            self.lsp.pending.insert(
+                tag.clone(),
+                Pending::Inlay {
+                    path: path.to_path_buf(),
+                },
+            );
             client.request_async(
                 &tag,
                 "textDocument/inlayHint",
@@ -376,7 +409,12 @@ impl App {
         }
         if config.semantic_tokens && client.supports("semanticTokensProvider") {
             let tag = self.lsp.next_tag("semantic");
-            self.lsp.pending.insert(tag.clone(), Pending::Semantic { path: path.to_path_buf() });
+            self.lsp.pending.insert(
+                tag.clone(),
+                Pending::Semantic {
+                    path: path.to_path_buf(),
+                },
+            );
             client.request_async(
                 &tag,
                 "textDocument/semanticTokens/full",
@@ -421,11 +459,10 @@ impl App {
                     self.lsp
                         .restarts
                         .insert(server.clone(), (count, Instant::now() + backoff));
-                    self.lsp.status = format!("{server} server crashed ({reason}); built-in fallback");
+                    self.lsp.status =
+                        format!("{server} server crashed ({reason}); built-in fallback");
                     // Open docs must re-open on the restarted server.
-                    self.lsp
-                        .open_docs
-                        .retain(|_, doc| doc.language != server);
+                    self.lsp.open_docs.retain(|_, doc| doc.language != server);
                 }
                 LspEvent::Notification { method, params, .. } => {
                     self.lsp_notification(&method, &params);
@@ -513,7 +550,10 @@ impl App {
     fn cargo_diagnostics_refresh(&mut self, path: &Path) {
         if path.file_name().is_some_and(|n| n == "Cargo.toml")
             && self.lsp_config().cargo_completion
-            && let Some(editor) = self.editors.iter().find(|e| e.doc.path.as_deref() == Some(path))
+            && let Some(editor) = self
+                .editors
+                .iter()
+                .find(|e| e.doc.path.as_deref() == Some(path))
         {
             let text = editor.doc.rope.to_string();
             let root = crate::lsp::find_root(path, "toml", &self.explorer.root);
@@ -575,11 +615,7 @@ fn incremental_change(old: &str, new: &str, encoding: &str) -> Vec<Value> {
                 line_start = i + 1;
             }
         }
-        let line_text: String = text
-            .lines()
-            .nth(line)
-            .unwrap_or("")
-            .to_string();
+        let line_text: String = text.lines().nth(line).unwrap_or("").to_string();
         (
             line,
             crate::lsp::char_col_to_lsp(&line_text, char_idx - line_start, encoding),
@@ -708,10 +744,8 @@ impl App {
         };
         match &context {
             crate::cargo_intel::CargoContext::DependencyName { prefix } => {
-                let known = crate::cargo_intel::known_crates(
-                    &root,
-                    &crate::cargo_intel::cargo_home(),
-                );
+                let known =
+                    crate::cargo_intel::known_crates(&root, &crate::cargo_intel::cargo_home());
                 for (name, versions) in known
                     .iter()
                     .filter(|(name, _)| name.starts_with(prefix.as_str()))
@@ -734,16 +768,12 @@ impl App {
                 }
             }
             crate::cargo_intel::CargoContext::Version { crate_name, prefix } => {
-                let mut versions: Vec<String> = crate::cargo_intel::known_crates(
-                    &root,
-                    &crate::cargo_intel::cargo_home(),
-                )
-                .get(crate_name)
-                .cloned()
-                .unwrap_or_default();
-                if let Some(info) =
-                    crate::cargo_intel::crate_info(crate_name, &cache, ttl, true)
-                {
+                let mut versions: Vec<String> =
+                    crate::cargo_intel::known_crates(&root, &crate::cargo_intel::cargo_home())
+                        .get(crate_name)
+                        .cloned()
+                        .unwrap_or_default();
+                if let Some(info) = crate::cargo_intel::crate_info(crate_name, &cache, ttl, true) {
                     for v in info.versions {
                         if !versions.contains(&v) {
                             versions.push(v);
@@ -756,20 +786,26 @@ impl App {
                     .filter(|v| v.starts_with(prefix.as_str()))
                     .take(config.completion_max_items)
                 {
-                    push(version.clone(), format!("{crate_name} version"), version.clone());
+                    push(
+                        version.clone(),
+                        format!("{crate_name} version"),
+                        version.clone(),
+                    );
                 }
             }
             crate::cargo_intel::CargoContext::Feature { crate_name, prefix } => {
-                if let Some(info) =
-                    crate::cargo_intel::crate_info(crate_name, &cache, ttl, true)
-                {
+                if let Some(info) = crate::cargo_intel::crate_info(crate_name, &cache, ttl, true) {
                     for feature in info
                         .features
                         .iter()
                         .filter(|f| f.starts_with(prefix.as_str()))
                         .take(config.completion_max_items)
                     {
-                        push(feature.clone(), format!("{crate_name} feature"), feature.clone());
+                        push(
+                            feature.clone(),
+                            format!("{crate_name} feature"),
+                            feature.clone(),
+                        );
                     }
                 }
             }
@@ -812,7 +848,9 @@ impl App {
             return;
         };
         let tag = self.lsp.next_tag("hover");
-        self.lsp.pending.insert(tag.clone(), Pending::Hover { line, col });
+        self.lsp
+            .pending
+            .insert(tag.clone(), Pending::Hover { line, col });
         client.request_async(&tag, "textDocument/hover", params);
     }
 
@@ -856,11 +894,8 @@ impl App {
                     info.features.join(", ")
                 ));
             }
-        } else if let Some(versions) = crate::cargo_intel::known_crates(
-            &root,
-            &crate::cargo_intel::cargo_home(),
-        )
-        .get(&name)
+        } else if let Some(versions) =
+            crate::cargo_intel::known_crates(&root, &crate::cargo_intel::cargo_home()).get(&name)
             && let Some(latest) = versions.last()
         {
             text_out.push_str(&format!("\nin lock/cache: {latest}"));
@@ -903,9 +938,13 @@ impl App {
         };
         let tag = self.lsp.next_tag("nav");
         let pending = if method.ends_with("references") {
-            Pending::References { word: word.to_string() }
+            Pending::References {
+                word: word.to_string(),
+            }
         } else {
-            Pending::Definition { word: word.to_string() }
+            Pending::Definition {
+                word: word.to_string(),
+            }
         };
         self.lsp.pending.insert(tag.clone(), pending);
         let mut params = params;
@@ -1022,7 +1061,9 @@ impl App {
             return;
         };
         let tag = self.lsp.next_tag("wsymbols");
-        self.lsp.pending.insert(tag.clone(), Pending::WorkspaceSymbols);
+        self.lsp
+            .pending
+            .insert(tag.clone(), Pending::WorkspaceSymbols);
         client.request_async(&tag, "workspace/symbol", json!({"query": query}));
     }
 
@@ -1160,24 +1201,27 @@ impl App {
 
     /// Preview a workspace edit as a list; first row applies it. Files
     /// are opened in editors so every change is undoable.
-    fn lsp_preview_workspace_edit(
-        &mut self,
-        edits: Vec<(String, Vec<TextEdit>)>,
-        title: &str,
-    ) {
+    fn lsp_preview_workspace_edit(&mut self, edits: Vec<(String, Vec<TextEdit>)>, title: &str) {
         let total: usize = edits.iter().map(|(_, e)| e.len()).sum();
         if total == 0 {
             self.toast("No edits returned", ToastKind::Info);
             return;
         }
-        let mut items = vec![format!("Apply {title}: {total} edit(s) in {} file(s)", edits.len())];
+        let mut items = vec![format!(
+            "Apply {title}: {total} edit(s) in {} file(s)",
+            edits.len()
+        )];
         let mut hints = vec!["Opens each file; undo per file".to_string()];
         let mut actions = vec![ListAction::ApplyWorkspaceEdit(edits.clone())];
         for (uri, file_edits) in &edits {
             if let Some(path) = crate::lsp::uri_to_path(uri) {
                 let rel = crate::search::relative(&self.explorer.root, &path);
                 for edit in file_edits.iter().take(50) {
-                    items.push(format!("{rel}:{}  {}", edit.line + 1, edit.new_text.lines().next().unwrap_or("")));
+                    items.push(format!(
+                        "{rel}:{}  {}",
+                        edit.line + 1,
+                        edit.new_text.lines().next().unwrap_or("")
+                    ));
                     hints.push(String::new());
                     actions.push(ListAction::Location(path.clone(), edit.line, edit.col));
                 }
@@ -1228,7 +1272,9 @@ pub fn apply_text_edits(
     sorted.sort_by_key(|e| (std::cmp::Reverse(e.line), std::cmp::Reverse(e.col)));
     let mut applied = 0;
     for edit in sorted {
-        let start_line = editor.doc.line_str(edit.line.min(editor.doc.len_lines().saturating_sub(1)));
+        let start_line = editor
+            .doc
+            .line_str(edit.line.min(editor.doc.len_lines().saturating_sub(1)));
         let end_line = editor
             .doc
             .line_str(edit.end_line.min(editor.doc.len_lines().saturating_sub(1)));
@@ -1265,10 +1311,7 @@ impl App {
                     Ok(value) => value,
                     Err(err) => {
                         if manual {
-                            self.toast(
-                                &format!("Completion failed: {err}"),
-                                ToastKind::Error,
-                            );
+                            self.toast(format!("Completion failed: {err}"), ToastKind::Error);
                         }
                         return;
                     }
@@ -1278,10 +1321,7 @@ impl App {
                 if items.is_empty() {
                     self.lsp.completion = None;
                     if manual {
-                        self.toast(
-                            "No completions at this position",
-                            ToastKind::Info,
-                        );
+                        self.toast("No completions at this position", ToastKind::Info);
                     }
                     return;
                 }
@@ -1303,10 +1343,8 @@ impl App {
                     && let Some(state) = &mut self.lsp.completion
                     && let Some(item) = state.items.get_mut(index)
                 {
-                    let resolved = crate::lsp::parse_completion_items(
-                        &Value::Array(vec![value]),
-                        1,
-                    );
+                    let resolved =
+                        crate::lsp::parse_completion_items(&Value::Array(vec![value]), 1);
                     if let Some(resolved) = resolved.into_iter().next() {
                         if !resolved.documentation.is_empty() {
                             item.documentation = resolved.documentation;
@@ -1382,10 +1420,7 @@ impl App {
                         .get("title")
                         .and_then(Value::as_str)
                         .unwrap_or("action");
-                    let kind = action
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
+                    let kind = action.get("kind").and_then(Value::as_str).unwrap_or("");
                     items.push(title.to_string());
                     hints.push(kind.to_string());
                     list.push(ListAction::CodeAction(action.clone()));
@@ -1429,11 +1464,7 @@ impl App {
                 let (items, hints, actions): (Vec<_>, Vec<_>, Vec<_>) = rows
                     .into_iter()
                     .map(|(name, kind, line, col)| {
-                        (
-                            name,
-                            kind,
-                            ListAction::Location(path.clone(), line, col),
-                        )
+                        (name, kind, ListAction::Location(path.clone(), line, col))
                     })
                     .collect();
                 self.open_lsp_list(items, hints, actions);
@@ -1456,10 +1487,7 @@ impl App {
                         && let Some(path) = crate::lsp::uri_to_path(&loc.uri)
                     {
                         items.push(name.to_string());
-                        hints.push(
-                            crate::search::relative(&self.explorer.root, &path)
-                                .to_string(),
-                        );
+                        hints.push(crate::search::relative(&self.explorer.root, &path).to_string());
                         actions.push(ListAction::Location(path, loc.line, loc.col));
                     }
                 }
@@ -1622,8 +1650,8 @@ impl App {
                 if let Some(state) = &mut self.lsp.completion
                     && !state.filtered.is_empty()
                 {
-                    state.selected = (state.selected + state.filtered.len() - 1)
-                        % state.filtered.len();
+                    state.selected =
+                        (state.selected + state.filtered.len() - 1) % state.filtered.len();
                 }
                 self.lsp_resolve_selected();
                 true
@@ -1686,8 +1714,7 @@ impl App {
             {
                 // Debounce: coalesce a burst of keystrokes into one
                 // request, fired from lsp_poll.
-                self.lsp.completion_due =
-                    Some(Instant::now() + Duration::from_millis(60));
+                self.lsp.completion_due = Some(Instant::now() + Duration::from_millis(60));
             }
         }
     }
@@ -1719,7 +1746,10 @@ impl App {
             let line_text = editor.doc.line_str(edit.line);
             let sc = crate::lsp::lsp_col_to_char(&line_text, edit.col, "utf-16");
             let ec = crate::lsp::lsp_col_to_char(&line_text, edit.end_col, "utf-16");
-            (editor.doc.idx(edit.line, sc), editor.doc.idx(edit.end_line, ec))
+            (
+                editor.doc.idx(edit.line, sc),
+                editor.doc.idx(edit.end_line, ec),
+            )
         } else {
             (start, end)
         };
@@ -1794,10 +1824,7 @@ fn hover_text(value: &Value) -> Option<String> {
                 .iter()
                 .filter_map(|p| match p {
                     Value::String(s) => Some(s.clone()),
-                    Value::Object(o) => o
-                        .get("value")
-                        .and_then(Value::as_str)
-                        .map(String::from),
+                    Value::Object(o) => o.get("value").and_then(Value::as_str).map(String::from),
                     _ => None,
                 })
                 .collect::<Vec<_>>()

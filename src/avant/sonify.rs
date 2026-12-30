@@ -34,7 +34,9 @@ pub fn cue_for_depth(depth: usize) -> Cue {
     let octave = (depth / 5) as u8;
     let step = PENTATONIC[depth % 5];
     Cue {
-        midi: 60u8.saturating_add(octave.saturating_mul(12)).saturating_add(step),
+        midi: 60u8
+            .saturating_add(octave.saturating_mul(12))
+            .saturating_add(step),
         timbre: Timbre::Tone,
         duration_ms: 90,
     }

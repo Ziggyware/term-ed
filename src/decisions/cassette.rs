@@ -7,21 +7,11 @@ use crate::decisions::engine::DecisionEngine;
 use crate::decisions::types::{ChoiceResult, DecisionContext, NoulResult, ScoreResult};
 
 /// Serializable record for replay testing.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct DecisionCassette {
     pub noul_records: HashMap<String, NoulResult>,
     pub choice_records: HashMap<String, ChoiceResult<String>>,
     pub score_records: HashMap<String, ScoreResult>,
-}
-
-impl Default for DecisionCassette {
-    fn default() -> Self {
-        Self {
-            noul_records: HashMap::new(),
-            choice_records: HashMap::new(),
-            score_records: HashMap::new(),
-        }
-    }
 }
 
 /// Deterministic replay cassette backend for CI/CD and testing.
@@ -53,7 +43,11 @@ impl CassetteBackend {
 
 impl DecisionEngine for CassetteBackend {
     fn backend_name(&self) -> &'static str {
-        if self.recording { "cassette-recording" } else { "cassette-replay" }
+        if self.recording {
+            "cassette-recording"
+        } else {
+            "cassette-replay"
+        }
     }
 
     fn ask_noul(&self, question: &str, _ctx: &DecisionContext) -> Result<NoulResult> {
@@ -97,7 +91,8 @@ impl DecisionEngine for CassetteBackend {
                 confidence: 1.0,
                 rationale: Some("Cassette recorded selection".into()),
             };
-            lock.choice_records.insert(question.to_string(), res.clone());
+            lock.choice_records
+                .insert(question.to_string(), res.clone());
             return Ok(res);
         }
 

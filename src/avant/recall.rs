@@ -183,7 +183,11 @@ impl Deck {
         due.sort_by(|a, b| {
             a.due_day
                 .cmp(&b.due_day)
-                .then_with(|| a.ease.partial_cmp(&b.ease).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| {
+                    a.ease
+                        .partial_cmp(&b.ease)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .then_with(|| a.id.cmp(&b.id))
         });
         due

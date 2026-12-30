@@ -299,7 +299,7 @@ impl<M: CognitionModel> CognitionEngine<M> {
         let evidence = if pii_operation {
             if model_input
                 .get("evidence")
-                .is_some_and(|value| value.as_array().map_or(true, |items| !items.is_empty()))
+                .is_some_and(|value| value.as_array().is_none_or(|items| !items.is_empty()))
             {
                 return Err("CX-15 does not accept evidence records".into());
             }
@@ -496,11 +496,7 @@ fn unit_interval(value: f64) -> Result<(), String> {
     }
 }
 
-fn enum_field<'a>(
-    object: &'a Map<String, Value>,
-    key: &str,
-    allowed: &[&str],
-) -> Result<(), String> {
+fn enum_field(object: &Map<String, Value>, key: &str, allowed: &[&str]) -> Result<(), String> {
     let value = string_field(object, key)?;
     if allowed.contains(&value) {
         Ok(())

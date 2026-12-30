@@ -138,8 +138,18 @@ mod tests {
         let ranked = triage(&[readme, auth]);
         assert_eq!(ranked[0].path, "src/auth.rs");
         assert_eq!(ranked[0].band, RiskBand::Critical);
-        assert!(ranked[0].reasons.iter().any(|r| r.contains("security-sensitive")));
-        assert!(ranked[0].reasons.iter().any(|r| r.contains("no tests touched")));
+        assert!(
+            ranked[0]
+                .reasons
+                .iter()
+                .any(|r| r.contains("security-sensitive"))
+        );
+        assert!(
+            ranked[0]
+                .reasons
+                .iter()
+                .any(|r| r.contains("no tests touched"))
+        );
         assert_eq!(ranked[1].band, RiskBand::Low);
     }
 

@@ -33,17 +33,14 @@ pub const PLASMA_STOPS: [Rgb; 5] = [
     (255, 214, 64),
 ];
 /// Copper ramp: dark bronze → copper → rose gold → champagne.
-pub const COPPER_STOPS: [Rgb; 4] = [
-    (26, 12, 6),
-    (122, 54, 16),
-    (196, 116, 52),
-    (255, 196, 110),
-];
+pub const COPPER_STOPS: [Rgb; 4] = [(26, 12, 6), (122, 54, 16), (196, 116, 52), (255, 196, 110)];
 /// Title stamped into the copper header bar.
 pub const LUXE_TITLE: &str = "✦ 32K ULTRA LUXE ✦";
 
 fn lerp(a: u8, b: u8, t: f64) -> u8 {
-    (a as f64 + (b as f64 - a as f64) * t).round().clamp(0.0, 255.0) as u8
+    (a as f64 + (b as f64 - a as f64) * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
 }
 
 /// Scale a colour by `factor` (clamped to 0..1).
@@ -156,9 +153,9 @@ pub fn sparkle_suffix(width: usize, tick: f64, seed: u64) -> String {
     for col in 0..width {
         let cell = (col as i64 + scroll).rem_euclid(1_000_003) as u64;
         let h = splitmix(seed ^ cell.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        out.push(if h % 23 == 0 {
+        out.push(if h.is_multiple_of(23) {
             '✦'
-        } else if h % 29 == 0 {
+        } else if h.is_multiple_of(29) {
             '✧'
         } else {
             ' '
@@ -188,8 +185,15 @@ mod tests {
     #[test]
     fn chrome_sheen_sweeps_the_row() {
         let row: Vec<Rgb> = (0..24).map(|x| chrome_color(1.0, x)).collect();
-        assert!(row.windows(2).any(|w| w[0] != w[1]), "highlight must vary along x");
-        assert_ne!(chrome_color(1.0, 4), chrome_color(3.0, 4), "band must move with tick");
+        assert!(
+            row.windows(2).any(|w| w[0] != w[1]),
+            "highlight must vary along x"
+        );
+        assert_ne!(
+            chrome_color(1.0, 4),
+            chrome_color(3.0, 4),
+            "band must move with tick"
+        );
         assert_eq!(chrome_color(2.5, 9), chrome_color(2.5, 9), "deterministic");
     }
 
@@ -199,7 +203,10 @@ mod tests {
         let b: Vec<Rgb> = (0..8).map(|y| copper_color(2.0, 3, y)).collect();
         assert_ne!(a, b, "copper list must scroll with tick");
         assert_eq!(copper_color(1.25, 5, 5), copper_color(1.25, 5, 5));
-        assert!(a.iter().any(|c| c.0 > 100), "a bright band core exists: {a:?}");
+        assert!(
+            a.iter().any(|c| c.0 > 100),
+            "a bright band core exists: {a:?}"
+        );
     }
 
     #[test]

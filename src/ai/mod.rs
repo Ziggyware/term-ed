@@ -28,7 +28,7 @@ pub use planning::{
     review_prompt,
 };
 pub use runtime::{
-    AdaptiveSampler, Conversation, ConversationStore, Consensus, ConsensusResolver, EvalCase,
+    AdaptiveSampler, Consensus, ConsensusResolver, Conversation, ConversationStore, EvalCase,
     EvalHarness, EvalObservation, EvalReport, ModelProfile, ModelRouter, Proposal, RouteDecision,
     RoutingRequest, SamplingConfig,
 };
@@ -46,8 +46,7 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(windows))]
 fn replace_file(temporary: &Path, path: &Path) -> Result<(), String> {
-    std::fs::rename(temporary, path)
-        .map_err(|e| format!("cannot replace {}: {e}", path.display()))
+    std::fs::rename(temporary, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
 }
 
 #[cfg(windows)]
@@ -88,9 +87,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > 64 * 1024 * 1024 {
         return Err("atomic write exceeds 64 MiB".into());
     }
-    if std::fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.file_type().is_symlink())
-    {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(format!("refusing to replace symlink {}", path.display()));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -101,11 +98,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|name| name.to_str())
         .unwrap_or("state");
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        sequence
-    ));
+    let temporary = parent.join(format!(".{name}.{}.{}.tmp", std::process::id(), sequence));
     let result = (|| -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -146,12 +139,7 @@ impl Runtime {
         }
     }
 
-    pub fn authorize(
-        &self,
-        tool: &str,
-        path: Option<&Path>,
-        root: &Path,
-    ) -> Result<(), String> {
+    pub fn authorize(&self, tool: &str, path: Option<&Path>, root: &Path) -> Result<(), String> {
         self.capabilities.authorize(tool, path, root)
     }
 

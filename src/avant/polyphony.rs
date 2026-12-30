@@ -57,7 +57,12 @@ pub struct Voice {
 }
 
 impl Voice {
-    pub fn new(id: impl Into<String>, lane: Lane, scope: impl Into<String>, intent: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        lane: Lane,
+        scope: impl Into<String>,
+        intent: impl Into<String>,
+    ) -> Self {
         Self {
             id: id.into(),
             lane,
@@ -115,7 +120,12 @@ mod tests {
     fn ensemble() -> Vec<Voice> {
         vec![
             Voice::new("human", Lane::Melody, "src/editor.rs", "typing a feature"),
-            Voice::new("agent-tests", Lane::Harmony, "tests/editor.rs", "adding tests"),
+            Voice::new(
+                "agent-tests",
+                Lane::Harmony,
+                "tests/editor.rs",
+                "adding tests",
+            ),
             Voice::new("refactor", Lane::Bass, "src", "renaming modules"),
         ]
     }

@@ -26,7 +26,9 @@ fn parse_clock(token: &str) -> Option<u64> {
     // HH:MM:SS or HH:MM
     let parts: Vec<&str> = token.split(':').collect();
     if (parts.len() == 2 || parts.len() == 3)
-        && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
     {
         let hours: u64 = parts[0].parse().ok()?;
         let minutes: u64 = parts[1].parse().ok()?;
@@ -71,11 +73,11 @@ pub fn compress(lines: &[&str]) -> Vec<TimelineBurst> {
             continue;
         }
         let mut message = trimmed;
-        if let Some((first, rest)) = trimmed.split_once(char::is_whitespace) {
-            if let Some(parsed) = parse_clock(first) {
-                minute = parsed;
-                message = rest.trim();
-            }
+        if let Some((first, rest)) = trimmed.split_once(char::is_whitespace)
+            && let Some(parsed) = parse_clock(first)
+        {
+            minute = parsed;
+            message = rest.trim();
         }
         let template = template_of(message);
         let key = (minute, template.clone());
@@ -151,6 +153,9 @@ mod tests {
         assert!(compress(&[]).is_empty());
         assert_eq!(peak_minute(&[]), None);
         let bursts = compress(&["7 first", "8 second"]);
-        assert_eq!(bursts.iter().map(|b| b.minute).collect::<Vec<_>>(), vec![7, 8]);
+        assert_eq!(
+            bursts.iter().map(|b| b.minute).collect::<Vec<_>>(),
+            vec![7, 8]
+        );
     }
 }

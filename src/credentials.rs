@@ -20,10 +20,11 @@ pub fn is_private_path(candidate: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if let (Ok(a), Ok(b)) = (fs::metadata(candidate), fs::metadata(&secret)) {
-            if a.dev() == b.dev() && a.ino() == b.ino() {
-                return true;
-            }
+        if let (Ok(a), Ok(b)) = (fs::metadata(candidate), fs::metadata(&secret))
+            && a.dev() == b.dev()
+            && a.ino() == b.ino()
+        {
+            return true;
         }
     }
     crate::search::absolute_path(candidate) == crate::search::absolute_path(&secret)

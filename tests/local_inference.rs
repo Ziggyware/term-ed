@@ -74,7 +74,9 @@ fn spawn(script: &Path, args: &[&str]) -> Option<(Child, String)> {
         .spawn()
         .ok()?;
     let mut port = String::new();
-    BufReader::new(child.stdout.take()?).read_line(&mut port).ok()?;
+    BufReader::new(child.stdout.take()?)
+        .read_line(&mut port)
+        .ok()?;
     let port = port.trim().to_string();
     (!port.is_empty()).then_some((child, port))
 }
@@ -162,7 +164,8 @@ fn provider_503_falls_back_to_local_onnx_inference() {
     assert!(fixture_model(), "tiny ONNX fixture model is missing");
     let model = manifest().join("tests/fixtures/tiny_onnx_model");
 
-    let Some((gateway, gateway_port)) = spawn(&manifest().join("tests/fixtures/mock_503_gateway.py"), &[])
+    let Some((gateway, gateway_port)) =
+        spawn(&manifest().join("tests/fixtures/mock_503_gateway.py"), &[])
     else {
         return;
     };
@@ -254,9 +257,10 @@ fn provider_503_falls_back_to_local_onnx_inference() {
         "503 should announce the local fallback:\n{transcript}"
     );
     assert!(
-        app.agent.entries.iter().any(
-            |e| matches!(e, Entry::Agent(t) if !t.trim().is_empty())
-        ),
+        app.agent
+            .entries
+            .iter()
+            .any(|e| matches!(e, Entry::Agent(t) if !t.trim().is_empty())),
         "the local model should answer:\n{transcript}"
     );
     assert!(
@@ -279,10 +283,7 @@ fn local_provider_starts_the_embedded_server_automatically() {
         eprintln!("skipping: python3 lacks onnxruntime/tokenizers (see local_inference/README.md)");
         return;
     }
-    let root = std::env::temp_dir().join(format!(
-        "termed-local-onnx-auto-{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(format!("termed-local-onnx-auto-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     assert!(fixture_model(), "tiny ONNX fixture model is missing");
     let model = manifest().join("tests/fixtures/tiny_onnx_model");
@@ -343,9 +344,10 @@ fn local_provider_starts_the_embedded_server_automatically() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        app.agent.entries.iter().any(
-            |e| matches!(e, Entry::Agent(t) if !t.trim().is_empty())
-        ),
+        app.agent
+            .entries
+            .iter()
+            .any(|e| matches!(e, Entry::Agent(t) if !t.trim().is_empty())),
         "the auto-started local model should answer:\n{transcript}"
     );
     assert!(
@@ -360,5 +362,8 @@ fn local_provider_starts_the_embedded_server_automatically() {
     shutdown(&port.to_string());
     let stopped = wait_down(&port.to_string());
     app.agent.stop();
-    assert!(stopped, "the auto-started server should stop on /admin/shutdown");
+    assert!(
+        stopped,
+        "the auto-started server should stop on /admin/shutdown"
+    );
 }

@@ -73,15 +73,6 @@ fails fast with the fix instead of hanging — in Settings when you
 save, and again when the local server starts. Unknown model ids are
 never blocked, and custom-provider model names are not checked.
 
-The two roles are not interchangeable: an embedding-only model
-(BGE, E5, MiniLM, Nomic/Mxbai/Snowflake embed, GTE, Granite
-Embedding, EmbeddingGemma, …) set as the chat **Model** can never
-generate a first token, and a chat/instruct model set as the
-embedding model cannot encode. termed detects known families and
-fails fast with the fix instead of hanging — in Settings when you
-save, and again when the local server starts. Unknown model ids are
-never blocked, and custom-provider model names are not checked.
-
 Small on-device models emit `<tool_call>` text rather than schema tool
 calls; termed parses that (plus the other shapes providers produce), and
 the tool set is trimmed while local inference is active.

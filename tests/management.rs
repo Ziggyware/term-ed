@@ -1138,7 +1138,11 @@ fn backends_rows_description_and_action_agree() {
     let rows = a.backend_rows();
     assert_eq!(rows.len(), 5);
     for row in &rows {
-        assert!(!row.description.is_empty(), "{} has no description", row.label);
+        assert!(
+            !row.description.is_empty(),
+            "{} has no description",
+            row.label
+        );
     }
     // Every row: rendered footer shows that row's own description, and
     // Enter dispatches that row's action.
@@ -1255,10 +1259,7 @@ fn dropdowns_select_enums_and_persist() {
 #[test]
 fn every_field_hint_mentions_default_and_enums_are_dropdowns() {
     use termed::management::{FieldKind, field_catalog, global_field_catalog};
-    for (label, path, kind, hint) in field_catalog()
-        .into_iter()
-        .chain(global_field_catalog())
-    {
+    for (label, path, kind, hint) in field_catalog().into_iter().chain(global_field_catalog()) {
         assert!(
             hint.contains("Default:"),
             "{label} ({path}) hint lacks default: {hint}"

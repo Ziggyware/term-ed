@@ -97,10 +97,10 @@ impl Replica {
             deleted: op.deleted,
         });
         // A delete arriving after its insert still tombstones.
-        if op.deleted {
-            if let Some(node) = self.nodes.get_mut(&op.id) {
-                node.deleted = true;
-            }
+        if op.deleted
+            && let Some(node) = self.nodes.get_mut(&op.id)
+        {
+            node.deleted = true;
         }
     }
 
@@ -152,10 +152,10 @@ impl Replica {
 
     fn walk(&self, parent: Option<OpId>, out: &mut Vec<OpId>) {
         for child in self.children_of(parent) {
-            if let Some(node) = self.nodes.get(&child) {
-                if !node.deleted {
-                    out.push(child);
-                }
+            if let Some(node) = self.nodes.get(&child)
+                && !node.deleted
+            {
+                out.push(child);
             }
             self.walk(Some(child), out);
         }

@@ -36,7 +36,11 @@ type Symbols = BTreeMap<String, String>;
 /// Three-way merge of symbol tables. Absence of a symbol means it
 /// does not exist on that side (deletion or not-yet-added).
 pub fn merge(base: &Symbols, ours: &Symbols, theirs: &Symbols, prefer: Prefer) -> MergeOutcome {
-    let mut keys: Vec<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
+    let mut keys: Vec<&String> = base
+        .keys()
+        .chain(ours.keys())
+        .chain(theirs.keys())
+        .collect();
     keys.sort();
     keys.dedup();
 

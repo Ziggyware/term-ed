@@ -74,7 +74,11 @@ const KEEP_PER_TYPE_SIZE: usize = 8;
 /// integers (size distribution across arguments).
 fn compositions(total: usize, parts: usize) -> Vec<Vec<usize>> {
     if parts == 0 {
-        return if total == 0 { vec![Vec::new()] } else { Vec::new() };
+        return if total == 0 {
+            vec![Vec::new()]
+        } else {
+            Vec::new()
+        };
     }
     if parts == 1 {
         return vec![vec![total]];

@@ -338,7 +338,10 @@ impl Troupe {
             self.last_active = saved_active;
         }
 
-        let tool_running = matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
+        let tool_running = matches!(
+            snap.tool.as_ref().map(|t| t.state),
+            Some(ToolSnapState::Running)
+        );
         if snap.working
             || snap.thought_streaming
             || snap.message_streaming
@@ -377,10 +380,7 @@ impl Troupe {
 
         // Finishing the last plan step earns a proud moment.
         if let Some((done, total, _)) = snap.plan {
-            if total > 0
-                && done >= total
-                && self.prev_plan_done.is_some_and(|prev| prev < total)
-            {
+            if total > 0 && done >= total && self.prev_plan_done.is_some_and(|prev| prev < total) {
                 self.proud_until = tick + PROUD_SECS;
             }
             self.prev_plan_done = Some(done);
@@ -401,7 +401,7 @@ impl Troupe {
         let mut frames = vec![lead];
         let mut extra_subs = 0usize;
         for performer in ordered {
-            if frames.len() - 1 >= MAX_VISIBLE_SUBS {
+            if frames.len() > MAX_VISIBLE_SUBS {
                 extra_subs += 1;
                 continue;
             }
@@ -480,7 +480,10 @@ impl Troupe {
                 _ => {}
             }
         }
-        if matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running)) {
+        if matches!(
+            snap.tool.as_ref().map(|t| t.state),
+            Some(ToolSnapState::Running)
+        ) {
             return Expression::Working;
         }
         if snap.thought_streaming {
@@ -729,12 +732,8 @@ fn face_for(expression: Expression, tick: f64, phase: f64) -> String {
                 format!("(•{mouth}•)")
             }
         }
-        Expression::Working => {
-            pick(&["(>_<)", "(•_•)", "(^_^)"], tick, 2.0, phase).to_string()
-        }
-        Expression::Celebrating => {
-            pick(&["(^▽^)", "(ᵔ▽ᵔ)"], tick, 3.0, phase).to_string()
-        }
+        Expression::Working => pick(&["(>_<)", "(•_•)", "(^_^)"], tick, 2.0, phase).to_string(),
+        Expression::Celebrating => pick(&["(^▽^)", "(ᵔ▽ᵔ)"], tick, 3.0, phase).to_string(),
         Expression::Worried => pick(&["(×_×)", "(•﹏•)"], tick, 3.0, phase).to_string(),
         Expression::Alert => "(⊙_⊙)".to_string(),
         Expression::Sleeping => "(-_-)".to_string(),
@@ -911,7 +910,10 @@ mod tests {
         // Done: celebration flash, then back to rest.
         let stage = troupe.sync(&working_with_tool(ToolSnapState::Done), 2.0);
         assert_eq!(stage.frames[0].expression, Expression::Celebrating);
-        let stage = troupe.sync(&working_with_tool(ToolSnapState::Done), 2.0 + CELEBRATE_SECS + 0.5);
+        let stage = troupe.sync(
+            &working_with_tool(ToolSnapState::Done),
+            2.0 + CELEBRATE_SECS + 0.5,
+        );
         assert_eq!(stage.frames[0].expression, Expression::Thinking);
     }
 
@@ -955,7 +957,11 @@ mod tests {
             ..StageSnapshot::default()
         };
         let stage = troupe.sync(&snap, 2.0);
-        assert!(stage.frames[0].cue.contains("plan 1/3"), "{}", stage.frames[0].cue);
+        assert!(
+            stage.frames[0].cue.contains("plan 1/3"),
+            "{}",
+            stage.frames[0].cue
+        );
         snap.plan = Some((3, 3, None));
         snap.working = false;
         let stage = troupe.sync(&snap, 3.0);
@@ -1044,15 +1050,21 @@ mod tests {
 
         // A fresh quiet stage (new chat) forgets old notices, so a
         // reused sequence number does not re-trigger worry.
-        troupe.sync(&StageSnapshot {
-            notice: Some((3, true)),
-            ..StageSnapshot::default()
-        }, 40.0);
+        troupe.sync(
+            &StageSnapshot {
+                notice: Some((3, true)),
+                ..StageSnapshot::default()
+            },
+            40.0,
+        );
         troupe.sync(&quiet, 41.0);
-        let stage = troupe.sync(&StageSnapshot {
-            notice: Some((3, true)),
-            ..StageSnapshot::default()
-        }, 42.0);
+        let stage = troupe.sync(
+            &StageSnapshot {
+                notice: Some((3, true)),
+                ..StageSnapshot::default()
+            },
+            42.0,
+        );
         assert_eq!(stage.frames[0].expression, Expression::Worried);
     }
 
@@ -1174,8 +1186,14 @@ mod tests {
         let stage = troupe.sync(&snap, 6.0);
         assert_eq!(stage.frames[0].expression, Expression::Speaking);
         // The stateless cue helper agrees.
-        assert_eq!(lead_cue(&base(SystemMood::Stalled)), "stalled — see status…");
-        assert_eq!(lead_cue(&base(SystemMood::Waiting)), "waiting for first token…");
+        assert_eq!(
+            lead_cue(&base(SystemMood::Stalled)),
+            "stalled — see status…"
+        );
+        assert_eq!(
+            lead_cue(&base(SystemMood::Waiting)),
+            "waiting for first token…"
+        );
         // System activity alone (no turn running) never falls asleep.
         let idle_waiting = StageSnapshot {
             system: Some(SystemMood::Waiting),
@@ -1242,10 +1260,22 @@ mod tests {
             })
         };
         // No signals → neutral healthy.
-        assert_eq!(h(0, 0, None), Health { score: 100, band: HealthBand::Healthy });
+        assert_eq!(
+            h(0, 0, None),
+            Health {
+                score: 100,
+                band: HealthBand::Healthy
+            }
+        );
         // All-success and all-failure command sets.
         assert_eq!(h(10, 0, None).score, 100);
-        assert_eq!(h(0, 10, None), Health { score: 35, band: HealthBand::Failing });
+        assert_eq!(
+            h(0, 10, None),
+            Health {
+                score: 35,
+                band: HealthBand::Failing
+            }
+        );
         // Partial working: half the command sets landed → outcome 50,
         // blended with neutral time (100): 0.65*50 + 0.35*100 = 67.5 → 68.
         let partial = h(5, 5, None);
@@ -1259,15 +1289,64 @@ mod tests {
         assert_eq!(expired.band, HealthBand::Failing);
         assert!(expired.score <= 39);
         // Hearts meter + labels follow the score.
-        assert_eq!(Health { score: 100, band: HealthBand::Healthy }.glyphs(), "♥♥♥");
-        assert_eq!(Health { score: 50, band: HealthBand::Degraded }.glyphs(), "♥♥♡");
-        assert_eq!(Health { score: 0, band: HealthBand::Failing }.glyphs(), "♡♡♡");
-        assert_eq!(Health { score: 50, band: HealthBand::Degraded }.label(), "degraded");
-        assert_eq!(Health { score: 82, band: HealthBand::Healthy }.suffix(), "♥♥♡ 82%");
+        assert_eq!(
+            Health {
+                score: 100,
+                band: HealthBand::Healthy
+            }
+            .glyphs(),
+            "♥♥♥"
+        );
+        assert_eq!(
+            Health {
+                score: 50,
+                band: HealthBand::Degraded
+            }
+            .glyphs(),
+            "♥♥♡"
+        );
+        assert_eq!(
+            Health {
+                score: 0,
+                band: HealthBand::Failing
+            }
+            .glyphs(),
+            "♡♡♡"
+        );
+        assert_eq!(
+            Health {
+                score: 50,
+                band: HealthBand::Degraded
+            }
+            .label(),
+            "degraded"
+        );
+        assert_eq!(
+            Health {
+                score: 82,
+                band: HealthBand::Healthy
+            }
+            .suffix(),
+            "♥♥♡ 82%"
+        );
         // Signal detection: bare defaults stay silent.
         assert!(!HealthInputs::default().has_signal());
-        assert!(HealthInputs { successes: 1, failures: 0, deadline_frac: None }.has_signal());
-        assert!(HealthInputs { successes: 0, failures: 0, deadline_frac: Some(0.9) }.has_signal());
+        assert!(
+            HealthInputs {
+                successes: 1,
+                failures: 0,
+                deadline_frac: None
+            }
+            .has_signal()
+        );
+        assert!(
+            HealthInputs {
+                successes: 0,
+                failures: 0,
+                deadline_frac: Some(0.9)
+            }
+            .has_signal()
+        );
     }
 
     #[test]
@@ -1277,17 +1356,29 @@ mod tests {
         // (0.65*10 + 0.35*100 = 41.5 → 42) shown in the cue.
         let snap = StageSnapshot {
             working: true,
-            lead_health: HealthInputs { successes: 1, failures: 9, deadline_frac: None },
+            lead_health: HealthInputs {
+                successes: 1,
+                failures: 9,
+                deadline_frac: None,
+            },
             ..StageSnapshot::default()
         };
         let stage = troupe.sync(&snap, 1.0);
         assert_eq!(stage.frames[0].health.band, HealthBand::Degraded);
         assert_eq!(stage.frames[0].health.score, 42);
-        assert!(stage.frames[0].cue.contains("42%"), "{}", stage.frames[0].cue);
+        assert!(
+            stage.frames[0].cue.contains("42%"),
+            "{}",
+            stage.frames[0].cue
+        );
         // Collapsed outcomes (0/10): failing health holds a worried face.
         let snap = StageSnapshot {
             working: true,
-            lead_health: HealthInputs { successes: 0, failures: 10, deadline_frac: None },
+            lead_health: HealthInputs {
+                successes: 0,
+                failures: 10,
+                deadline_frac: None,
+            },
             ..StageSnapshot::default()
         };
         let stage = troupe.sync(&snap, 2.0);
@@ -1295,7 +1386,10 @@ mod tests {
         assert_eq!(stage.frames[0].health.score, 35);
         // Stateless cue helper agrees, and stays bare without signals.
         assert!(lead_cue(&snap).contains("♥"), "{}", lead_cue(&snap));
-        let bare = StageSnapshot { working: true, ..StageSnapshot::default() };
+        let bare = StageSnapshot {
+            working: true,
+            ..StageSnapshot::default()
+        };
         assert_eq!(lead_cue(&bare), "pondering…");
         assert_eq!(troupe.sync(&bare, 3.0).frames[0].health.score, 100);
     }

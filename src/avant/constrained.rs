@@ -51,8 +51,7 @@ impl Matcher {
             Matcher::Whitespace => vec![('\t', '\t'), ('\n', '\n'), (' ', ' ')],
             Matcher::OneOf(c) => vec![(*c, *c)],
             Matcher::AnyOf(set) => {
-                let mut ranges: Vec<(char, char)> =
-                    set.chars().map(|c| (c, c)).collect();
+                let mut ranges: Vec<(char, char)> = set.chars().map(|c| (c, c)).collect();
                 ranges.sort();
                 ranges.dedup();
                 ranges
@@ -133,7 +132,7 @@ impl Dfa {
     /// Legal next characters from `state` as merged ranges.
     pub fn allowed_ranges(&self, state: usize) -> Vec<(char, char)> {
         let mut ranges: Vec<(char, char)> = Vec::new();
-        for ((from, matcher), _) in &self.transitions {
+        for (from, matcher) in self.transitions.keys() {
             if *from == state {
                 ranges.extend(matcher.ranges());
             }
@@ -216,7 +215,7 @@ mod tests {
     #[test]
     fn vocab_mask_only_offers_legal_tokens() {
         let dfa = aep_header_dfa();
-        let vocab = [(1, '+'), (2, 'a'), (3, '-'), (4, ' ')]; 
+        let vocab = [(1, '+'), (2, 'a'), (3, '-'), (4, ' ')];
         // At the start only ops are legal.
         assert_eq!(dfa.vocab_mask(dfa.start(), &vocab), vec![1, 3]);
     }

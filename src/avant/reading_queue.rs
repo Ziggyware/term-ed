@@ -78,7 +78,11 @@ impl QueueItem {
 /// Rough reading-time estimate for `text` at `words_per_minute`
 /// (0 treated as 200). Always at least one minute for non-empty text.
 pub fn estimate_minutes(text: &str, words_per_minute: u32) -> u32 {
-    let rate = if words_per_minute == 0 { 200 } else { words_per_minute };
+    let rate = if words_per_minute == 0 {
+        200
+    } else {
+        words_per_minute
+    };
     let words = text.split_whitespace().count() as u32;
     if words == 0 {
         0
@@ -156,11 +160,7 @@ impl ReadingQueue {
     /// Unfinished items by value density: priority (high first),
     /// then least remaining minutes, then earliest deadline added.
     pub fn suggested(&self, limit: usize) -> Vec<&QueueItem> {
-        let mut open: Vec<&QueueItem> = self
-            .items
-            .iter()
-            .filter(|item| !item.finished)
-            .collect();
+        let mut open: Vec<&QueueItem> = self.items.iter().filter(|item| !item.finished).collect();
         open.sort_by(|a, b| {
             b.priority
                 .cmp(&a.priority)
@@ -217,9 +217,15 @@ mod tests {
     #[test]
     fn suggested_orders_by_priority_then_shortest() {
         let mut queue = ReadingQueue::new();
-        queue.enqueue(QueueItem::new("long-low", "Huge", "huge.md", 300, 1).priority(QueuePriority::Low));
-        queue.enqueue(QueueItem::new("short-high", "Memo", "memo.md", 5, 2).priority(QueuePriority::High));
-        queue.enqueue(QueueItem::new("mid-high", "Report", "report.md", 30, 1).priority(QueuePriority::High));
+        queue.enqueue(
+            QueueItem::new("long-low", "Huge", "huge.md", 300, 1).priority(QueuePriority::Low),
+        );
+        queue.enqueue(
+            QueueItem::new("short-high", "Memo", "memo.md", 5, 2).priority(QueuePriority::High),
+        );
+        queue.enqueue(
+            QueueItem::new("mid-high", "Report", "report.md", 30, 1).priority(QueuePriority::High),
+        );
         let picked = queue.suggested(3);
         let ids: Vec<&str> = picked.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["short-high", "mid-high", "long-low"]);

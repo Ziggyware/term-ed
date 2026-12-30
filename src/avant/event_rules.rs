@@ -153,10 +153,18 @@ mod tests {
             Rule::new("r1", "file-saved", "", "one", 60),
             Rule::new("r2", "file-saved", "", "two", 0),
         ];
-        let events = vec![Event::new("file-saved", "a.rs", 0), Event::new("file-saved", "a.rs", 1)];
+        let events = vec![
+            Event::new("file-saved", "a.rs", 0),
+            Event::new("file-saved", "a.rs", 1),
+        ];
         let decisions = evaluate(&rules, &events);
         assert_eq!(decisions.len(), 4);
-        assert!(decisions.iter().filter(|d| d.rule_id == "r2").all(|d| d.applied));
+        assert!(
+            decisions
+                .iter()
+                .filter(|d| d.rule_id == "r2")
+                .all(|d| d.applied)
+        );
         assert!(evaluate(&[], &events).is_empty());
         assert!(evaluate(&rules, &[]).is_empty());
     }

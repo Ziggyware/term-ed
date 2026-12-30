@@ -56,10 +56,10 @@ pub fn parse_porcelain(output: &str) -> Vec<Worktree> {
     let mut trees: Vec<Worktree> = Vec::new();
     let mut current: Option<Worktree> = None;
     let flush = |current: &mut Option<Worktree>, trees: &mut Vec<Worktree>| {
-        if let Some(tree) = current.take() {
-            if !tree.path.is_empty() {
-                trees.push(tree);
-            }
+        if let Some(tree) = current.take()
+            && !tree.path.is_empty()
+        {
+            trees.push(tree);
         }
     };
     for line in output.lines() {
@@ -186,11 +186,7 @@ impl AddPlan {
         if !self.is_valid() {
             return Vec::new();
         }
-        let mut argv = vec![
-            "git".to_string(),
-            "worktree".to_string(),
-            "add".to_string(),
-        ];
+        let mut argv = vec!["git".to_string(), "worktree".to_string(), "add".to_string()];
         if self.create_branch {
             argv.push("-b".to_string());
             argv.push(self.branch.clone());

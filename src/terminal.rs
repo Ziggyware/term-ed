@@ -95,14 +95,9 @@ impl Terminal {
         self.last_activity = Instant::now();
         self.write(&format!("$ {command}\n"));
         let output = if cfg!(windows) {
-            Command::new("cmd")
-                .args(["/C", command])
-                .output()
+            Command::new("cmd").args(["/C", command]).output()
         } else {
-            Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .output()
+            Command::new("sh").arg("-c").arg(command).output()
         };
         match output {
             Ok(o) => {
@@ -113,10 +108,7 @@ impl Terminal {
                     self.write(&format!("[stderr] {}", String::from_utf8_lossy(&o.stderr)));
                 }
                 if !o.status.success() {
-                    self.write(&format!(
-                        "[exit code: {}]\n",
-                        o.status.code().unwrap_or(-1)
-                    ));
+                    self.write(&format!("[exit code: {}]\n", o.status.code().unwrap_or(-1)));
                 }
             }
             Err(e) => self.write(&format!("error running command: {e}\n")),
@@ -364,9 +356,9 @@ impl ShellSession {
     }
 
     pub fn send_input(&self, line: &str) -> std::io::Result<()> {
-        self.input_tx.send(line.to_string()).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "session closed")
-        })
+        self.input_tx
+            .send(line.to_string())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "session closed"))
     }
 }
 
@@ -374,7 +366,10 @@ impl ShellSession {
 fn forward_lines(src: impl Read, tx: &mpsc::Sender<String>) {
     for line in BufReader::new(src).split(b'\n').map_while(Result::ok) {
         let line = String::from_utf8_lossy(&line);
-        if tx.send(format!("{}\n", line.trim_end_matches('\r'))).is_err() {
+        if tx
+            .send(format!("{}\n", line.trim_end_matches('\r')))
+            .is_err()
+        {
             return;
         }
     }

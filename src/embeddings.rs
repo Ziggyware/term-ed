@@ -178,15 +178,14 @@ pub fn chunk_file_with(path: &Path, text: &str, config: &RetrievalConfig) -> Vec
             current.push('\n');
         }
         if natural && current.len() > max_bytes / 2 && i + 1 < segments.len() {
-            out.push(Chunk::new(path, segments[start].0, line_no, std::mem::take(&mut current)));
+            out.push(Chunk::new(
+                path,
+                segments[start].0,
+                line_no,
+                std::mem::take(&mut current),
+            ));
             let from = i + 1 - config.chunk_overlap_lines.min(i + 1 - start);
-            (start, current) = overlap(
-                &segments,
-                from,
-                i + 1,
-                segments[i + 1].1.len(),
-                max_bytes,
-            );
+            (start, current) = overlap(&segments, from, i + 1, segments[i + 1].1.len(), max_bytes);
         }
         i += 1;
     }
@@ -252,8 +251,10 @@ fn parse_embedding(value: &Value) -> Option<Vec<f32>> {
         }
         return Some(
             bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
                 .collect(),
         );
     }
@@ -1068,9 +1069,7 @@ pub fn embed_texts_bounded(
                     Some(per_call.min(deadline.saturating_duration_since(Instant::now())))
                 }
                 (Some(per_call), None) => Some(per_call),
-                (None, Some(deadline)) => {
-                    Some(deadline.saturating_duration_since(Instant::now()))
-                }
+                (None, Some(deadline)) => Some(deadline.saturating_duration_since(Instant::now())),
                 (None, None) => None,
             };
             let request = http
@@ -1438,7 +1437,16 @@ pub fn build_or_refresh(
     files: &[(PathBuf, String)],
     config: &RetrievalConfig,
 ) -> Result<Index, String> {
-    build_or_refresh_bounded(http, endpoint, model, workspace, files, config, None, &|_| {})
+    build_or_refresh_bounded(
+        http,
+        endpoint,
+        model,
+        workspace,
+        files,
+        config,
+        None,
+        &|_| {},
+    )
 }
 
 /// [`build_or_refresh`] bounded by an overall deadline, reporting
@@ -1468,13 +1476,12 @@ pub fn build_or_refresh_bounded(
         let index_size = std::fs::metadata(&index_file).map(|m| m.len()).unwrap_or(0);
         if index_size <= MAX_PERSISTED_INDEX_BYTES
             && let Ok(text) = std::fs::read_to_string(&index_file)
+            && let Ok(persisted) = serde_json::from_str::<PersistedIndex>(&text)
+            && persisted.version == 1
+            && persisted.model == model
         {
-            if let Ok(persisted) = serde_json::from_str::<PersistedIndex>(&text) {
-                if persisted.version == 1 && persisted.model == model {
-                    for entry in persisted.entries.into_iter().take(MAX_INDEX_CHUNKS * 2) {
-                        cached.insert(entry.hash, dequantize(&entry.vector));
-                    }
-                }
+            for entry in persisted.entries.into_iter().take(MAX_INDEX_CHUNKS * 2) {
+                cached.insert(entry.hash, dequantize(&entry.vector));
             }
         }
     }
@@ -1704,11 +1711,11 @@ pub fn collect_workspace_files(
             if total_bytes + meta.len() as usize > MAX_COLLECTED_BYTES {
                 continue;
             }
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if !text.contains('\0') {
-                    total_bytes += text.len();
-                    out.push((path, text));
-                }
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && !text.contains('\0')
+            {
+                total_bytes += text.len();
+                out.push((path, text));
             }
         }
     }
@@ -1785,11 +1792,7 @@ fn fuse_query_hits(groups: Vec<Vec<Hit>>, limit: usize) -> Vec<Hit> {
             .then_with(|| a.chunk.path.cmp(&b.chunk.path))
             .then_with(|| a.chunk.start_line.cmp(&b.chunk.start_line))
     });
-    ranked
-        .into_iter()
-        .take(limit)
-        .map(|(hit, _)| hit)
-        .collect()
+    ranked.into_iter().take(limit).map(|(hit, _)| hit).collect()
 }
 
 /// Hard budget for the whole auto-context phase of an agent turn. Past
@@ -1831,9 +1834,7 @@ pub fn context_snippets_cached(
     status("Scanning workspace files…");
     let fingerprint = workspace_fingerprint(workspace);
     let index = match cache {
-        Some((cached_fingerprint, index)) if *cached_fingerprint == fingerprint => {
-            index.clone()
-        }
+        Some((cached_fingerprint, index)) if *cached_fingerprint == fingerprint => index.clone(),
         _ => {
             let files = collect_workspace_files(workspace, 2000, 512 * 1024);
             if files.is_empty() || Instant::now() >= deadline {
@@ -1869,12 +1870,11 @@ pub fn context_snippets_cached(
         return Vec::new();
     }
     status("Retrieving project context…");
-    let query_plan = crate::ai::QueryPlanner::plan(query).unwrap_or_else(|_| {
-        crate::ai::QueryPlan {
+    let query_plan =
+        crate::ai::QueryPlanner::plan(query).unwrap_or_else(|_| crate::ai::QueryPlan {
             queries: vec![query.chars().take(8192).collect()],
             hypothetical: None,
-        }
-    });
+        });
     let mut query_texts = query_plan.queries;
     // HyDE-style expansion: the hypothetical passage is a query hint, never
     // a citation or evidence by itself. Include it as one additional bounded
@@ -2027,7 +2027,11 @@ mod tests {
         // Multi-byte chars split only at char boundaries.
         let text = "é".repeat(50_000);
         let chunks = chunk_file_with(Path::new("uni.txt"), &text, &config);
-        assert!(chunks.iter().all(|c| c.text.len() <= config.chunk_bytes + 1));
+        assert!(
+            chunks
+                .iter()
+                .all(|c| c.text.len() <= config.chunk_bytes + 1)
+        );
     }
 
     #[test]
@@ -2100,15 +2104,9 @@ mod tests {
             },
         };
         let hits = index.search(&[1.0, 0.0], "alpha", 4);
-        let from_a = hits
-            .iter()
-            .filter(|hit| hit.chunk.path == PathBuf::from("a.rs"))
-            .count();
+        let from_a = hits.iter().filter(|hit| hit.chunk.path == *"a.rs").count();
         assert!(from_a <= 2, "per-file cap holds: {from_a}");
-        assert!(
-            hits.iter()
-                .any(|hit| hit.chunk.path == PathBuf::from("b.rs"))
-        );
+        assert!(hits.iter().any(|hit| hit.chunk.path == *"b.rs"));
     }
 
     #[test]
@@ -2404,10 +2402,8 @@ mod tests {
         // up well inside the deadline (keyword fallback upstream) and
         // report its phases instead of sitting under one label.
         let port = slow_server(Duration::from_millis(50));
-        let workspace = std::env::temp_dir().join(format!(
-            "termed-context-test-{}",
-            std::process::id()
-        ));
+        let workspace =
+            std::env::temp_dir().join(format!("termed-context-test-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(
             workspace.join("main.rs"),
@@ -2439,14 +2435,8 @@ mod tests {
             started.elapsed()
         );
         let phases = phases.into_inner().unwrap();
-        assert!(
-            phases.iter().any(|p| p.contains("Scanning")),
-            "{phases:?}"
-        );
-        assert!(
-            phases.iter().any(|p| p.contains("Indexing")),
-            "{phases:?}"
-        );
+        assert!(phases.iter().any(|p| p.contains("Scanning")), "{phases:?}");
+        assert!(phases.iter().any(|p| p.contains("Indexing")), "{phases:?}");
         let _ = std::fs::remove_dir_all(&workspace);
     }
 }

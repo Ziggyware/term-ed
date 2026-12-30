@@ -65,29 +65,33 @@ impl DecisionEngine for JevHttpBackend {
         });
 
         let url = format!("{}/decisions/noul", self.endpoint);
-        let resp = self.agent
+        let resp = self
+            .agent
             .post(&url)
             .header("Authorization", &format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("User-Agent", "termed-jev-engine/1.0")
             .send(body.to_string());
 
-        if let Ok(res) = resp {
-            if res.status().as_u16() == 200 {
-                let text = read_capped(res);
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                    if let (Some(judgment), Some(confidence)) = (
-                        parsed.get("judgment").and_then(|v| v.as_bool()),
-                        parsed.get("confidence").and_then(|v| v.as_f64()),
-                    ) {
-                        return Ok(NoulResult {
-                            judgment,
-                            confidence: confidence as f32,
-                            margin: parsed.get("margin").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
-                            rationale: parsed.get("rationale").and_then(|v| v.as_str()).map(String::from),
-                        });
-                    }
-                }
+        if let Ok(res) = resp
+            && res.status().as_u16() == 200
+        {
+            let text = read_capped(res);
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                && let (Some(judgment), Some(confidence)) = (
+                    parsed.get("judgment").and_then(|v| v.as_bool()),
+                    parsed.get("confidence").and_then(|v| v.as_f64()),
+                )
+            {
+                return Ok(NoulResult {
+                    judgment,
+                    confidence: confidence as f32,
+                    margin: parsed.get("margin").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+                    rationale: parsed
+                        .get("rationale")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                });
             }
         }
 
@@ -112,35 +116,47 @@ impl DecisionEngine for JevHttpBackend {
         });
 
         let url = format!("{}/decisions/choice", self.endpoint);
-        let resp = self.agent
+        let resp = self
+            .agent
             .post(&url)
             .header("Authorization", &format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("User-Agent", "termed-jev-engine/1.0")
             .send(body.to_string());
 
-        if let Ok(res) = resp {
-            if res.status().as_u16() == 200 {
-                let text = read_capped(res);
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                    if let (Some(selected), Some(index)) = (
-                        parsed.get("selected").and_then(|v| v.as_str()),
-                        parsed.get("index").and_then(|v| v.as_u64()),
-                    ) {
-                        let probs = parsed.get("probabilities")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
-                            .unwrap_or_default();
-                        let conf = parsed.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.8) as f32;
-                        return Ok(ChoiceResult {
-                            selected: selected.to_string(),
-                            index: index as usize,
-                            probabilities: probs,
-                            confidence: conf,
-                            rationale: parsed.get("rationale").and_then(|v| v.as_str()).map(String::from),
-                        });
-                    }
-                }
+        if let Ok(res) = resp
+            && res.status().as_u16() == 200
+        {
+            let text = read_capped(res);
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                && let (Some(selected), Some(index)) = (
+                    parsed.get("selected").and_then(|v| v.as_str()),
+                    parsed.get("index").and_then(|v| v.as_u64()),
+                )
+            {
+                let probs = parsed
+                    .get("probabilities")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_f64().map(|f| f as f32))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let conf = parsed
+                    .get("confidence")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.8) as f32;
+                return Ok(ChoiceResult {
+                    selected: selected.to_string(),
+                    index: index as usize,
+                    probabilities: probs,
+                    confidence: conf,
+                    rationale: parsed
+                        .get("rationale")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                });
             }
         }
 
@@ -165,31 +181,43 @@ impl DecisionEngine for JevHttpBackend {
         });
 
         let url = format!("{}/decisions/score", self.endpoint);
-        let resp = self.agent
+        let resp = self
+            .agent
             .post(&url)
             .header("Authorization", &format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("User-Agent", "termed-jev-engine/1.0")
             .send(body.to_string());
 
-        if let Ok(res) = resp {
-            if res.status().as_u16() == 200 {
-                let text = read_capped(res);
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                    if let Some(score) = parsed.get("score").and_then(|v| v.as_f64()) {
-                        let uncertainty = parsed.get("uncertainty").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
-                        let flags = parsed.get("flags")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                            .unwrap_or_default();
-                        return Ok(ScoreResult {
-                            score: score as f32,
-                            uncertainty,
-                            flags,
-                            rationale: parsed.get("rationale").and_then(|v| v.as_str()).map(String::from),
-                        });
-                    }
-                }
+        if let Ok(res) = resp
+            && res.status().as_u16() == 200
+        {
+            let text = read_capped(res);
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                && let Some(score) = parsed.get("score").and_then(|v| v.as_f64())
+            {
+                let uncertainty = parsed
+                    .get("uncertainty")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.1) as f32;
+                let flags = parsed
+                    .get("flags")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Ok(ScoreResult {
+                    score: score as f32,
+                    uncertainty,
+                    flags,
+                    rationale: parsed
+                        .get("rationale")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                });
             }
         }
 

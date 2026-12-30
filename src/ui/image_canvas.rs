@@ -86,9 +86,21 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
     // Cell size and DPI are part of the key: a font-size change that keeps
     // the same column/row count still changes the physical placement, and a
     // cached native payload sampled for the old size would go soft.
-    let key = format!("{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}x{}:{:.2}", app.active, canvas.x, canvas.y,
-        canvas.width, canvas.height, image.zoom, image.actual_pixels, image.pan_x, image.pan_y,
-        cw, ch, dpi);
+    let key = format!(
+        "{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}x{}:{:.2}",
+        app.active,
+        canvas.x,
+        canvas.y,
+        canvas.width,
+        canvas.height,
+        image.zoom,
+        image.actual_pixels,
+        image.pan_x,
+        image.pan_y,
+        cw,
+        ch,
+        dpi
+    );
     let phys = (
         u32::from(canvas.width) * u32::from(cw),
         u32::from(canvas.height) * u32::from(ch),
@@ -102,8 +114,12 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         image.sample_cells(canvas.width, canvas.height, (cw, ch), protocol.subpixels())
     };
     if native {
-        app.graphics.stage(crate::graphics::Frame { key, area: canvas,
-            image: pixels.clone(), protocol });
+        app.graphics.stage(crate::graphics::Frame {
+            key,
+            area: canvas,
+            image: pixels.clone(),
+            protocol,
+        });
     }
     if !native {
         let (sub_x, sub_y) = protocol.subpixels();
@@ -141,11 +157,19 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
                         _ => [0, 0, 0],
                     });
                     let (ch, fg, bg) = crate::graphics::quadrant_cell(subpixels);
-                    (ch.to_string(), Color::Rgb(fg[0], fg[1], fg[2]), Color::Rgb(bg[0], bg[1], bg[2]))
+                    (
+                        ch.to_string(),
+                        Color::Rgb(fg[0], fg[1], fg[2]),
+                        Color::Rgb(bg[0], bg[1], bg[2]),
+                    )
                 } else {
                     let top = sample(u32::from(x), u32::from(y) * 2);
                     let bottom = sample(u32::from(x), u32::from(y) * 2 + 1);
-                    ("▀".to_string(), composite(top, checker), composite(bottom, checker))
+                    (
+                        "▀".to_string(),
+                        composite(top, checker),
+                        composite(bottom, checker),
+                    )
                 };
                 if let Some(cell) = buf.cell_mut((x0 + x, y0 + y)) {
                     cell.set_symbol(&symbol).set_fg(fg).set_bg(bg);
@@ -158,19 +182,37 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         buf,
         area.x + 1,
         foot,
-        &format!("{}{} · {:.0}% · 1 = 1:1 · arrows pan", app.graphics.protocol.label(),
-            if native { format!(" · {dpi:.1}× DPI") } else { String::new() }, scale * 100.0),
+        &format!(
+            "{}{} · {:.0}% · 1 = 1:1 · arrows pan",
+            app.graphics.protocol.label(),
+            if native {
+                format!(" · {dpi:.1}× DPI")
+            } else {
+                String::new()
+            },
+            scale * 100.0
+        ),
         fgbg(pal.sidebar_dim, pal.bg),
         area.right(),
     );
     let mut x = area.x + 1;
     let compact = area.width < 38;
     let controls: &[(&str, Command)] = if compact {
-        &[(" Fit ", Command::ImageFit), ("1:1", Command::ImageActualSize),
-            ("−", Command::ImageZoomOut), ("+", Command::ImageZoomIn), ("⤓", Command::SaveAs)]
+        &[
+            (" Fit ", Command::ImageFit),
+            ("1:1", Command::ImageActualSize),
+            ("−", Command::ImageZoomOut),
+            ("+", Command::ImageZoomIn),
+            ("⤓", Command::SaveAs),
+        ]
     } else {
-        &[(" Fit ", Command::ImageFit), (" 1:1 ", Command::ImageActualSize),
-            (" − ", Command::ImageZoomOut), (" + ", Command::ImageZoomIn), (" Export… ", Command::SaveAs)]
+        &[
+            (" Fit ", Command::ImageFit),
+            (" 1:1 ", Command::ImageActualSize),
+            (" − ", Command::ImageZoomOut),
+            (" + ", Command::ImageZoomIn),
+            (" Export… ", Command::SaveAs),
+        ]
     };
     for &(label, command) in controls {
         let w = width(label);

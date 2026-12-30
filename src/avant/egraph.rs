@@ -155,11 +155,37 @@ impl EGraph {
             for (id, kind) in snapshot.iter().enumerate() {
                 changed |= self.apply_rules(id, kind);
             }
+            changed |= self.congruence();
             if !changed {
                 break;
             }
         }
         rounds
+    }
+
+    /// Congruence closure: parents of equivalent children are equivalent.
+    /// Without this, commutativity unions `x+y` with `y+x` but never
+    /// propagates to `(x+y)+z` vs `(y+x)+z`, so associativity classes
+    /// stay split. Creates no new terms, so saturation still terminates.
+    fn congruence(&mut self) -> bool {
+        let snapshot = self.terms.clone();
+        let mut changed = false;
+        for i in 0..snapshot.len() {
+            for j in 0..i {
+                let congruent = match (&snapshot[i], &snapshot[j]) {
+                    (TermKind::Add(a, b), TermKind::Add(c, d))
+                    | (TermKind::Mul(a, b), TermKind::Mul(c, d)) => {
+                        self.same_class(*a, *c) && self.same_class(*b, *d)
+                    }
+                    (TermKind::Neg(a), TermKind::Neg(b)) => self.same_class(*a, *b),
+                    _ => false,
+                };
+                if congruent {
+                    changed |= self.union(i, j);
+                }
+            }
+        }
+        changed
     }
 
     fn apply_rules(&mut self, id: usize, kind: &TermKind) -> bool {
@@ -222,7 +248,11 @@ impl EGraph {
             _ => None,
         };
         if let Some((x, y)) = left {
-            let right = if is_add { self.add(y, b) } else { self.mul(y, b) };
+            let right = if is_add {
+                self.add(y, b)
+            } else {
+                self.mul(y, b)
+            };
             let regrouped = if is_add {
                 self.add(x, right)
             } else {

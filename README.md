@@ -6,7 +6,7 @@ A terminal code editor that looks and feels like the Visual Studio C# editor, fo
 termed is a lightweight terminal-based code editor with a familiar VS C# look and feel, featuring:
 - Multiple language support with syntax highlighting and auto‑indentation.
 - Powerful find/replace, fuzzy file search, and ZIP‑as‑folder navigation.
-- Built‑in AI agent for natural‑language editing and commands, running on local ONNX inference by default (no API key, no network after the first model download; termed automatically starts and manages the embedded chat/embeddings server and its Python environment — nothing to launch by hand).
+- Built‑in AI agent for natural‑language editing and commands, running on local ONNX inference by default (chat `onnx-community/Qwen2.5-Coder-0.5B-Instruct`, embeddings `Xenova/bge-small-en-v1.5`; see [docs/local-inference.md](docs/local-inference.md)) (no API key, no network after the first model download; termed automatically starts and manages the embedded chat/embeddings server and its Python environment — nothing to launch by hand).
 - Cross‑platform: works on desktop terminals and phones (e.g., Termux, Blink).
 
 ## Install
@@ -41,6 +41,7 @@ cargo install --path .
 | Plugin manager | `Ctrl+Alt+P` |
 | Settings | `Ctrl+,` |
 | AI agent panel | `Ctrl+K A` |
+| Completion (IntelliSense/LSP) | `Ctrl+Space` |
 
 ## Key Features
 - **VS C# look & feel**: dark theme, bracket pairing, indent guides.
@@ -55,6 +56,8 @@ cargo install --path .
 - **Agent Face Theatre (AV‑81)**: expressive animated characters for the agent and its sub-agents in the agent panel — faces that ponder, talk, strain over tools, celebrate landed work, worry at failures, widen at permission prompts, swell with pride as plans complete, and doze when idle, with delegated helpers joining the cast — see [docs/avant-garde-faces.md](docs/avant-garde-faces.md).
 - **Paper Post Couriers (AV‑82)**: the transcript as a paper trail — doc edits filed as red/green lines on ruled sheets with a red margin rule, punched holes and stamp footers, user messages arriving as paper slips, and sub-agents animating as couriers hauling an envelope from the post to the lead — see [docs/avant-garde-paper-post.md](docs/avant-garde-paper-post.md).
 - **Ultra Luxe Demoscene (AV‑83)**: an elite demo-scene repaint of the panel presentation — chrome-sheened faces, a scrolling copper-bar header stamped `✦ 32K ULTRA LUXE ✦`, living plasma fields over cues and routes, and a starfield trailing the lead, while diff red/green semantics stay untouched — see [docs/avant-garde-demoscene.md](docs/avant-garde-demoscene.md).
+- **IntelliSense/LSP**: completion, hover, signature help, go-to-definition, references, rename, diagnostics, inlay hints and Cargo dependency intelligence via language servers (rust-analyzer, TypeScript, Pyright, gopls, clangd, csharp-ls, Taplo, JSON/YAML), with built-in fallback — see [docs/intellisense.md](docs/intellisense.md).
+- **Ludicrous AI (L‑01…L‑20)**: intent compiler, counterfactual branching, proof-carrying edits, semantic time machine, living specification, adversarial twin, cost/latency oracle, memory palace, skill forge, whole-repo refactor preview, bug oracle, test synthesizer, dependency surgeon, performance prophet, natural-language debugger, architecture cartographer, ghost completion, meeting-to-code, self-healing build, and sovereignty dashboard — palette commands `AI L-01`…`AI L-20`, see [docs/ludicrous-ai.md](docs/ludicrous-ai.md).
 - **Phone‑friendly layout**: adaptable to small terminals.
 
 ---

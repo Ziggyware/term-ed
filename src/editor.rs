@@ -1644,8 +1644,7 @@ impl Editor {
         }
         let max_suffix_b = ob.len().min(nb.len()) - prefix_b;
         let mut suffix_b = 0;
-        while suffix_b < max_suffix_b
-            && ob[ob.len() - 1 - suffix_b] == nb[nb.len() - 1 - suffix_b]
+        while suffix_b < max_suffix_b && ob[ob.len() - 1 - suffix_b] == nb[nb.len() - 1 - suffix_b]
         {
             suffix_b += 1;
         }

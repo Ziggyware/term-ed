@@ -41,31 +41,55 @@ fn calls(calls: &[(&str, Value)]) -> Vec<u8> {
 
 fn reject(why: &str) -> Vec<u8> {
     let body = json!({"error":{"message":why}}).to_string();
-    format!("HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+    format!(
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
 }
 
 fn respond(request: &Value, barrier: &Barrier) -> Vec<u8> {
     let messages = request["messages"].as_array().unwrap();
-    let user = messages.iter().find(|m| m["role"] == "user").unwrap()["content"].as_str().unwrap();
+    let user = messages.iter().find(|m| m["role"] == "user").unwrap()["content"]
+        .as_str()
+        .unwrap();
     let results: Vec<&str> = messages
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or(""))
         .collect();
-    let Some(brief) = user.split_once("<task_brief>\n").and_then(|(_, b)| b.rsplit_once("\n</task_brief>")).map(|(b, _)| b) else {
+    let Some(brief) = user
+        .split_once("<task_brief>\n")
+        .and_then(|(_, b)| b.rsplit_once("\n</task_brief>"))
+        .map(|(b, _)| b)
+    else {
         // Root: fan out two delegations in one response, then join.
         return match results.len() {
             0 => calls(&[
-                ("delegate_task", json!({"agent":"reviewer","task":"Review alpha."})),
-                ("delegate_task", json!({"agent":"tester","task":"Plan beta."})),
+                (
+                    "delegate_task",
+                    json!({"agent":"reviewer","task":"Review alpha."}),
+                ),
+                (
+                    "delegate_task",
+                    json!({"agent":"tester","task":"Plan beta."}),
+                ),
             ]),
-            2 if results.iter().all(|r| r.contains("\"status\":\"completed\"")) => {
+            2 if results
+                .iter()
+                .all(|r| r.contains("\"status\":\"completed\"")) =>
+            {
                 sse(json!({"content":"Fan-out joined both workers."}), "stop")
             }
-            _ => reject(&format!("root expected two completed results, got {results:?}")),
+            _ => reject(&format!(
+                "root expected two completed results, got {results:?}"
+            )),
         };
     };
-    let objective = serde_json::from_str::<Value>(brief).unwrap()["objective"].as_str().unwrap().to_string();
+    let objective = serde_json::from_str::<Value>(brief).unwrap()["objective"]
+        .as_str()
+        .unwrap()
+        .to_string();
     match results.len() {
         0 => {
             // Serialized delegation would leave the first child here alone.
@@ -82,9 +106,15 @@ fn respond(request: &Value, barrier: &Barrier) -> Vec<u8> {
             calls(&[("list_files", json!({}))])
         }
         1 if request.get("tools").is_none()
-            && messages.last().unwrap()["content"].as_str().unwrap_or("").contains("step budget") =>
+            && messages.last().unwrap()["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains("step budget") =>
         {
-            sse(json!({"content":format!("Finalized answer for {objective}")}), "stop")
+            sse(
+                json!({"content":format!("Finalized answer for {objective}")}),
+                "stop",
+            )
         }
         _ => reject("child exceeded its step budget without a tool-free final round"),
     }
@@ -129,29 +159,45 @@ fn sibling_delegations_run_concurrently_and_exhausted_workers_still_answer() {
     let root = std::env::temp_dir().join(format!("termed-ultra-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("notes.txt"), "evidence\n").unwrap();
-    let mut prefs = Preferences::default();
-    prefs.agent = AgentConfig {
-        backend: "builtin".into(),
-        provider: "custom".into(),
-        endpoint: format!("http://127.0.0.1:{port}/v1"),
-        model: "test/ultra".into(),
-        read_only: true,
-        commands: CommandPolicy::Deny,
-        plugins: false,
-        ..Default::default()
+    let mut prefs = Preferences {
+        agent: AgentConfig {
+            backend: "builtin".into(),
+            provider: "custom".into(),
+            endpoint: format!("http://127.0.0.1:{port}/v1"),
+            model: "test/ultra".into(),
+            read_only: true,
+            commands: CommandPolicy::Deny,
+            plugins: false,
+            ..Default::default()
+        },
+        ..Preferences::default()
     };
     for profile in &mut prefs.sub_agents {
         profile.agent.max_steps = 1;
     }
     prefs.save(&root).unwrap();
-    let mut app = App::new(root.clone(), vec![root.join("notes.txt")], "Visual Studio Dark", false);
+    let mut app = App::new(
+        root.clone(),
+        vec![root.join("notes.txt")],
+        "Visual Studio Dark",
+        false,
+    );
     app.agent.input = "Review alpha and plan beta in parallel.".into();
     app.agent_send();
     let deadline = Instant::now() + Duration::from_secs(30);
     while app.agent.state != State::Ready
-        || !app.agent.entries.iter().any(|e| matches!(e, Entry::Agent(s) if s.contains("Fan-out joined")))
+        || !app
+            .agent
+            .entries
+            .iter()
+            .any(|e| matches!(e, Entry::Agent(s) if s.contains("Fan-out joined")))
     {
-        assert!(Instant::now() < deadline, "fan-out stalled: {:?} {:?}", app.agent.state, app.agent.entries);
+        assert!(
+            Instant::now() < deadline,
+            "fan-out stalled: {:?} {:?}",
+            app.agent.state,
+            app.agent.entries
+        );
         app.pump_agent();
         app.pump_plugins();
         std::thread::sleep(Duration::from_millis(2));
@@ -159,6 +205,10 @@ fn sibling_delegations_run_concurrently_and_exhausted_workers_still_answer() {
     assert_eq!(barrier.0.lock().unwrap().len(), 2);
     let records = &app.automation.overwatch.records;
     assert_eq!(records.len(), 2);
-    assert!(records.iter().all(|r| r.status == Status::Completed
-        && r.result.as_deref().is_some_and(|s| s.contains("Finalized answer"))));
+    assert!(records.iter().all(|r| {
+        r.status == Status::Completed
+            && r.result
+                .as_deref()
+                .is_some_and(|s| s.contains("Finalized answer"))
+    }));
 }

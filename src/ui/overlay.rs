@@ -189,9 +189,7 @@ pub fn render_palette(
         PaletteMode::AgentPicker => ("✦", "Choose an AI agent"),
         PaletteMode::SaveAs => ("⤓", "path/relative/to/project"),
         PaletteMode::Input => ("›", "Enter a value; empty restores the default"),
-        PaletteMode::ContextMenu => {
-            ("»", "Filter actions · Enter to run · Esc to close")
-        }
+        PaletteMode::ContextMenu => ("»", "Filter actions · Enter to run · Esc to close"),
         PaletteMode::Locations => ("≡", "Filter references · Enter to jump"),
         PaletteMode::Inspect => ("?", "Enter to close"),
         PaletteMode::Backends => ("⚙", "Enter to change · Esc to close"),
@@ -342,7 +340,14 @@ pub fn render_palette(
         {
             let end = list.right();
             x = put(buf, x, y, "Alt+", fgbg(pal.popup_dim, bg), end);
-            x = put_char(buf, x, y, letter.to_ascii_uppercase(), bold(fgbg(pal.match_fg, bg)), end);
+            x = put_char(
+                buf,
+                x,
+                y,
+                letter.to_ascii_uppercase(),
+                bold(fgbg(pal.match_fg, bg)),
+                end,
+            );
             x = x.saturating_add(1);
         }
         let display = if p.mode == PaletteMode::Files {
@@ -377,7 +382,7 @@ pub fn render_palette(
             let st = if hit {
                 bold(fgbg(pal.match_fg, bg))
             } else if ci < area_len {
-                fgbg(area_color(&display[..area_len], &pal), bg)
+                fgbg(area_color(&display[..area_len], pal), bg)
             } else {
                 fgbg(pal.popup_fg, bg)
             };
@@ -686,107 +691,280 @@ pub fn render_search(
     pal: &crate::theme::Palette,
 ) -> Option<Position> {
     use crate::app::SearchField;
-    if !app.search.visible { return None; }
+    if !app.search.visible {
+        return None;
+    }
     let compact = app.compact;
     let replace = app.search.replace;
-    let w = if compact { editor.width } else {
-        (editor.width.saturating_mul(9) / 10).clamp(60, 120).min(editor.width.saturating_sub(2))
+    let w = if compact {
+        editor.width
+    } else {
+        (editor.width.saturating_mul(9) / 10)
+            .clamp(60, 120)
+            .min(editor.width.saturating_sub(2))
     };
     // query, targets, root, dirs, files, limit/options, progress, footer + borders.
     let fixed = 10 + u16::from(replace);
     let h = editor.height.saturating_sub(u16::from(!compact));
-    if w < 30 || h <= fixed { return None; }
-    let r = Rect::new(editor.x + (editor.width - w) / 2, editor.y + u16::from(!compact), w, h);
+    if w < 30 || h <= fixed {
+        return None;
+    }
+    let r = Rect::new(
+        editor.x + (editor.width - w) / 2,
+        editor.y + u16::from(!compact),
+        w,
+        h,
+    );
     let bg = pal.popup_bg;
-    panel(buf, r, pal.accent, bg, Some(if replace { "Replace in Files" } else { "Find in Files" }));
+    panel(
+        buf,
+        r,
+        pal.accent,
+        bg,
+        Some(if replace {
+            "Replace in Files"
+        } else {
+            "Find in Files"
+        }),
+    );
     app.layout.search_box = r;
     let focused = app.focus == Focus::Search;
     let mut caret = None;
     let active_field = app.search.field;
-    let mut field = |buf: &mut Buffer, y, id, icon: &str, text: &str, cursor, hint: &str, target| {
-        put(buf, r.x + 2, y, icon, bold(fgbg(pal.accent, bg)), r.right());
-        let input_width = if id == 0 { r.width.saturating_sub(17) } else { r.width.saturating_sub(7) };
-        let c = input(buf, Rect::new(r.x + 5, y, input_width, 1),
-            text, cursor, hint, pal.popup_fg, pal.popup_dim, pal.input_bg);
-        if focused && active_field == target { caret = Some(c); }
-        app.layout.search_fields.push((Rect::new(r.x + 1, y, r.width - 2, 1), id));
-    };
+    let mut field =
+        |buf: &mut Buffer, y, id, icon: &str, text: &str, cursor, hint: &str, target| {
+            put(buf, r.x + 2, y, icon, bold(fgbg(pal.accent, bg)), r.right());
+            let input_width = if id == 0 {
+                r.width.saturating_sub(17)
+            } else {
+                r.width.saturating_sub(7)
+            };
+            let c = input(
+                buf,
+                Rect::new(r.x + 5, y, input_width, 1),
+                text,
+                cursor,
+                hint,
+                pal.popup_fg,
+                pal.popup_dim,
+                pal.input_bg,
+            );
+            if focused && active_field == target {
+                caret = Some(c);
+            }
+            app.layout
+                .search_fields
+                .push((Rect::new(r.x + 1, y, r.width - 2, 1), id));
+        };
     let qy = r.y + 1;
-    field(buf, qy, 0, "⌕", &app.search.query, app.search.query_cursor,
-        "Search text or names…", SearchField::Query);
+    field(
+        buf,
+        qy,
+        0,
+        "⌕",
+        &app.search.query,
+        app.search.query_cursor,
+        "Search text or names…",
+        SearchField::Query,
+    );
     // Overlay the familiar compact matcher toggles at the end of the query.
     let mut bx = r.right().saturating_sub(10);
-    for (i, (label, on)) in [("Aa", app.search.case_sensitive), ("ab", app.search.whole_word), (".*", app.search.regex)].iter().enumerate() {
-        let st = if *on { bold(fgbg(pal.accent_fg, pal.accent)) } else { fgbg(pal.popup_fg, pal.input_bg) };
+    for (i, (label, on)) in [
+        ("Aa", app.search.case_sensitive),
+        ("ab", app.search.whole_word),
+        (".*", app.search.regex),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let st = if *on {
+            bold(fgbg(pal.accent_fg, pal.accent))
+        } else {
+            fgbg(pal.popup_fg, pal.input_bg)
+        };
         put(buf, bx, qy, label, st, r.right());
-        app.layout.search_buttons.push((Rect::new(bx, qy, 3, 1), i as u8));
+        app.layout
+            .search_buttons
+            .push((Rect::new(bx, qy, 3, 1), i as u8));
         bx += 3;
     }
     if app.search.query_selected && !app.search.query.is_empty() {
         let qx = r.x + 5;
         let end = (qx + width(&app.search.query)).min(bx);
-        for x in qx..end { super::util::set_bg(buf, x, qy, pal.selection); }
+        for x in qx..end {
+            super::util::set_bg(buf, x, qy, pal.selection);
+        }
     }
     let mut y = qy + 1;
     if replace {
-        field(buf, y, 1, "⇄", &app.search.replacement, app.search.replace_cursor,
-            "Replace content with… ($1 for capture groups)", SearchField::Replace);
+        field(
+            buf,
+            y,
+            1,
+            "⇄",
+            &app.search.replacement,
+            app.search.replace_cursor,
+            "Replace content with… ($1 for capture groups)",
+            SearchField::Replace,
+        );
         y += 1;
     }
     let target_y = y;
     put(buf, r.x + 2, y, "IN", fgbg(pal.popup_dim, bg), r.right());
     let mut x = r.x + 5;
     for (label, on, id) in [
-        (if compact { "Text" } else { "Content" }, app.search.options.content, 6),
-        (if compact { "Files" } else { "File names" }, app.search.options.file_names, 7),
-        (if compact { "Dirs" } else { "Directory names" }, app.search.options.directory_names, 8),
+        (
+            if compact { "Text" } else { "Content" },
+            app.search.options.content,
+            6,
+        ),
+        (
+            if compact { "Files" } else { "File names" },
+            app.search.options.file_names,
+            7,
+        ),
+        (
+            if compact { "Dirs" } else { "Directory names" },
+            app.search.options.directory_names,
+            8,
+        ),
     ] {
         let text = format!("{} {label}", if on { "✓" } else { "○" });
         let bw = width(&text) + 2;
-        let st = if on { bold(fgbg(pal.accent_fg, pal.accent)) } else { fgbg(pal.popup_fg, pal.input_bg) };
+        let st = if on {
+            bold(fgbg(pal.accent_fg, pal.accent))
+        } else {
+            fgbg(pal.popup_fg, pal.input_bg)
+        };
         put(buf, x, y, &format!(" {text} "), st, r.right());
         app.layout.search_buttons.push((Rect::new(x, y, bw, 1), id));
         x += bw + 1;
     }
     y += 1;
     let project = crate::search::root_label(&app.explorer.root);
-    field(buf, y, 2, "⌂", &app.search.root, app.search.root_cursor,
-        &format!("Folder · {project}"), SearchField::Root);
+    field(
+        buf,
+        y,
+        2,
+        "⌂",
+        &app.search.root,
+        app.search.root_cursor,
+        &format!("Folder · {project}"),
+        SearchField::Root,
+    );
     y += 1;
-    field(buf, y, 3, "▤", &app.search.dirs, app.search.dirs_cursor,
-        if compact { "Folders: src;!bin" } else { "Only folders: src;!bin   (! excludes)" }, SearchField::Dirs);
+    field(
+        buf,
+        y,
+        3,
+        "▤",
+        &app.search.dirs,
+        app.search.dirs_cursor,
+        if compact {
+            "Folders: src;!bin"
+        } else {
+            "Only folders: src;!bin   (! excludes)"
+        },
+        SearchField::Dirs,
+    );
     y += 1;
-    field(buf, y, 4, "⚑", &app.search.filter, app.search.filter_cursor,
-        if compact { "Files: *.rs;!*.lock" } else { "File filter: *.rs;*.toml;!*.lock" }, SearchField::Filter);
+    field(
+        buf,
+        y,
+        4,
+        "⚑",
+        &app.search.filter,
+        app.search.filter_cursor,
+        if compact {
+            "Files: *.rs;!*.lock"
+        } else {
+            "File filter: *.rs;*.toml;!*.lock"
+        },
+        SearchField::Filter,
+    );
     y += 1;
     let limit_w = 8;
     let lx = r.right().saturating_sub(limit_w + 2);
-    put(buf, r.x + 2, y, if compact { "Max" } else { "Result limit" }, fgbg(pal.popup_fg, bg), lx);
-    let c = input(buf, Rect::new(lx, y, limit_w, 1), &app.search.limit_input,
-        app.search.limit_cursor, "10000", if app.search.limit_error { pal.error } else { pal.popup_fg },
-        pal.popup_dim, pal.input_bg);
-    if focused && app.search.field == SearchField::Limit { caret = Some(c); }
-    app.layout.search_fields.push((Rect::new(lx, y, limit_w, 1), 5));
-    let binary = format!(" {} Skip binary (NUL) ", if app.search.options.ignore_binary { "✓" } else { "○" });
+    put(
+        buf,
+        r.x + 2,
+        y,
+        if compact { "Max" } else { "Result limit" },
+        fgbg(pal.popup_fg, bg),
+        lx,
+    );
+    let c = input(
+        buf,
+        Rect::new(lx, y, limit_w, 1),
+        &app.search.limit_input,
+        app.search.limit_cursor,
+        "10000",
+        if app.search.limit_error {
+            pal.error
+        } else {
+            pal.popup_fg
+        },
+        pal.popup_dim,
+        pal.input_bg,
+    );
+    if focused && app.search.field == SearchField::Limit {
+        caret = Some(c);
+    }
+    app.layout
+        .search_fields
+        .push((Rect::new(lx, y, limit_w, 1), 5));
+    let binary = format!(
+        " {} Skip binary (NUL) ",
+        if app.search.options.ignore_binary {
+            "✓"
+        } else {
+            "○"
+        }
+    );
     let binary_x = r.x + (if compact { 6 } else { 15 });
     if binary_x + width(&binary) < lx {
-        let st = if app.search.options.ignore_binary { fgbg(pal.accent, bg) } else { fgbg(pal.popup_dim, bg) };
+        let st = if app.search.options.ignore_binary {
+            fgbg(pal.accent, bg)
+        } else {
+            fgbg(pal.popup_dim, bg)
+        };
         put(buf, binary_x, y, &binary, st, lx);
-        app.layout.search_buttons.push((Rect::new(binary_x, y, width(&binary), 1), 9));
+        app.layout
+            .search_buttons
+            .push((Rect::new(binary_x, y, width(&binary), 1), 9));
     } else {
         // Phone: binary toggle replaces the verbose label, stays touch-accessible.
         put(buf, r.x + 2, y, "NUL", fgbg(pal.popup_fg, bg), lx);
-        let label = if app.search.options.ignore_binary { "✓ Skip" } else { "○ Include" };
+        let label = if app.search.options.ignore_binary {
+            "✓ Skip"
+        } else {
+            "○ Include"
+        };
         let st = fgbg(pal.accent, bg);
         put(buf, r.x + 6, y, label, st, lx);
-        app.layout.search_buttons.push((Rect::new(r.x + 2, y, lx.saturating_sub(r.x + 2), 1), 9));
+        app.layout
+            .search_buttons
+            .push((Rect::new(r.x + 2, y, lx.saturating_sub(r.x + 2), 1), 9));
     }
     y += 1;
     if replace {
         let mut x = r.x + 2;
-        for (label, id) in [(" Replace all ", 3), (" Replace file ", 4), (" Find only ", 11)] {
-            put(buf, x, y, label, fgbg(pal.popup_fg, pal.input_bg), r.right());
-            app.layout.search_buttons.push((Rect::new(x, y, width(label), 1), id));
+        for (label, id) in [
+            (" Replace all ", 3),
+            (" Replace file ", 4),
+            (" Find only ", 11),
+        ] {
+            put(
+                buf,
+                x,
+                y,
+                label,
+                fgbg(pal.popup_fg, pal.input_bg),
+                r.right(),
+            );
+            app.layout
+                .search_buttons
+                .push((Rect::new(x, y, width(label), 1), id));
             x += width(label) + 1;
         }
         y += 1;
@@ -796,17 +974,46 @@ pub fn render_search(
     let action = if running { "■ Stop" } else { "↻ Run" };
     let action_x = r.right().saturating_sub(10);
     let status = app.search_progress_label();
-    let color = if app.search.error || app.search.limit_error { pal.error }
-        else if !app.search.results.warnings.is_empty() || app.search.results.truncated { pal.warning }
-        else if running { pal.accent } else { pal.popup_fg };
-    put(buf, r.x + 2, y, &ellipsize(&status, action_x.saturating_sub(r.x + 3) as usize), fgbg(color, bg), action_x);
-    put(buf, action_x, y, action, bold(fgbg(pal.accent, bg)), r.right());
-    app.layout.search_buttons.push((Rect::new(action_x, y, 6, 1), 10));
+    let color = if app.search.error || app.search.limit_error {
+        pal.error
+    } else if !app.search.results.warnings.is_empty() || app.search.results.truncated {
+        pal.warning
+    } else if running {
+        pal.accent
+    } else {
+        pal.popup_fg
+    };
+    put(
+        buf,
+        r.x + 2,
+        y,
+        &ellipsize(&status, action_x.saturating_sub(r.x + 3) as usize),
+        fgbg(color, bg),
+        action_x,
+    );
+    put(
+        buf,
+        action_x,
+        y,
+        action,
+        bold(fgbg(pal.accent, bg)),
+        r.right(),
+    );
+    app.layout
+        .search_buttons
+        .push((Rect::new(action_x, y, 6, 1), 10));
     let close_x = r.right().saturating_sub(3);
     put(buf, close_x, y, "×", fgbg(pal.popup_fg, bg), r.right());
-    app.layout.search_buttons.push((Rect::new(close_x, y, 1, 1), 5));
+    app.layout
+        .search_buttons
+        .push((Rect::new(close_x, y, 1, 1), 5));
     y += 1;
-    let list = Rect::new(r.x + 1, y, r.width.saturating_sub(3), r.bottom().saturating_sub(y + 2));
+    let list = Rect::new(
+        r.x + 1,
+        y,
+        r.width.saturating_sub(3),
+        r.bottom().saturating_sub(y + 2),
+    );
     app.layout.search_list = list;
     let rows = app.search_row_count();
     let page = list.height as usize;
@@ -814,12 +1021,25 @@ pub fn render_search(
     app.search.scroll = app.search.scroll.min(max_scroll);
     let visible = app.search_visible_rows(app.search.scroll, page);
     if rows == 0 {
-        let msg = if app.search.error { "Fix the pattern or folder to continue" }
-            else if app.search.limit_error { "Enter a result limit from 1 to 100000" }
-            else if running { "Searching… results appear here as they arrive" }
-            else if app.search.query.is_empty() { "Try a symbol, filename, or folder name" }
-            else { "No matches — check targets, folder, and filters" };
-        put(buf, list.x + 2, list.y + 1, &ellipsize(msg, list.width.saturating_sub(4) as usize), fgbg(pal.popup_dim, bg), list.right());
+        let msg = if app.search.error {
+            "Fix the pattern or folder to continue"
+        } else if app.search.limit_error {
+            "Enter a result limit from 1 to 100000"
+        } else if running {
+            "Searching… results appear here as they arrive"
+        } else if app.search.query.is_empty() {
+            "Try a symbol, filename, or folder name"
+        } else {
+            "No matches — check targets, folder, and filters"
+        };
+        put(
+            buf,
+            list.x + 2,
+            list.y + 1,
+            &ellipsize(msg, list.width.saturating_sub(4) as usize),
+            fgbg(pal.popup_dim, bg),
+            list.right(),
+        );
     }
     let track = Rect::new(list.right(), list.y, 1, list.height);
     app.layout.search_scrollbar = track;
@@ -831,58 +1051,148 @@ pub fn render_search(
     }
     let nerd = app.settings.nerd_font;
     for (row, (fi, mi)) in visible.into_iter().enumerate() {
-        let Some(f) = app.search.results.files.get(fi) else { continue; };
+        let Some(f) = app.search.results.files.get(fi) else {
+            continue;
+        };
         let y = list.y + row as u16;
         match mi {
             None => {
                 let hbg = mix(bg, pal.bg, 0.4);
                 fill(buf, Rect::new(list.x, y, list.width, 1), hbg);
                 let collapsed = app.search.collapsed.contains(&f.path);
-                let is_dir = f.matches.first().is_some_and(|m| m.kind == crate::search::MatchKind::DirectoryName);
-                let mut x = put(buf, list.x + 1, y, if collapsed { "▸" } else { "▾" }, fgbg(pal.popup_dim, hbg), list.right());
-                let icon = if is_dir { icons::file_icon("folder", nerd) } else { icons::file_icon(&f.rel, nerd) };
-                x = put(buf, x + 1, y, icon.glyph, fgbg(icon.color, hbg), list.right());
+                let is_dir = f
+                    .matches
+                    .first()
+                    .is_some_and(|m| m.kind == crate::search::MatchKind::DirectoryName);
+                let mut x = put(
+                    buf,
+                    list.x + 1,
+                    y,
+                    if collapsed { "▸" } else { "▾" },
+                    fgbg(pal.popup_dim, hbg),
+                    list.right(),
+                );
+                let icon = if is_dir {
+                    icons::file_icon("folder", nerd)
+                } else {
+                    icons::file_icon(&f.rel, nerd)
+                };
+                x = put(
+                    buf,
+                    x + 1,
+                    y,
+                    icon.glyph,
+                    fgbg(icon.color, hbg),
+                    list.right(),
+                );
                 let count = format!("{} ", f.matches.len());
                 let name_w = (list.width as usize).saturating_sub(12);
-                put(buf, x + 1, y, &ellipsize(&f.rel, name_w), bold(fgbg(pal.popup_fg, hbg)), list.right());
-                put(buf, list.right().saturating_sub(width(&count) + 1), y, &count, fgbg(pal.popup_dim, hbg), list.right());
-                app.layout.search_files.push((Rect::new(list.x, y, list.width, 1), fi));
+                put(
+                    buf,
+                    x + 1,
+                    y,
+                    &ellipsize(&f.rel, name_w),
+                    bold(fgbg(pal.popup_fg, hbg)),
+                    list.right(),
+                );
+                put(
+                    buf,
+                    list.right().saturating_sub(width(&count) + 1),
+                    y,
+                    &count,
+                    fgbg(pal.popup_dim, hbg),
+                    list.right(),
+                );
+                app.layout
+                    .search_files
+                    .push((Rect::new(list.x, y, list.width, 1), fi));
             }
             Some(mi) => {
-                let Some(hit) = f.matches.get(mi) else { continue; };
+                let Some(hit) = f.matches.get(mi) else {
+                    continue;
+                };
                 let selected = app.search.selected == Some((fi, mi));
                 let hbg = if selected { pal.popup_selected } else { bg };
                 fill(buf, Rect::new(list.x, y, list.width, 1), hbg);
-                if selected { put(buf, list.x, y, "▌", fgbg(pal.accent, hbg), list.right()); }
+                if selected {
+                    put(buf, list.x, y, "▌", fgbg(pal.accent, hbg), list.right());
+                }
                 let name_hit = hit.kind != crate::search::MatchKind::Content;
-                let lnum = if name_hit { " name".into() } else { format!("{:>5}", hit.line + 1) };
-                let x = put(buf, list.x + 2, y, &lnum, fgbg(pal.gutter_fg, hbg), list.right()) + 1;
+                let lnum = if name_hit {
+                    " name".into()
+                } else {
+                    format!("{:>5}", hit.line + 1)
+                };
+                let x = put(
+                    buf,
+                    list.x + 2,
+                    y,
+                    &lnum,
+                    fgbg(pal.gutter_fg, hbg),
+                    list.right(),
+                ) + 1;
                 let mut right = list.right();
                 if replace && !name_hit {
                     let btn = Rect::new(list.right().saturating_sub(2), y, 2, 1);
                     put(buf, btn.x, y, "⇄", fgbg(pal.popup_dim, hbg), list.right());
-                    app.layout.search_replace_hits.push((btn, (fi,mi)));
+                    app.layout.search_replace_hits.push((btn, (fi, mi)));
                     right = btn.x.saturating_sub(1);
                 }
-                let hl = if selected { bold(fgbg(pal.accent_fg, pal.accent)) } else { bold(fgbg(pal.match_fg, hbg)) };
-                put_hit_text(buf, x, y, &hit.text, hit.start.saturating_sub(hit.text_offset),
-                    hit.end.saturating_sub(hit.text_offset), fgbg(pal.popup_fg, hbg), hl, right);
-                app.layout.search_hits.push((Rect::new(list.x, y, list.width, 1), (fi,mi)));
+                let hl = if selected {
+                    bold(fgbg(pal.accent_fg, pal.accent))
+                } else {
+                    bold(fgbg(pal.match_fg, hbg))
+                };
+                put_hit_text(
+                    buf,
+                    x,
+                    y,
+                    &hit.text,
+                    hit.start.saturating_sub(hit.text_offset),
+                    hit.end.saturating_sub(hit.text_offset),
+                    fgbg(pal.popup_fg, hbg),
+                    hl,
+                    right,
+                );
+                app.layout
+                    .search_hits
+                    .push((Rect::new(list.x, y, list.width, 1), (fi, mi)));
             }
         }
     }
     let footer_y = r.bottom() - 2;
     let left = if rows == 0 { 0 } else { app.search.scroll + 1 };
-    let summary = format!("{left}–{} / {rows} rows", (app.search.scroll + page).min(rows));
-    put(buf, r.x + 2, footer_y, &summary, fgbg(pal.popup_dim, bg), r.right());
-    let hint = if compact { "Tab fields · ↑↓ · Enter" } else if replace { "Ctrl+Enter all · Alt+Enter file · Ctrl+Shift+Enter one" }
-        else { "Tab fields · ↑↓/PgUp/PgDn · Enter open · F5 refresh · Alt+1/2/3 targets" };
+    let summary = format!(
+        "{left}–{} / {rows} rows",
+        (app.search.scroll + page).min(rows)
+    );
+    put(
+        buf,
+        r.x + 2,
+        footer_y,
+        &summary,
+        fgbg(pal.popup_dim, bg),
+        r.right(),
+    );
+    let hint = if compact {
+        "Tab fields · ↑↓ · Enter"
+    } else if replace {
+        "Ctrl+Enter all · Alt+Enter file · Ctrl+Shift+Enter one"
+    } else {
+        "Tab fields · ↑↓/PgUp/PgDn · Enter open · F5 refresh · Alt+1/2/3 targets"
+    };
     let hx = r.x + 24;
-    put(buf, hx, footer_y, &ellipsize(hint, r.right().saturating_sub(hx + 1) as usize), fgbg(pal.popup_dim, bg), r.right());
+    put(
+        buf,
+        hx,
+        footer_y,
+        &ellipsize(hint, r.right().saturating_sub(hx + 1) as usize),
+        fgbg(pal.popup_dim, bg),
+        r.right(),
+    );
     let _ = target_y;
     focused.then_some(caret).flatten()
 }
-
 
 pub fn render_dialog(buf: &mut Buffer, screen: Rect, app: &mut App, pal: &crate::theme::Palette) {
     let Some(d) = &app.dialog else { return };
@@ -1003,7 +1313,12 @@ pub fn render_toasts(buf: &mut Buffer, area: Rect, app: &App, top: bool) {
 }
 
 /// Completion / hover / signature popups anchored near the caret.
-pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::Palette) {
+pub fn render_intellisense(
+    buf: &mut Buffer,
+    area: Rect,
+    app: &mut App,
+    pal: &crate::theme::Palette,
+) {
     let Some(editor) = app.editor() else { return };
     let (line, col) = editor.cursor();
     let text_area = app.layout.text;
@@ -1052,7 +1367,11 @@ pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &cr
             let item = &state.items[index];
             let y = rect.y + 1 + row as u16;
             let selected = start + row == state.selected;
-            let bg = if selected { pal.popup_selected } else { pal.popup_bg };
+            let bg = if selected {
+                pal.popup_selected
+            } else {
+                pal.popup_bg
+            };
             fill(buf, Rect::new(rect.x + 1, y, rect.width - 2, 1), bg);
             let kind = crate::lsp::completion_kind_label(item.kind);
             let label = format!("{}  {}", item.label, kind);
@@ -1067,7 +1386,14 @@ pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &cr
             if !item.detail.is_empty() {
                 let detail = ellipsize(&item.detail, 24);
                 let dx = rect.right().saturating_sub(width(&detail) + 2);
-                put(buf, dx, y, &detail, fgbg(pal.popup_dim, bg), rect.right() - 1);
+                put(
+                    buf,
+                    dx,
+                    y,
+                    &detail,
+                    fgbg(pal.popup_dim, bg),
+                    rect.right() - 1,
+                );
             }
         }
         if detail_h > 0
@@ -1098,7 +1424,9 @@ pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &cr
         return;
     }
     if let Some(signature) = &app.lsp.signature {
-        let w = (width(signature) + 4).min(area.width.saturating_sub(2)).max(12);
+        let w = (width(signature) + 4)
+            .min(area.width.saturating_sub(2))
+            .max(12);
         let rect = Rect::new(
             caret_x.min(area.right().saturating_sub(w + 1)),
             caret_y.saturating_sub(1).max(area.y),
@@ -1106,7 +1434,14 @@ pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &cr
             1,
         );
         fill(buf, rect, pal.popup_bg);
-        put(buf, rect.x + 1, rect.y, signature, fgbg(pal.popup_fg, pal.popup_bg), rect.right() - 1);
+        put(
+            buf,
+            rect.x + 1,
+            rect.y,
+            signature,
+            fgbg(pal.popup_fg, pal.popup_bg),
+            rect.right() - 1,
+        );
         return;
     }
     if let Some(hover) = &app.lsp.hover {

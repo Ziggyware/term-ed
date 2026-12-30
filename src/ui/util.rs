@@ -201,9 +201,11 @@ mod tests {
     fn wrapping_hard_breaks_by_display_columns() {
         assert_eq!(wrap_text("界界界", 4).join("|"), "界界|界");
         assert_eq!(wrap_text("abcdef", 3).join("|"), "abc|def");
-        assert!(wrap_text("ab 界界界 cd", 4)
-            .iter()
-            .all(|line| UnicodeWidthStr::width(line.as_str()) <= 4));
+        assert!(
+            wrap_text("ab 界界界 cd", 4)
+                .iter()
+                .all(|line| UnicodeWidthStr::width(line.as_str()) <= 4)
+        );
     }
 
     #[test]

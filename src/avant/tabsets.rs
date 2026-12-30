@@ -271,13 +271,19 @@ mod tests {
         let mut library = TabsetLibrary::new();
         library.save(
             "before",
-            vec![TabSnapshot::new("a.rs", 1, 0), TabSnapshot::new("b.rs", 1, 0)],
+            vec![
+                TabSnapshot::new("a.rs", 1, 0),
+                TabSnapshot::new("b.rs", 1, 0),
+            ],
             None,
             1,
         );
         library.save(
             "after",
-            vec![TabSnapshot::new("b.rs", 1, 0), TabSnapshot::new("c.rs", 1, 0)],
+            vec![
+                TabSnapshot::new("b.rs", 1, 0),
+                TabSnapshot::new("c.rs", 1, 0),
+            ],
             None,
             2,
         );
