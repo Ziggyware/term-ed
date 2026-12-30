@@ -1899,7 +1899,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
             let x = -6.0 + i as f32 * 0.62;
             let total = kind_done[i] + kind_fail[i];
             let (ch, st) = if total == 0 {
-                ("▱", dim)
+                ('▱', dim)
             } else if kind_fail[i] == 0 {
                 (g.chars().next().unwrap_or('•'), ok)
             } else if kind_fail[i] >= kind_done[i] {
@@ -2043,7 +2043,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         let (cg, cs) = if sleeping {
             ('☾', dim)
         } else if a.is_working() {
-            (["◷", "◶", "◴", "◵"][(turn_secs % 4) as usize], accent)
+            (['◷', '◶', '◴', '◵'][(turn_secs % 4) as usize], accent)
         } else {
             ('◷', fg)
         };
@@ -2676,7 +2676,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     // Courier sprite: a gold envelope perpetually travelling the
     // floor path from the post (back-left) to the lead.
     {
-        let phase = (tick * 0.12) % 1.0;
+        let phase = ((tick * 0.12) % 1.0) as f32;
         let from: V3 = [-5.8, 0.3, -6.5];
         let to: V3 = [0.0, 1.0, 1.6];
         let lerp = |t: f32| -> V3 {
@@ -2748,7 +2748,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         });
         rows.push(Row::text(
             ellipsize(&format!("⌕ {detail}"), vw.saturating_sub(2)),
-            Style::default().fg(accent).add_modifier(Modifier::ITALIC),
+            Style::default().fg(pal.accent).add_modifier(Modifier::ITALIC),
         ));
     }
     for y in 0..h {
