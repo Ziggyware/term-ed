@@ -122,6 +122,25 @@ pub fn trail_glyph(back: usize) -> char {
     }
 }
 
+/// Frame counter at 60 fps from the tick clock (readout strip).
+pub fn frame_counter(tick: f64) -> u64 {
+    (tick.max(0.0) * 60.0) as u64
+}
+
+/// Rotating palette scene name for the readout strip: a new
+/// "part" every 10 seconds, cycling CHROME → PLASMA → COPPER →
+/// AURORA like a demo's part list.
+pub fn palette_name(tick: f64) -> &'static str {
+    const NAMES: [&str; 4] = ["CHROME", "PLASMA", "COPPER", "AURORA"];
+    NAMES[((tick.max(0.0) / 10.0) as usize) % NAMES.len()]
+}
+
+/// Starfield width tied to activity 0..1: 3 columns idle,
+/// 11 columns at full bustle (clamped outside the range).
+pub fn sparkle_width(activity: f64) -> usize {
+    3 + (activity.clamp(0.0, 1.0) * 8.0).round() as usize
+}
+
 fn splitmix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -227,6 +246,22 @@ mod tests {
         // Raster profile: copper varies along a row at fixed tick.
         let row: Vec<Rgb> = (0..16).map(|x| copper_color(1.0, x, 0)).collect();
         assert!(row.windows(2).any(|w| w[0] != w[1]), "raster must shimmer");
+    }
+
+    #[test]
+    fn readout_helpers_count_rotate_and_scale() {
+        assert_eq!(frame_counter(0.0), 0);
+        assert_eq!(frame_counter(1.5), 90);
+        assert_eq!(frame_counter(-3.0), 0, "negative ticks clamp");
+        assert_eq!(palette_name(0.0), "CHROME");
+        assert_eq!(palette_name(10.0), "PLASMA");
+        assert_eq!(palette_name(25.0), "COPPER");
+        assert_eq!(palette_name(40.0), "CHROME", "parts cycle");
+        assert_eq!(sparkle_width(0.0), 3);
+        assert_eq!(sparkle_width(0.5), 7);
+        assert_eq!(sparkle_width(1.0), 11);
+        assert_eq!(sparkle_width(2.0), 11, "clamped high");
+        assert_eq!(sparkle_width(-1.0), 3, "clamped low");
     }
 
     #[test]

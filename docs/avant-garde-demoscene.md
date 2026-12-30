@@ -29,6 +29,11 @@ Gate: `avant.allows("AV-83")` (default on)
 - **Raster divider** — a copper gradient rule (`─` in
   `copper_color`) with a chrome `◆` heart closes the presentation
   stack above the transcript, whenever stage/route rows showed.
+- **Readout strip** — under the divider: wall clock, 60 fps frame
+  counter (`frame_counter`), and the rotating part name
+  (`palette_name`: CHROME → PLASMA → COPPER → AURORA, 10 s each).
+  The lead's starfield widens with activity (`sparkle_width`:
+  3 idle → 11 busy).
 - **Paper sheet headers (AV-82)** — the punched-hole header is
   painted per character from the plasma ramp. The phase is seeded
   by the file path (static), so cached entry rows stay stable —

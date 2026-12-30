@@ -674,6 +674,52 @@ pub fn lead_cue(snap: &StageSnapshot) -> String {
     }
 }
 
+/// Stable one-word label per expression, for telemetry readouts.
+pub fn expression_label(e: Expression) -> &'static str {
+    match e {
+        Expression::Idle => "idle",
+        Expression::Thinking => "thinking",
+        Expression::Speaking => "speaking",
+        Expression::Working => "working",
+        Expression::Celebrating => "celebrating",
+        Expression::Worried => "worried",
+        Expression::Alert => "alert",
+        Expression::Sleeping => "sleeping",
+        Expression::Proud => "proud",
+    }
+}
+
+/// Block meter for plan progress: `done` of `total` across `width`
+/// cells (filled ▰, empty ▱), rounded to nearest. Empty when the
+/// plan is unknown or the width is zero.
+pub fn plan_meter(done: usize, total: usize, width: usize) -> String {
+    if width == 0 || total == 0 {
+        return String::new();
+    }
+    let filled = ((done.min(total) * width + total / 2) / total).min(width);
+    let mut s = "▰".repeat(filled);
+    s.push_str(&"▱".repeat(width - filled));
+    s
+}
+
+/// Marquee ticker over recent system status events: the events
+/// joined by ✦ and scrolled left at 8 chars/sec with wrap, so a
+/// history of Waiting/Stalled/Switching stays legible beside the
+/// faces reacting to it. `None` when the history is empty.
+pub fn ticker_line(history: &[String], tick: f64, width: usize) -> Option<String> {
+    if history.is_empty() {
+        return None;
+    }
+    if width == 0 {
+        return Some(String::new());
+    }
+    let mut cycle: Vec<char> = history.join("  ✦  ").chars().collect();
+    cycle.extend("  ✦  ".chars());
+    let n = cycle.len();
+    let off = ((tick.max(0.0) * 8.0) as usize) % n;
+    Some((0..width).map(|i| cycle[(off + i) % n]).collect())
+}
+
 /// Index helpers for hosts rendering a compact cast list: names of
 /// sub-agents currently on stage, sorted for display.
 pub fn sub_names(snap: &StageSnapshot) -> Vec<String> {
@@ -1007,5 +1053,52 @@ mod tests {
         };
         let stage = troupe.sync(&idle_waiting, 6.0 + SLEEP_AFTER_SECS + 60.0);
         assert_eq!(stage.frames[0].expression, Expression::Thinking);
+    }
+
+    #[test]
+    fn telemetry_helpers_label_meter_and_ticker() {
+        // Every expression has a distinct stable label.
+        let all = [
+            Expression::Idle,
+            Expression::Thinking,
+            Expression::Speaking,
+            Expression::Working,
+            Expression::Celebrating,
+            Expression::Worried,
+            Expression::Alert,
+            Expression::Sleeping,
+            Expression::Proud,
+        ];
+        let labels: Vec<&str> = all.iter().map(|e| expression_label(*e)).collect();
+        assert_eq!(labels.len(), 9);
+        let mut sorted = labels.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 9, "labels must be distinct: {labels:?}");
+        assert_eq!(expression_label(Expression::Worried), "worried");
+
+        // Plan meter rounds to nearest cell and clamps overstrike.
+        assert_eq!(plan_meter(0, 5, 5), "▱▱▱▱▱");
+        assert_eq!(plan_meter(2, 5, 5), "▰▰▱▱▱");
+        assert_eq!(plan_meter(1, 3, 5), "▰▰▱▱▱");
+        assert_eq!(plan_meter(5, 5, 5), "▰▰▰▰▰");
+        assert_eq!(plan_meter(9, 5, 5), "▰▰▰▰▰");
+        assert_eq!(plan_meter(1, 0, 5), "");
+        assert_eq!(plan_meter(1, 3, 0), "");
+
+        // Ticker: absent without history, exact width, deterministic,
+        // and scrolling with the tick.
+        assert!(ticker_line(&[], 0.0, 20).is_none());
+        let history = vec![
+            "Querying Local ONNX — waiting for first token…".to_string(),
+            "Still waiting for first token from Local ONNX — 30s".to_string(),
+        ];
+        let a = ticker_line(&history, 0.0, 24).unwrap();
+        assert_eq!(a.chars().count(), 24);
+        assert!(a.starts_with("Querying"), "{a}");
+        assert_eq!(a, ticker_line(&history, 0.0, 24).unwrap());
+        let b = ticker_line(&history, 2.0, 24).unwrap();
+        assert_ne!(a, b, "ticker must scroll");
+        assert_eq!(ticker_line(&history, 1.0, 0), Some(String::new()));
     }
 }

@@ -56,7 +56,12 @@ face on one row; below 12 columns the stage hides. The troupe
 syncs at every width, so transitions stay correct across resizes.
 Under the stage, an overwatch strip counts live supervision
 tasks (running / queued / waiting / troubled) from
-`automation.overwatch` records.
+`automation.overwatch` records — the busiest few live tasks are
+listed under the counts with elapsed/budget seconds, troubled
+tasks first. A telemetry line under the cast shows wall clock,
+cast size, the lead's expression label and a plan meter
+(`plan_meter`); a marquee ticker (`ticker_line`) replays the
+recent system status events the lead is reacting to.
 
 ## Verification
 

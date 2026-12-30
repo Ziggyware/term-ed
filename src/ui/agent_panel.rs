@@ -696,13 +696,16 @@ fn entry_rows(
                 // AV-82: the edit is filed on a ruled sheet —
                 // punched header, red margin rule, alternating
                 // ruled rows, stamped footer. Off: classic tinted rows.
-                if paper_post {
-                    let rel = d
-                        .path
+                let rel = if paper_post {
+                    d.path
                         .strip_prefix(&app.explorer.root)
                         .unwrap_or(&d.path)
                         .display()
-                        .to_string();
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                if paper_post {
                     let header = crate::avant::paper_post::sheet_header(&rel, w);
                     // AV-83: plasma-painted header. Static phase
                     // (seeded by path) keeps cached entry rows stable.
@@ -740,7 +743,7 @@ fn entry_rows(
                     } else {
                         (mix(panel_bg, pal.diff_added, 0.28), pal.fg)
                     };
-                    let avail = w.saturating_sub(if paper_post { 5 } else { 4 });
+                    let avail = w.saturating_sub(if paper_post { 7 } else { 4 });
                     for (k, c) in chunk(text, avail).into_iter().enumerate() {
                         if paper_post {
                             let ruled = if li % 2 == 0 {
@@ -750,7 +753,10 @@ fn entry_rows(
                             };
                             let spans = if k == 0 {
                                 vec![
-                                    ("  ".into(), Style::default()),
+                                    (
+                                        format!("{:>2} ", li + 1),
+                                        Style::default().fg(pal.popup_dim),
+                                    ),
                                     (
                                         crate::avant::paper_post::MARGIN_GLYPH.to_string(),
                                         Style::default().fg(pal.error),
@@ -767,7 +773,7 @@ fn entry_rows(
                                 ]
                             } else {
                                 vec![
-                                    ("  ".into(), Style::default()),
+                                    ("   ".into(), Style::default()),
                                     (
                                         crate::avant::paper_post::MARGIN_GLYPH.to_string(),
                                         Style::default().fg(pal.popup_dim),
@@ -800,7 +806,11 @@ fn entry_rows(
                 if paper_post {
                     rows.push(Row {
                         spans: vec![(
-                            crate::avant::paper_post::sheet_footer(added, removed),
+                            format!(
+                                "{} · {}",
+                                crate::avant::paper_post::sheet_footer(added, removed),
+                                crate::avant::paper_post::sheet_stamp(&rel)
+                            ),
                             Style::default()
                                 .fg(pal.popup_dim)
                                 .add_modifier(Modifier::ITALIC),
@@ -1034,6 +1044,8 @@ fn stage_rows(
     pal: &Palette,
     tick: f64,
     luxe: bool,
+    plan: Option<(usize, usize, Option<usize>)>,
+    activity: f64,
 ) -> Vec<Row> {
     use crate::avant::faces::Role;
     let mut rows = Vec::new();
@@ -1091,7 +1103,11 @@ fn stage_rows(
                     .bytes()
                     .fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b)));
                 spans.push((
-                    crate::avant::demoscene::sparkle_suffix(6, tick, seed),
+                    crate::avant::demoscene::sparkle_suffix(
+                        crate::avant::demoscene::sparkle_width(activity),
+                        tick,
+                        seed,
+                    ),
                     Style::default().fg(pal.accent),
                 ));
             }
@@ -1111,6 +1127,37 @@ fn stage_rows(
                 .fg(pal.popup_dim)
                 .add_modifier(Modifier::ITALIC),
         ));
+    }
+    // AV-81 telemetry readout: wall clock, cast size, the lead's
+    // current expression, and the plan meter — the stage's vital
+    // signs on one dim line under the cast.
+    if w >= 32 {
+        if let Some(lead) = stage.frames.first() {
+            let cast = stage.frames.len() + stage.extra_subs;
+            let secs = (tick as u64) % 86_400;
+            let mut text = format!(
+                "◈ {:02}:{:02}:{:02} · cast {cast} · {}: {}",
+                secs / 3600,
+                (secs % 3600) / 60,
+                secs % 60,
+                lead.name,
+                crate::avant::faces::expression_label(lead.expression),
+            );
+            if let Some((done, total, _)) = plan
+                && total > 0
+            {
+                text.push_str(&format!(
+                    " · plan {} {done}/{total}",
+                    crate::avant::faces::plan_meter(done, total, 5)
+                ));
+            }
+            rows.push(Row::text(
+                ellipsize(&text, w),
+                Style::default()
+                    .fg(pal.popup_dim)
+                    .add_modifier(Modifier::ITALIC),
+            ));
+        }
     }
     rows
 }
@@ -1285,8 +1332,9 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         let tick = tick_secs();
         let stage = app.agent.faces.sync(&snap, tick);
         let luxe = app.preferences.avant.allows("AV-83");
+        let activity = if snap.working { 1.0 } else { 0.25 };
         let rows = if w >= 24 {
-            stage_rows(&stage, w, pal, tick, luxe)
+            stage_rows(&stage, w, pal, tick, luxe, snap.plan, activity)
         } else if w >= 12 {
             mini_stage_rows(&stage, w, pal, tick, luxe)
         } else {
@@ -1416,6 +1464,79 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 ellipsize(&format!("◎ overwatch · {}", parts.join(" · ")), w),
                 st,
             ));
+            // AV-81 overwatch detail: the liveliest few live tasks,
+            // troubled first, with elapsed/budget seconds.
+            if w >= 24 {
+                let rank = |s: TaskStatus| -> u8 {
+                    match s {
+                        TaskStatus::Stalled | TaskStatus::Orphaned => 0,
+                        TaskStatus::Running => 1,
+                        TaskStatus::Queued => 2,
+                        TaskStatus::WaitingChild | TaskStatus::WaitingPermission => 3,
+                        _ => 4,
+                    }
+                };
+                let mut live: Vec<&crate::supervision::Record> = app
+                    .automation
+                    .overwatch
+                    .records
+                    .iter()
+                    .filter(|r| rank(r.status) < 4)
+                    .collect();
+                live.sort_by_key(|r| rank(r.status));
+                let total_live = live.len();
+                for r in live.iter().take(3) {
+                    let status = match r.status {
+                        TaskStatus::Running => "running",
+                        TaskStatus::Queued => "queued",
+                        TaskStatus::WaitingChild => "waiting child",
+                        TaskStatus::WaitingPermission => "waiting permission",
+                        TaskStatus::Stalled => "STALLED",
+                        TaskStatus::Orphaned => "ORPHANED",
+                        _ => "?",
+                    };
+                    let remaining = r
+                        .deadline
+                        .saturating_duration_since(std::time::Instant::now())
+                        .as_secs();
+                    let line = format!(
+                        "  #{} {status} · {} · {}s · {}s left",
+                        r.task_id,
+                        ellipsize(&r.agent, 18),
+                        r.elapsed_seconds,
+                        remaining,
+                    );
+                    let st = if rank(r.status) == 0 {
+                        Style::default().fg(pal.error)
+                    } else {
+                        Style::default().fg(pal.popup_dim)
+                    };
+                    rows.push(Row::text(ellipsize(&line, w), st));
+                }
+                if total_live > 3 {
+                    rows.push(Row::text(
+                        format!("  +{} more overwatch tasks", total_live - 3),
+                        Style::default()
+                            .fg(pal.popup_dim)
+                            .add_modifier(Modifier::ITALIC),
+                    ));
+                }
+            }
+        }
+    }
+
+    // AV-81 status ticker: recent system status events marquee
+    // under the stage — Waiting/Stalled/Switching history stays
+    // legible next to the faces reacting to it.
+    if presentation_shown {
+        let history: Vec<String> = a.status_history.iter().cloned().collect();
+        if let Some(line) = crate::avant::faces::ticker_line(&history, tick_secs(), w)
+            && !line.trim().is_empty()
+        {
+            rows.push(Row::text(
+                ellipsize(&format!("◍ {line}"), w),
+                Style::default().fg(pal.popup_dim),
+            ));
         }
     }
 
@@ -1497,6 +1618,17 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 ..Default::default()
             });
             presentation_shown = true;
+            // AV-82 instrumentation: current leg + satchel states
+            // under the route (or the delivered stamp).
+            if w >= 32
+                && let Some(detail) =
+                    crate::avant::paper_post::route_detail(&couriers, &name, tick_secs())
+            {
+                rows.push(Row::text(
+                    ellipsize(&detail, w),
+                    Style::default().fg(pal.popup_dim),
+                ));
+            }
         }
     }
 
@@ -1520,6 +1652,28 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
             spans,
             ..Default::default()
         });
+    }
+
+    // AV-83 readout strip: the scene's vital signs — part name,
+    // frame counter, and tick clock under the raster rule.
+    if presentation_shown && w >= 32 && app.preferences.avant.allows("AV-83") {
+        let tick = tick_secs();
+        let secs = (tick as u64) % 86_400;
+        let text = format!(
+            "◈ {:02}:{:02}:{:02} · frame {:07} · palette {} · tick {:.1}s",
+            secs / 3600,
+            (secs % 3600) / 60,
+            secs % 60,
+            crate::avant::demoscene::frame_counter(tick),
+            crate::avant::demoscene::palette_name(tick),
+            tick % 3600.0,
+        );
+        rows.push(Row::text(
+            ellipsize(&text, w),
+            Style::default()
+                .fg(pal.popup_dim)
+                .add_modifier(Modifier::ITALIC),
+        ));
     }
 
     if a.entries.is_empty() && !matches!(a.state, State::Failed(_)) {
