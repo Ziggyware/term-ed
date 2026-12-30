@@ -463,6 +463,11 @@ pub fn snapshot(app: &App) -> SessionView {
 /// editor (bounded per frame, like the TUI renderer), then return the
 /// visible lines with styled spans.
 pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
+    let bookmarked: Vec<usize> = app
+        .editor()
+        .and_then(|e| e.doc.path.as_deref())
+        .map(|p| app.bookmark_lines(p))
+        .unwrap_or_default();
     let Some(editor) = app.editors.get_mut(app.active) else {
         return Vec::new();
     };
@@ -483,12 +488,6 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         Instant::now() + std::time::Duration::from_millis(8),
     );
     let cursor_line = editor.cursor().0;
-    let bookmarked: Vec<usize> = editor
-        .doc
-        .path
-        .as_deref()
-        .map(|p| app.bookmark_lines(p))
-        .unwrap_or_default();
     (top..=bottom)
         .map(|line| {
             let text = editor.doc.line_str(line);
