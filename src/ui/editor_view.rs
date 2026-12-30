@@ -167,7 +167,13 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         .diff_cache
         .as_ref()
         .map_or(&[], |(_, cached)| cached.as_slice());
-    let bracket_pair = e.bracket_pair();
+    let bracket_pair = if app.bracket_pair_highlight {
+        e.bracket_pair()
+    } else {
+        None
+    };
+    let cursor_line_highlight = app.cursor_line_highlight;
+    let relative_numbers = app.relative_line_numbers;
     let word_refs = reference_ranges(e, h);
     let unit = match e.doc.indent {
         Indent::Spaces(n) => n,
@@ -190,7 +196,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     for (row, &(line, k, seg, last)) in rows.iter().enumerate() {
         let y = text.y + row as u16;
         let is_cur = line == cur_line;
-        let line_bg = if is_cur && sel.is_empty() {
+        let line_bg = if is_cur && sel.is_empty() && cursor_line_highlight {
             pal.line_highlight
         } else {
             bg
@@ -201,7 +207,12 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
 
         // Gutter: the number goes on the first row of a wrapped line.
         if show_numbers && k == 0 {
-            let num = format!("{:>w$}", line + 1, w = digits as usize);
+            let shown = if relative_numbers && !is_cur {
+                line.abs_diff(cur_line)
+            } else {
+                line + 1
+            };
+            let num = format!("{:>w$}", shown, w = digits as usize);
             let st = if is_cur {
                 Style::default().fg(pal.gutter_fg_active)
             } else {

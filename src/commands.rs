@@ -159,6 +159,26 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    // Ultra-modern round 2 UE-21..UE-40.
+    ClearAllBookmarks,
+    ShrinkSelection,
+    TitleCaseSelection,
+    KebabCaseSelection,
+    PascalCaseSelection,
+    InvertCaseSelection,
+    ToggleCursorLineHighlight,
+    ToggleRelativeLineNumbers,
+    ToggleBracketPairHighlight,
+    IncrementNumber,
+    DecrementNumber,
+    TransposeCharacters,
+    DuplicateSelection,
+    SortLinesByLength,
+    CollapseBlankLines,
+    EnsureFinalNewline,
+    HighlightAllOccurrences,
+    ToggleInlayHints,
+    CopyGitBranch,
 }
 
 pub struct CommandInfo {
@@ -316,6 +336,25 @@ cmds! {
     ZoomIn, "View: Zoom In", "Ctrl+=";
     ZoomOut, "View: Zoom Out", "Ctrl+-";
     ZoomReset, "View: Reset Zoom", "Ctrl+0";
+    ClearAllBookmarks, "View: Clear All Bookmarks", "";
+    ShrinkSelection, "Selection: Shrink Selection", "";
+    TitleCaseSelection, "Edit: Transform to Title Case", "";
+    KebabCaseSelection, "Edit: Transform to kebab-case", "";
+    PascalCaseSelection, "Edit: Transform to PascalCase", "";
+    InvertCaseSelection, "Edit: Invert Case", "";
+    ToggleCursorLineHighlight, "View: Toggle Cursor Line Highlight", "";
+    ToggleRelativeLineNumbers, "View: Toggle Relative Line Numbers", "";
+    ToggleBracketPairHighlight, "View: Toggle Bracket Pair Highlight", "";
+    IncrementNumber, "Edit: Increment Number at Cursor", "Ctrl+Alt+=";
+    DecrementNumber, "Edit: Decrement Number at Cursor", "Ctrl+Alt+-";
+    TransposeCharacters, "Edit: Transpose Characters", "";
+    DuplicateSelection, "Edit: Duplicate Selection", "";
+    SortLinesByLength, "Edit: Sort Lines by Length", "";
+    CollapseBlankLines, "Edit: Collapse Consecutive Blank Lines", "";
+    EnsureFinalNewline, "Edit: Ensure Final Newline", "";
+    HighlightAllOccurrences, "Edit: Highlight All Occurrences of Word", "";
+    ToggleInlayHints, "IntelliSense: Toggle Inlay Hints", "";
+    CopyGitBranch, "File: Copy Git Branch Name", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.
