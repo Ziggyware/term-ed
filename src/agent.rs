@@ -281,6 +281,9 @@ pub struct Agent {
     pub options: AgentConfig,
     pub skill_context: String,
     pub mcp_servers: Vec<Value>,
+    /// Instructions auto-discovered from standard workspace files
+    /// (AGENTS.md etc.), appended to the skill context at send time.
+    pub workspace_instructions: String,
     local_events: VecDeque<AgentEvent>,
     pub spec: Option<AgentSpec>,
     pub state: State,
@@ -371,15 +374,28 @@ impl Agent {
     pub fn new(cwd: PathBuf) -> Self {
         let available = detect_agents();
         let (tx, rx) = channel();
+        // Auto-discover standard workspace configuration once:
+        // MCP servers from known config paths and agent
+        // instruction files (AGENTS.md, CLAUDE.md, ...). Env values
+        // are never read — key names only.
+        let discovery = crate::autodiscover::discover(&cwd);
+        let mut entries: Vec<Entry> = Vec::new();
+        if let Some(note) = discovery.note() {
+            entries.push(Entry::Notice {
+                text: note,
+                error: false,
+            });
+        }
         Self {
             options: AgentConfig::default(),
             skill_context: String::new(),
-            mcp_servers: Vec::new(),
+            mcp_servers: discovery.mcp_servers.clone(),
+            workspace_instructions: discovery.instructions.clone(),
             local_events: VecDeque::new(),
             spec: Some(builtin_spec()),
             state: State::Idle,
             available,
-            entries: Vec::new(),
+            entries,
             models: Vec::new(),
             model: None,
             local_inference: None,
@@ -584,7 +600,7 @@ impl Agent {
             self.builtin_tx = Some(crate::builtin_agent::spawn_configured_with_agui(
                 self.cwd.clone(),
                 self.options.clone(),
-                self.skill_context.clone(),
+                format!("{}{}", self.skill_context, self.workspace_instructions),
                 self.agui.clone(),
                 self.always_allow.clone(),
                 move |v| {
@@ -807,8 +823,10 @@ impl Agent {
         self.scroll = 0;
         let mut blocks = Vec::new();
         if self.spec.as_ref().is_some_and(|s| !s.builtin) {
-            let instructions =
-                crate::skills::format_instructions(&self.options, &self.skill_context);
+            let instructions = crate::skills::format_instructions(
+                &self.options,
+                &format!("{}{}", self.skill_context, self.workspace_instructions),
+            );
             if !instructions.is_empty()
                 && self.sent_instructions.as_deref() != Some(instructions.as_str())
             {

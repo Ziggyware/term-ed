@@ -480,6 +480,10 @@ pub enum AgentTarget {
     Send,
     /// Copy the full chat transcript to the clipboard.
     CopyAll,
+    /// Copy one fenced code block's text to the clipboard.
+    CopyFence(String),
+    /// Copy arbitrary short text (a user turn, a URL) to the clipboard.
+    CopyText(String),
     /// Toggle the agent panel between docked and full-window.
     Expand,
     /// Collect and show a read-only local-ONNX diagnostic snapshot.
@@ -5958,6 +5962,18 @@ impl App {
                     self.clipboard.set(text, false);
                     self.toast("Transcript copied to clipboard", ToastKind::Success);
                 }
+            }
+            AgentTarget::CopyFence(code) => {
+                if code.is_empty() {
+                    self.toast("Nothing to copy", ToastKind::Info);
+                } else {
+                    self.clipboard.set(code, false);
+                    self.toast("Code block copied", ToastKind::Success);
+                }
+            }
+            AgentTarget::CopyText(text) => {
+                self.clipboard.set(text, false);
+                self.toast("Copied to clipboard", ToastKind::Success);
             }
             AgentTarget::Expand => self.toggle_agent_expanded(),
             AgentTarget::Send => {
