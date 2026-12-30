@@ -28,6 +28,10 @@
 //! (`docs/avant-garde-faces.md`) gives the agent and its sub-agents
 //! expressive animated faces that act out thinking, speaking, tool
 //! work, plans, permissions, and delegation in the panel header.
+//! AV-82 (`docs/avant-garde-paper-post.md`) turns the transcript
+//! into a paper trail: edits as red/green lines on ruled sheets
+//! with margins, messages as paper slips, and sub-agents as
+//! couriers hauling envelopes from the post to the lead.
 
 pub mod attention;
 pub mod debt;
@@ -85,6 +89,7 @@ pub mod faces;
 pub mod glossary;
 pub mod log_timeline;
 pub mod narration;
+pub mod paper_post;
 pub mod pattern_forge;
 pub mod refactor_portfolio;
 pub mod review_triage;
@@ -126,7 +131,7 @@ pub struct AvantFeature {
     pub nearest_in_flight: &'static str,
 }
 
-/// The eighty-one avant-garde improvements, in AV-01..AV-81 order.
+/// The eighty-two avant-garde improvements, in AV-01..AV-82 order.
 pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-01", name: "Counterfactual Futures Tournament", suite: "Speculation & Time", summary: "Mutually exclusive candidate futures compete in a Pareto tournament before any of them is executed.", nearest_in_flight: "DAG planning" },
     AvantFeature { id: "AV-02", name: "Causal Time-Travel Graph", suite: "Speculation & Time", summary: "Branching edit-history graph: undo navigates time instead of destroying it; branches reunite at their LCA.", nearest_in_flight: "checkpoints" },
@@ -209,6 +214,7 @@ pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-79", name: "Chorded Text Engine", suite: "Hands, Voice & Text", summary: "Decodes simultaneous key chords into text with a live lift-to-emit decoder and explicit unmapped-chord reporting.", nearest_in_flight: "persistent conversations" },
     AvantFeature { id: "AV-80", name: "Transcript-to-Tasks Extractor", suite: "Notes & Memory", summary: "Classifies speaker lines into tasks, decisions, and questions while harvesting owners and due hints.", nearest_in_flight: "persistent conversations" },
     AvantFeature { id: "AV-81", name: "Agent Face Theatre", suite: "Living Workspace", summary: "Expressive animated characters for the agent and its sub-agents: faces that think, speak, work, celebrate, worry, wait for permission, and swell with pride as plans complete.", nearest_in_flight: "supervision ledger" },
+    AvantFeature { id: "AV-82", name: "Paper Post Couriers", suite: "Living Workspace", summary: "The transcript as a paper trail: doc edits rendered as red/green lines on ruled sheets with margins and punched holes, user messages as paper slips, and sub-agents animating as couriers hauling envelopes from the post to the lead.", nearest_in_flight: "agent panel transcript" },
 ];
 
 /// Look up a feature descriptor by `AV-NN` id.
@@ -249,12 +255,12 @@ mod tests {
     use crate::config::AvantConfig;
 
     #[test]
-    fn exactly_eighty_one_unique_features() {
-        assert_eq!(FEATURES.len(), 81);
+    fn exactly_eighty_two_unique_features() {
+        assert_eq!(FEATURES.len(), 82);
         let mut ids: Vec<&str> = FEATURES.iter().map(|f| f.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 81);
+        assert_eq!(ids.len(), 82);
         for (index, feature) in FEATURES.iter().enumerate() {
             assert_eq!(feature.id, format!("AV-{:02}", index + 1));
         }
@@ -270,11 +276,12 @@ mod tests {
         assert_eq!(by_id("AV-61").unwrap().name, "API Surface Cartographer");
         assert_eq!(by_id("AV-80").unwrap().name, "Transcript-to-Tasks Extractor");
         assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
-        assert!(by_id("AV-82").is_none());
+        assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
+        assert!(by_id("AV-83").is_none());
         let mut config = AvantConfig::default();
-        assert_eq!(enabled_features(&config).len(), 81);
+        assert_eq!(enabled_features(&config).len(), 82);
         config.disabled = vec!["AV-03".into(), "AV-17".into()];
-        assert_eq!(enabled_features(&config).len(), 79);
+        assert_eq!(enabled_features(&config).len(), 80);
         config.enabled = false;
         assert!(enabled_features(&config).is_empty());
     }
@@ -284,8 +291,8 @@ mod tests {
         let mut config = AvantConfig::default();
         config.disabled = vec!["AV-01".into()];
         let report = report(&config);
-        assert_eq!(report["total_count"], 81);
-        assert_eq!(report["enabled_count"], 80);
+        assert_eq!(report["total_count"], 82);
+        assert_eq!(report["enabled_count"], 81);
         assert_eq!(report["features"][0]["id"], "AV-02");
     }
 }

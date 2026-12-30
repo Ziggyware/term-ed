@@ -506,6 +506,9 @@ fn entry_rows_key(app: &App, w: usize, panel_bg: Color) -> u64 {
         format!("{:?}", c).hash(&mut hasher);
     }
     app.explorer.root.hash(&mut hasher);
+    // AV-82 restyles entry rows (paper sheets/slips): toggling it
+    // must rebuild every cached segment.
+    app.preferences.avant.allows("AV-82").hash(&mut hasher);
     hasher.finish()
 }
 
@@ -580,18 +583,31 @@ fn entry_rows(
 ) -> Vec<Row> {
     let pal = &app.theme.palette;
     let a = &app.agent;
+    // AV-82 Paper Post Couriers: paper-slip messages and ruled
+    // sheet diffs (see crate::avant::paper_post).
+    let paper_post = app.preferences.avant.allows("AV-82");
     let mut rows: Vec<Row> = Vec::new();
     match e {
         Entry::User(t) => {
             rows.push(Row::blank());
             let tint = mix(panel_bg, pal.accent, 0.12);
+            // AV-82: the user's message enters as a paper slip —
+            // an envelope glyph heads only the slip's first row.
+            let mut slip_open = paper_post;
             for line in t.lines() {
                 for l in wrap_text(line, w.saturating_sub(2)) {
+                    let mut spans = Vec::with_capacity(3);
+                    if slip_open {
+                        spans.push((
+                            "✉ ".into(),
+                            bold(Style::default().fg(pal.accent)),
+                        ));
+                        slip_open = false;
+                    }
+                    spans.push(("▍ ".into(), Style::default().fg(pal.accent)));
+                    spans.push((l, bold(Style::default().fg(pal.tab_active_fg))));
                     rows.push(Row {
-                        spans: vec![
-                            ("▍ ".into(), Style::default().fg(pal.accent)),
-                            (l, bold(Style::default().fg(pal.tab_active_fg))),
-                        ],
+                        spans,
                         bg: Some(tint),
                         ..Default::default()
                     });
@@ -673,7 +689,38 @@ fn entry_rows(
                 let shown = 12;
                 let (lines, total_changed) = diff_lines(d.old.as_deref(), &d.new, shown);
                 let target = Some(AgentTarget::OpenFile(d.path.clone(), None));
-                for (sign, text) in &lines {
+                // AV-82: the edit is filed on a ruled sheet —
+                // punched header, red margin rule, alternating
+                // ruled rows, stamped footer. Off: classic tinted rows.
+                if paper_post {
+                    let rel = d
+                        .path
+                        .strip_prefix(&app.explorer.root)
+                        .unwrap_or(&d.path)
+                        .display()
+                        .to_string();
+                    rows.push(Row {
+                        spans: vec![(
+                            crate::avant::paper_post::sheet_header(&rel, w),
+                            Style::default().fg(pal.accent),
+                        )],
+                        target: target.clone(),
+                        ..Default::default()
+                    });
+                }
+                let mut added = 0usize;
+                let mut removed = 0usize;
+                for (li, (sign, text)) in lines.iter().enumerate() {
+                    if *sign == '-' {
+                        removed += 1;
+                    } else {
+                        added += 1;
+                    }
+                    let sign_color = if *sign == '-' {
+                        pal.diff_deleted
+                    } else {
+                        pal.diff_added
+                    };
                     let (bg, fgc) = if *sign == '-' {
                         (
                             mix(panel_bg, pal.diff_deleted, 0.28),
@@ -682,19 +729,74 @@ fn entry_rows(
                     } else {
                         (mix(panel_bg, pal.diff_added, 0.28), pal.fg)
                     };
-                    for (k, c) in chunk(text, w.saturating_sub(4)).into_iter().enumerate() {
-                        let s = if k == 0 {
-                            format!("  {sign} {c}")
+                    let avail = w.saturating_sub(if paper_post { 5 } else { 4 });
+                    for (k, c) in chunk(text, avail).into_iter().enumerate() {
+                        if paper_post {
+                            let ruled = if li % 2 == 0 {
+                                mix(panel_bg, pal.fg, 0.10)
+                            } else {
+                                mix(panel_bg, pal.fg, 0.045)
+                            };
+                            let spans = if k == 0 {
+                                vec![
+                                    ("  ".into(), Style::default()),
+                                    (
+                                        crate::avant::paper_post::MARGIN_GLYPH.to_string(),
+                                        Style::default().fg(pal.error),
+                                    ),
+                                    (
+                                        format!(" {sign} "),
+                                        bold(Style::default().fg(if *sign == '-' {
+                                            pal.error
+                                        } else {
+                                            pal.success
+                                        })),
+                                    ),
+                                    (c, Style::default().fg(mix(pal.fg, sign_color, 0.3))),
+                                ]
+                            } else {
+                                vec![
+                                    ("  ".into(), Style::default()),
+                                    (
+                                        crate::avant::paper_post::MARGIN_GLYPH.to_string(),
+                                        Style::default().fg(pal.popup_dim),
+                                    ),
+                                    ("   ".into(), Style::default()),
+                                    (c, Style::default().fg(mix(pal.fg, sign_color, 0.3))),
+                                ]
+                            };
+                            rows.push(Row {
+                                spans,
+                                bg: Some(ruled),
+                                target: target.clone(),
+                                ..Default::default()
+                            });
                         } else {
-                            format!("    {c}")
-                        };
-                        rows.push(Row {
-                            spans: vec![(s, Style::default().fg(fgc))],
-                            bg: Some(bg),
-                            target: target.clone(),
-                            ..Default::default()
-                        });
+                            let s = if k == 0 {
+                                format!("  {sign} {c}")
+                            } else {
+                                format!("    {c}")
+                            };
+                            rows.push(Row {
+                                spans: vec![(s, Style::default().fg(fgc))],
+                                bg: Some(bg),
+                                target: target.clone(),
+                                ..Default::default()
+                            });
+                        }
                     }
+                }
+                if paper_post {
+                    rows.push(Row {
+                        spans: vec![(
+                            crate::avant::paper_post::sheet_footer(added, removed),
+                            Style::default()
+                                .fg(pal.popup_dim)
+                                .add_modifier(Modifier::ITALIC),
+                        )],
+                        target: target.clone(),
+                        ..Default::default()
+                    });
                 }
                 if total_changed > shown {
                     rows.push(Row::text(
@@ -1141,6 +1243,40 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         rows.extend(stage_rows);
         if stage_has_entries {
             rows.push(Row::blank());
+        }
+    }
+
+    // AV-82 Paper Post Couriers: the user's paper travels from the
+    // post through each delegated sub-agent to the lead; a running
+    // courier animates the envelope along the route. Built fresh
+    // every frame (it moves with the tick); no couriers, no route.
+    if app.preferences.avant.allows("AV-82")
+        && w >= 24
+        && !matches!(a.state, State::NoAgent | State::Failed(_))
+    {
+        let couriers: Vec<crate::avant::paper_post::CourierSnap> = a
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Tool(t) if is_delegate_card(t) => {
+                    Some(crate::avant::paper_post::CourierSnap {
+                        name: sub_label(t),
+                        carrying: t.status == ToolStatus::Running,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if let Some(route) =
+            crate::avant::paper_post::courier_route("post", &couriers, &name, tick_secs())
+        {
+            let carrying = couriers.iter().any(|c| c.carrying);
+            let st = if carrying {
+                Style::default().fg(pal.accent)
+            } else {
+                Style::default().fg(pal.popup_dim)
+            };
+            rows.push(Row::text(ellipsize(&route, w), st));
         }
     }
 
