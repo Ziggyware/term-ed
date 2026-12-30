@@ -7,6 +7,7 @@ pub mod agui;
 pub mod ai;
 pub mod app;
 pub mod archive;
+pub mod autodiscover;
 pub mod autofix;
 pub mod avant;
 pub mod automation;

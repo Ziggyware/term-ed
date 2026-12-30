@@ -883,6 +883,13 @@ fn inline_md(line: &str, base: Style, code: Style) -> Vec<(String, Style)> {
                     let link_st =
                         style(false, in_bold, in_italic).add_modifier(Modifier::UNDERLINED);
                     out.push((expand_icons_str(&label), link_st));
+                    let url: String = chars[j + 2..k].iter().collect();
+                    if let Some(host) = url_host(&url) {
+                        out.push((
+                            format!(" ↗{host}"),
+                            style(false, in_bold, in_italic).add_modifier(Modifier::DIM),
+                        ));
+                    }
                     idx = k + 1;
                     linked = true;
                 }
@@ -1016,6 +1023,90 @@ fn parse_ordered_list(trimmed: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// Render one collected fence: language label (explicit or
+/// auto-guessed from the first line), numbered + highlighted
+/// lines with indent guides, a fold note for long fences, and
+/// the copy-chip footer. Long fences fold to their first 12
+/// lines — the copy chip always carries the complete text.
+#[allow(clippy::too_many_arguments)]
+fn render_fence(
+    rows: &mut Vec<Row>,
+    lines: &[String],
+    lang: &str,
+    explicit: bool,
+    pal: &Palette,
+    code_bg: Color,
+    w: usize,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut eff_lang = lang.to_string();
+    if !explicit
+        && let Some(g) = lines.first().and_then(|l| guess_fence_lang(l))
+    {
+        eff_lang = g.to_string();
+    }
+    if !eff_lang.is_empty() {
+        let label = if explicit {
+            format!("▣ {eff_lang}")
+        } else {
+            format!("▣ {eff_lang} ·auto")
+        };
+        rows.push(Row {
+            spans: vec![(label, Style::default().fg(pal.popup_dim))],
+            bg: Some(code_bg),
+            ..Default::default()
+        });
+    }
+    const SHOW: usize = 12;
+    const FOLD_OVER: usize = 14;
+    let total = lines.len();
+    let shown = if total > FOLD_OVER { SHOW } else { total };
+    let mut in_block = false;
+    for (idx, line) in lines.iter().take(shown).enumerate() {
+        let hl = highlight_code_line(line, pal, &eff_lang, &mut in_block);
+        let hl = indent_guide_spans(&hl, pal);
+        for (k, wsp) in hard_wrap_spans(&hl, w.saturating_sub(3))
+            .into_iter()
+            .enumerate()
+        {
+            let num = if k == 0 {
+                format!("{:>2} ", idx + 1)
+            } else {
+                "   ".to_string()
+            };
+            let mut spans = vec![(num, Style::default().fg(pal.popup_dim))];
+            spans.extend(wsp);
+            rows.push(Row {
+                spans,
+                bg: Some(code_bg),
+                ..Default::default()
+            });
+        }
+    }
+    if total > shown {
+        rows.push(Row {
+            spans: vec![(
+                format!("┆ ⋯ {} more lines", total - shown),
+                Style::default().fg(pal.popup_dim),
+            )],
+            bg: Some(code_bg),
+            ..Default::default()
+        });
+    }
+    let head = format!("└ {total} lines ");
+    let hw = width(&head);
+    let mut spans = vec![(head, Style::default().fg(pal.popup_dim))];
+    spans.push(("⧉ copy".into(), Style::default().fg(pal.accent)));
+    rows.push(Row {
+        spans,
+        bg: Some(code_bg),
+        buttons: vec![(hw, width("⧉ copy"), AgentTarget::CopyFence(lines.join("\n")))],
+        ..Default::default()
+    });
+}
+
 fn markdown(
     text: &str,
     w: usize,
@@ -1029,12 +1120,9 @@ fn markdown(
     let code_st = Style::default().fg(pal.match_fg);
     let code_bg = mix(panel_bg, Color::Black, 0.35);
     let mut in_fence = false;
-    let mut fence_no = 0usize;
     let mut fence_lang = String::new();
     let mut fence_explicit = false;
-    let mut fence_labeled = false;
     let mut fence_buf: Vec<String> = Vec::new();
-    let mut in_block_comment = false;
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut li = 0usize;
     while li < raw_lines.len() {
@@ -1043,31 +1131,20 @@ fn markdown(
         let line = raw.trim_end();
         if line.trim_start().starts_with("```") {
             if in_fence {
-                // Closing fence: stamped footer with a copy chip
-                // that grabs the whole block in one click.
-                if !fence_buf.is_empty() {
-                    let head = format!("└ {} lines ", fence_buf.len());
-                    let hw = width(&head);
-                    let mut spans = vec![(head, Style::default().fg(pal.popup_dim))];
-                    spans.push(("⧉ copy".into(), Style::default().fg(pal.accent)));
-                    rows.push(Row {
-                        spans,
-                        bg: Some(code_bg),
-                        buttons: vec![(
-                            hw,
-                            width("⧉ copy"),
-                            AgentTarget::CopyFence(fence_buf.join("\n")),
-                        )],
-                        ..Default::default()
-                    });
-                }
+                render_fence(
+                    &mut rows,
+                    &fence_buf,
+                    &fence_lang,
+                    fence_explicit,
+                    pal,
+                    code_bg,
+                    w,
+                );
                 fence_buf.clear();
                 fence_lang.clear();
                 fence_explicit = false;
-                fence_labeled = false;
-                in_block_comment = false;
             } else {
-                fence_no = 0;
+                fence_buf.clear();
                 fence_lang = line
                     .trim_start()
                     .trim_start_matches('`')
@@ -1077,50 +1154,12 @@ fn markdown(
                     .unwrap_or("")
                     .to_string();
                 fence_explicit = !fence_lang.is_empty();
-                fence_labeled = false;
             }
             in_fence = !in_fence;
             continue;
         }
         if in_fence {
-            if !fence_labeled {
-                if !fence_explicit
-                    && let Some(g) = guess_fence_lang(line)
-                {
-                    fence_lang = g.to_string();
-                }
-                if !fence_lang.is_empty() {
-                    let label = if fence_explicit {
-                        format!("▣ {fence_lang}")
-                    } else {
-                        format!("▣ {fence_lang} ·auto")
-                    };
-                    rows.push(Row {
-                        spans: vec![(label, Style::default().fg(pal.popup_dim))],
-                        bg: Some(code_bg),
-                        ..Default::default()
-                    });
-                }
-                fence_labeled = true;
-            }
-            fence_no += 1;
             fence_buf.push(line.to_string());
-            let hl = highlight_code_line(line, pal, &fence_lang, &mut in_block_comment);
-            let wrapped = hard_wrap_spans(&hl, w.saturating_sub(3));
-            for (k, wsp) in wrapped.into_iter().enumerate() {
-                let num = if k == 0 {
-                    format!("{fence_no:>2} ")
-                } else {
-                    "   ".to_string()
-                };
-                let mut spans = vec![(num, Style::default().fg(pal.popup_dim))];
-                spans.extend(wsp);
-                rows.push(Row {
-                    spans,
-                    bg: Some(code_bg),
-                    ..Default::default()
-                });
-            }
             continue;
         }
         if line.is_empty() {
@@ -1153,7 +1192,11 @@ fn markdown(
                 let st = if ri == 0 && multi { bold(base) } else { base };
                 let bg = if ri % 2 == 1 { Some(zebra_bg) } else { None };
                 rows.push(Row {
-                    spans: vec![(l, st)],
+                    spans: if ri > 0 {
+                        percent_bar_spans(&l, st, pal)
+                    } else {
+                        vec![(l, st)]
+                    },
                     bg,
                     ..Default::default()
                 });
@@ -1225,6 +1268,30 @@ fn markdown(
         if !prefix.is_empty() {
             segs.push((prefix, Style::default().fg(pal.accent)));
         }
+        // Section checklist tally: count tasks under this heading
+        // until the next heading; the chip renders after the
+        // gradient so it keeps its own accent color.
+        let chip: Option<String> = if heading_level >= 2 {
+            let (mut done, mut open) = (0usize, 0usize);
+            for l in raw_lines.iter().skip(li) {
+                let t = l.trim_start();
+                if t.starts_with('#') {
+                    break;
+                }
+                if t.starts_with("- [ ] ") || t.starts_with("* [ ] ") {
+                    open += 1;
+                } else if t.starts_with("- [x] ")
+                    || t.starts_with("- [X] ")
+                    || t.starts_with("* [x] ")
+                    || t.starts_with("* [X] ")
+                {
+                    done += 1;
+                }
+            }
+            (done + open > 0).then(|| format!(" ☑{done}/{}", done + open))
+        } else {
+            None
+        };
         segs.extend(inline_md(body, st, code_st));
         // H1 letters graduate accent -> secondary brand color; H2
         // letters graduate accent -> chrome. Code spans inside a
@@ -1269,6 +1336,9 @@ fn markdown(
             }
             segs = grad;
         }
+        if let Some(chip) = chip {
+            segs.push((chip, Style::default().fg(pal.accent)));
+        }
         let quote_bg = mix(panel_bg, pal.fg, 0.05);
         for l in wrap_styled(&segs, w, indent) {
             let l = swatch_spans(&l);
@@ -1288,6 +1358,17 @@ fn markdown(
             };
             rows.push(Row::text("─".repeat(rw), Style::default().fg(rc)));
         }
+    }
+    if in_fence {
+        render_fence(
+            &mut rows,
+            &fence_buf,
+            &fence_lang,
+            fence_explicit,
+            pal,
+            code_bg,
+            w,
+        );
     }
 }
 
@@ -1440,6 +1521,162 @@ fn swatch_spans(spans: &[(String, Style)]) -> Vec<(String, Style)> {
     cur
 }
 
+/// Color for a file reference by extension (`.rs` amber, `.md`
+/// sky, ...), so links read by kind at a glance. Falls back to
+/// the accent.
+fn ext_color(path: &std::path::Path, pal: &Palette) -> Color {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => Color::Rgb { r: 230, g: 126, b: 34 },
+        "py" => Color::Rgb { r: 255, g: 209, b: 102 },
+        "js" | "ts" | "tsx" | "jsx" | "mjs" | "cjs" => Color::Rgb { r: 240, g: 220, b: 90 },
+        "md" | "markdown" | "txt" => Color::Rgb { r: 120, g: 200, b: 255 },
+        "json" | "toml" | "yaml" | "yml" | "lock" => Color::Rgb { r: 165, g: 220, b: 165 },
+        "html" | "htm" | "css" | "scss" => Color::Rgb { r: 255, g: 140, b: 160 },
+        "go" => Color::Rgb { r: 90, g: 210, b: 210 },
+        "sh" | "bash" | "zsh" => Color::Rgb { r: 180, g: 230, b: 150 },
+        _ => pal.accent,
+    }
+}
+
+/// Locate an absolute URL (`scheme://...`) in display text.
+/// Returns (byte range, url). Trailing sentence punctuation is
+/// trimmed from the match.
+fn url_span(text: &str) -> Option<(usize, usize, String)> {
+    let bytes = text.as_bytes();
+    let sep = text.find("://")?;
+    let after = sep + 3;
+    if after >= bytes.len() {
+        return None;
+    }
+    // Scheme start: walk back over non-space, non-delimiter bytes.
+    let mut s = sep;
+    while s > 0 {
+        let c = bytes[s - 1] as char;
+        if c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`') {
+            break;
+        }
+        s -= 1;
+    }
+    if s == sep || !text[s..sep].bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut e = after;
+    while e < bytes.len() {
+        let c = bytes[e] as char;
+        if c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`') {
+            break;
+        }
+        e += 1;
+    }
+    while e > after
+        && matches!(
+            bytes[e - 1] as char,
+            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']'
+        )
+    {
+        e -= 1;
+    }
+    (e > after).then(|| (s, e, text[s..e].to_string()))
+}
+
+/// Display host for a URL: scheme, path, port, and leading `www.`
+/// stripped. None for relative links, anchors, and mailto.
+fn url_host(url: &str) -> Option<String> {
+    let off = url.find("://")? + 3;
+    let rest = &url[off..];
+    let host = rest.split('/').next()?;
+    let host = host.split(':').next()?;
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// Trailing mini bar for the first `N%` value in a table row
+/// (█ filled / ░ empty, 8 cells), green at ≥50%, amber below.
+fn percent_bar_spans(row: &str, base: Style, pal: &Palette) -> Vec<(String, Style)> {
+    let bytes = row.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i > 0 {
+            let mut s = i;
+            while s > 0 && (bytes[s - 1].is_ascii_digit() || bytes[s - 1] == b'.') {
+                s -= 1;
+            }
+            if s < i
+                && let Ok(v) = row[s..i].parse::<f64>()
+                && v <= 100.0
+            {
+                let filled = ((v / 100.0 * 8.0).round() as usize).min(8);
+                let bar = format!(
+                    " {}{}",
+                    "█".repeat(filled),
+                    "░".repeat(8 - filled)
+                );
+                let st = Style::default().fg(if v >= 50.0 { pal.success } else { pal.warning });
+                return vec![(row.to_string(), base), (bar, st)];
+            }
+        }
+        i += 1;
+    }
+    vec![(row.to_string(), base)]
+}
+
+/// Overlay dim indent guides (┆ every 2 columns) on a code line's
+/// leading whitespace, preserving total width (tabs count 2).
+fn indent_guide_spans(spans: &[(String, Style)], pal: &Palette) -> Vec<(String, Style)> {
+    let guide = Style::default().fg(pal.popup_dim);
+    let mut out: Vec<(String, Style)> = Vec::new();
+    let mut depth = 0usize;
+    let mut leading = true;
+    'outer: for (tok, st) in spans {
+        if !leading {
+            out.push((tok.clone(), *st));
+            continue;
+        }
+        let mut run = String::new();
+        let mut run_guide = false;
+        for (bi, c) in tok.char_indices() {
+            match c {
+                ' ' | '\t' => {
+                    let reps = if c == '\t' { 2 } else { 1 };
+                    for _ in 0..reps {
+                        let g = depth % 2 == 0;
+                        if g != run_guide && !run.is_empty() {
+                            out.push((
+                                std::mem::take(&mut run),
+                                if run_guide { guide } else { *st },
+                            ));
+                        }
+                        run_guide = g;
+                        run.push(if g { '┆' } else { ' ' });
+                        depth += 1;
+                    }
+                }
+                _ => {
+                    if !run.is_empty() {
+                        out.push((
+                            std::mem::take(&mut run),
+                            if run_guide { guide } else { *st },
+                        ));
+                    }
+                    out.push((tok[bi..].to_string(), *st));
+                    leading = false;
+                    continue 'outer;
+                }
+            }
+        }
+        if !run.is_empty() {
+            out.push((run, if run_guide { guide } else { *st }));
+        }
+    }
+    out
+}
+
 /// Underline the first existing file reference in a row's spans
 /// and attach its click target. Returns the (possibly re-styled)
 /// spans plus button rects in display columns from the row start.
@@ -1449,18 +1686,26 @@ fn linkify_spans(
     pal: &Palette,
 ) -> (Vec<(String, Style)>, Vec<(u16, u16, AgentTarget)>) {
     let joined: String = spans.iter().map(|(t, _)| t.as_str()).collect();
-    match file_ref_span(&joined, root) {
-        Some((lo, hi, path, line)) => {
-            let st = Style::default()
-                .fg(pal.accent)
-                .add_modifier(Modifier::UNDERLINED);
-            let out = restyle_range(spans, lo, hi, st);
-            let x = width(&joined[..lo]);
-            let wdt = width(&joined[lo..hi]);
-            (out, vec![(x, wdt, AgentTarget::OpenFile(path, line))])
-        }
-        None => (spans.to_vec(), Vec::new()),
+    if let Some((lo, hi, path, line)) = file_ref_span(&joined, root) {
+        let st = Style::default()
+            .fg(ext_color(&path, pal))
+            .add_modifier(Modifier::UNDERLINED);
+        let out = restyle_range(spans, lo, hi, st);
+        let x = width(&joined[..lo]);
+        let wdt = width(&joined[lo..hi]);
+        return (out, vec![(x, wdt, AgentTarget::OpenFile(path, line))]);
     }
+    // No file reference: an absolute URL becomes click-to-copy.
+    if let Some((lo, hi, url)) = url_span(&joined) {
+        let st = Style::default()
+            .fg(pal.accent)
+            .add_modifier(Modifier::UNDERLINED);
+        let out = restyle_range(spans, lo, hi, st);
+        let x = width(&joined[..lo]);
+        let wdt = width(&joined[lo..hi]);
+        return (out, vec![(x, wdt, AgentTarget::CopyText(url))]);
+    }
+    (spans.to_vec(), Vec::new())
 }
 
 /// Byte ranges of the words that changed between a replaced
@@ -1747,6 +1992,7 @@ fn entry_rows_key(app: &App, w: usize, panel_bg: Color) -> u64 {
         pal.border,
         pal.match_fg,
         pal.logo[0],
+        pal.logo[1],
     ] {
         format!("{:?}", c).hash(&mut hasher);
     }
@@ -1965,6 +2211,46 @@ fn tx_session_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
     if let Some(spark) = turn_sparkline(&a.entries) {
         parts.push(spark);
     }
+    // Auto-discovered workspace configuration (cached scan: the
+    // filesystem is touched once per workspace root, not per frame).
+    let disc = crate::autodiscover::cached(&app.explorer.root);
+    if !disc.profile.is_empty() {
+        parts.push(disc.profile.join("+"));
+    }
+    if !disc.mcp_servers.is_empty() {
+        parts.push(format!("⚙ {} MCP", disc.mcp_servers.len()));
+    }
+    if !disc.env_keys.is_empty() {
+        parts.push(format!(".env {}", disc.env_keys.len()));
+    }
+    // Context pressure: real provider usage when reported, else a
+    // chars/4 estimate against a 128K window.
+    let (used_est, total_win) = match a.usage {
+        Some((used, total, _)) if total > 0 => (used, total),
+        _ => {
+            let chars: usize = a
+                .entries
+                .iter()
+                .map(|e| match e {
+                    Entry::User(t) | Entry::Agent(t) | Entry::Thought(t) => {
+                        t.chars().count()
+                    }
+                    _ => 0,
+                })
+                .sum();
+            ((chars / 4) as u64, 128_000u64)
+        }
+    };
+    if used_est > 0 {
+        let pct = ((used_est * 100) / total_win.max(1)).min(100) as usize;
+        let filled = (pct * 8 / 100).min(8);
+        let bar = format!(
+            "{}{}",
+            "▓".repeat(filled),
+            "░".repeat(8 - filled)
+        );
+        parts.push(format!("ctx {bar} {pct}%"));
+    }
     // Parallel supervision stays visible even with the AV-81
     // stage off: live overwatch tasks, whatever their state.
     {
@@ -2070,6 +2356,16 @@ fn entry_rows(
                         ..Default::default()
                     });
                 }
+            }
+            // Copy chip: grab this whole message in one click.
+            if let Some(last_row) = rows.iter_mut().rev().find(|r| !r.spans.is_empty()) {
+                let x: u16 = last_row.spans.iter().map(|(t, _)| width(t)).sum();
+                last_row
+                    .spans
+                    .push((" ⧉".into(), Style::default().fg(pal.accent)));
+                last_row
+                    .buttons
+                    .push((x + 1, 1, AgentTarget::CopyText(t.clone())));
             }
             rows.push(Row::blank());
         }
@@ -2494,16 +2790,32 @@ fn entry_rows(
                         _ => collapsed.push(((*l).to_string(), 1)),
                     }
                 }
-                for (l, n) in collapsed.iter().take(4) {
+                let mut shown: Vec<(String, usize)> =
+                    collapsed.iter().take(4).cloned().collect();
+                // Pin the first unseen error line into view (marked
+                // with a warning glyph) instead of burying it below
+                // the preview fold.
+                let mut pinned: Option<usize> = None;
+                if let Some(line) = collapsed
+                    .iter()
+                    .skip(4)
+                    .find(|(l, _)| l.to_ascii_lowercase().contains("error"))
+                {
+                    let at = 1usize.min(shown.len());
+                    shown.insert(at, line.clone());
+                    pinned = Some(at);
+                }
+                for (si, (l, n)) in shown.iter().enumerate() {
                     let st = if l.to_ascii_lowercase().contains("error") {
                         Style::default().fg(pal.error)
                     } else {
                         line_st
                     };
+                    let pin = if pinned == Some(si) { "⚠ " } else { "" };
                     let body = if *n > 1 {
-                        format!("  │ {l} ×{n}")
+                        format!("  │ {pin}{l} ×{n}")
                     } else {
-                        format!("  │ {l}")
+                        format!("  │ {pin}{l}")
                     };
                     let sp = swatch_spans(&[(ellipsize(&body, w), st)]);
                     let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
@@ -2513,11 +2825,10 @@ fn entry_rows(
                         ..Default::default()
                     });
                 }
-                if collapsed.len() > 4 {
-                    rows.push(Row::text(
-                        format!("  │ … {} more lines", collapsed.len() - 4),
-                        dim,
-                    ));
+                let more =
+                    collapsed.len().saturating_sub(if pinned.is_some() { 5 } else { 4 });
+                if more > 0 {
+                    rows.push(Row::text(format!("  │ … {more} more lines"), dim));
                 }
             }
         }
@@ -2540,6 +2851,9 @@ fn entry_rows(
                 .count();
             if pending_n > 0 {
                 head.push_str(&format!(" · {pending_n} left"));
+            }
+            if let Some((cur, _)) = items.iter().find(|(_, s)| *s == PlanStatus::Running) {
+                head.push_str(&format!(" ▶ {}", ellipsize(cur, 24)));
             }
             if running_n > 1 {
                 head.push_str(&format!(" ⧉×{running_n}"));
@@ -2637,10 +2951,12 @@ fn entry_rows(
                 } else {
                     format!("  {l}")
                 };
+                let sp = swatch_spans(&[(line, st)]);
+                let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
                 rows.push(Row {
-                    spans: vec![(line, st)],
+                    spans: sp,
                     bg,
-                    ..Default::default()
+                    buttons,
                 });
             }
         }
@@ -2751,109 +3067,6 @@ fn overwatch_health(
     (successes, failures, frac)
 }
 
-fn stage_snapshot(app: &App) -> crate::avant::faces::StageSnapshot {
-    use crate::avant::faces::{HealthInputs, StageSnapshot, SubSnap, ToolSnap, ToolSnapState};
-    let a = &app.agent;
-    let working = a.is_working();
-    let last_idx = a.entries.len().saturating_sub(1);
-    let mut snap = StageSnapshot {
-        working,
-        failed: matches!(a.state, State::Failed(_)),
-        awaiting_permission: a.pending_permission().is_some(),
-        // System status events drive the lead's face too: the live
-        // status line ("starting local server…", "still waiting for
-        // first token…") classified into a held mood.
-        system: crate::avant::faces::system_mood_for(
-            matches!(a.state, State::Starting),
-            a.status_text.as_deref().unwrap_or(""),
-        ),
-        ..StageSnapshot::default()
-    };
-    // Lead health outcomes: every finished command set counts.
-    let mut lead_successes = 0u64;
-    let mut lead_failures = 0u64;
-    for (idx, entry) in a.entries.iter().enumerate() {
-        match entry {
-            Entry::Thought(t)
-                if working && idx == last_idx && !t.trim().is_empty() =>
-            {
-                snap.thought_streaming = true;
-            }
-            Entry::Agent(t)
-                if working && idx == last_idx && !t.trim().is_empty() =>
-            {
-                snap.message_streaming = true;
-            }
-            Entry::Tool(t) => {
-                let state = match t.status {
-                    ToolStatus::Pending => ToolSnapState::Pending,
-                    ToolStatus::Running => ToolSnapState::Running,
-                    ToolStatus::Done => ToolSnapState::Done,
-                    ToolStatus::Failed => ToolSnapState::Failed,
-                };
-                if is_delegate_card(t) {
-                    let name = sub_label(t);
-                    let (mut succ, mut fail, frac) = overwatch_health(
-                        &app.automation.overwatch.records,
-                        Some(&name),
-                    );
-                    if succ + fail == 0 {
-                        // No matching overwatch history: the card's
-                        // own outcome is the only signal.
-                        match state {
-                            ToolSnapState::Done => succ = 1,
-                            ToolSnapState::Failed => fail = 1,
-                            _ => {}
-                        }
-                    }
-                    snap.subagents.push(SubSnap {
-                        id: t.id.clone(),
-                        name,
-                        state,
-                        health: HealthInputs {
-                            successes: succ,
-                            failures: fail,
-                            deadline_frac: frac,
-                        },
-                    });
-                } else {
-                    match t.status {
-                        ToolStatus::Done => lead_successes += 1,
-                        ToolStatus::Failed => lead_failures += 1,
-                        _ => {}
-                    }
-                    snap.tool = Some(ToolSnap {
-                        id: t.id.clone(),
-                        kind: t.kind.clone(),
-                        state,
-                    });
-                }
-            }
-            Entry::Plan(items) => {
-                let done = items.iter().filter(|(_, s)| *s == PlanStatus::Done).count();
-                let running = items.iter().position(|(_, s)| *s == PlanStatus::Running);
-                snap.plan = Some((done, items.len(), running));
-            }
-            Entry::Notice { error, .. } => {
-                snap.notice = Some((idx as u64 + 1, *error));
-            }
-            _ => {}
-        }
-    }
-    // Lead deadline pressure: nearest active overwatch budget.
-    let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
-    snap.lead_health = HealthInputs {
-        successes: lead_successes,
-        failures: lead_failures,
-        deadline_frac: lead_frac,
-    };
-    // Keep the cast bounded: only the most recent delegations.
-    if snap.subagents.len() > 6 {
-        let drop = snap.subagents.len() - 6;
-        snap.subagents.drain(..drop);
-    }
-    snap
-}
 
 /// AV-83: per-character plasma-gradient spans over `text`.
 fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
@@ -2869,183 +3082,9 @@ fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
         .collect()
 }
 
-/// AV-83: per-character chrome-sheen spans over `text`.
-fn chrome_spans(text: &str, tick: f64) -> Vec<(String, Style)> {
-    text.chars()
-        .enumerate()
-        .map(|(x, c)| {
-            let (r, g, b) = crate::avant::demoscene::chrome_color(tick, x);
-            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-        })
-        .collect()
-}
 
-/// Health band → panel colour: green healthy, amber degraded,
-/// red failing. Applied to the health suffix span so it stays
-/// visible even under the AV-83 luxe plasma layer.
-fn health_band_style(band: crate::avant::faces::HealthBand, pal: &Palette) -> Style {
-    match band {
-        crate::avant::faces::HealthBand::Healthy => Style::default().fg(pal.success),
-        crate::avant::faces::HealthBand::Degraded => Style::default().fg(pal.warning),
-        crate::avant::faces::HealthBand::Failing => Style::default().fg(pal.error),
-    }
-}
 
-/// Split a frame cue into (cue without health, ` · ♥.. %` marker)
-/// when the health suffix is present at the end, so the panel can
-/// colour just the suffix by band. No signal → `(cue, None)`.
-fn split_health_cue(frame: &crate::avant::faces::Frame) -> (String, Option<String>) {
-    let marker = format!(" · {}", frame.health.suffix());
-    match frame.cue.strip_suffix(&marker) {
-        Some(base) => (base.to_string(), Some(marker)),
-        None => (frame.cue.clone(), None),
-    }
-}
 
-/// AV-81: render one stage (lead + sub-agent frames) as panel rows.
-/// AV-83 (`luxe`): a scrolling copper-bar header stamped with the
-/// scene title, chrome faces, plasma cues, and a starfield trailing
-/// the lead — the demo-scene luxe view of the system.
-fn stage_rows(
-    stage: &crate::avant::faces::Stage,
-    w: usize,
-    pal: &Palette,
-    tick: f64,
-    luxe: bool,
-    plan: Option<(usize, usize, Option<usize>)>,
-    activity: f64,
-) -> Vec<Row> {
-    use crate::avant::faces::Role;
-    let mut rows = Vec::new();
-    if luxe && w >= 16 {
-        let title: Vec<char> = crate::avant::demoscene::LUXE_TITLE.chars().collect();
-        let start = w.saturating_sub(title.len()) / 2;
-        let mut spans = Vec::with_capacity(w);
-        for x in 0..w {
-            let (ch, (r, g, b)) = if x >= start && x < start + title.len() {
-                (
-                    title[x - start].to_string(),
-                    crate::avant::demoscene::chrome_color(tick, x),
-                )
-            } else {
-                (
-                    "█".to_string(),
-                    crate::avant::demoscene::copper_color(tick, x, 0),
-                )
-            };
-            spans.push((ch, Style::default().fg(Color::Rgb(r, g, b))));
-        }
-        rows.push(Row {
-            spans,
-            ..Default::default()
-        });
-    }
-    for frame in &stage.frames {
-        let face_part = if frame.prop.is_empty() {
-            format!("{} ", frame.face)
-        } else {
-            format!("{} {} ", frame.face, frame.prop)
-        };
-        let (face_st, rest_st, indent) = match frame.role {
-            Role::Lead => (
-                bold(Style::default().fg(pal.accent)),
-                Style::default().fg(pal.fg),
-                "",
-            ),
-            Role::Subagent => (
-                Style::default().fg(pal.accent),
-                Style::default().fg(pal.popup_dim),
-                "  ",
-            ),
-        };
-        // The health suffix gets its own span, tinted by band
-        // (green/amber/red), so overall status reads at a glance
-        // even under the luxe plasma layer. Reserve its width so
-        // ellipsizing the cue never clips it away.
-        let (cue_text, health_text) = split_health_cue(frame);
-        let health_w = health_text
-            .as_ref()
-            .map_or(0, |s| UnicodeWidthStr::width(s.as_str()));
-        let rest = ellipsize(
-            &format!("{indent}{} · {}", frame.name, cue_text),
-            w.saturating_sub(8).saturating_sub(health_w),
-        );
-        let health_span = health_text
-            .map(|text| (text, health_band_style(frame.health.band, pal)));
-        let spans = if luxe {
-            let mut spans = chrome_spans(&face_part, tick);
-            spans.extend(luxe_spans(&rest, tick, rows.len() as f64, 0.8));
-            if let Some(span) = health_span {
-                spans.push(span);
-            }
-            if frame.role == Role::Lead {
-                let seed = frame
-                    .name
-                    .bytes()
-                    .fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b)));
-                spans.push((
-                    crate::avant::demoscene::sparkle_suffix(
-                        crate::avant::demoscene::sparkle_width(activity),
-                        tick,
-                        seed,
-                    ),
-                    Style::default().fg(pal.accent),
-                ));
-            }
-            spans
-        } else {
-            let mut spans = vec![(face_part, face_st), (rest, rest_st)];
-            if let Some(span) = health_span {
-                spans.push(span);
-            }
-            spans
-        };
-        rows.push(Row {
-            spans,
-            ..Default::default()
-        });
-    }
-    if stage.extra_subs > 0 {
-        rows.push(Row::text(
-            format!("  +{} more in the wings", stage.extra_subs),
-            Style::default()
-                .fg(pal.popup_dim)
-                .add_modifier(Modifier::ITALIC),
-        ));
-    }
-    // AV-81 telemetry readout: wall clock, cast size, the lead's
-    // current expression, and the plan meter — the stage's vital
-    // signs on one dim line under the cast.
-    if w >= 32 {
-        if let Some(lead) = stage.frames.first() {
-            let cast = stage.frames.len() + stage.extra_subs;
-            let secs = (tick as u64) % 86_400;
-            let mut text = format!(
-                "◈ {:02}:{:02}:{:02} · cast {cast} · {}: {}",
-                secs / 3600,
-                (secs % 3600) / 60,
-                secs % 60,
-                lead.name,
-                crate::avant::faces::expression_label(lead.expression),
-            );
-            if let Some((done, total, _)) = plan
-                && total > 0
-            {
-                text.push_str(&format!(
-                    " · plan {} {done}/{total}",
-                    crate::avant::faces::plan_meter(done, total, 5)
-                ));
-            }
-            rows.push(Row::text(
-                ellipsize(&text, w),
-                Style::default()
-                    .fg(pal.popup_dim)
-                    .add_modifier(Modifier::ITALIC),
-            ));
-        }
-    }
-    rows
-}
 
 /// Render the on-demand local inference report without putting it in the
 /// cached transcript entries. Actions are separate rows when the panel is
@@ -3163,91 +3202,9 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
     rows
 }
 
-/// AV-81 phone-width mini stage: the lead frame alone on one row
-/// (12..24 cols), so narrow/phone panels keep a living face.
-fn mini_stage_rows(
-    stage: &crate::avant::faces::Stage,
-    w: usize,
-    pal: &Palette,
-    tick: f64,
-    luxe: bool,
-) -> Vec<Row> {
-    let Some(frame) = stage.frames.first() else {
-        return Vec::new();
-    };
-    let face_part = if frame.prop.is_empty() {
-        format!("{} ", frame.face)
-    } else {
-        format!("{} {} ", frame.face, frame.prop)
-    };
-    // Mini stage: compact percent-only health suffix (` 82%`),
-    // tinted by band, so green/red status survives phone widths.
-    let (cue_text, health_text) = split_health_cue(frame);
-    let health_span = health_text.map(|_| {
-        (
-            format!(" {}%", frame.health.score),
-            health_band_style(frame.health.band, pal),
-        )
-    });
-    let health_w = health_span
-        .as_ref()
-        .map_or(0, |(s, _)| UnicodeWidthStr::width(s.as_str()));
-    let rest = ellipsize(
-        &format!("{} · {}", frame.name, cue_text),
-        w.saturating_sub(10).saturating_sub(health_w),
-    );
-    let spans = if luxe {
-        let mut spans = chrome_spans(&face_part, tick);
-        spans.extend(luxe_spans(&rest, tick, 0.0, 0.8));
-        if let Some(span) = health_span {
-            spans.push(span);
-        }
-        spans
-    } else {
-        let mut spans = vec![
-            (face_part, bold(Style::default().fg(pal.accent))),
-            (rest, Style::default().fg(pal.fg)),
-        ];
-        if let Some(span) = health_span {
-            spans.push(span);
-        }
-        spans
-    };
-    vec![Row {
-        spans,
-        ..Default::default()
-    }]
-}
 
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
-    // AV-81 Agent Face Theatre: sync the troupe from the transcript
-    // snapshot before the immutable borrows below. The rows are
-    // owned and join the transcript after the state banners.
-    // Sync at any width so troupe transitions (celebrations,
-    // worries) stay correct across resizes; only the rendering
-    // narrows — full stage ≥24 cols, phone-width mini stage ≥12.
-    let (stage_rows, stage_has_entries) = if app.preferences.avant.allows("AV-81")
-        && !matches!(app.agent.state, State::NoAgent | State::Failed(_))
-    {
-        let snap = stage_snapshot(app);
-        let has_entries = !app.agent.entries.is_empty();
-        app.agent.faces.set_lead_name(app.agent.name());
-        let tick = tick_secs();
-        let stage = app.agent.faces.sync(&snap, tick);
-        let luxe = app.preferences.avant.allows("AV-83");
-        let activity = if snap.working { 1.0 } else { 0.25 };
-        let rows = if w >= 24 {
-            stage_rows(&stage, w, pal, tick, luxe, snap.plan, activity)
-        } else if w >= 12 {
-            mini_stage_rows(&stage, w, pal, tick, luxe)
-        } else {
-            Vec::new()
-        };
-        (rows, has_entries)
-    } else {
-        (Vec::new(), false)
-    };
     let a = &app.agent;
     let working = a.is_working() || app.automation.busy();
     let dim = Style::default().fg(pal.popup_dim);
@@ -3320,130 +3277,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         _ => {}
     }
 
-    let mut presentation_shown = !stage_rows.is_empty();
-    if !stage_rows.is_empty() {
-        rows.extend(stage_rows);
-        if stage_has_entries {
-            rows.push(Row::blank());
-        }
-    }
-
-    // AV-81 overwatch strip: live supervision counts under the
-    // stage, so queued/running/stalled workers stay visible even
-    // when they have no delegate card in the transcript. (Overwatch
-    // notices already flow through Entry::Notice → worried/alert
-    // faces; this strip makes the standing counts legible.)
-    if presentation_shown {
-        use crate::supervision::Status as TaskStatus;
-        let mut running = 0usize;
-        let mut queued = 0usize;
-        let mut waiting = 0usize;
-        let mut troubled = 0usize;
-        for r in &app.automation.overwatch.records {
-            match r.status {
-                TaskStatus::Running => running += 1,
-                TaskStatus::Queued => queued += 1,
-                TaskStatus::WaitingChild | TaskStatus::WaitingPermission => waiting += 1,
-                TaskStatus::Stalled | TaskStatus::Orphaned => troubled += 1,
-                _ => {}
-            }
-        }
-        if running + queued + waiting + troubled > 0 {
-            let mut parts: Vec<String> = vec![format!("{running} running")];
-            if queued > 0 {
-                parts.push(format!("{queued} queued"));
-            }
-            if waiting > 0 {
-                parts.push(format!("{waiting} waiting"));
-            }
-            if troubled > 0 {
-                parts.push(format!("{troubled} troubled"));
-            }
-            let st = if troubled > 0 {
-                Style::default().fg(pal.error)
-            } else {
-                Style::default().fg(pal.popup_dim)
-            };
-            rows.push(Row::text(
-                ellipsize(&format!("◎ overwatch · {}", parts.join(" · ")), w),
-                st,
-            ));
-            // AV-81 overwatch detail: the liveliest few live tasks,
-            // troubled first, with elapsed/budget seconds.
-            if w >= 24 {
-                let rank = |s: TaskStatus| -> u8 {
-                    match s {
-                        TaskStatus::Stalled | TaskStatus::Orphaned => 0,
-                        TaskStatus::Running => 1,
-                        TaskStatus::Queued => 2,
-                        TaskStatus::WaitingChild | TaskStatus::WaitingPermission => 3,
-                        _ => 4,
-                    }
-                };
-                let mut live: Vec<&crate::supervision::Record> = app
-                    .automation
-                    .overwatch
-                    .records
-                    .iter()
-                    .filter(|r| rank(r.status) < 4)
-                    .collect();
-                live.sort_by_key(|r| rank(r.status));
-                let total_live = live.len();
-                for r in live.iter().take(3) {
-                    let status = match r.status {
-                        TaskStatus::Running => "running",
-                        TaskStatus::Queued => "queued",
-                        TaskStatus::WaitingChild => "waiting child",
-                        TaskStatus::WaitingPermission => "waiting permission",
-                        TaskStatus::Stalled => "STALLED",
-                        TaskStatus::Orphaned => "ORPHANED",
-                        _ => "?",
-                    };
-                    let remaining = r
-                        .deadline
-                        .saturating_duration_since(std::time::Instant::now())
-                        .as_secs();
-                    let line = format!(
-                        "  #{} {status} · {} · {}s · {}s left",
-                        r.task_id,
-                        ellipsize(&r.agent, 18),
-                        r.elapsed_seconds,
-                        remaining,
-                    );
-                    let st = if rank(r.status) == 0 {
-                        Style::default().fg(pal.error)
-                    } else {
-                        Style::default().fg(pal.popup_dim)
-                    };
-                    rows.push(Row::text(ellipsize(&line, w), st));
-                }
-                if total_live > 3 {
-                    rows.push(Row::text(
-                        format!("  +{} more overwatch tasks", total_live - 3),
-                        Style::default()
-                            .fg(pal.popup_dim)
-                            .add_modifier(Modifier::ITALIC),
-                    ));
-                }
-            }
-        }
-    }
-
-    // AV-81 status ticker: recent system status events marquee
-    // under the stage — Waiting/Stalled/Switching history stays
-    // legible next to the faces reacting to it.
-    if presentation_shown {
-        let history: Vec<String> = a.status_history.iter().cloned().collect();
-        if let Some(line) = crate::avant::faces::ticker_line(&history, tick_secs(), w)
-            && !line.trim().is_empty()
-        {
-            rows.push(Row::text(
-                ellipsize(&format!("◍ {line}"), w),
-                Style::default().fg(pal.popup_dim),
-            ));
-        }
-    }
-
+    let mut route_shown = false;
     // AV-82 Paper Post Couriers: the user's paper travels from the
     // post through each delegated sub-agent to the lead; a running
     // courier animates the envelope along the route. Built fresh
@@ -3521,7 +3355,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 spans,
                 ..Default::default()
             });
-            presentation_shown = true;
+            route_shown = true;
             // AV-82 instrumentation: current leg + satchel states
             // under the route (or the delivered stamp).
             if w >= 32
@@ -3534,50 +3368,6 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 ));
             }
         }
-    }
-
-    // AV-83 raster divider: a copper gradient rule closing the
-    // presentation stack (diamond-hearted) above the transcript.
-    if presentation_shown && w >= 16 && app.preferences.avant.allows("AV-83") {
-        let tick = tick_secs();
-        let mid = w / 2;
-        let spans: Vec<(String, Style)> = (0..w)
-            .map(|x| {
-                if x == mid {
-                    let (r, g, b) = crate::avant::demoscene::chrome_color(tick, x);
-                    ("◆".to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-                } else {
-                    let (r, g, b) = crate::avant::demoscene::copper_color(tick, x, 0);
-                    ("─".to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-                }
-            })
-            .collect();
-        rows.push(Row {
-            spans,
-            ..Default::default()
-        });
-    }
-
-    // AV-83 readout strip: the scene's vital signs — part name,
-    // frame counter, and tick clock under the raster rule.
-    if presentation_shown && w >= 32 && app.preferences.avant.allows("AV-83") {
-        let tick = tick_secs();
-        let secs = (tick as u64) % 86_400;
-        let text = format!(
-            "◈ {:02}:{:02}:{:02} · frame {:07} · palette {} · tick {:.1}s",
-            secs / 3600,
-            (secs % 3600) / 60,
-            secs % 60,
-            crate::avant::demoscene::frame_counter(tick),
-            crate::avant::demoscene::palette_name(tick),
-            tick % 3600.0,
-        );
-        rows.push(Row::text(
-            ellipsize(&text, w),
-            Style::default()
-                .fg(pal.popup_dim)
-                .add_modifier(Modifier::ITALIC),
-        ));
     }
 
     if a.entries.is_empty() && !matches!(a.state, State::Failed(_)) {
@@ -3643,7 +3433,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         return rows;
     }
 
-    if !presentation_shown
+    if !route_shown
         && let Some(strip) = tx_session_row(app, w, pal)
     {
         rows.push(strip);
@@ -4187,8 +3977,13 @@ mod tests {
                 .any(|(s, st)| s == "the docs" && st.add_modifier == Modifier::UNDERLINED),
             "{spans:?}"
         );
+        // The URL path stays hidden; only the dim host chip shows.
         assert!(
-            spans.iter().all(|(s, _)| !s.contains("example.invalid")),
+            spans.iter().all(|(s, _)| !s.contains("/x")),
+            "{spans:?}"
+        );
+        assert!(
+            spans.iter().any(|(s, _)| s.contains("↗example.invalid")),
             "{spans:?}"
         );
         // Broken link syntax stays literal.
@@ -4541,6 +4336,100 @@ mod tests {
         let fgs: Vec<_> = title_row.spans.iter().filter_map(|(_, s)| s.fg).collect();
         assert!(fgs.len() >= 2, "{fgs:?}");
         assert_ne!(fgs[0], *fgs.last().unwrap(), "gradient should vary: {fgs:?}");
+    }
+
+    #[test]
+    fn url_span_and_host_parse() {
+        let (lo, hi, url) = url_span("see https://example.com/a?b=1, end").unwrap();
+        assert_eq!(&"see https://example.com/a?b=1, end"[lo..hi], "https://example.com/a?b=1");
+        assert_eq!(url, "https://example.com/a?b=1");
+        assert_eq!(url_host("https://www.example.com:8080/x"), Some("example.com".to_string()));
+        assert_eq!(url_host("https://example.com"), Some("example.com".to_string()));
+        assert_eq!(url_host("/relative/path"), None);
+        assert_eq!(url_host("#anchor"), None);
+        assert!(url_span("no links here").is_none());
+    }
+
+    #[test]
+    fn linkify_spans_copies_urls() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let spans = vec![("go https://example.com/x now".to_string(), Style::default())];
+        let (_out, buttons) =
+            linkify_spans(&spans, std::path::Path::new("/nonexistent-root-xyz"), &pal);
+        assert_eq!(buttons.len(), 1);
+        assert!(matches!(&buttons[0].2, AgentTarget::CopyText(u) if u == "https://example.com/x"));
+    }
+
+    #[test]
+    fn ext_color_distinguishes_kinds() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        assert_ne!(ext_color(std::path::Path::new("a.rs"), &pal), pal.accent);
+        assert_ne!(ext_color(std::path::Path::new("a.md"), &pal), pal.accent);
+        assert_eq!(ext_color(std::path::Path::new("a.zzz"), &pal), pal.accent);
+    }
+
+    #[test]
+    fn percent_bar_spans_scale_by_value() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let spans = percent_bar_spans(" 62% ", Style::default(), &pal);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[1].0.matches('█').count(), 5);
+        assert_eq!(spans[1].0.matches('░').count(), 3);
+        let none = percent_bar_spans(" plain ", Style::default(), &pal);
+        assert_eq!(none.len(), 1);
+    }
+
+    #[test]
+    fn indent_guide_spans_overlay_leading_whitespace() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let spans = vec![("    code".to_string(), Style::default())];
+        let out = indent_guide_spans(&spans, &pal);
+        let joined: String = out.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(joined, "┆ ┆code");
+        let flat = indent_guide_spans(&[("code".to_string(), Style::default())], &pal);
+        assert_eq!(flat, vec![("code".to_string(), Style::default())]);
+    }
+
+    #[test]
+    fn markdown_long_fence_folds_but_copy_keeps_all() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let mut text = String::from("```rust\n");
+        for i in 0..20 {
+            text.push_str(&format!("    let v{i} = {i};\n"));
+        }
+        text.push_str("```");
+        let mut rows = Vec::new();
+        markdown(&text, 40, &pal, Color::Black, &std::env::temp_dir(), &mut rows);
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|r| r.spans.iter().map(|(t, _)| t.as_str()).collect())
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("┆ ⋯ 8 more lines")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("└ 20 lines")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains('┆')), "indent guides: {texts:?}");
+        assert!(rows.iter().any(|r| r.buttons.iter().any(|(_, _, t)| matches!(
+            t,
+            AgentTarget::CopyFence(c) if c.lines().count() == 20
+        ))));
+    }
+
+    #[test]
+    fn markdown_heading_shows_checklist_chip() {
+        let pal = crate::theme::load("vs").expect("builtin theme").palette;
+        let mut rows = Vec::new();
+        markdown(
+            "## Tasks\n- [x] done one\n- [ ] open one\n- [ ] open two",
+            40,
+            &pal,
+            Color::Black,
+            &std::env::temp_dir(),
+            &mut rows,
+        );
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|r| r.spans.iter().map(|(t, _)| t.as_str()).collect())
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("☑1/3")), "{texts:?}");
     }
 
 }

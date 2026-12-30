@@ -628,13 +628,16 @@ impl App {
                 .unwrap_or_else(|| self.agent.always_allow_handle()),
         };
         let parent_context = match source {
-            Source::Main => self.agent.skill_context.clone(),
+            Source::Main => format!(
+                "{}{}",
+                self.agent.skill_context, self.agent.workspace_instructions
+            ),
             Source::Sub(id) => self
                 .automation
                 .tasks
                 .iter()
                 .find(|t| t.id == id)
-                .map(|t| t.agent.skill_context.clone())
+                .map(|t| format!("{}{}", t.agent.skill_context, t.agent.workspace_instructions))
                 .unwrap_or_default(),
         };
         let extra: Vec<_> = config
