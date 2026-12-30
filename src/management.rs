@@ -406,6 +406,26 @@ pub const CONFIG_UI_ALLOWLIST: &[(&str, &str)] = &[
         "sub_agents[].id",
         "profile identity chosen at creation (New Sub-agent) and used as the delegation key; rename via Name instead",
     ),
+    (
+        "avant.enabled",
+        "avant-garde suite master switch (AV-01..AV-20); edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.disabled",
+        "per-feature AV-NN ids switched off individually; edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.speculation_branches",
+        "default AV-01 futures per tournament (1-8); edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.dream_idle_secs",
+        "idle threshold before an AV-05 dreaming pass may run; edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.energy_guard",
+        "honour battery/thermal limits for deferrable work (AV-16); edited in settings.json — see docs/avant-garde.md",
+    ),
 ];
 
 /// Every settings-JSON leaf path editable in the management UI, from the

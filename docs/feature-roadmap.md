@@ -10,3 +10,4 @@
 | 8 | User-configurable MCP connections | Bridge doesn't manage external servers | Add/remove stdio/remote MCP, env credentials, allowlists |
 | 9 | Debug-adapter support | Breakpoints for bugs static analysis misses | DAP launch configs, breakpoints, stack frames, locals |
 | 10 | Custom keymaps & session restore | Terminal/mobile need different shortcuts | Editable bindings, conflict detection, restore tabs/splits |
+| 11 | Avant-garde suite host wiring (AV-01..AV-20) | Cores implemented in `src/avant/`; surfaces still to call them | Agent-loop tournament/intent hooks, supervision museum/dreaming, editor skeleton/presence/sonification views (see docs/avant-garde.md) |

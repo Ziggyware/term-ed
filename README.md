@@ -48,6 +48,7 @@ cargo install --path .
 - **Rich media**: inline image previews, ZIP folders, ZIP image previews.
 - **Advanced search**: fuzzy match, regex, whole word, case‑sensitive.
 - **Plugins & AI**: custom commands, built‑in AI agent, host tool integration.
+- **Avant‑garde suite (AV‑01…AV‑20)**: counterfactual future tournaments, causal time‑travel history, an intent clarifier, a failure museum, idle‑time dreaming, trade‑off sliders, an interruption thermostat with flow‑state guard, apprenticeship scaffolding, serendipity, workspace prognostics, debt‑interest accrual, semantic skeleton reading, a documentation drift sentinel, cross‑project pollination, energy‑aware choreography, structure sonification, polyphonic lanes, presence ghosts, and dwell‑to‑invoke intent — see [docs/avant-garde.md](docs/avant-garde.md).
 - **Phone‑friendly layout**: adaptable to small terminals.
 
 ---
