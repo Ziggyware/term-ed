@@ -26,7 +26,7 @@ chosen against what 2026 evidence says is actually missing:
 Every feature is again a pure, deterministic core in
 [`src/avant/`](../src/avant/) with unit tests, gated by the existing
 `avant.disabled` ids (no schema change), and registered in
-`src/avant/mod.rs` (`FEATURES` now spans AV-01…60 with AV-41…60 in
+`src/avant/mod.rs` (`FEATURES` then spanned AV-01…60 (now AV-01…80) with AV-41…60 in
 [docs/avant-garde-everyday.md](avant-garde-everyday.md)).
 
 ## Distinction from everything already counted
