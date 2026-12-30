@@ -402,6 +402,26 @@ pub const CONFIG_UI_ALLOWLIST: &[(&str, &str)] = &[
         "sub_agents[].id",
         "profile identity chosen at creation (New Sub-agent) and used as the delegation key; rename via Name instead",
     ),
+    (
+        "avant.enabled",
+        "avant-garde suite master switch (AV-01..AV-20); edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.disabled",
+        "per-feature AV-NN ids switched off individually; edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.speculation_branches",
+        "default AV-01 futures per tournament (1-8); edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.dream_idle_secs",
+        "idle threshold before an AV-05 dreaming pass may run; edited in settings.json — see docs/avant-garde.md",
+    ),
+    (
+        "avant.energy_guard",
+        "honour battery/thermal limits for deferrable work (AV-16); edited in settings.json — see docs/avant-garde.md",
+    ),
 ];
 
 /// Every settings-JSON leaf path editable in the management UI, from the
@@ -786,7 +806,7 @@ fn hint(field: Field) -> &'static str {
             "Quoted argv is supported, e.g. python3 '/path/my agent.py'; set this before choosing custom"
         }
         Field::Model => {
-            "Empty uses the provider default or discovers a custom server model. Set an exact ID to override."
+            "Chat/instruct model ID, e.g. onnx-community/Qwen2.5-Coder-0.5B-Instruct. Empty uses the provider default or discovers a custom server model. Embedding models (bge-, e5-, MiniLM…) belong in Embedding model, not here."
         }
         Field::Endpoint => {
             "Custom provider only: your own OpenAI-compatible server, e.g. http://127.0.0.1:11434; a bare host gets /v1, other paths are used as written."
@@ -887,7 +907,7 @@ fn hint(field: Field) -> &'static str {
         Field::PythonCommand => "Python interpreter for the local ONNX server; empty = python3 (python on Windows). TERMED_PYTHON overrides",
         Field::JevUrl => "Jev decision endpoint; empty = default. The key stays environment-only (TERMED_JEV_API_KEY); TERMED_JEV_URL overrides",
         Field::DeniedPlugins => "Comma-separated plugin names the AI may never run; also toggled per plugin in the Plugins menu",
-        Field::EmbeddingModel => "Encoder model for semantic search: Hugging Face repo id or local directory; empty = built-in default. TERMED_EMBEDDING_MODEL overrides",
+        Field::EmbeddingModel => "Encoder model for semantic search, e.g. Xenova/bge-small-en-v1.5: Hugging Face repo id or local directory; empty = built-in default. Chat models belong in Model, not here. TERMED_EMBEDDING_MODEL overrides",
         Field::OnnxDeviceId => "GPU/NPU device index for providers that take one; empty = provider default",
         Field::OnnxInterThreads => "Inter-op threads for parallel graph execution; 0 = runtime default, at most 256",
         Field::OnnxGraphOptimization => "Graph optimization level: all, extended, basic or disabled",
@@ -2102,7 +2122,16 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("Enter an output token budget from 256 to 16384"))?
         }
         Field::Command => a.command = input.into(),
-        Field::Model => a.model = input.into(),
+        Field::Model => {
+            // Local provider only: a custom server's model names are its
+            // own business. An embedding encoder as the chat model can
+            // never produce a first token — refuse it at save time.
+            if matches!(a.provider.as_str(), "local" | "onnx" | "auto") {
+                crate::local_server::check_model_roles(input, "")
+                    .map_err(anyhow::Error::msg)?;
+            }
+            a.model = input.into();
+        }
         Field::LocalEndpoint => {
             let endpoint = input.trim().trim_end_matches('/');
             if !(endpoint.is_empty()
@@ -2177,7 +2206,13 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter min-p from 0 to 1"))?
         }
-        Field::OnnxDraftModel => a.onnx.draft_model = input.into(),
+        Field::OnnxDraftModel => {
+            // The draft model generates tokens too; an encoder there is
+            // the same mix-up as in the chat model field.
+            crate::local_server::check_model_roles(input, "")
+                .map_err(anyhow::Error::msg)?;
+            a.onnx.draft_model = input.into();
+        }
         Field::EmbeddingPooling => a.onnx.embedding_pooling = input.trim().to_ascii_lowercase(),
         Field::AllowedPlugins => a.allowed_plugins = csv(input),
         Field::Skills => a.skills = csv(input),
@@ -2197,7 +2232,11 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
         Field::PythonCommand => a.python_command = input.into(),
         Field::JevUrl => a.jev_url = input.into(),
         Field::DeniedPlugins => a.denied_plugins = csv(input),
-        Field::EmbeddingModel => a.embedding_model = input.into(),
+        Field::EmbeddingModel => {
+            crate::local_server::check_model_roles("", input)
+                .map_err(anyhow::Error::msg)?;
+            a.embedding_model = input.into();
+        }
         Field::OnnxDeviceId => a.onnx.device_id = if input.trim().is_empty() { None } else { Some(input.trim().parse().map_err(|_| anyhow::anyhow!("Enter a device index, or empty for the provider default"))?) },
         Field::OnnxInterThreads => a.onnx.inter_threads = input.parse().map_err(|_| anyhow::anyhow!("Enter an inter-op thread count (0 = runtime default)"))?,
         Field::OnnxGraphOptimization => a.onnx.graph_optimization = input.trim().to_ascii_lowercase(),

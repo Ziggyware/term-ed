@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 /// Must match `__version__` in `local_inference/onnx_server.py`.
-pub const SERVER_VERSION: &str = "2.1.0";
+pub const SERVER_VERSION: &str = "2.1.1";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
 const MEMORY_HACKS_SOURCE: &str = include_str!("../local_inference/memory_hacks.py");
 /// Model downloaded on first use when none is configured: a code-tuned
@@ -59,6 +59,110 @@ pub fn embedding_model_for(configured: &str) -> String {
     } else {
         configured.into()
     }
+}
+
+/// True when a model id names a known embedding-only encoder family
+/// (BGE, E5, MiniLM, Nomic/Mxbai/Snowflake embed, GTE, Granite
+/// Embedding, EmbeddingGemma, …). Such a model has no chat head:
+/// loading it as the chat model makes generation hang or fail
+/// obscurely instead of answering. Matching is on the id's final path
+/// segment, lowercased; rerankers (cross-encoders) are not embedding
+/// models and never match. Deliberately conservative — an unknown id
+/// is allowed through.
+pub fn embedding_only_model(model: &str) -> bool {
+    let id = model.trim().to_ascii_lowercase();
+    if id.is_empty() || id.contains("rerank") {
+        return false;
+    }
+    let base = id.rsplit('/').next().unwrap_or(&id);
+    const NEEDLES: &[&str] = &[
+        "bge-",
+        "mxbai",
+        "arctic-embed",
+        "e5-",
+        "nomic-embed",
+        "granite-embedding",
+        "embeddinggemma",
+        "gte-",
+        "minilm",
+        "jina-embeddings",
+        "text-embedding",
+        "-embedding",
+        "embedding-",
+        "-embed-",
+        "-embed",
+        "embed-",
+    ];
+    id.starts_with("sentence-transformers/")
+        || NEEDLES.iter().any(|needle| base.contains(needle))
+}
+
+/// True when a model id names a known chat/instruct family (Qwen,
+/// Llama, Mistral, Gemma, Phi, DeepSeek, …). Used to catch the
+/// reverse mix-up: a chat model configured as the embedding model,
+/// which loads a decoder where an encoder is expected. Embedding
+/// families win ties (EmbeddingGemma is an encoder, not a Gemma chat
+/// model). Unknown ids return false.
+pub fn chat_only_model(model: &str) -> bool {
+    if embedding_only_model(model) {
+        return false;
+    }
+    let id = model.trim().to_ascii_lowercase();
+    if id.is_empty() {
+        return false;
+    }
+    let base = id.rsplit('/').next().unwrap_or(&id);
+    const NEEDLES: &[&str] = &[
+        "qwen",
+        "llama",
+        "mistral",
+        "mixtral",
+        "gemma",
+        "phi-",
+        "deepseek",
+        "starcoder",
+        "smollm",
+        "command-r",
+        "falcon",
+        "internlm",
+        "vicuna",
+        "wizardlm",
+        "hermes",
+        "dolphin",
+        "granite-",
+        "-instruct",
+        "-chat",
+        "chat-",
+    ];
+    NEEDLES.iter().any(|needle| base.contains(needle))
+}
+
+/// Fail fast on the classic model-role mix-up instead of waiting for a
+/// first token that can never arrive. Empty ids mean "use the
+/// default" and always pass; unknown ids pass. Never swaps models
+/// silently — the message names the setting and the fix.
+pub fn check_model_roles(chat_model: &str, embedding_model: &str) -> Result<(), String> {
+    let chat = chat_model.trim();
+    if embedding_only_model(chat) {
+        return Err(format!(
+            "Chat model \"{chat}\" is an embedding-only model — it cannot \
+             generate text, so the agent would wait forever for a first \
+             token. Set Settings → Model to a chat/instruct model (empty \
+             uses the default {DEFAULT_MODEL}), and put \"{chat}\" in \
+             Settings → Embedding model if you meant it for retrieval."
+        ));
+    }
+    let embedding = embedding_model.trim();
+    if chat_only_model(embedding) {
+        return Err(format!(
+            "Embedding model \"{embedding}\" is a chat/instruct model — \
+             retrieval needs an encoder. Set Settings → Embedding model \
+             to an embedding model (empty uses the default {}), and put \
+             \"{embedding}\" in Settings → Model if you meant it for chat.",
+            crate::embeddings::DEFAULT_EMBEDDING_MODEL
+        ));
+    }
+    Ok(())
 }
 /// First run downloads the model from the network; allow generous time.
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
@@ -542,6 +646,7 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     progress: P,
 ) -> Result<Ensured, String> {
     let trimmed = model.trim();
+    check_model_roles(trimmed, embedding_model)?;
     let mut model = model_for(trimmed);
     let embedding_model = embedding_model_for(embedding_model);
     let runtime_config = config_json(onnx);
@@ -706,6 +811,7 @@ pub fn prefetch(
     onnx: &crate::config::OnnxConfig,
     python_command: &str,
 ) -> Result<(), String> {
+    check_model_roles(model, embedding_model)?;
     let script = materialize()?;
     // The cache is shared by every endpoint, so only the models matter here.
     eprintln!(
@@ -748,6 +854,7 @@ pub fn serve_foreground(
     onnx: &crate::config::OnnxConfig,
     python_command: &str,
 ) -> Result<(), String> {
+    check_model_roles(model, embedding_model)?;
     let script = materialize()?;
     let host = loopback_host_port(endpoint)
         .map(|(host, _)| host)
@@ -786,6 +893,58 @@ pub fn serve_foreground(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedding_families_are_detected_and_chat_models_are_not() {
+        for id in [
+            "Xenova/bge-small-en-v1.5",
+            "BAAI/bge-m3",
+            "intfloat/multilingual-e5-large",
+            "sentence-transformers/all-MiniLM-L6-v2",
+            "nomic-ai/nomic-embed-text-v1.5",
+            "mixedbread-ai/mxbai-embed-large-v1",
+            "Snowflake/snowflake-arctic-embed-m",
+            "thenlper/gte-small",
+            "ibm-granite/granite-embedding-30m-english",
+            "google/embeddinggemma-300m",
+            "jinaai/jina-embeddings-v3",
+            "text-embedding-3-small",
+        ] {
+            assert!(embedding_only_model(id), "{id} should be embedding-only");
+            assert!(!chat_only_model(id), "{id} must not read as chat");
+        }
+        for id in [
+            DEFAULT_MODEL,
+            "onnx-community/Qwen2.5-Coder-0.5B-Instruct",
+            "meta-llama/Llama-3.2-1B-Instruct",
+            "mistralai/Mistral-7B-Instruct-v0.3",
+            "google/gemma-3-1b-it",
+            "microsoft/phi-4",
+            "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+            // Unknown/custom names are allowed through, never blocked.
+            "my-custom-model",
+            "acme/widget-9000",
+            "",
+        ] {
+            assert!(!embedding_only_model(id), "{id} must not be embedding-only");
+        }
+        // Rerankers are cross-encoders, not embedding models.
+        assert!(!embedding_only_model("BAAI/bge-reranker-base"));
+        assert!(chat_only_model(DEFAULT_MODEL));
+        assert!(!chat_only_model("acme/widget-9000"));
+    }
+
+    #[test]
+    fn model_role_guard_fails_fast_with_the_fix() {
+        let err = check_model_roles("Xenova/bge-small-en-v1.5", "").unwrap_err();
+        assert!(err.contains("embedding-only"), "{err}");
+        assert!(err.contains(DEFAULT_MODEL), "{err}");
+        let err = check_model_roles("", DEFAULT_MODEL).unwrap_err();
+        assert!(err.contains("chat/instruct"), "{err}");
+        assert!(check_model_roles(DEFAULT_MODEL, "Xenova/bge-small-en-v1.5").is_ok());
+        assert!(check_model_roles("", "").is_ok());
+        assert!(check_model_roles("acme/widget-9000", "acme/encoder-1").is_ok());
+    }
 
     #[test]
     fn only_loopback_http_endpoints_with_a_port_are_auto_started() {
@@ -1001,7 +1160,7 @@ mod tests {
             Occupant::OpenAiCompatible
         );
         assert!(is_our_health(&serde_json::json!({
-            "status": "loading", "version": "2.1.0"
+            "status": "loading", "version": "2.1.1"
         })));
         assert!(!is_our_health(&serde_json::json!({"status": "ok"})));
         assert!(!is_our_health(&serde_json::json!({"hello": "there"})));

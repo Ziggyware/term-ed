@@ -1655,6 +1655,50 @@ impl Worker {
             "Querying {source_label} ({}) — waiting for first token…",
             self.model
         ));
+        // First-token watchdog: a silent server (still loading, model
+        // downloading, generation queued behind another request, or a
+        // wrong-role model) must not look like an indefinite spinner.
+        // Escalate the status with elapsed time and likely causes every
+        // 30s until the first content arrives; the stall timeout below
+        // remains the hard bound.
+        let first_token = Arc::new(AtomicBool::new(false));
+        {
+            let done = first_token.clone();
+            let cancel = self.cancel.clone();
+            let out = self.out.clone();
+            let label = source_label.to_string();
+            let model = self.model.clone();
+            let stall_secs = self.options.stall_timeout_secs;
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let mut next = Duration::from_secs(30);
+                while !done.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
+                    if started.elapsed() >= next {
+                        let text = format!(
+                            "Still waiting for first token from {label} ({model}) — {}s. \
+                             The server may still be loading/downloading the model, \
+                             generation may be queued, or the configured model may be \
+                             wrong for chat (Settings → Model). Giving up after {stall_secs}s \
+                             of silence (stall timeout).",
+                            started.elapsed().as_secs()
+                        );
+                        out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                            "update":{"sessionUpdate":"status","text":text}}}));
+                        next += Duration::from_secs(30);
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            });
+        }
+        // Any exit from this step stops the watchdog.
+        struct FirstTokenGuard(Arc<AtomicBool>);
+        impl Drop for FirstTokenGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let _first_token_guard = FirstTokenGuard(first_token.clone());
+        let request_started = Instant::now();
         let clean = |s: &str| crate::provider::sanitize(s, key.as_ref());
         let stall = self.options.stall_timeout_secs;
         let mut request = self
@@ -1674,9 +1718,23 @@ impl Worker {
         if let Some(key) = &key {
             request = request.header("Authorization", format!("Bearer {}", key.expose()));
         }
-        let resp = request
-            .send(body)
-            .map_err(|e| Step::Failed(clean(&e.to_string()), None))?;
+        let resp = request.send(body).map_err(|e| {
+            if stall > 0 && request_started.elapsed() >= Duration::from_secs(stall) {
+                Step::Failed(
+                    format!(
+                        "No response from {source_label} ({}) for {stall}s — stall \
+                         timeout. The server may still be loading/downloading the \
+                         model, or the configured model may be wrong for chat \
+                         (Settings → Model; embedding models cannot generate). \
+                         Raise Settings → Stall timeout if first runs are slow.",
+                        self.model
+                    ),
+                    None,
+                )
+            } else {
+                Step::Failed(clean(&e.to_string()), None)
+            }
+        })?;
         let status = resp.status().as_u16();
         if status != 200 {
             let mut text = String::new();
@@ -1749,6 +1807,7 @@ impl Worker {
             }
         } else {
             let mut bytes = 0;
+            let mut last_data = Instant::now();
             loop {
                 if self.cancel.load(Ordering::SeqCst) {
                     save_partial_on_cancel(&mut self.history, &response);
@@ -1759,11 +1818,29 @@ impl Worker {
                     .read_line(&mut line)
                     .map_err(|_| {
                         save_partial_on_cancel(&mut self.history, &response);
-                        Step::Failed(
-                            "Connection lost while reading a model response".into(),
-                            None,
-                        )
+                        if stall > 0 && last_data.elapsed() >= Duration::from_secs(stall) {
+                            Step::Failed(
+                                format!(
+                                    "No data from {source_label} ({}) for {stall}s — \
+                                     stall timeout. The server may still be \
+                                     loading/downloading the model, or the configured \
+                                     model may be wrong for chat (Settings → Model; \
+                                     embedding models cannot generate). Raise \
+                                     Settings → Stall timeout if first runs are slow.",
+                                    self.model
+                                ),
+                                None,
+                            )
+                        } else {
+                            Step::Failed(
+                                "Connection lost while reading a model response".into(),
+                                None,
+                            )
+                        }
                     })?;
+                if read > 0 {
+                    last_data = Instant::now();
+                }
                 if self.cancel.load(Ordering::SeqCst) {
                     save_partial_on_cancel(&mut self.history, &response);
                     return Err(Step::Cancelled);
@@ -1796,6 +1873,9 @@ impl Worker {
                         }
                         None => return Err(e),
                     }
+                }
+                if !response.partial_content().trim().is_empty() {
+                    first_token.store(true, Ordering::SeqCst);
                 }
             }
         }

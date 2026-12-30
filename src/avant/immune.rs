@@ -40,7 +40,12 @@ pub struct Warning {
 pub fn signature(tool: &str, kind: &str, message: &str) -> String {
     let mut tokens: Vec<String> = Vec::new();
     for raw in message.split(|c: char| !c.is_ascii_alphanumeric()) {
-        if raw.len() < 3 {
+        // Pure numbers mask to "#" at any length (line 97 and line 420
+        // are the same failure); short words are noise and skipped.
+        if raw.len() < 3 && !raw.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if raw.is_empty() {
             continue;
         }
         let token = if raw.chars().all(|c| c.is_ascii_digit()) {
