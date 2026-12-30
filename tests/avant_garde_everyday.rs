@@ -28,17 +28,19 @@ use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
 
 #[test]
-fn registry_now_spans_eighty_one_features() {
-    assert_eq!(FEATURES.len(), 81);
+fn registry_now_spans_eighty_three_features() {
+    assert_eq!(FEATURES.len(), 83);
     assert_eq!(by_id("AV-41").unwrap().name, "Personal Macro Deck");
     assert_eq!(by_id("AV-60").unwrap().name, "Context Link Harvester");
     assert_eq!(by_id("AV-61").unwrap().name, "API Surface Cartographer");
     assert_eq!(by_id("AV-80").unwrap().name, "Transcript-to-Tasks Extractor");
     assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
-    assert!(by_id("AV-82").is_none());
+    assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
+    assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
+    assert!(by_id("AV-84").is_none());
     let mut prefs = Preferences::default();
     prefs.avant.disabled = vec!["AV-52".into()];
-    assert_eq!(enabled_features(&prefs.avant).len(), 80);
+    assert_eq!(enabled_features(&prefs.avant).len(), 82);
     prefs.validate().unwrap();
 }
 

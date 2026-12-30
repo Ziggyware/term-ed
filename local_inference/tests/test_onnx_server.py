@@ -213,6 +213,9 @@ class ServerTests(unittest.TestCase):
         data = json.loads(body)
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["version"], onnx_server.__version__)
+        # Live generation diagnostics: present, and null while idle.
+        self.assertIn("generation", data)
+        self.assertIsNone(data["generation"])
 
     def test_models(self):
         status, body = request(self.port, "GET", "/v1/models")
@@ -1277,6 +1280,30 @@ class MemoryHackTests(unittest.TestCase):
                 server.server_close()
                 onnx_server.STATE = saved
                 state.shutdown_memory()
+
+    def test_generation_snapshot_lifecycle(self):
+        state = onnx_server.State("chat")
+        self.assertIsNone(state.generation_snapshot())
+        state.begin_generation(1234, stream=True)
+        state.update_generation(
+            phase="decode", generated_tokens=42, in_think=True
+        )
+        snap = state.generation_snapshot()
+        self.assertEqual(snap["phase"], "decode")
+        self.assertEqual(snap["prompt_tokens"], 1234)
+        self.assertEqual(snap["generated_tokens"], 42)
+        self.assertTrue(snap["in_think"])
+        self.assertTrue(snap["stream"])
+        self.assertGreaterEqual(snap["elapsed_s"], 0.0)
+        # Updates after end are dropped; a second begin restarts clean.
+        state.end_generation()
+        state.update_generation(generated_tokens=99)
+        self.assertIsNone(state.generation_snapshot())
+        state.begin_generation(10, stream=False)
+        snap = state.generation_snapshot()
+        self.assertEqual(snap["phase"], "prefill")
+        self.assertEqual(snap["generated_tokens"], 0)
+        state.end_generation()
 
     def test_healthz_keys_present_without_hacks(self):
         state = onnx_server.State("chat")

@@ -1,23 +1,25 @@
 //! Integration tests for AV-81 Agent Face Theatre
-//! (docs/avant-garde-faces.md) and the eighty-one-feature registry.
+//! (docs/avant-garde-faces.md) and the eighty-three-feature registry.
 
 use termed::avant::faces::{
-    Expression, Role, StageSnapshot, SubSnap, ToolSnap, ToolSnapState, Troupe, lead_cue,
-    sub_names,
+    Expression, Role, StageSnapshot, SubSnap, SystemMood, ToolSnap, ToolSnapState, Troupe,
+    lead_cue, sub_names, system_mood_for,
 };
 use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
 
 #[test]
-fn registry_now_spans_eighty_one_features() {
-    assert_eq!(FEATURES.len(), 81);
+fn registry_now_spans_eighty_three_features() {
+    assert_eq!(FEATURES.len(), 83);
     assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
-    assert!(by_id("AV-82").is_none());
+    assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
+    assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
+    assert!(by_id("AV-84").is_none());
     let mut prefs = Preferences::default();
     prefs.avant.disabled = vec!["AV-81".into()];
-    assert_eq!(enabled_features(&prefs.avant).len(), 80);
+    assert_eq!(enabled_features(&prefs.avant).len(), 82);
     prefs.validate().unwrap();
-    prefs.avant.disabled = vec!["AV-82".into()];
+    prefs.avant.disabled = vec!["AV-84".into()];
     assert!(prefs.validate().is_err());
 }
 
@@ -141,4 +143,51 @@ fn animation_is_deterministic_per_tick() {
         .map(|t| Troupe::new("agent").sync(&snap, *t).frames[0].face.clone())
         .collect();
     assert!(faces.iter().any(|f| f.contains('o')), "{faces:?}");
+}
+
+#[test]
+fn system_status_events_take_the_stage() {
+    // The classifier the panel feeds from Agent::status_text: real
+    // status strings emitted by the engine, in precedence order.
+    assert_eq!(
+        system_mood_for(
+            false,
+            "Still waiting for first token from Local ONNX (m) — 30s. \
+             The server may still be loading/downloading the model…"
+        ),
+        Some(SystemMood::Stalled)
+    );
+    assert_eq!(
+        system_mood_for(false, "Querying Local ONNX (m) — waiting for first token…"),
+        Some(SystemMood::Waiting)
+    );
+    assert_eq!(
+        system_mood_for(false, "Starting local ONNX server on this machine…"),
+        Some(SystemMood::Starting)
+    );
+    assert_eq!(system_mood_for(false, "Streaming reply from termed…"), None);
+
+    // The lead's face holds each mood while the status stands.
+    let mut troupe = Troupe::new("termed");
+    let snap = |system: SystemMood| StageSnapshot {
+        working: true,
+        system: Some(system),
+        ..StageSnapshot::default()
+    };
+    let stage = troupe.sync(&snap(SystemMood::Waiting), 1.0);
+    assert_eq!(stage.frames[0].expression, Expression::Thinking);
+    assert!(stage.frames[0].cue.contains("waiting for first token"));
+    let stage = troupe.sync(&snap(SystemMood::Stalled), 31.0);
+    assert_eq!(stage.frames[0].expression, Expression::Worried);
+    assert!(stage.frames[0].cue.contains("stalled"));
+    // Sub-agents are not dragged into the lead's system moods.
+    let mut with_sub = snap(SystemMood::Stalled);
+    with_sub.subagents.push(SubSnap {
+        id: "s1".into(),
+        name: "helper".into(),
+        state: ToolSnapState::Running,
+    });
+    let stage = troupe.sync(&with_sub, 32.0);
+    assert_eq!(stage.frames[0].expression, Expression::Worried);
+    assert_eq!(stage.frames[1].expression, Expression::Working);
 }

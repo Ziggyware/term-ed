@@ -506,6 +506,11 @@ fn entry_rows_key(app: &App, w: usize, panel_bg: Color) -> u64 {
         format!("{:?}", c).hash(&mut hasher);
     }
     app.explorer.root.hash(&mut hasher);
+    // AV-82 restyles entry rows (paper sheets/slips): toggling it
+    // must rebuild every cached segment. AV-83 repaints sheet
+    // headers the same way.
+    app.preferences.avant.allows("AV-82").hash(&mut hasher);
+    app.preferences.avant.allows("AV-83").hash(&mut hasher);
     hasher.finish()
 }
 
@@ -580,18 +585,33 @@ fn entry_rows(
 ) -> Vec<Row> {
     let pal = &app.theme.palette;
     let a = &app.agent;
+    // AV-82 Paper Post Couriers: paper-slip messages and ruled
+    // sheet diffs (see crate::avant::paper_post).
+    let paper_post = app.preferences.avant.allows("AV-82");
+    // AV-83 Ultra Luxe Demoscene: plasma-painted sheet headers.
+    let luxe = app.preferences.avant.allows("AV-83");
     let mut rows: Vec<Row> = Vec::new();
     match e {
         Entry::User(t) => {
             rows.push(Row::blank());
             let tint = mix(panel_bg, pal.accent, 0.12);
+            // AV-82: the user's message enters as a paper slip —
+            // an envelope glyph heads only the slip's first row.
+            let mut slip_open = paper_post;
             for line in t.lines() {
                 for l in wrap_text(line, w.saturating_sub(2)) {
+                    let mut spans = Vec::with_capacity(3);
+                    if slip_open {
+                        spans.push((
+                            "✉ ".into(),
+                            bold(Style::default().fg(pal.accent)),
+                        ));
+                        slip_open = false;
+                    }
+                    spans.push(("▍ ".into(), Style::default().fg(pal.accent)));
+                    spans.push((l, bold(Style::default().fg(pal.tab_active_fg))));
                     rows.push(Row {
-                        spans: vec![
-                            ("▍ ".into(), Style::default().fg(pal.accent)),
-                            (l, bold(Style::default().fg(pal.tab_active_fg))),
-                        ],
+                        spans,
                         bg: Some(tint),
                         ..Default::default()
                     });
@@ -673,7 +693,45 @@ fn entry_rows(
                 let shown = 12;
                 let (lines, total_changed) = diff_lines(d.old.as_deref(), &d.new, shown);
                 let target = Some(AgentTarget::OpenFile(d.path.clone(), None));
-                for (sign, text) in &lines {
+                // AV-82: the edit is filed on a ruled sheet —
+                // punched header, red margin rule, alternating
+                // ruled rows, stamped footer. Off: classic tinted rows.
+                if paper_post {
+                    let rel = d
+                        .path
+                        .strip_prefix(&app.explorer.root)
+                        .unwrap_or(&d.path)
+                        .display()
+                        .to_string();
+                    let header = crate::avant::paper_post::sheet_header(&rel, w);
+                    // AV-83: plasma-painted header. Static phase
+                    // (seeded by path) keeps cached entry rows stable.
+                    let spans = if luxe {
+                        let phase =
+                            rel.bytes().fold(0.0f64, |a, b| a + f64::from(b) * 0.37);
+                        luxe_spans(&header, phase, 0.0, 1.0)
+                    } else {
+                        vec![(header, Style::default().fg(pal.accent))]
+                    };
+                    rows.push(Row {
+                        spans,
+                        target: target.clone(),
+                        ..Default::default()
+                    });
+                }
+                let mut added = 0usize;
+                let mut removed = 0usize;
+                for (li, (sign, text)) in lines.iter().enumerate() {
+                    if *sign == '-' {
+                        removed += 1;
+                    } else {
+                        added += 1;
+                    }
+                    let sign_color = if *sign == '-' {
+                        pal.diff_deleted
+                    } else {
+                        pal.diff_added
+                    };
                     let (bg, fgc) = if *sign == '-' {
                         (
                             mix(panel_bg, pal.diff_deleted, 0.28),
@@ -682,19 +740,74 @@ fn entry_rows(
                     } else {
                         (mix(panel_bg, pal.diff_added, 0.28), pal.fg)
                     };
-                    for (k, c) in chunk(text, w.saturating_sub(4)).into_iter().enumerate() {
-                        let s = if k == 0 {
-                            format!("  {sign} {c}")
+                    let avail = w.saturating_sub(if paper_post { 5 } else { 4 });
+                    for (k, c) in chunk(text, avail).into_iter().enumerate() {
+                        if paper_post {
+                            let ruled = if li % 2 == 0 {
+                                mix(panel_bg, pal.fg, 0.10)
+                            } else {
+                                mix(panel_bg, pal.fg, 0.045)
+                            };
+                            let spans = if k == 0 {
+                                vec![
+                                    ("  ".into(), Style::default()),
+                                    (
+                                        crate::avant::paper_post::MARGIN_GLYPH.to_string(),
+                                        Style::default().fg(pal.error),
+                                    ),
+                                    (
+                                        format!(" {sign} "),
+                                        bold(Style::default().fg(if *sign == '-' {
+                                            pal.error
+                                        } else {
+                                            pal.success
+                                        })),
+                                    ),
+                                    (c, Style::default().fg(mix(pal.fg, sign_color, 0.3))),
+                                ]
+                            } else {
+                                vec![
+                                    ("  ".into(), Style::default()),
+                                    (
+                                        crate::avant::paper_post::MARGIN_GLYPH.to_string(),
+                                        Style::default().fg(pal.popup_dim),
+                                    ),
+                                    ("   ".into(), Style::default()),
+                                    (c, Style::default().fg(mix(pal.fg, sign_color, 0.3))),
+                                ]
+                            };
+                            rows.push(Row {
+                                spans,
+                                bg: Some(ruled),
+                                target: target.clone(),
+                                ..Default::default()
+                            });
                         } else {
-                            format!("    {c}")
-                        };
-                        rows.push(Row {
-                            spans: vec![(s, Style::default().fg(fgc))],
-                            bg: Some(bg),
-                            target: target.clone(),
-                            ..Default::default()
-                        });
+                            let s = if k == 0 {
+                                format!("  {sign} {c}")
+                            } else {
+                                format!("    {c}")
+                            };
+                            rows.push(Row {
+                                spans: vec![(s, Style::default().fg(fgc))],
+                                bg: Some(bg),
+                                target: target.clone(),
+                                ..Default::default()
+                            });
+                        }
                     }
+                }
+                if paper_post {
+                    rows.push(Row {
+                        spans: vec![(
+                            crate::avant::paper_post::sheet_footer(added, removed),
+                            Style::default()
+                                .fg(pal.popup_dim)
+                                .add_modifier(Modifier::ITALIC),
+                        )],
+                        target: target.clone(),
+                        ..Default::default()
+                    });
                 }
                 if total_changed > shown {
                     rows.push(Row::text(
@@ -825,6 +938,13 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
         working,
         failed: matches!(a.state, State::Failed(_)),
         awaiting_permission: a.pending_permission().is_some(),
+        // System status events drive the lead's face too: the live
+        // status line ("starting local server…", "still waiting for
+        // first token…") classified into a held mood.
+        system: crate::avant::faces::system_mood_for(
+            matches!(a.state, State::Starting),
+            a.status_text.as_deref().unwrap_or(""),
+        ),
         ..StageSnapshot::default()
     };
     for (idx, entry) in a.entries.iter().enumerate() {
@@ -879,14 +999,67 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
     snap
 }
 
+/// AV-83: per-character plasma-gradient spans over `text`.
+fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
+    text.chars()
+        .enumerate()
+        .map(|(x, c)| {
+            let (r, g, b) = crate::avant::demoscene::dim_rgb(
+                crate::avant::demoscene::plasma_color(x as f64, y, tick),
+                dim,
+            );
+            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        })
+        .collect()
+}
+
+/// AV-83: per-character chrome-sheen spans over `text`.
+fn chrome_spans(text: &str, tick: f64) -> Vec<(String, Style)> {
+    text.chars()
+        .enumerate()
+        .map(|(x, c)| {
+            let (r, g, b) = crate::avant::demoscene::chrome_color(tick, x);
+            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        })
+        .collect()
+}
+
 /// AV-81: render one stage (lead + sub-agent frames) as panel rows.
+/// AV-83 (`luxe`): a scrolling copper-bar header stamped with the
+/// scene title, chrome faces, plasma cues, and a starfield trailing
+/// the lead — the demo-scene luxe view of the system.
 fn stage_rows(
     stage: &crate::avant::faces::Stage,
     w: usize,
     pal: &Palette,
+    tick: f64,
+    luxe: bool,
 ) -> Vec<Row> {
     use crate::avant::faces::Role;
     let mut rows = Vec::new();
+    if luxe && w >= 16 {
+        let title: Vec<char> = crate::avant::demoscene::LUXE_TITLE.chars().collect();
+        let start = w.saturating_sub(title.len()) / 2;
+        let mut spans = Vec::with_capacity(w);
+        for x in 0..w {
+            let (ch, (r, g, b)) = if x >= start && x < start + title.len() {
+                (
+                    title[x - start].to_string(),
+                    crate::avant::demoscene::chrome_color(tick, x),
+                )
+            } else {
+                (
+                    "█".to_string(),
+                    crate::avant::demoscene::copper_color(tick, x, 0),
+                )
+            };
+            spans.push((ch, Style::default().fg(Color::Rgb(r, g, b))));
+        }
+        rows.push(Row {
+            spans,
+            ..Default::default()
+        });
+    }
     for frame in &stage.frames {
         let face_part = if frame.prop.is_empty() {
             format!("{} ", frame.face)
@@ -905,12 +1078,29 @@ fn stage_rows(
                 "  ",
             ),
         };
-        let rest = format!("{indent}{} · {}", frame.name, frame.cue);
+        let rest = ellipsize(
+            &format!("{indent}{} · {}", frame.name, frame.cue),
+            w.saturating_sub(8),
+        );
+        let spans = if luxe {
+            let mut spans = chrome_spans(&face_part, tick);
+            spans.extend(luxe_spans(&rest, tick, rows.len() as f64, 0.8));
+            if frame.role == Role::Lead {
+                let seed = frame
+                    .name
+                    .bytes()
+                    .fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b)));
+                spans.push((
+                    crate::avant::demoscene::sparkle_suffix(6, tick, seed),
+                    Style::default().fg(pal.accent),
+                ));
+            }
+            spans
+        } else {
+            vec![(face_part, face_st), (rest, rest_st)]
+        };
         rows.push(Row {
-            spans: vec![
-                (face_part, face_st),
-                (ellipsize(&rest, w.saturating_sub(8)), rest_st),
-            ],
+            spans,
             ..Default::default()
         });
     }
@@ -1053,8 +1243,10 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         let snap = stage_snapshot(&app.agent);
         let has_entries = !app.agent.entries.is_empty();
         app.agent.faces.set_lead_name(app.agent.name());
-        let stage = app.agent.faces.sync(&snap, tick_secs());
-        (stage_rows(&stage, w, pal), has_entries)
+        let tick = tick_secs();
+        let stage = app.agent.faces.sync(&snap, tick);
+        let luxe = app.preferences.avant.allows("AV-83");
+        (stage_rows(&stage, w, pal, tick, luxe), has_entries)
     } else {
         (Vec::new(), false)
     };
@@ -1134,6 +1326,68 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         rows.extend(stage_rows);
         if stage_has_entries {
             rows.push(Row::blank());
+        }
+    }
+
+    // AV-82 Paper Post Couriers: the user's paper travels from the
+    // post through each delegated sub-agent to the lead; a running
+    // courier animates the envelope along the route. Built fresh
+    // every frame (it moves with the tick); no couriers, no route.
+    if app.preferences.avant.allows("AV-82")
+        && w >= 24
+        && !matches!(a.state, State::NoAgent | State::Failed(_))
+    {
+        let couriers: Vec<crate::avant::paper_post::CourierSnap> = a
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Tool(t) if is_delegate_card(t) => {
+                    Some(crate::avant::paper_post::CourierSnap {
+                        name: sub_label(t),
+                        carrying: t.status == ToolStatus::Running,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if let Some(route) =
+            crate::avant::paper_post::courier_route("post", &couriers, &name, tick_secs())
+        {
+            let carrying = couriers.iter().any(|c| c.carrying);
+            let st = if carrying {
+                Style::default().fg(pal.accent)
+            } else {
+                Style::default().fg(pal.popup_dim)
+            };
+            let route_text = ellipsize(&route, w);
+            // AV-83: plasma route with a gold envelope in transit.
+            let spans = if app.preferences.avant.allows("AV-83") {
+                let tick = tick_secs();
+                route_text
+                    .chars()
+                    .enumerate()
+                    .map(|(x, c)| {
+                        if c == crate::avant::paper_post::ENVELOPE {
+                            (
+                                c.to_string(),
+                                bold(Style::default().fg(Color::Rgb(255, 214, 64))),
+                            )
+                        } else {
+                            let (r, g, b) = crate::avant::demoscene::dim_rgb(
+                                crate::avant::demoscene::plasma_color(x as f64, 3.0, tick),
+                                0.85,
+                            );
+                            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                        }
+                    })
+                    .collect()
+            } else {
+                vec![(route_text, st)]
+            };
+            rows.push(Row {
+                spans,
+                ..Default::default()
+            });
         }
     }
 

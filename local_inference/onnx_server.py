@@ -2220,6 +2220,42 @@ class State:
         self._memory_shutdown_done = False
         # Generation is serialized: one KV cache, one request at a time.
         self.gen_lock = threading.Lock()
+        # Live generation diagnostics, surfaced in /healthz so a client
+        # staring at a silent stream can tell prefill from decode from
+        # a wedged process. None when idle.
+        self.generation: dict | None = None
+        self.generation_lock = threading.Lock()
+
+    # -- live generation diagnostics (surfaced in /healthz) -------------------------------------------------
+    def begin_generation(self, prompt_tokens: int, stream: bool) -> None:
+        with self.generation_lock:
+            self.generation = {
+                "phase": "prefill",
+                "prompt_tokens": prompt_tokens,
+                "generated_tokens": 0,
+                "in_think": False,
+                "stream": stream,
+                "started_monotonic": time.monotonic(),
+            }
+
+    def update_generation(self, **fields) -> None:
+        with self.generation_lock:
+            if self.generation is not None:
+                self.generation.update(fields)
+
+    def end_generation(self) -> None:
+        with self.generation_lock:
+            self.generation = None
+
+    def generation_snapshot(self) -> dict | None:
+        with self.generation_lock:
+            if self.generation is None:
+                return None
+            snap = dict(self.generation)
+        snap["elapsed_s"] = round(
+            time.monotonic() - snap.pop("started_monotonic"), 1
+        )
+        return snap
 
     def shutdown_memory(self) -> None:
         """Persist the prefix cache and release the memory hacks.
@@ -2580,6 +2616,7 @@ class Handler(BaseHTTPRequestHandler):
                 "model": state.model_id,
                 "embedding_model": state.embedding_id,
                 "config_hash": state.config_hash,
+                "generation": state.generation_snapshot(),
                 "memory_hacks": (
                     state.hacks.status_dict() if state.hacks is not None else {}
                 ),
@@ -2654,18 +2691,45 @@ class Handler(BaseHTTPRequestHandler):
         finish = "length"
         count = 0
         think_open = False
+        started = time.monotonic()
+        first_token_at = None
+        state.begin_generation(len(prompt_ids), on_token is not None)
+        log(
+            f"chat generation started: prompt_tokens={len(prompt_ids)} "
+            f"max_tokens={max_tokens} stream={on_token is not None}"
+        )
         for token in engine.generate_tokens(
             prompt_ids, max_tokens, sampling, draft=state.draft
         ):
             count += 1
+            if first_token_at is None:
+                first_token_at = time.monotonic()
+                log(
+                    f"first token after {first_token_at - started:.1f}s "
+                    f"(prefill complete, prompt_tokens={len(prompt_ids)})"
+                )
             delta = decoder.push(token)
             text += delta
+            was_think = think_open
             if "<think>" in text and "</think>" not in text:
                 think_open = True
             if think_open and "</think>" in text:
                 text = text.split("</think>", 1)[1].lstrip("\n")
                 think_open = False
                 emitted = 0
+            if think_open and not was_think:
+                log("model entered <think> block (output withheld until it closes)")
+            elif was_think and not think_open:
+                log("model left <think> block")
+            state.update_generation(
+                phase="decode", generated_tokens=count, in_think=think_open
+            )
+            elapsed = time.monotonic() - started
+            if count % 256 == 0 and elapsed > 15:
+                log(
+                    f"generation progress: {count} tokens in {elapsed:.0f}s "
+                    f"(~{count / elapsed:.1f} tok/s), prompt_tokens={len(prompt_ids)}"
+                )
             if think_open:
                 continue
             cut = None
@@ -2700,6 +2764,12 @@ class Handler(BaseHTTPRequestHandler):
             if token in getattr(engine, "eos_ids", set()):
                 finish = "stop"
                 break
+        elapsed = time.monotonic() - started
+        rate = count / elapsed if elapsed > 0 else 0.0
+        log(
+            f"chat generation finished: {count} tokens in {elapsed:.1f}s "
+            f"({rate:.1f} tok/s), finish={finish}"
+        )
         if finish == "length" and not think_open:
             tail = decoder.finish()
             if tail:
@@ -2754,6 +2824,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:  # noqa: BLE001
                     self._error(500, f"generation failed: {exc}")
                     return
+                finally:
+                    state.end_generation()
                 self._send_json(200, {
                     "id": "chatcmpl-local",
                     "object": "chat.completion",
@@ -2834,6 +2906,8 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ClientGone):
                 pass
             self.close_connection = True
+        finally:
+            state.end_generation()
 
     # -- embeddings / rerank (shared with shared memory) -------------------
     def _embeddings(self, state: State) -> None:

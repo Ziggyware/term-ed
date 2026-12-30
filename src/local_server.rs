@@ -375,7 +375,7 @@ fn log_tail_text() -> String {
 /// error message. A bare "exited with status" tells the user nothing;
 /// the log's final lines almost always name the concrete cause
 /// (missing package, syntax error, failed download…).
-fn log_tail_excerpt() -> String {
+pub(crate) fn log_tail_excerpt() -> String {
     let tail = log_tail_text();
     let mut lines: Vec<&str> = tail
         .lines()

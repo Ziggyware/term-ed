@@ -4,8 +4,9 @@
 //! The host (agent panel) feeds the troupe a [`StageSnapshot`] — a
 //! plain-data summary of the transcript tail: what is streaming,
 //! which tool is running, where the plan stands, whether a
-//! permission card or a notice needs the user's eye, and which
-//! delegated sub-agents exist — and the troupe answers with one
+//! permission card or a notice needs the user's eye, which
+//! delegated sub-agents exist, and the latest system status event
+//! (starting, waiting for the model, stalled…) — and the troupe answers with one
 //! [`Frame`] per character: an expression, an animated face, a prop,
 //! and a short cue. Animation is a pure function of the tick the
 //! host passes in (seconds), so frames are deterministic and
@@ -52,6 +53,27 @@ pub enum ToolSnapState {
     Failed,
 }
 
+/// System-level activity the host reports alongside the transcript:
+/// the engine warming up, host-side prep, silence while the model
+/// thinks, a stall past the first watchdog escalation, or model
+/// churn. Held (not a flash) for as long as the status event stands,
+/// so the lead's face tracks the system status line in the panel.
+/// Sub-agents are unaffected — system status is the lead's domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemMood {
+    /// Agent launching, model starting/downloading/loading.
+    Starting,
+    /// Host-side prep: scanning the workspace, attaching context,
+    /// preparing the request.
+    Busy,
+    /// Turn sent, nothing streaming yet: waiting for first token.
+    Waiting,
+    /// Watchdog escalation: silence long past the first token.
+    Stalled,
+    /// Switching/trying/discovering models.
+    Switching,
+}
+
 /// The latest tool card on stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolSnap {
@@ -84,6 +106,8 @@ pub struct StageSnapshot {
     pub awaiting_permission: bool,
     /// (sequence, is_error) of the latest notice.
     pub notice: Option<(u64, bool)>,
+    /// Latest system status mood (see [`SystemMood`]), if any.
+    pub system: Option<SystemMood>,
     pub subagents: Vec<SubSnap>,
 }
 
@@ -97,6 +121,7 @@ impl StageSnapshot {
             && self.plan.is_none()
             && !self.awaiting_permission
             && self.notice.is_none()
+            && self.system.is_none()
             && self.subagents.is_empty()
     }
 }
@@ -217,7 +242,12 @@ impl Troupe {
         }
 
         let tool_running = matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
-        if snap.working || snap.thought_streaming || snap.message_streaming || tool_running {
+        if snap.working
+            || snap.thought_streaming
+            || snap.message_streaming
+            || tool_running
+            || snap.system.is_some()
+        {
             self.last_active = tick;
         }
 
@@ -334,6 +364,18 @@ impl Troupe {
         if tick < self.proud_until {
             return Expression::Proud;
         }
+        // System status events, held while they stand — but visible
+        // streaming wins: a reply in flight is never "stalled", and
+        // its status text has already moved on to "streaming…".
+        if !snap.thought_streaming && !snap.message_streaming {
+            match snap.system {
+                Some(SystemMood::Stalled) => return Expression::Worried,
+                Some(SystemMood::Starting) | Some(SystemMood::Switching) => {
+                    return Expression::Alert;
+                }
+                _ => {}
+            }
+        }
         if matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running)) {
             return Expression::Working;
         }
@@ -346,6 +388,11 @@ impl Troupe {
         if snap.working {
             // Working with no visible stream or tool: waiting on the
             // model. Pondering covers it.
+            return Expression::Thinking;
+        }
+        if matches!(snap.system, Some(SystemMood::Busy | SystemMood::Waiting)) {
+            // System activity with no turn running (prep, model
+            // churn between turns): awake and attentive, never asleep.
             return Expression::Thinking;
         }
         if !snap.working && tick - self.last_active >= SLEEP_AFTER_SECS && self.primed {
@@ -442,16 +489,33 @@ fn lead_prop_cue(
             let kind = snap.tool.as_ref().map(|t| t.kind.as_str()).unwrap_or("");
             (tool_prop(kind).to_string(), with_plan(tool_cue(kind)))
         }
-        Expression::Thinking => (
-            pick(&["…", "·", "…"], tick, 1.0, phase).to_string(),
-            with_plan("pondering…"),
-        ),
+        Expression::Thinking => {
+            let cue = match snap.system {
+                Some(SystemMood::Busy) => "preparing…",
+                Some(SystemMood::Waiting) => "waiting for first token…",
+                _ => "pondering…",
+            };
+            (
+                pick(&["…", "·", "…"], tick, 1.0, phase).to_string(),
+                with_plan(cue),
+            )
+        }
         Expression::Speaking => (String::new(), with_plan("reporting…")),
         Expression::Celebrating => ("★".to_string(), "done!".to_string()),
-        Expression::Worried => ("?!".to_string(), "oh no…".to_string()),
+        Expression::Worried => {
+            if snap.system == Some(SystemMood::Stalled) {
+                ("?!".to_string(), "stalled — see status…".to_string())
+            } else {
+                ("?!".to_string(), "oh no…".to_string())
+            }
+        }
         Expression::Alert => {
             if snap.awaiting_permission {
                 ("?".to_string(), "your call…".to_string())
+            } else if snap.system == Some(SystemMood::Starting) {
+                ("!".to_string(), "warming up…".to_string())
+            } else if snap.system == Some(SystemMood::Switching) {
+                ("!".to_string(), "switching models…".to_string())
             } else {
                 ("!".to_string(), "heads up…".to_string())
             }
@@ -556,6 +620,41 @@ fn face_for(expression: Expression, tick: f64, phase: f64) -> String {
 
 /// Convenience for hosts that only have a status line: the lead's
 /// cue words for a snapshot, ignoring animation state.
+/// Classify the host's latest system status event into a
+/// [`SystemMood`] from the agent lifecycle state and the live
+/// status-line text (`Agent::status_text`). Pure and total: unknown
+/// or healthy-streaming texts yield `None`, so the troupe falls back
+/// to transcript-driven expressions. Rule order matters — the stall
+/// watchdog text also mentions loading/downloading, and the waiting
+/// text is a substring of it.
+pub fn system_mood_for(starting: bool, status_text: &str) -> Option<SystemMood> {
+    let t = status_text.to_ascii_lowercase();
+    if t.contains("still waiting for first token") {
+        Some(SystemMood::Stalled)
+    } else if starting
+        || t.contains("starting local")
+        || t.contains("downloading")
+        || t.contains("loading the model")
+        || t.contains("loading model")
+    {
+        Some(SystemMood::Starting)
+    } else if t.contains("switching model")
+        || t.contains("trying model")
+        || t.contains("discovering available models")
+    {
+        Some(SystemMood::Switching)
+    } else if t.contains("waiting for first token") {
+        Some(SystemMood::Waiting)
+    } else if t.contains("scanning workspace")
+        || t.contains("preparing request")
+        || (t.contains("attaching") && t.contains("context"))
+    {
+        Some(SystemMood::Busy)
+    } else {
+        None
+    }
+}
+
 pub fn lead_cue(snap: &StageSnapshot) -> String {
     match snap.tool.as_ref().map(|t| t.state) {
         Some(ToolSnapState::Running) => {
@@ -565,6 +664,11 @@ pub fn lead_cue(snap: &StageSnapshot) -> String {
         _ if snap.awaiting_permission => "your call…".to_string(),
         _ if snap.thought_streaming => "pondering…".to_string(),
         _ if snap.message_streaming => "reporting…".to_string(),
+        _ if snap.system == Some(SystemMood::Stalled) => "stalled — see status…".to_string(),
+        _ if snap.system == Some(SystemMood::Starting) => "warming up…".to_string(),
+        _ if snap.system == Some(SystemMood::Switching) => "switching models…".to_string(),
+        _ if snap.system == Some(SystemMood::Waiting) => "waiting for first token…".to_string(),
+        _ if snap.system == Some(SystemMood::Busy) => "preparing…".to_string(),
         _ if snap.working => "pondering…".to_string(),
         _ => "ready".to_string(),
     }
@@ -784,5 +888,124 @@ mod tests {
         snap.message_streaming = true;
         assert_eq!(lead_cue(&snap), "reporting…");
         assert_eq!(lead_cue(&StageSnapshot::default()), "ready");
+    }
+
+    #[test]
+    fn system_mood_classifies_status_events() {
+        // The watchdog escalation wins over the loading/downloading
+        // words its own text carries, and over the plainer waiting
+        // text it contains.
+        assert_eq!(
+            system_mood_for(
+                false,
+                "Still waiting for first token from Local ONNX (m) — 30s. \
+                 The server may still be loading/downloading the model…"
+            ),
+            Some(SystemMood::Stalled)
+        );
+        assert_eq!(system_mood_for(true, ""), Some(SystemMood::Starting));
+        assert_eq!(
+            system_mood_for(false, "Starting local ONNX server on this machine…"),
+            Some(SystemMood::Starting)
+        );
+        assert_eq!(
+            system_mood_for(false, "Downloading model files…"),
+            Some(SystemMood::Starting)
+        );
+        assert_eq!(
+            system_mood_for(false, "Switching model to qwen…"),
+            Some(SystemMood::Switching)
+        );
+        assert_eq!(
+            system_mood_for(false, "Trying model llama…"),
+            Some(SystemMood::Switching)
+        );
+        assert_eq!(
+            system_mood_for(false, "Discovering available models from provider…"),
+            Some(SystemMood::Switching)
+        );
+        assert_eq!(
+            system_mood_for(false, "Querying Local ONNX (m) — waiting for first token…"),
+            Some(SystemMood::Waiting)
+        );
+        assert_eq!(
+            system_mood_for(false, "Scanning workspace files…"),
+            Some(SystemMood::Busy)
+        );
+        assert_eq!(
+            system_mood_for(false, "Preparing request & attaching workspace context…"),
+            Some(SystemMood::Busy)
+        );
+        // Healthy streaming / unrelated texts stay transcript-driven.
+        assert_eq!(
+            system_mood_for(false, "Streaming reply from termed (120 chars)…"),
+            None
+        );
+        assert_eq!(system_mood_for(false, "Running tool edit…"), None);
+        assert_eq!(system_mood_for(false, ""), None);
+    }
+
+    #[test]
+    fn lead_tracks_system_status_events() {
+        let mut troupe = Troupe::new("termed");
+        let base = |system: SystemMood| StageSnapshot {
+            working: true,
+            system: Some(system),
+            ..StageSnapshot::default()
+        };
+        // Stalled: held worry with the status cue, for as long as the
+        // watchdog text stands.
+        let stage = troupe.sync(&base(SystemMood::Stalled), 1.0);
+        assert_eq!(stage.frames[0].expression, Expression::Worried);
+        assert!(
+            stage.frames[0].cue.contains("stalled"),
+            "{}",
+            stage.frames[0].cue
+        );
+        // Starting / switching: held alert with aligned cues.
+        let stage = troupe.sync(&base(SystemMood::Starting), 2.0);
+        assert_eq!(stage.frames[0].expression, Expression::Alert);
+        assert!(
+            stage.frames[0].cue.contains("warming up"),
+            "{}",
+            stage.frames[0].cue
+        );
+        let stage = troupe.sync(&base(SystemMood::Switching), 3.0);
+        assert_eq!(stage.frames[0].expression, Expression::Alert);
+        assert!(
+            stage.frames[0].cue.contains("switching"),
+            "{}",
+            stage.frames[0].cue
+        );
+        // Waiting / busy: thinking, with the status-aligned cue.
+        let stage = troupe.sync(&base(SystemMood::Waiting), 4.0);
+        assert_eq!(stage.frames[0].expression, Expression::Thinking);
+        assert!(
+            stage.frames[0].cue.contains("waiting for first token"),
+            "{}",
+            stage.frames[0].cue
+        );
+        let stage = troupe.sync(&base(SystemMood::Busy), 5.0);
+        assert_eq!(stage.frames[0].expression, Expression::Thinking);
+        assert!(
+            stage.frames[0].cue.contains("preparing"),
+            "{}",
+            stage.frames[0].cue
+        );
+        // Visible streaming always outranks system mood.
+        let mut snap = base(SystemMood::Stalled);
+        snap.message_streaming = true;
+        let stage = troupe.sync(&snap, 6.0);
+        assert_eq!(stage.frames[0].expression, Expression::Speaking);
+        // The stateless cue helper agrees.
+        assert_eq!(lead_cue(&base(SystemMood::Stalled)), "stalled — see status…");
+        assert_eq!(lead_cue(&base(SystemMood::Waiting)), "waiting for first token…");
+        // System activity alone (no turn running) never falls asleep.
+        let idle_waiting = StageSnapshot {
+            system: Some(SystemMood::Waiting),
+            ..StageSnapshot::default()
+        };
+        let stage = troupe.sync(&idle_waiting, 6.0 + SLEEP_AFTER_SECS + 60.0);
+        assert_eq!(stage.frames[0].expression, Expression::Thinking);
     }
 }

@@ -1,0 +1,186 @@
+//! AV-82 — Paper Post Couriers.
+//!
+//! A paper-trail view of the agent transcript. Doc edits render as
+//! red/green lines on ruled sheets — punched holes and a torn header
+//! on top, the classic red margin rule down the side, a stamp line
+//! at the bottom — and user messages ride in as paper slips. When
+//! sub-agents are delegated work, they stop being abstract cards and
+//! become couriers: an envelope travels the route from the post
+//! (the user) through each running helper to the lead, animated by
+//! the frame tick the host passes in.
+//!
+//! Everything here is pure string math over plain-data snapshots
+//! ([`CourierSnap`], tick seconds): deterministic, allocation-light,
+//! and testable without a terminal. Colouring is the host's job —
+//! the panel styles the sheet rows and the route row from its
+//! palette; this core only decides *what the paper says and where
+//! the envelope is*.
+
+/// The red margin rule down the left edge of a sheet.
+pub const MARGIN_GLYPH: char = '║';
+/// Punched binder holes stamped on every sheet header.
+pub const HOLES: &str = "○○○";
+/// The travelling envelope: user paper in transit to the lead.
+pub const ENVELOPE: char = '✉';
+/// Seconds the envelope spends on each leg of the route.
+const LEG_SECS: f64 = 1.4;
+/// Separator drawn between route stops (label text sits between).
+const ARROW: &str = " ──▸ ";
+
+/// One sub-agent courier on the route, as the host sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CourierSnap {
+    pub name: String,
+    /// A delegated task is currently running: the envelope is in
+    /// transit and animates along the route.
+    pub carrying: bool,
+}
+
+/// Header strip for one diff sheet: punched holes, a pixel tape tab,
+/// the file label, and a ruled tail filling the row width.
+/// Truncated (by chars) when the panel is narrow.
+pub fn sheet_header(label: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let head = format!("{HOLES} ▚ sheet · {label} ");
+    let head_len = head.chars().count();
+    if head_len >= width {
+        return head.chars().take(width).collect();
+    }
+    let mut out = head;
+    out.push_str(&"─".repeat(width - head_len));
+    out
+}
+
+/// Stamp line closing a diff sheet: how many lines the stamp filed.
+pub fn sheet_footer(added: usize, removed: usize) -> String {
+    format!("✎ filed: +{added} −{removed}")
+}
+
+/// The courier route row: `⌂ post ──▸ helper ──▸ termed` with the
+/// envelope `✉` travelling the legs. While any courier is carrying,
+/// the envelope cycles app → couriers → lead, one leg per
+/// [`LEG_SECS`], then loops; when every courier is done, it rests
+/// at the lead (delivered). `None` when nobody is on the route.
+pub fn courier_route(
+    app_label: &str,
+    couriers: &[CourierSnap],
+    lead_label: &str,
+    tick: f64,
+) -> Option<String> {
+    if couriers.is_empty() {
+        return None;
+    }
+    let mut stops: Vec<String> = Vec::with_capacity(couriers.len() + 2);
+    stops.push(format!("⌂ {app_label}"));
+    for c in couriers {
+        stops.push(if c.name.is_empty() {
+            "helper".to_string()
+        } else {
+            c.name.clone()
+        });
+    }
+    stops.push(lead_label.to_string());
+
+    // Char columns where each stop label starts/ends in the joined
+    // row. The envelope only ever rides the separator gaps between
+    // stops — labels are never overwritten, so names stay readable
+    // at every tick.
+    let mut starts: Vec<usize> = Vec::with_capacity(stops.len());
+    let mut col = 0usize;
+    for (i, stop) in stops.iter().enumerate() {
+        if i > 0 {
+            col += ARROW.chars().count();
+        }
+        starts.push(col);
+        col += stop.chars().count();
+    }
+    let ends: Vec<usize> = stops
+        .iter()
+        .enumerate()
+        .map(|(i, s)| starts[i] + s.chars().count())
+        .collect();
+
+    let mut row: Vec<char> = stops.join(ARROW).chars().collect();
+
+    let carrying = couriers.iter().any(|c| c.carrying);
+    let env_col = if !carrying {
+        // Delivered: resting in the gap just before the lead.
+        starts.last().copied().unwrap_or(0).saturating_sub(1)
+    } else {
+        let legs = stops.len() - 1;
+        let phase = if tick > 0.0 { tick / LEG_SECS } else { 0.0 };
+        let leg = (phase as usize) % legs;
+        let frac = phase.fract();
+        let from = ends[leg] as f64;
+        let to = (starts[leg + 1] - 1) as f64;
+        (from + (to - from) * frac) as usize
+    };
+    if let Some(slot) = row.get_mut(env_col.min(row.len().saturating_sub(1))) {
+        *slot = ENVELOPE;
+    }
+    Some(row.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn courier(name: &str, carrying: bool) -> CourierSnap {
+        CourierSnap {
+            name: name.into(),
+            carrying,
+        }
+    }
+
+    #[test]
+    fn sheet_header_is_punched_ruled_and_exact_width() {
+        let h = sheet_header("src/x.rs", 30);
+        assert_eq!(h.chars().count(), 30);
+        assert!(h.starts_with(HOLES), "{h}");
+        assert!(h.contains("src/x.rs"), "{h}");
+        assert!(h.ends_with('─'), "{h}");
+        // Narrow panels truncate instead of overflowing.
+        let tiny = sheet_header("a/very/long/path/to/file.rs", 10);
+        assert_eq!(tiny.chars().count(), 10);
+        assert_eq!(sheet_header("x", 0), "");
+    }
+
+    #[test]
+    fn sheet_footer_counts_the_stamp() {
+        assert_eq!(sheet_footer(4, 2), "✎ filed: +4 −2");
+        assert_eq!(sheet_footer(0, 0), "✎ filed: +0 −0");
+    }
+
+    #[test]
+    fn courier_route_needs_a_courier() {
+        assert!(courier_route("post", &[], "termed", 0.0).is_none());
+        let one = [courier("helper", true)];
+        assert!(courier_route("post", &one, "termed", 0.0).is_some());
+    }
+
+    #[test]
+    fn envelope_travels_and_rests_when_delivered() {
+        let couriers = [courier("helper", true), courier("scout", true)];
+        let route = |t: f64| courier_route("post", &couriers, "termed", t).unwrap();
+        let pos = |s: &str| s.chars().position(|c| c == ENVELOPE).unwrap();
+        let early = pos(&route(0.01));
+        let mid = pos(&route(LEG_SECS + 0.01));
+        let late = pos(&route(2.0 * LEG_SECS + 0.01));
+        assert!(early < mid && mid < late, "envelope must travel: {early} {mid} {late}");
+        assert_eq!(route(1.0).chars().filter(|c| *c == ENVELOPE).count(), 1);
+        // Deterministic per tick.
+        assert_eq!(route(2.37), route(2.37));
+        // Nobody carrying: delivered — the envelope rests in the
+        // gap just before the lead, label intact.
+        let done = [courier("helper", false)];
+        let row = courier_route("post", &done, "termed", 99.0).unwrap();
+        let lead_at = row.find("termed").unwrap();
+        assert_eq!(pos(&row), lead_at - 1, "{row}");
+        // Empty names fall back to a generic helper.
+        let anon = [courier("", true)];
+        let row = courier_route("post", &anon, "termed", 0.0).unwrap();
+        assert!(row.contains("helper"), "{row}");
+    }
+}
