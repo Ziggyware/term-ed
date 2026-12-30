@@ -261,6 +261,24 @@ reserved, hack 2 falls back to normal pages and says so in its detail.
      the grant was made but the session has not been refreshed by
      signing out and back in.
 
+## Port conflicts
+
+The default endpoint is `http://127.0.0.1:8080/v1`. If another app
+already owns that loopback port — it answers, but not with termed's
+`/healthz` shape and not as an OpenAI-compatible server — termed starts
+its ONNX server on the next free port (8081–8090), shows a notice
+("Port 8080 is used by another app; local ONNX server started on 808N
+instead"), and uses the shifted endpoint for chat, embeddings and
+retrieval for the rest of the session. Settings are not rewritten. A
+foreign OpenAI-compatible server (llama.cpp, Ollama, …) at the
+configured endpoint is used as-is instead. To pin a different port
+permanently, set `agent.local_endpoint` in Settings.
+
+Auto-context retrieval at the start of an agent turn is bounded to
+10 seconds total with per-phase status (scanning / indexing /
+retrieving); past the budget the turn proceeds with keyword snippets
+instead of waiting on a cold embedding server.
+
 ## Document embeddings and retrieval (`agent.retrieval`)
 
 The encoder loads alongside the chat model — embeddings are a default

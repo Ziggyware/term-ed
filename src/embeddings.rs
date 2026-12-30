@@ -1019,8 +1019,27 @@ pub fn embed_texts(
     texts: &[String],
     kind: &str,
 ) -> Result<Vec<Vec<f32>>, String> {
+    embed_texts_bounded(http, endpoint, model, texts, kind, None, None)
+}
+
+/// [`embed_texts`] with a per-batch call timeout and an overall deadline,
+/// so a cold or foreign embedding server cannot stall an agent turn:
+/// each batch gets at most `per_call`, and no batch starts after
+/// `deadline`. `None` bounds keep the caller's HTTP agent timeouts.
+pub fn embed_texts_bounded(
+    http: &ureq::Agent,
+    endpoint: &str,
+    model: &str,
+    texts: &[String],
+    kind: &str,
+    deadline: Option<Instant>,
+    per_call: Option<Duration>,
+) -> Result<Vec<Vec<f32>>, String> {
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
     for batch in texts.chunks(EMBED_BATCH) {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err("embedding deadline exceeded".into());
+        }
         let url = format!("{}/embeddings", endpoint.trim_end_matches('/'));
         // Prefer compact base64 float32; fall back to plain JSON floats for
         // servers that do not speak the extensions.
@@ -1044,7 +1063,22 @@ pub fn embed_texts(
             if batch_vectors.is_some() {
                 break;
             }
-            match http.post(&url).send_json(body) {
+            let call_timeout = match (per_call, deadline) {
+                (Some(per_call), Some(deadline)) => {
+                    Some(per_call.min(deadline.saturating_duration_since(Instant::now())))
+                }
+                (Some(per_call), None) => Some(per_call),
+                (None, Some(deadline)) => {
+                    Some(deadline.saturating_duration_since(Instant::now()))
+                }
+                (None, None) => None,
+            };
+            let request = http
+                .post(&url)
+                .config()
+                .timeout_per_call(call_timeout)
+                .build();
+            match request.send_json(body) {
                 Ok(mut response) => {
                     let payload: Value = response
                         .body_mut()
@@ -1403,6 +1437,24 @@ pub fn build_or_refresh(
     files: &[(PathBuf, String)],
     config: &RetrievalConfig,
 ) -> Result<Index, String> {
+    build_or_refresh_bounded(http, endpoint, model, workspace, files, config, None, &|_| {})
+}
+
+/// [`build_or_refresh`] bounded by an overall deadline, reporting
+/// indexing progress through `status`. Embedding batches are capped at
+/// 8s each; past the deadline the build fails fast so the caller can
+/// fall back instead of blocking.
+#[allow(clippy::too_many_arguments)]
+pub fn build_or_refresh_bounded(
+    http: &ureq::Agent,
+    endpoint: &str,
+    model: &str,
+    workspace: &Path,
+    files: &[(PathBuf, String)],
+    config: &RetrievalConfig,
+    deadline: Option<Instant>,
+    status: &dyn Fn(&str),
+) -> Result<Index, String> {
     let mut chunks: Vec<Chunk> = Vec::new();
     for (path, text) in files {
         chunks.extend(chunk_file_with(path, text, config));
@@ -1436,11 +1488,23 @@ pub fn build_or_refresh(
         .map(|(index, _)| index)
         .collect();
     if !missing.is_empty() {
+        status(&format!(
+            "Indexing {} new/changed chunks for project context…",
+            missing.len()
+        ));
         let texts: Vec<String> = missing
             .iter()
             .map(|&index| chunks[index].embed_text())
             .collect();
-        let embedded = embed_texts(http, endpoint, model, &texts, "passage")?;
+        let embedded = embed_texts_bounded(
+            http,
+            endpoint,
+            model,
+            &texts,
+            "passage",
+            deadline,
+            Some(Duration::from_secs(8)),
+        )?;
         for (index, vector) in missing.into_iter().zip(embedded) {
             vectors[index] = Some(vector);
         }
@@ -1507,7 +1571,14 @@ pub fn maybe_rerank(
     let order = try_shm_request(http, endpoint, SHM_KIND_RERANK, &body)
         .and_then(|payload| parse_rerank_order(&payload, hits.len()))
         .or_else(|| {
-            let mut response = http.post(&url).send_json(&body).ok()?;
+            // Rerank is a nicety: never let it stall a turn.
+            let mut response = http
+                .post(&url)
+                .config()
+                .timeout_per_call(Some(Duration::from_secs(3)))
+                .build()
+                .send_json(&body)
+                .ok()?;
             let payload = response.body_mut().read_json::<Value>().ok()?;
             parse_rerank_order(&payload, hits.len())
         });
@@ -1720,36 +1791,66 @@ fn fuse_query_hits(groups: Vec<Vec<Hit>>, limit: usize) -> Vec<Hit> {
         .collect()
 }
 
+/// Hard budget for the whole auto-context phase of an agent turn. Past
+/// it, retrieval gives up and the caller falls back to keyword snippets
+/// instead of the turn sitting under a "scanning" label.
+pub const CONTEXT_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Retrieved context snippets for an agent prompt, reusing a cached index
 /// while the workspace fingerprint is unchanged. Empty on any failure so
-/// callers can fall back to keyword snippets; never blocks a turn on error.
+/// callers can fall back to keyword snippets; bounded by
+/// [`CONTEXT_DEADLINE`] with per-phase `status` updates so a cold or
+/// foreign embedding server never stalls a turn silently.
 pub fn context_snippets_cached(
     cache: &mut Option<(u64, std::sync::Arc<Index>)>,
-    http: &ureq::Agent,
+    _http: &ureq::Agent,
     options: &AgentConfig,
     workspace: &Path,
     query: &str,
+    status: &dyn Fn(&str),
 ) -> Vec<String> {
     if !options.retrieval.agent_context || query.trim().is_empty() {
         return Vec::new();
     }
+    let deadline = Instant::now() + CONTEXT_DEADLINE;
+    // Short timeouts for every context-phase call: the shared agent
+    // allows 60s per read, which is how a dead endpoint used to park a
+    // turn under the scanning label.
+    let bounded = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_per_call(Some(Duration::from_secs(8)))
+        .max_idle_connections(0)
+        .build()
+        .new_agent();
+    let http = &bounded;
     let endpoint = crate::provider::local_endpoint(options);
     let model = crate::local_server::embedding_model_for(&options.embedding_model);
+    status("Scanning workspace files…");
     let fingerprint = workspace_fingerprint(workspace);
     let index = match cache {
-        Some((cached_fingerprint, index)) if *cached_fingerprint == fingerprint => index.clone(),
+        Some((cached_fingerprint, index)) if *cached_fingerprint == fingerprint => {
+            index.clone()
+        }
         _ => {
             let files = collect_workspace_files(workspace, 2000, 512 * 1024);
-            if files.is_empty() {
+            if files.is_empty() || Instant::now() >= deadline {
                 return Vec::new();
             }
-            let Ok(built) = build_or_refresh(
+            status(&format!(
+                "Indexing {} workspace files for project context…",
+                files.len()
+            ));
+            let Ok(built) = build_or_refresh_bounded(
                 http,
                 &endpoint,
                 &model,
                 workspace,
                 &files,
                 &options.retrieval,
+                Some(deadline),
+                status,
             ) else {
                 return Vec::new();
             };
@@ -1763,6 +1864,10 @@ pub fn context_snippets_cached(
             built
         }
     };
+    if Instant::now() >= deadline {
+        return Vec::new();
+    }
+    status("Retrieving project context…");
     let query_plan = crate::ai::QueryPlanner::plan(query).unwrap_or_else(|_| {
         crate::ai::QueryPlan {
             queries: vec![query.chars().take(8192).collect()],
@@ -1778,8 +1883,15 @@ pub fn context_snippets_cached(
     {
         query_texts.push(hypothetical);
     }
-    let Ok(query_vectors) = embed_texts(http, &endpoint, &model, &query_texts, "query")
-    else {
+    let Ok(query_vectors) = embed_texts_bounded(
+        http,
+        &endpoint,
+        &model,
+        &query_texts,
+        "query",
+        Some(deadline),
+        Some(Duration::from_secs(8)),
+    ) else {
         return Vec::new();
     };
     let mut groups = Vec::new();
@@ -1791,7 +1903,11 @@ pub fn context_snippets_cached(
     } else {
         fuse_query_hits(groups, 8)
     };
-    let hits = maybe_rerank(http, &endpoint, &options.onnx.rerank_model, query, hits);
+    let hits = if Instant::now() < deadline {
+        maybe_rerank(http, &endpoint, &options.onnx.rerank_model, query, hits)
+    } else {
+        hits
+    };
     let mut snippets = Vec::new();
     let mut budget = options.retrieval.agent_context_bytes;
     for hit in hits {
@@ -1823,7 +1939,7 @@ pub fn context_snippets(
     workspace: &Path,
     query: &str,
 ) -> Vec<String> {
-    context_snippets_cached(&mut None, http, options, workspace, query)
+    context_snippets_cached(&mut None, http, options, workspace, query, &|_| {})
 }
 
 #[cfg(test)]
@@ -2227,5 +2343,109 @@ mod tests {
             config: RetrievalConfig::default(),
         };
         assert!(!protect_index_memory(&empty));
+    }
+
+    /// HTTP responder that stalls `delay` before answering, like a cold
+    /// or foreign server that accepts connections and then hangs.
+    fn slow_server(delay: Duration) -> u16 {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let _ = stream.read(&mut buf);
+                    std::thread::sleep(delay);
+                    let body = "Unsupported method";
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 501 Unsupported method\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    );
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn bounded_embedding_call_times_out_fast() {
+        let port = slow_server(Duration::from_secs(30));
+        let http = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let started = Instant::now();
+        let result = embed_texts_bounded(
+            &http,
+            &format!("http://127.0.0.1:{port}/v1"),
+            "test-encoder",
+            &["alpha".to_string()],
+            "query",
+            Some(Instant::now() + Duration::from_millis(300)),
+            Some(Duration::from_millis(300)),
+        );
+        assert!(result.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded call took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn context_phase_falls_back_fast_with_status_phases() {
+        // Foreign server on the configured endpoint: retrieval must give
+        // up well inside the deadline (keyword fallback upstream) and
+        // report its phases instead of sitting under one label.
+        let port = slow_server(Duration::from_millis(50));
+        let workspace = std::env::temp_dir().join(format!(
+            "termed-context-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("main.rs"),
+            "fn session_token_validation() {}\n",
+        )
+        .unwrap();
+        let options = AgentConfig {
+            local_endpoint: format!("http://127.0.0.1:{port}/v1"),
+            ..Default::default()
+        };
+        let http = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let started = Instant::now();
+        let snippets = context_snippets_cached(
+            &mut None,
+            &http,
+            &options,
+            &workspace,
+            "session token validation",
+            &|text| phases.lock().unwrap().push(text.to_string()),
+        );
+        assert!(snippets.is_empty());
+        assert!(
+            started.elapsed() < CONTEXT_DEADLINE,
+            "context phase took {:?}",
+            started.elapsed()
+        );
+        let phases = phases.into_inner().unwrap();
+        assert!(
+            phases.iter().any(|p| p.contains("Scanning")),
+            "{phases:?}"
+        );
+        assert!(
+            phases.iter().any(|p| p.contains("Indexing")),
+            "{phases:?}"
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
     }
 }

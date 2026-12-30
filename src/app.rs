@@ -1271,7 +1271,11 @@ impl App {
             (KeyCode::F(2), true, _, _) => Some(Command::InspectSymbol),
             (KeyCode::F(2), ..) => Some(Command::RenameSymbol),
             (KeyCode::Char(' '), true, true, _) => Some(Command::ContextMenu),
-            (KeyCode::Char(' '), true, false, _) => Some(Command::Completion),
+            // Ctrl+Space arrives as Char(' ')+CONTROL under the kitty
+            // protocol but as a NUL byte (Char('\0'), modifiers vary) from
+            // Windows consoles without it — accept every encoding.
+            (KeyCode::Char(' '), true, false, _)
+            | (KeyCode::Char('\0'), ..) => Some(Command::Completion),
             (KeyCode::Char('.'), true, ..) => Some(Command::CodeActions),
             (KeyCode::Char('f'), false, true, true) => Some(Command::FormatDocument),
             (KeyCode::Char('o'), true, true, _) => Some(Command::DocumentSymbols),
@@ -2050,20 +2054,22 @@ impl App {
             .timeout_global(Some(std::time::Duration::from_secs(300)))
             .build()
             .new_agent();
-        let endpoint = crate::provider::local_endpoint(&self.preferences.agent);
+        let mut endpoint = crate::provider::local_endpoint(&self.preferences.agent);
         let model =
             crate::local_server::embedding_model_for(&self.preferences.agent.embedding_model);
-        let build = |http: &ureq::Agent| {
+        let root = self.explorer.root.clone();
+        let retrieval = self.preferences.agent.retrieval.clone();
+        let build = |http: &ureq::Agent, endpoint: &str| {
             crate::embeddings::build_or_refresh(
                 http,
-                &endpoint,
+                endpoint,
                 &model,
-                &self.explorer.root,
+                &root,
                 &files_with_text,
-                &self.preferences.agent.retrieval,
+                &retrieval,
             )
         };
-        let index = match build(&http) {
+        let index = match build(&http, &endpoint) {
             Ok(index) => index,
             Err(first) => {
                 let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -2077,13 +2083,21 @@ impl App {
                     || cancel.load(std::sync::atomic::Ordering::SeqCst),
                     |_| {},
                 ) {
-                    Ok(_) => match build(&http) {
-                        Ok(index) => index,
-                        Err(e) => {
-                            self.toast(e, ToastKind::Error);
-                            return;
+                    Ok(ensured) => {
+                        if let Some(notice) = ensured.notice {
+                            self.toast(notice, ToastKind::Info);
                         }
-                    },
+                        // The server may have shifted ports when another
+                        // app owned the configured one.
+                        endpoint = ensured.endpoint;
+                        match build(&http, &endpoint) {
+                            Ok(index) => index,
+                            Err(e) => {
+                                self.toast(e, ToastKind::Error);
+                                return;
+                            }
+                        }
+                    }
                     Err(_) => {
                         self.toast(first, ToastKind::Error);
                         return;

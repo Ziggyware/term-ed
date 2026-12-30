@@ -10,6 +10,8 @@
 | 8 | User-configurable MCP connections | Bridge doesn't manage external servers | Add/remove stdio/remote MCP, env credentials, allowlists |
 | 9 | Debug-adapter support | Breakpoints for bugs static analysis misses | DAP launch configs, breakpoints, stack frames, locals |
 | 10 | Custom keymaps & session restore | Terminal/mobile need different shortcuts | Editable bindings, conflict detection, restore tabs/splits |
+| 11 | Avant-garde suite host wiring (AV-01..AV-20) | Cores implemented in `src/avant/`; surfaces still to call them | Agent-loop tournament/intent hooks, supervision museum/dreaming, editor skeleton/presence/sonification views (see docs/avant-garde.md) |
+| 12 | Avant-garde 2027 host wiring (AV-21..AV-40) | Frontier/program-science/collective/guarantee cores implemented; surfaces still to call them | Local-server KV pool/masks/bit-plan, code-intel slice/invariant/localise commands, automation auctions/trails/harvest, CRDT sync transport (see docs/avant-garde-2027.md) |
 
 The [agentic runtime map](ai-runtime.md) tracks twenty additional capabilities. The
 named-conversation storage/resume API is implemented there; a conversation-picker

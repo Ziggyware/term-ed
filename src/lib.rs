@@ -8,6 +8,7 @@ pub mod ai;
 pub mod app;
 pub mod archive;
 pub mod autofix;
+pub mod avant;
 pub mod automation;
 pub mod builtin_agent;
 pub mod clipboard;

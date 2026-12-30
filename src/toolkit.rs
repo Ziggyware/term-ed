@@ -31,11 +31,6 @@ const GROUP_IDS: &[&str] = &[
     "session",
 ];
 
-/// Valid toolkit group identifiers for `AgentConfig` validation and Settings UI.
-pub fn group_ids() -> &'static [&'static str] {
-    GROUP_IDS
-}
-
 struct ToolSpec {
     name: &'static str,
     group: &'static str,
