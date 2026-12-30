@@ -1075,20 +1075,20 @@ fn diagnostic_findings(
                         let generation =
                             info.get("generation").filter(|g| !g.is_null());
                         match generation {
-                            Some(gen) => {
-                                let phase = gen
+                            Some(gsnap) => {
+                                let phase = gsnap
                                     .get("phase")
                                     .and_then(Value::as_str)
                                     .unwrap_or("?");
-                                let elapsed = gen
+                                let elapsed = gsnap
                                     .get("elapsed_s")
                                     .and_then(Value::as_f64)
                                     .unwrap_or(0.0);
-                                let generated = gen
+                                let generated = gsnap
                                     .get("generated_tokens")
                                     .and_then(Value::as_u64)
                                     .unwrap_or(0);
-                                let in_think = gen
+                                let in_think = gsnap
                                     .get("in_think")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false);

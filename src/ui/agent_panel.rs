@@ -1851,6 +1851,26 @@ fn label_text(raw: &str, max: usize) -> String {
         .to_string()
 }
 
+/// Register a click/reticle target at a world position (only when
+/// it projects inside the viewport).
+fn push_reg(
+    reg: &mut Vec<(i32, i32, f32, AgentTarget)>,
+    cam: &WorldCam,
+    p: V3,
+    t: AgentTarget,
+    w: usize,
+    h: usize,
+) {
+    if let Some((sx, sy, d)) = world_project(cam, p, w, h)
+        && sx >= 0
+        && sy >= 0
+        && (sx as usize) < w
+        && (sy as usize) < h
+    {
+        reg.push((sx, sy, d, t));
+    }
+}
+
 /// Cast figure template (11×14): hair, face with eye/mouth slots,
 /// torso, arms (right hand is the prop slot), legs, boots.
 const FIGURE_ROWS: [&str; 14] = [
@@ -1921,7 +1941,7 @@ fn figure_sprite(
 /// Returns rows plus the object nearest the centre reticle
 /// (play-mode Enter operates it).
 fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<AgentTarget>) {
-    use crate::avant::faces::{HealthBand, SystemMood, ToolSnapState};
+    use crate::avant::faces::{HealthBand, ToolSnapState};
     use crate::supervision::Status as TaskStatus;
     let tick = tick_secs();
     let a = &app.agent;
