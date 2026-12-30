@@ -216,6 +216,27 @@ pub enum Command {
     ToggleDiagnosticsGutter,
     InsertTimestamp,
     InsertUuid,
+    // Ultra-modern round 5 UE-81..UE-100.
+    WrapSelectionInBackticks,
+    WrapSelectionInBraces,
+    WrapSelectionInSingleQuotes,
+    SortLinesNatural,
+    AlignLinesOnEquals,
+    CopyDiagnostics,
+    ToggleDiagnosticsUnderline,
+    ToggleSemanticTokens,
+    ToggleSignatureHelp,
+    RefreshGitBranch,
+    ClearBookmarksInFile,
+    CopyCurrentLine,
+    CutCurrentLine,
+    SelectWord,
+    HexEncodeSelection,
+    HexDecodeSelection,
+    ReverseSelection,
+    ShuffleLines,
+    InsertDate,
+    ToggleHover,
 }
 
 pub struct CommandInfo {
@@ -426,6 +447,26 @@ cmds! {
     ToggleDiagnosticsGutter, "IntelliSense: Toggle Diagnostics Gutter", "";
     InsertTimestamp, "Edit: Insert UTC Timestamp", "";
     InsertUuid, "Edit: Insert UUID", "";
+    WrapSelectionInBackticks, "Edit: Wrap / Unwrap Selection in Backticks", "";
+    WrapSelectionInBraces, "Edit: Wrap / Unwrap Selection in Braces", "";
+    WrapSelectionInSingleQuotes, "Edit: Wrap / Unwrap Selection in Single Quotes", "";
+    SortLinesNatural, "Edit: Sort Lines (Natural / Numeric)", "";
+    AlignLinesOnEquals, "Edit: Align Lines on =", "";
+    CopyDiagnostics, "IntelliSense: Copy File Diagnostics", "";
+    ToggleDiagnosticsUnderline, "IntelliSense: Toggle Diagnostics Underline", "";
+    ToggleSemanticTokens, "IntelliSense: Toggle Semantic Tokens", "";
+    ToggleSignatureHelp, "IntelliSense: Toggle Signature Help", "";
+    RefreshGitBranch, "File: Refresh Git Branch", "";
+    ClearBookmarksInFile, "Go: Clear Bookmarks in Current File", "";
+    CopyCurrentLine, "Edit: Copy Current Line", "";
+    CutCurrentLine, "Edit: Cut Current Line", "";
+    SelectWord, "Selection: Select Word Under Cursor", "";
+    HexEncodeSelection, "Edit: Hex Encode Selection", "";
+    HexDecodeSelection, "Edit: Hex Decode Selection", "";
+    ReverseSelection, "Edit: Reverse Selection", "";
+    ShuffleLines, "Edit: Shuffle Lines", "";
+    InsertDate, "Edit: Insert UTC Date", "";
+    ToggleHover, "IntelliSense: Toggle Hover", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

@@ -2521,6 +2521,52 @@ impl App {
             }
             InsertTimestamp => self.insert_at_caret(&utc_timestamp_now(), "Inserted UTC timestamp"),
             InsertUuid => self.insert_at_caret(&new_uuid_v4(), "Inserted UUID"),
+            // ---- UE round 5 (UE-81..UE-100) ----
+            WrapSelectionInBackticks => self.wrap_selection("Backticks", '`', '`'),
+            WrapSelectionInBraces => self.wrap_selection("Braces", '{', '}'),
+            WrapSelectionInSingleQuotes => self.wrap_selection("Single quotes", '\'', '\''),
+            SortLinesNatural => {
+                self.transform_selected_lines("Sorted lines (natural)", |mut lines| {
+                    lines.sort_by(|a, b| natural_cmp(a, b));
+                    lines
+                })
+            }
+            AlignLinesOnEquals => {
+                self.transform_selected_lines("Aligned lines on =", align_on_equals)
+            }
+            CopyDiagnostics => self.copy_diagnostics(),
+            ToggleDiagnosticsUnderline => self
+                .toggle_intellisense_pref("Diagnostics underline", |c| {
+                    &mut c.diagnostics_underline
+                }),
+            ToggleSemanticTokens => {
+                self.toggle_intellisense_pref("Semantic tokens", |c| &mut c.semantic_tokens)
+            }
+            ToggleSignatureHelp => {
+                self.toggle_intellisense_pref("Signature help", |c| &mut c.signature_help)
+            }
+            RefreshGitBranch => {
+                self.git_branch = git_branch(&self.explorer.root);
+                match &self.git_branch {
+                    Some(b) => self.toast(format!("Git branch: {b}"), ToastKind::Info),
+                    None => self.toast("No git branch for this workspace", ToastKind::Info),
+                }
+            }
+            ClearBookmarksInFile => self.clear_bookmarks_in_file(),
+            CopyCurrentLine => self.copy_current_line(false),
+            CutCurrentLine => self.copy_current_line(true),
+            SelectWord => self.select_word(),
+            HexEncodeSelection => self.hex_selection(true),
+            HexDecodeSelection => self.hex_selection(false),
+            ReverseSelection => {
+                self.transform_selection_text("Reversed selection", |t| t.chars().rev().collect())
+            }
+            ShuffleLines => self.transform_selected_lines("Shuffled lines", shuffle_lines),
+            InsertDate => {
+                let stamp = utc_timestamp_now();
+                self.insert_at_caret(&stamp[..10], "Inserted UTC date");
+            }
+            ToggleHover => self.toggle_intellisense_pref("Hover", |c| &mut c.hover),
         }
         if matches!(
             cmd,
@@ -4419,6 +4465,173 @@ impl App {
         e.sel = Selection::caret(start + text.chars().count());
         e.scroll_into_view();
         self.toast(label.to_owned(), ToastKind::Success);
+    }
+
+    /// UE-86: copy the active file's diagnostics (same lines UE-77
+    /// sends to the agent) to the clipboard.
+    fn copy_diagnostics(&mut self) {
+        let Some(e) = self.editor() else {
+            self.toast("Open a file first", ToastKind::Info);
+            return;
+        };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast(
+                "Save the file first — diagnostics are per path",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let diags = self.lsp.diagnostics_for(&path).to_vec();
+        if diags.is_empty() {
+            self.toast("No diagnostics in this file", ToastKind::Info);
+            return;
+        }
+        let rel = crate::search::relative(&self.explorer.root, &path);
+        let mut out = String::new();
+        for d in &diags {
+            let label = match d.severity {
+                1 => "ERROR",
+                2 => "WARN",
+                3 => "INFO",
+                _ => "HINT",
+            };
+            out.push_str(&format!(
+                "{rel}:{}:{} {label} {}{}\n",
+                d.line + 1,
+                d.col + 1,
+                d.message.lines().next().unwrap_or(""),
+                if d.source.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", d.source)
+                }
+            ));
+        }
+        let n = diags.len();
+        self.clipboard.set(out, false);
+        self.toast(format!("Copied {n} diagnostic(s)"), ToastKind::Success);
+    }
+
+    /// UE-87/88/89/100: flip a real IntelliSense preference, persist it,
+    /// and say so — the same shape as UE-57/78.
+    fn toggle_intellisense_pref(
+        &mut self,
+        label: &str,
+        field: fn(&mut crate::config::IntellisenseConfig) -> &mut bool,
+    ) {
+        let slot = field(&mut self.preferences.intellisense);
+        *slot = !*slot;
+        let on = *slot;
+        let prefs = self.preferences.clone();
+        match self.save_preferences(prefs) {
+            Ok(()) => self.toast(
+                format!("{label} {}", if on { "on" } else { "off" }),
+                ToastKind::Info,
+            ),
+            Err(e) => self.toast(
+                format!(
+                    "{label} {} (not saved: {e:#})",
+                    if on { "on" } else { "off" }
+                ),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// UE-91: drop only the active file's bookmarks (UE-21 clears all).
+    fn clear_bookmarks_in_file(&mut self) {
+        let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let before = self.bookmarks.len();
+        self.bookmarks.retain(|(p, _)| p != &path);
+        let removed = before - self.bookmarks.len();
+        self.save_session();
+        self.toast(
+            if removed == 0 {
+                "No bookmarks in this file".to_owned()
+            } else {
+                format!("Cleared {removed} bookmark(s) in this file")
+            },
+            ToastKind::Info,
+        );
+    }
+
+    /// UE-92/93: copy (or cut) the caret line — or every line the
+    /// selection touches — as whole lines, so paste drops them in as
+    /// lines. Cut is one undo step via `delete_lines`.
+    fn copy_current_line(&mut self, cut: bool) {
+        let Some(e) = self.editor() else { return };
+        if cut && e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let (a, _) = e.doc.pos(e.sel.start());
+        let (b, _) = e.doc.pos(e.sel.end());
+        let text: String = (a..=b)
+            .map(|l| format!("{}\n", e.doc.line_str(l)))
+            .collect();
+        let n = b - a + 1;
+        self.clipboard.set(text, true);
+        if cut {
+            if let Some(e) = self.editor_mut() {
+                e.delete_lines();
+            }
+        }
+        self.toast(
+            format!("{} {n} line(s)", if cut { "Cut" } else { "Copied" }),
+            ToastKind::Success,
+        );
+    }
+
+    /// UE-94: select the word under the caret (the seed for expand /
+    /// highlight-occurrences / case transforms).
+    fn select_word(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        match e.word_at(e.sel.head) {
+            Some((s, en)) => {
+                e.sel = Selection::new(s, en);
+                e.scroll_into_view();
+            }
+            None => self.toast("Put the cursor on a word first", ToastKind::Info),
+        }
+    }
+
+    /// UE-95/96: hex encode/decode selection or word. Decode is
+    /// whitespace-tolerant and validated before the buffer is touched.
+    fn hex_selection(&mut self, encode: bool) {
+        let Some(e) = self.editor() else { return };
+        let (start, end) = if e.sel.is_empty() {
+            match e.word_at(e.sel.head) {
+                Some(w) => w,
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+            }
+        } else {
+            (e.sel.start(), e.sel.end())
+        };
+        let text = e.doc.rope.slice(start..end).to_string();
+        let next = if encode {
+            text.bytes().map(|b| format!("{b:02x}")).collect::<String>()
+        } else {
+            match hex_decode(&text) {
+                Some(s) => s,
+                None => {
+                    self.toast(
+                        "Not valid hex (even length, hex digits, UTF-8)",
+                        ToastKind::Info,
+                    );
+                    return;
+                }
+            }
+        };
+        self.transform_selection_text(
+            if encode { "Hex encoded" } else { "Hex decoded" },
+            move |_| next.clone(),
+        );
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -8212,6 +8425,126 @@ fn url_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// UE-84: natural ordering — digit runs compare by value, so
+/// `file2` sorts before `file10`; text compares case-insensitively
+/// with the raw string as the tiebreak.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let (mut i2, mut j2) = (i, j);
+            while i2 < a.len() && a[i2].is_ascii_digit() {
+                i2 += 1;
+            }
+            while j2 < b.len() && b[j2].is_ascii_digit() {
+                j2 += 1;
+            }
+            let na = &a[i..i2];
+            let nb = &b[j..j2];
+            let ta = &na[na.iter().take_while(|c| **c == b'0').count()..];
+            let tb = &nb[nb.iter().take_while(|c| **c == b'0').count()..];
+            match ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)) {
+                Ordering::Equal => {}
+                ord => return ord,
+            }
+            i = i2;
+            j = j2;
+        } else {
+            match a[i].to_ascii_lowercase().cmp(&b[j].to_ascii_lowercase()) {
+                Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                ord => return ord,
+            }
+        }
+    }
+    (a.len() - i).cmp(&(b.len() - j)).then_with(|| a.cmp(b))
+}
+
+/// UE-85: pad the left-hand side of each `key = value` line so the
+/// `=` signs line up at the widest left side. Lines without `=` (or
+/// with `==`/`<=`/`>=`/`!=` as the first operator) are left alone.
+fn align_on_equals(lines: Vec<String>) -> Vec<String> {
+    let split = |line: &str| -> Option<(String, String)> {
+        let bytes = line.as_bytes();
+        for i in 0..bytes.len() {
+            if bytes[i] == b'=' {
+                let prev_ok = i == 0 || !matches!(bytes[i - 1], b'=' | b'<' | b'>' | b'!');
+                let next_ok = bytes.get(i + 1) != Some(&b'=');
+                if prev_ok && next_ok {
+                    return Some((
+                        line[..i].trim_end().to_owned(),
+                        line[i + 1..].trim_start().to_owned(),
+                    ));
+                }
+                return None;
+            }
+        }
+        None
+    };
+    let parts: Vec<Option<(String, String)>> = lines.iter().map(|l| split(l)).collect();
+    let width = parts
+        .iter()
+        .filter_map(|p| p.as_ref().map(|(lhs, _)| lhs.chars().count()))
+        .max()
+        .unwrap_or(0);
+    lines
+        .into_iter()
+        .zip(parts)
+        .map(|(line, part)| match part {
+            Some((lhs, rhs)) => {
+                let pad = width - lhs.chars().count();
+                if rhs.is_empty() {
+                    format!("{lhs}{} =", " ".repeat(pad))
+                } else {
+                    format!("{lhs}{} = {rhs}", " ".repeat(pad))
+                }
+            }
+            None => line,
+        })
+        .collect()
+}
+
+/// UE-96: whitespace-tolerant hex decode; `None` on odd length, a
+/// non-hex digit, or a non-UTF-8 result.
+fn hex_decode(text: &str) -> Option<String> {
+    let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if digits.is_empty() || digits.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.chunks_exact(2) {
+        let hi = char::from(pair[0]).to_digit(16)?;
+        let lo = char::from(pair[1]).to_digit(16)?;
+        out.push((hi * 16 + lo) as u8);
+    }
+    String::from_utf8(out).ok()
+}
+
+/// UE-98: Fisher–Yates shuffle seeded from the clock and pid (same
+/// entropy story as the UUID fallback — fine for shuffling lines).
+fn shuffle_lines(mut lines: Vec<String>) -> Vec<String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = nanos ^ (u64::from(std::process::id()) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+    if state == 0 {
+        state = 0x2545_F491_4F6C_DD1D;
+    }
+    for i in (1..lines.len()).rev() {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let j = (state.wrapping_mul(0x2545_F491_4F6C_DD1D) % (i as u64 + 1)) as usize;
+        lines.swap(i, j);
+    }
+    lines
+}
+
 /// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
 /// the civil-from-days algorithm — no chrono dependency.
 fn format_unix_utc(secs: u64) -> String {
@@ -9092,6 +9425,70 @@ mod ue_tests {
         assert_eq!(app.editor().unwrap().cursor().0, 1);
         app.run(Command::PrevChange);
         assert_eq!(app.editor().unwrap().cursor().0, 1);
+    }
+
+    #[test]
+    fn ue5_wrap_variants_and_reverse() {
+        let mut app = app_with("hello");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::WrapSelectionInBackticks);
+        assert_eq!(text(&app), "`hello`");
+        app.editors[0].sel = Selection::new(0, 7);
+        app.run(Command::WrapSelectionInBackticks);
+        assert_eq!(text(&app), "hello");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::WrapSelectionInBraces);
+        assert_eq!(text(&app), "{hello}");
+        app.editors[0].sel = Selection::new(0, 7);
+        app.run(Command::WrapSelectionInSingleQuotes);
+        assert_eq!(text(&app), "'{hello}'");
+        app.editors[0].sel = Selection::new(0, 9);
+        app.run(Command::ReverseSelection);
+        assert_eq!(text(&app), "}'olleh{'");
+    }
+
+    #[test]
+    fn ue5_natural_sort_align_and_hex() {
+        assert_eq!(natural_cmp("file2", "file10"), std::cmp::Ordering::Less);
+        assert_eq!(natural_cmp("a01b", "a1c"), std::cmp::Ordering::Less);
+        let aligned = align_on_equals(vec![
+            "x = 1".to_owned(),
+            "longer_name = 2".to_owned(),
+            "if a == b".to_owned(),
+        ]);
+        assert_eq!(aligned[0], "x           = 1");
+        assert_eq!(aligned[1], "longer_name = 2");
+        assert_eq!(aligned[2], "if a == b");
+        let mut app = app_with("hi");
+        app.editors[0].sel = Selection::new(0, 2);
+        app.run(Command::HexEncodeSelection);
+        assert_eq!(text(&app), "6869");
+        app.editors[0].sel = Selection::new(0, 4);
+        app.run(Command::HexDecodeSelection);
+        assert_eq!(text(&app), "hi");
+        assert_eq!(hex_decode("zz"), None);
+        assert_eq!(hex_decode("686"), None);
+        assert_eq!(hex_decode("68 69").as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn ue5_copy_cut_line_select_word_shuffle() {
+        let mut app = app_with("one\ntwo\nthree");
+        app.editors[0].sel = Selection::caret(5);
+        app.run(Command::CopyCurrentLine);
+        assert_eq!(app.clipboard.get(), "two\n");
+        assert!(app.clipboard.whole_line);
+        app.run(Command::CutCurrentLine);
+        assert_eq!(text(&app), "one\nthree");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::SelectWord);
+        assert_eq!(app.editor().unwrap().selected_text(), "one");
+        let mut lines: Vec<String> = (0..20).map(|i| i.to_string()).collect();
+        let shuffled = shuffle_lines(lines.clone());
+        lines.sort();
+        let mut sorted = shuffled;
+        sorted.sort();
+        assert_eq!(lines, sorted);
     }
 
     #[test]

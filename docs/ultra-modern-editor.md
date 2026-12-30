@@ -639,3 +639,56 @@ branch command; toggle diagnostics underline / semantic tokens /
 signature help commands; per-workspace session files; sticky scroll
 (#3); code folding (#2); split editor groups (#1); SCM panel (#46);
 macro record/playback (#71); user keybindings file (#70).
+
+## UE round 5 — 20 features (2026-12-30)
+
+Selection: carry-over backlog first (wrap in backticks/braces/single
+quotes, sort natural/numeric, align on `=`, copy diagnostics, toggle
+diagnostics-underline/semantic-tokens/signature-help, refresh git
+branch — all named in round 4's discovered list), then editor-core
+essentials. Mix: 10 tighten/carry-over, 8 editor-core, 2 LSP-adjacent
+(hover toggle counted with the IntelliSense toggles). 20 new registry
+commands (225 total), both palettes; behaviour in `App`, so TUI and
+desktop get every item with no per-surface code. Tests written, not
+run (Michael's cadence); verification = `cargo build --release` after
+check-in. Note: round 4's local commit had not reached origin when
+this round started, so this round's snapshot carries rounds 4 + 5.
+
+- UE-81 Wrap / unwrap selection in backticks.
+- UE-82 Wrap / unwrap selection in braces.
+- UE-83 Wrap / unwrap selection in single quotes.
+- UE-84 Sort lines natural/numeric (`file2` before `file10`, digit
+  runs by value, case-insensitive text).
+- UE-85 Align lines on `=` (pads left sides to the widest; `==`/`<=`/
+  `>=`/`!=` lines left alone).
+- UE-86 Copy file diagnostics to clipboard (same lines UE-77 sends
+  to the agent).
+- UE-87 Toggle diagnostics underline (persists the real preference).
+- UE-88 Toggle semantic tokens (persists).
+- UE-89 Toggle signature help (persists).
+- UE-90 Refresh git branch (re-reads `.git`, updates the status bar).
+- UE-91 Clear bookmarks in current file (UE-21 clears all).
+- UE-92 Copy current line (whole-line clipboard, selection = its lines).
+- UE-93 Cut current line (one undo step).
+- UE-94 Select word under cursor.
+- UE-95 Hex encode selection/word.
+- UE-96 Hex decode selection/word (whitespace-tolerant, validated
+  UTF-8 before touching the buffer).
+- UE-97 Reverse selection.
+- UE-98 Shuffle lines (selection or document, Fisher–Yates).
+- UE-99 Insert UTC date (`YYYY-MM-DD`).
+- UE-100 Toggle hover (persists the real preference).
+
+Partials (honest): align-on-`=` is first-operator only, not
+syntax-aware; shuffle seeding is clock/pid, not cryptographic; the
+IntelliSense toggles take effect on the next LSP fetch, they do not
+restart servers. Still partial from before: image/archive preview
+painting, desktop soft-wrap rendering, explorer read-only, no splits/
+folding/sticky scroll.
+
+New backlog candidates discovered: align on `:`/`,`; sort by column;
+toggle completion auto-trigger / diagnostics master switch commands;
+copy line reference (`path:line`) to clipboard; delete bookmark from
+list palette; sticky scroll (#3); code folding (#2); split editor
+groups (#1); SCM panel (#46); macro record/playback (#71); user
+keybindings file (#70); explorer create/rename/delete.
