@@ -1,5 +1,7 @@
 # Avant-Garde Improvements (AV-01 … AV-20)
 
+> Continued by [docs/avant-garde-2027.md](avant-garde-2027.md) (AV-21…40).
+
 Twenty improvements that sit **deliberately outside** the safety/planning
 programme currently being implemented — DAG planning, checkpoints,
 verification gates, review/test feedback, adaptive context compaction,

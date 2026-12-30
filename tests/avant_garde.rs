@@ -25,7 +25,7 @@ use termed::config::{AvantConfig, Preferences};
 
 #[test]
 fn registry_lists_twenty_features_with_stable_ids() {
-    assert_eq!(FEATURES.len(), 20);
+    assert_eq!(FEATURES.len(), 40);
     assert_eq!(by_id("AV-01").unwrap().name, "Counterfactual Futures Tournament");
     assert_eq!(by_id("AV-20").unwrap().name, "Dwell-to-Invoke Ambient Intent");
     assert!(by_id("AV-00").is_none());
@@ -34,9 +34,9 @@ fn registry_lists_twenty_features_with_stable_ids() {
 #[test]
 fn config_gates_features_and_validates_bounds() {
     let mut prefs = Preferences::default();
-    assert_eq!(enabled_features(&prefs.avant).len(), 20);
+    assert_eq!(enabled_features(&prefs.avant).len(), 40);
     prefs.avant.disabled = vec!["AV-17".into()];
-    assert_eq!(enabled_features(&prefs.avant).len(), 19);
+    assert_eq!(enabled_features(&prefs.avant).len(), 39);
     prefs.validate().unwrap();
 
     prefs.avant.disabled = vec!["AV-99".into()];

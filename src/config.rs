@@ -963,7 +963,7 @@ impl Default for AutofixConfig {
     }
 }
 
-/// Avant-garde suite policy (see `avant` module, AV-01..AV-20 in
+/// Avant-garde suite policy (see `avant` module, AV-01..AV-40 in
 /// `docs/avant-garde.md`). The cores are pure and inert until a host
 /// calls them, so the suite ships enabled with sensible budgets;
 /// hosts consult this config before applying any avant-garde
