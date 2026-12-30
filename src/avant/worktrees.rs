@@ -55,7 +55,7 @@ fn normalize_path(path: &str) -> String {
 pub fn parse_porcelain(output: &str) -> Vec<Worktree> {
     let mut trees: Vec<Worktree> = Vec::new();
     let mut current: Option<Worktree> = None;
-    let mut flush = |current: &mut Option<Worktree>, trees: &mut Vec<Worktree>| {
+    let flush = |current: &mut Option<Worktree>, trees: &mut Vec<Worktree>| {
         if let Some(tree) = current.take() {
             if !tree.path.is_empty() {
                 trees.push(tree);
