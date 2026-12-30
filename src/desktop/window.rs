@@ -209,7 +209,9 @@ impl DesktopApp {
         // The editor owns the keyboard: egui widget focus would let
         // Space/Enter re-fire the last clicked chip and arrows walk
         // invisible focus. Surrender it every frame.
-        ctx.memory_mut(|m| m.surrender_focus());
+        if let Some(focused) = ctx.memory(|m| m.focused()) {
+            ctx.memory_mut(|m| m.surrender_focus(focused));
+        }
         let (events, scroll, hover, mods_now) = ctx.input(|i| {
             (
                 i.events.clone(),
@@ -675,19 +677,19 @@ impl DesktopApp {
                         } else {
                             open = Some(path.clone());
                         }
-                        ui.close_menu();
+                        ui.close();
                     }
                     if chip(ui, &pal, "Reveal in explorer", false).clicked() {
                         reveal = Some(path.clone());
-                        ui.close_menu();
+                        ui.close();
                     }
                     if chip(ui, &pal, "Copy path", false).clicked() {
                         ui.ctx().copy_text(path.display().to_string());
-                        ui.close_menu();
+                        ui.close();
                     }
                     if chip(ui, &pal, "Search in files", false).clicked() {
                         self.app.run(Command::FindInFiles);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -892,7 +894,7 @@ impl DesktopApp {
                         resp.context_menu(|ui| {
                             if chip(ui, &pal, "Replace this match", false).clicked() {
                                 replace_hit = Some((fi, mi));
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }
@@ -1171,20 +1173,20 @@ impl DesktopApp {
                     resp.context_menu(|ui| {
                         if chip(ui, &pal, "Close", false).clicked() {
                             close = Some(idx);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if chip(ui, &pal, "Pin / unpin", false).clicked() {
                             pin = Some(idx);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if chip(ui, &pal, "Close saved editors", false).clicked() {
                             self.app.run(Command::CloseSavedEditors);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if chip(ui, &pal, "Reveal in explorer", false).clicked() {
                             activate = Some(idx);
                             self.app.run(Command::RevealInExplorer);
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                     if chip(ui, &pal, "✕", false)
@@ -1942,7 +1944,7 @@ impl DesktopApp {
             }
         }
         if let Some(palette) = &view.palette {
-            let screen = ctx.screen_rect();
+            let screen = ctx.content_rect();
             let mut dismiss = false;
             egui::Area::new(egui::Id::new("palette-dim"))
                 .fixed_pos(screen.min)
@@ -2103,7 +2105,7 @@ impl DesktopApp {
         }
         if let Some(dialog) = &view.dialog {
             // Modal dim: the editor behind must not take clicks.
-            let screen = ctx.screen_rect();
+            let screen = ctx.content_rect();
             egui::Area::new(egui::Id::new("dialog-dim"))
                 .fixed_pos(screen.min)
                 .order(egui::Order::Middle)
