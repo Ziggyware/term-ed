@@ -10,7 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::util::{bold, ellipsize, fgbg, fill, put, width, wrap_text};
-use crate::agent::{Entry, PlanStatus, State, ToolStatus};
+use crate::agent::{Entry, PlanStatus, State, ToolCard, ToolStatus};
 use crate::app::{AgentSelection, AgentTarget, App, Focus, is_free_model};
 use crate::theme::{Palette, mix};
 
@@ -22,6 +22,15 @@ fn spinner() -> &'static str {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     SPINNER[(ms / 90) as usize % SPINNER.len()]
+}
+
+/// Seconds since the Unix epoch: the animation clock for AV-81 faces
+/// (same source the spinner uses, so stage and spinner agree).
+fn tick_secs() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 /// One rendered row of the transcript.
@@ -791,8 +800,148 @@ fn entry_rows(
 }
 
 
-fn build_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
+/// AV-81: is this tool card a delegated sub-agent at work?
+fn is_delegate_card(t: &ToolCard) -> bool {
+    t.title.to_ascii_lowercase().contains("delegate")
+}
+
+fn sub_label(t: &ToolCard) -> String {
+    let title = t.title.trim();
+    if title.is_empty() || title.eq_ignore_ascii_case("delegate_task") {
+        "helper".to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+/// AV-81: derive the troupe snapshot from the transcript tail —
+/// streaming state, the latest tool, plan progress, permission and
+/// notice state, and every delegate card still on stage.
+fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot {
+    use crate::avant::faces::{StageSnapshot, SubSnap, ToolSnap, ToolSnapState};
+    let working = a.is_working();
+    let last_idx = a.entries.len().saturating_sub(1);
+    let mut snap = StageSnapshot {
+        working,
+        failed: matches!(a.state, State::Failed(_)),
+        awaiting_permission: a.pending_permission().is_some(),
+        ..StageSnapshot::default()
+    };
+    for (idx, entry) in a.entries.iter().enumerate() {
+        match entry {
+            Entry::Thought(t)
+                if working && idx == last_idx && !t.trim().is_empty() =>
+            {
+                snap.thought_streaming = true;
+            }
+            Entry::Agent(t)
+                if working && idx == last_idx && !t.trim().is_empty() =>
+            {
+                snap.message_streaming = true;
+            }
+            Entry::Tool(t) => {
+                let state = match t.status {
+                    ToolStatus::Pending => ToolSnapState::Pending,
+                    ToolStatus::Running => ToolSnapState::Running,
+                    ToolStatus::Done => ToolSnapState::Done,
+                    ToolStatus::Failed => ToolSnapState::Failed,
+                };
+                if is_delegate_card(t) {
+                    snap.subagents.push(SubSnap {
+                        id: t.id.clone(),
+                        name: sub_label(t),
+                        state,
+                    });
+                } else {
+                    snap.tool = Some(ToolSnap {
+                        id: t.id.clone(),
+                        kind: t.kind.clone(),
+                        state,
+                    });
+                }
+            }
+            Entry::Plan(items) => {
+                let done = items.iter().filter(|(_, s)| *s == PlanStatus::Done).count();
+                let running = items.iter().position(|(_, s)| *s == PlanStatus::Running);
+                snap.plan = Some((done, items.len(), running));
+            }
+            Entry::Notice { error, .. } => {
+                snap.notice = Some((idx as u64 + 1, *error));
+            }
+            _ => {}
+        }
+    }
+    // Keep the cast bounded: only the most recent delegations.
+    if snap.subagents.len() > 6 {
+        let drop = snap.subagents.len() - 6;
+        snap.subagents.drain(..drop);
+    }
+    snap
+}
+
+/// AV-81: render one stage (lead + sub-agent frames) as panel rows.
+fn stage_rows(
+    stage: &crate::avant::faces::Stage,
+    w: usize,
+    pal: &Palette,
+) -> Vec<Row> {
+    use crate::avant::faces::Role;
+    let mut rows = Vec::new();
+    for frame in &stage.frames {
+        let face_part = if frame.prop.is_empty() {
+            format!("{} ", frame.face)
+        } else {
+            format!("{} {} ", frame.face, frame.prop)
+        };
+        let (face_st, rest_st, indent) = match frame.role {
+            Role::Lead => (
+                bold(Style::default().fg(pal.accent)),
+                Style::default().fg(pal.fg),
+                "",
+            ),
+            Role::Subagent => (
+                Style::default().fg(pal.accent),
+                Style::default().fg(pal.popup_dim),
+                "  ",
+            ),
+        };
+        let rest = format!("{indent}{} · {}", frame.name, frame.cue);
+        rows.push(Row {
+            spans: vec![
+                (face_part, face_st),
+                (ellipsize(&rest, w.saturating_sub(8)), rest_st),
+            ],
+            ..Default::default()
+        });
+    }
+    if stage.extra_subs > 0 {
+        rows.push(Row::text(
+            format!("  +{} more in the wings", stage.extra_subs),
+            Style::default()
+                .fg(pal.popup_dim)
+                .add_modifier(Modifier::ITALIC),
+        ));
+    }
+    rows
+}
+
+fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
+    // AV-81 Agent Face Theatre: sync the troupe from the transcript
+    // snapshot before the immutable borrows below. The rows are
+    // owned and join the transcript after the state banners.
+    let (stage_rows, stage_has_entries) = if app.preferences.avant.allows("AV-81")
+        && w >= 24
+        && !matches!(app.agent.state, State::NoAgent | State::Failed(_))
+    {
+        let snap = stage_snapshot(&app.agent);
+        let has_entries = !app.agent.entries.is_empty();
+        app.agent.faces.set_lead_name(app.agent.name());
+        let stage = app.agent.faces.sync(&snap, tick_secs());
+        (stage_rows(&stage, w, pal), has_entries)
+    } else {
+        (Vec::new(), false)
+    };
     let a = &app.agent;
     let working = a.is_working() || app.automation.busy();
     let dim = Style::default().fg(pal.popup_dim);
@@ -854,6 +1003,13 @@ fn build_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
             }
         }
         _ => {}
+    }
+
+    if !stage_rows.is_empty() {
+        rows.extend(stage_rows);
+        if stage_has_entries {
+            rows.push(Row::blank());
+        }
     }
 
     if a.entries.is_empty() && !matches!(a.state, State::Failed(_)) {

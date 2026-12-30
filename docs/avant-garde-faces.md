@@ -1,0 +1,63 @@
+# Avant-Garde Faces — AV-81 Agent Face Theatre
+
+Expressive animated characters for the agent and its sub-agents,
+continuing [`docs/avant-garde-symbiotic.md`](avant-garde-symbiotic.md)
+(AV-61…80). The core lives in
+[`src/avant/faces.rs`](../src/avant/faces.rs); the agent panel
+renders it at the top of the transcript.
+
+## The cast
+
+- **The lead agent** gets a face for every beat of a turn:
+  pondering (`◉_•`) while it reasons, talking (`•o•`, mouth moving)
+  while its reply streams, straining (`>_<`) with a prop in hand
+  while a tool runs (`⌕` reading, `✎` editing, `▶` executing…),
+  celebrating (`^▽^ ★`) for a moment when work lands, worried
+  (`×_×`) when a tool fails or an error notice arrives, wide-eyed
+  (`⊙_⊙ ?`) while a permission card waits for you, proudly smug
+  (`¬‿¬`) when the last plan step completes, and eventually asleep
+  (`-_-) z`) if the stage sits quiet.
+- **Sub-agents** (delegated `delegate_task` workers) join as their
+  own performers: working (`⇶ on it…`) while they run, taking a
+  little bow (`done!`) when they return, `oh no…` when they fail.
+  Up to three are visible at once; the rest collapse into
+  “+N more in the wings”.
+
+Cues under each face narrate the moment in words — `editing… ·
+plan 2/5` — so the stage reads as both theatre and status line.
+
+## How it works
+
+The panel derives a plain-data `StageSnapshot` from the transcript
+tail on every frame (streaming flags, latest tool, plan progress,
+pending permission, latest notice, delegate cards) and hands it to
+the troupe with the current tick in seconds. Animation (blinks,
+glances, mouth flaps, strain cycles) is a pure function of that
+tick, with a per-character phase so the cast blinks out of sync.
+The troupe itself only remembers *transitions* between snapshots —
+tool finished, notice arrived, plan completed — to flash
+celebrations, worries, and pride for a few seconds before the face
+settles back to whatever the work is doing now.
+
+This is not a replacement for the neon creatures
+(`src/neon.rs`): those are single-glyph mood indicators for static
+chrome (title bar, caret, terminal prompt, status bar) driven by
+focus/activity. Faces react to *semantics* — the difference
+between thinking, speaking, succeeding, failing, and asking
+permission — and each sub-agent is a character, not a counter.
+
+## Controls
+
+Shipped enabled like the rest of the suite; turn it off by adding
+`"AV-81"` to `avant.disabled` in AI settings — the usual
+per-feature gate, no new schema. On narrow
+panels the stage hides itself below 24 columns.
+
+## Verification
+
+`tests/avant_garde_faces.rs` plays full turns through the public
+API — ponder → report → work → delegate → celebrate → proud —
+plus failure/permission beats and tick-determinism. The core’s own
+unit tests cover sub-agent casting/collapsing, notice re-trigger
+guards, sleep-after-quiet, and new-chat reset behaviour. The
+registry now spans AV-01…81.

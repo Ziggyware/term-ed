@@ -93,5 +93,5 @@ gaps, cooldown boundaries, range algebra, forged patterns, log
 burst compression, solver backtracking, live chord decoding, and
 transcript harvesting. Registry tests in `src/avant/mod.rs` and the
 three earlier avant-garde suites assert the suite now spans exactly
-eighty features (AV-01…AV-80), and `Preferences::validate` accepts
+eighty-one features (AV-01…AV-81), and `Preferences::validate` accepts
 the new ids through the same `by_id` lookup it already used.
