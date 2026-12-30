@@ -199,6 +199,19 @@ pub enum Protocol {
 }
 
 impl Protocol {
+    /// Parse a persisted `editor.image_protocol` value. Empty/`auto`
+    /// means detect; `none`/`off` mean half-blocks, matching the
+    /// `TERMED_IMAGE_PROTOCOL` override spellings.
+    pub fn from_config(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "kitty" => Some(Self::Kitty),
+            "iterm2" | "iterm" => Some(Self::ITerm2),
+            "quadrant" => Some(Self::Quadrant),
+            "half-block" | "none" | "off" => Some(Self::HalfBlock),
+            _ => None,
+        }
+    }
+
     /// No blocking terminal query: only advertised capabilities auto-enable
     /// graphics. TERMED_IMAGE_PROTOCOL=kitty|iterm2|quadrant|half-block is
     /// an override.

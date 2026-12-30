@@ -101,6 +101,22 @@ pub struct AgentConfig {
     /// Encoder model for semantic search. Empty means the built-in default;
     /// a Hugging Face repo id or a local directory both work.
     pub embedding_model: String,
+    /// Shell program + leading arguments for agent shell commands, e.g.
+    /// `bash -c`. Empty = detect. `TERMED_SHELL` overrides at runtime.
+    pub shell_command: String,
+    /// Python interpreter for the local ONNX server. Empty = `python3`
+    /// (`python` on Windows). `TERMED_PYTHON` overrides at runtime.
+    pub python_command: String,
+    /// Jev decision-service endpoint. Empty = the default service URL.
+    /// The API key itself is never stored here: `TERMED_JEV_API_KEY`
+    /// (environment only) enables the cloud backend, and
+    /// `TERMED_JEV_URL` overrides this endpoint at runtime.
+    pub jev_url: String,
+    /// Shell commands scoring below this risk (0–1) run without asking.
+    /// 0 = always ask. `TERMED_AUTO_ALLOW=0` forces 0 at runtime.
+    pub auto_allow_threshold: f32,
+    /// Shell commands scoring at or above this risk (0–1) are blocked.
+    pub block_threshold: f32,
     /// ONNX Runtime operation: execution providers, threading, graph
     /// optimization, precision/variant selection, caches and sampling.
     pub onnx: OnnxConfig,
@@ -502,6 +518,11 @@ impl Default for AgentConfig {
             max_output_tokens: 4096,
             auto_context: true,
             embedding_model: String::new(),
+            shell_command: String::new(),
+            python_command: String::new(),
+            jev_url: String::new(),
+            auto_allow_threshold: 0.20,
+            block_threshold: 0.75,
             onnx: OnnxConfig::default(),
             retrieval: RetrievalConfig::default(),
         }
@@ -677,6 +698,20 @@ impl AgentConfig {
         {
             bail!("API key environment variable must be a variable name, not a secret");
         }
+        if !(self.jev_url.is_empty()
+            || self.jev_url.starts_with("https://")
+            || self.jev_url.starts_with("http://"))
+        {
+            bail!("The Jev endpoint must start with http:// or https://");
+        }
+        if !(0.0..=1.0).contains(&self.auto_allow_threshold)
+            || !(0.0..=1.0).contains(&self.block_threshold)
+            || self.auto_allow_threshold > self.block_threshold
+        {
+            bail!(
+                "Risk thresholds must be 0–1 with auto-allow at or below the block threshold"
+            );
+        }
         Ok(())
     }
 
@@ -833,6 +868,24 @@ pub struct EditorConfig {
     pub line_numbers: bool,
     pub word_wrap: Option<bool>,
     pub toolbar: Option<bool>,
+    /// Supersampling factor for native image graphics (1.0–4.0).
+    /// `--dpi` / `TERMED_DPI` override at startup.
+    pub dpi_scale: f32,
+    /// Image graphics protocol: empty/`auto` = detect, or `kitty`,
+    /// `iterm2`, `quadrant`, `half-block`. `TERMED_IMAGE_PROTOCOL`
+    /// overrides at runtime.
+    pub image_protocol: String,
+    /// Terminal cell size override as `WIDTHxHEIGHT` pixels, e.g. `10x20`.
+    /// Empty = detect from the terminal. `TERMED_CELL_PIXELS` overrides.
+    pub cell_pixels: String,
+    /// Nerd Font file icons. `--nerd-font` / `TERMED_NERD_FONT` also enable.
+    pub nerd_font: bool,
+    /// Always use the compact phone layout. `--mobile` / `TERMED_MOBILE`
+    /// also enable; `--no-toolbar` still wins for the toolbar itself.
+    pub mobile: bool,
+    /// Force 24-bit color on/off; empty = detect from the terminal.
+    /// `TERMED_TRUECOLOR` forces it on at runtime.
+    pub truecolor: Option<bool>,
 }
 
 impl Default for EditorConfig {
@@ -845,6 +898,12 @@ impl Default for EditorConfig {
             line_numbers: true,
             word_wrap: None,
             toolbar: None,
+            dpi_scale: crate::graphics::DEFAULT_DPI_SCALE,
+            image_protocol: String::new(),
+            cell_pixels: String::new(),
+            nerd_font: false,
+            mobile: false,
+            truecolor: None,
         }
     }
 }
@@ -864,6 +923,31 @@ impl Default for SearchConfig {
     }
 }
 
+/// Unattended-fix analysis policy (see `autofix::Policy`). Persisted so
+/// the Backends toggle and its budgets survive restarts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutofixConfig {
+    pub enabled: bool,
+    /// Apply high-confidence fixes without asking. Off by default.
+    pub apply_high_confidence: bool,
+    /// Refuse to analyse files larger than this many bytes.
+    pub max_file_bytes: u64,
+    /// Stop after this many proposals.
+    pub max_proposals: usize,
+}
+
+impl Default for AutofixConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            apply_high_confidence: false,
+            max_file_bytes: 512 * 1024,
+            max_proposals: 100,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -873,6 +957,10 @@ pub struct Preferences {
     pub agent: AgentConfig,
     pub sub_agents: Vec<SubAgentConfig>,
     pub disabled_skills: Vec<String>,
+    pub autofix: AutofixConfig,
+    /// AG-UI streaming server port, started at launch when set.
+    /// `--agui-port` / `TERMED_AGUI_PORT` override; empty = off.
+    pub agui_port: Option<u16>,
 }
 
 impl Default for Preferences {
@@ -900,6 +988,8 @@ impl Default for Preferences {
             agent: AgentConfig::default(),
             sub_agents: vec![worker, reviewer, tester, coordinator],
             disabled_skills: Vec::new(),
+            autofix: AutofixConfig::default(),
+            agui_port: None,
         }
     }
 }
@@ -967,6 +1057,26 @@ impl Preferences {
         }
         if !self.editor.theme.is_empty() && crate::theme::load(&self.editor.theme).is_none() {
             bail!("Unknown color theme");
+        }
+        if !(1.0..=4.0).contains(&self.editor.dpi_scale) {
+            bail!("Editor dpi_scale must be between 1.0 and 4.0");
+        }
+        if !matches!(
+            self.editor.image_protocol.trim().to_ascii_lowercase().as_str(),
+            "" | "auto" | "kitty" | "iterm2" | "iterm" | "quadrant" | "half-block" | "none"
+                | "off"
+        ) {
+            bail!(
+                "Editor image_protocol must be auto, kitty, iterm2, quadrant or half-block"
+            );
+        }
+        if !self.editor.cell_pixels.trim().is_empty()
+            && crate::graphics::parse_cell_pixels(&self.editor.cell_pixels).is_none()
+        {
+            bail!("Editor cell_pixels must look like 10x20 (each side 1–128)");
+        }
+        if self.autofix.max_file_bytes == 0 || self.autofix.max_proposals == 0 {
+            bail!("Unattended-fix file-size and proposal budgets must be at least 1");
         }
         Ok(())
     }

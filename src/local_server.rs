@@ -73,10 +73,19 @@ pub fn log_path() -> PathBuf {
 }
 
 fn python() -> String {
+    python_with("")
+}
+
+/// Interpreter resolution: `TERMED_PYTHON` overrides the persisted
+/// `agent.python_command`, which overrides the platform default.
+fn python_with(configured: &str) -> String {
     if let Ok(p) = std::env::var("TERMED_PYTHON")
         && !p.trim().is_empty()
     {
         return p;
+    }
+    if !configured.trim().is_empty() {
+        return configured.trim().to_string();
     }
     if cfg!(windows) {
         "python".into()
@@ -291,7 +300,18 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
         if let Some(child) = child.as_mut()
             && let Some(status) = child.try_wait().map_err(|e| e.to_string())?
         {
-            let log = std::fs::read_to_string(log_path()).unwrap_or_default();
+            // Only the tail matters for the hint; never load an
+            // unbounded log into memory.
+            let log = std::fs::File::open(log_path())
+                .and_then(|mut f| {
+                    use std::io::{Read, Seek, SeekFrom};
+                    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))?;
+                    let mut text = String::new();
+                    f.read_to_string(&mut text)?;
+                    Ok(text)
+                })
+                .unwrap_or_default();
             let hint = if log.contains("ModuleNotFoundError") || log.contains("No module named") {
                 " ONNX Runtime is not installed for this Python: run \
                  pip install -r local_inference/requirements.txt."
@@ -365,12 +385,14 @@ pub fn model_for(model: &str) -> String {
 /// `progress` receives the elapsed wait every [`PROGRESS_INTERVAL`] so a long
 /// first-run model download is reported instead of looking like a stalled
 /// turn to the supervisor.
+#[allow(clippy::too_many_arguments)]
 pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     http: &ureq::Agent,
     endpoint: &str,
     model: &str,
     embedding_model: &str,
     onnx: &crate::config::OnnxConfig,
+    python_command: &str,
     cancelled: F,
     progress: P,
 ) -> Result<String, String> {
@@ -450,7 +472,7 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
         .append(true)
         .open(log_path())
         .map_err(|e| format!("Cannot open {}: {e}", log_path().display()))?;
-    let mut server_cmd = Command::new(python());
+    let mut server_cmd = Command::new(python_with(python_command));
     server_cmd
         .arg(&script)
         .arg("--model")
@@ -475,7 +497,7 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
                  Install its dependencies first: \
                  pip install -r local_inference/requirements.txt \
                  (see docs/local-inference.md)",
-            python()
+            python_with(python_command)
         )
     })?;
     wait_ready(http, endpoint, &model, Some(child), cancelled, progress)
@@ -488,6 +510,7 @@ pub fn prefetch(
     model: &str,
     embedding_model: &str,
     onnx: &crate::config::OnnxConfig,
+    python_command: &str,
 ) -> Result<(), String> {
     let script = materialize()?;
     // The cache is shared by every endpoint, so only the models matter here.
@@ -495,7 +518,7 @@ pub fn prefetch(
         "Fetching {model} and {} ...",
         embedding_model_for(embedding_model)
     );
-    let status = Command::new(python())
+    let status = Command::new(python_with(python_command))
         .arg(&script)
         .arg("--model")
         .arg(model_for(model))
@@ -509,7 +532,7 @@ pub fn prefetch(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
-        .map_err(|e| format!("Could not run {}: {e}", python()))?;
+        .map_err(|e| format!("Could not run {}: {e}", python_with(python_command)))?;
     if status.success() {
         Ok(())
     } else {
@@ -529,12 +552,13 @@ pub fn serve_foreground(
     embedding_model: &str,
     port: u16,
     onnx: &crate::config::OnnxConfig,
+    python_command: &str,
 ) -> Result<(), String> {
     let script = materialize()?;
     let host = loopback_host_port(endpoint)
         .map(|(host, _)| host)
         .unwrap_or_else(|| "127.0.0.1".into());
-    let status = Command::new(python())
+    let status = Command::new(python_with(python_command))
         .arg(&script)
         .arg("--model")
         .arg(model)

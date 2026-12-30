@@ -581,8 +581,20 @@ fn candidates() -> Vec<Shell> {
 /// `TERMED_SHELL="bash -c"` or `TERMED_SHELL="wsl bash -c"`. A WSL launcher
 /// stub is only used when explicitly asked for and nothing real matches.
 pub fn detect() -> Option<Shell> {
-    if let Some(spec) = std::env::var_os("TERMED_SHELL") {
-        let spec = spec.to_string_lossy();
+    detect_with("")
+}
+
+/// Like [`detect`], with the persisted `agent.shell_command` as the
+/// configured spec. `TERMED_SHELL` still overrides it; an unresolvable
+/// configured spec falls through to detection rather than failing.
+pub fn detect_with(configured: &str) -> Option<Shell> {
+    let env_spec = std::env::var_os("TERMED_SHELL");
+    let spec = env_spec
+        .as_ref()
+        .map(|v| v.to_string_lossy().into_owned())
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| configured.to_string());
+    if !spec.trim().is_empty() {
         let parts = crate::plugin::split_command(&spec);
         if let Some((program, args)) = parts.split_first() {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -621,7 +633,16 @@ pub fn missing_message() -> String {
 /// A guarded process that runs `text` through the detected shell in `cwd`:
 /// own process group (so cancellation reaps descendants) and API keys stripped.
 pub fn build_shell_command(text: &str, cwd: &Path) -> Result<Command, String> {
-    let shell = detect().ok_or_else(missing_message)?;
+    build_shell_command_with("", text, cwd)
+}
+
+/// Like [`build_shell_command`], honoring the persisted shell command.
+pub fn build_shell_command_with(
+    configured: &str,
+    text: &str,
+    cwd: &Path,
+) -> Result<Command, String> {
+    let shell = detect_with(configured).ok_or_else(missing_message)?;
     let mut cmd = shell.command(text);
     cmd.current_dir(cwd);
     crate::process_guard::configure(&mut cmd);

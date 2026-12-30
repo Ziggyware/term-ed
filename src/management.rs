@@ -49,8 +49,7 @@ pub(crate) enum EditTarget {
         to: usize,
         line: usize,
     },
-    JevKey,
-    JevUrl,
+    Global(GlobalField),
     EmbeddingModel,
 }
 
@@ -58,6 +57,7 @@ pub(crate) enum EditTarget {
 enum Field {
     Backend,
     Command,
+    Provider,
     Model,
     Endpoint,
     LocalEndpoint,
@@ -66,80 +66,414 @@ enum Field {
     MaxSteps,
     ReadOnly,
     Commands,
+    AutoAllowThreshold,
+    BlockThreshold,
+    ShellCommand,
+    PythonCommand,
+    JevUrl,
     Plugins,
     AllowedPlugins,
+    DeniedPlugins,
     Skills,
     SubAgents,
     MaxDelegations,
     Timeout,
-    AutoContext,
-    Provider,
     MaxDepth,
     Concurrency,
     StallTimeout,
     GeneratedTools,
-    OutputTokens,
     Toolkit,
     ToolkitGroups,
+    OutputTokens,
+    AutoContext,
+    EmbeddingModel,
     OnnxProviders,
+    OnnxDeviceId,
     OnnxPrecision,
     OnnxThreads,
+    OnnxInterThreads,
+    OnnxGraphOptimization,
+    OnnxOptimizedCache,
+    OnnxEpContextCache,
+    OnnxAllowSpinning,
+    OnnxSpinDuration,
+    OnnxThreadAffinity,
+    OnnxMemoryPattern,
+    OnnxCpuArena,
+    OnnxDenormalAsZero,
+    OnnxPrepacking,
+    OnnxDeterministic,
+    OnnxProfiling,
+    OnnxWarmup,
     OnnxContext,
+    OnnxChunkedPrefill,
     OnnxPrefixCache,
-    OnnxAdminHacks,
-    OnnxSharedMemoryIpc,
+    OnnxPrefixCacheEntries,
+    OnnxPrefixCacheMb,
     OnnxTemperature,
     OnnxTopP,
     OnnxTopK,
     OnnxMinP,
+    OnnxRepetitionPenalty,
+    OnnxFrequencyPenalty,
+    OnnxPresencePenalty,
+    OnnxSeed,
     OnnxDraftModel,
+    OnnxSpeculativeTokens,
     EmbeddingPooling,
+    EmbeddingQueryPrefix,
+    EmbeddingPassagePrefix,
+    EmbeddingDimensions,
+    EmbeddingBatchTokens,
+    EmbeddingMaxLength,
+    RerankModel,
+    OnnxAdminHacks,
+    OnnxLockWeights,
+    OnnxLargePages,
+    OnnxMmapWeights,
+    OnnxSharedMemoryIpc,
+    OnnxPCorePinning,
+    OnnxPriorityBoost,
+    OnnxTimerResolution,
+    OnnxNumaAware,
+    OnnxGpuPinnedMemory,
+    OnnxPrefetch,
+    OnnxProtectIndexAndCache,
+    OnnxMaxLockedMb,
     RetrievalHybrid,
+    RetrievalMmrLambda,
+    RetrievalPersistIndex,
+    RetrievalChunkBytes,
+    RetrievalChunkOverlapLines,
+    RetrievalMinScore,
+    RetrievalMaxHitsPerFile,
     RetrievalAgentContext,
+    RetrievalAgentContextBytes,
 }
 
-const FIELDS: &[(Field, &str)] = &[
-    (Field::Backend, "Backend"),
-    (Field::Command, "Custom ACP command"),
-    (Field::Model, "Model"),
-    (Field::Endpoint, "API base URL"),
-    (Field::LocalEndpoint, "Local ONNX endpoint"),
-    (Field::ApiKeyEnv, "API key environment variable"),
-    (Field::Instructions, "Instructions"),
-    (Field::MaxSteps, "Step budget"),
-    (Field::ReadOnly, "Read-only"),
-    (Field::Commands, "Command permissions"),
-    (Field::Plugins, "AI plugin tools"),
-    (Field::AllowedPlugins, "Plugin allowlist"),
-    (Field::Skills, "Attached skills"),
-    (Field::SubAgents, "Sub-agent delegation"),
-    (Field::MaxDelegations, "Delegations per turn"),
-    (Field::Timeout, "Task timeout (seconds)"),
-    (Field::AutoContext, "Attach editor context"),
-    (Field::Provider, "Built-in provider"),
-    (Field::MaxDepth, "Maximum agent depth"),
-    (Field::Concurrency, "Concurrent tasks"),
-    (Field::StallTimeout, "Overwatch stall timeout (seconds)"),
-    (Field::GeneratedTools, "Pure generated functions"),
-    (Field::OutputTokens, "Model output token budget"),
-    (Field::Toolkit, "Extended AI toolkit"),
-    (Field::ToolkitGroups, "Toolkit groups"),
-    (Field::OnnxProviders, "ONNX execution providers"),
-    (Field::OnnxPrecision, "ONNX precision / variant"),
-    (Field::OnnxThreads, "ONNX intra-op threads"),
-    (Field::OnnxContext, "ONNX context length"),
-    (Field::OnnxPrefixCache, "ONNX prefix KV cache"),
-    (Field::OnnxAdminHacks, "ONNX admin memory hacks (opt-in)"),
-    (Field::OnnxSharedMemoryIpc, "ONNX shared-memory IPC"),
-    (Field::OnnxTemperature, "Local temperature"),
-    (Field::OnnxTopP, "Local top-p"),
-    (Field::OnnxTopK, "Local top-k"),
-    (Field::OnnxMinP, "Local min-p"),
-    (Field::OnnxDraftModel, "ONNX draft model (speculative)"),
-    (Field::EmbeddingPooling, "Embedding pooling"),
-    (Field::RetrievalHybrid, "Hybrid retrieval (BM25 + vectors)"),
-    (Field::RetrievalAgentContext, "Retrieved context in prompts"),
+/// Every agent configuration leaf, in display order, with the settings-JSON
+/// path it edits. This registry is the single source of truth for the
+/// settings UI: the coverage test walks the serialized `Preferences` tree
+/// and fails if any leaf has no row here (or in `GLOBAL_FIELDS`).
+const FIELDS: &[(Field, &str, &str)] = &[
+    (Field::Backend, "Backend", "agent.backend"),
+    (Field::Command, "Custom ACP command", "agent.command"),
+    (Field::Provider, "Built-in provider", "agent.provider"),
+    (Field::Model, "Model", "agent.model"),
+    (Field::Endpoint, "API base URL", "agent.endpoint"),
+    (Field::LocalEndpoint, "Local ONNX endpoint", "agent.local_endpoint"),
+    (Field::ApiKeyEnv, "API key environment variable", "agent.api_key_env"),
+    (Field::Instructions, "Instructions", "agent.instructions"),
+    (Field::MaxSteps, "Step budget", "agent.max_steps"),
+    (Field::ReadOnly, "Read-only", "agent.read_only"),
+    (Field::Commands, "Command permissions", "agent.commands"),
+    (Field::AutoAllowThreshold, "Auto-allow risk threshold", "agent.auto_allow_threshold"),
+    (Field::BlockThreshold, "Block risk threshold", "agent.block_threshold"),
+    (Field::ShellCommand, "Shell command", "agent.shell_command"),
+    (Field::PythonCommand, "Python command", "agent.python_command"),
+    (Field::JevUrl, "Jev endpoint", "agent.jev_url"),
+    (Field::Plugins, "AI plugin tools", "agent.plugins"),
+    (Field::AllowedPlugins, "Plugin allowlist", "agent.allowed_plugins"),
+    (Field::DeniedPlugins, "Plugin denylist", "agent.denied_plugins"),
+    (Field::Skills, "Attached skills", "agent.skills"),
+    (Field::SubAgents, "Sub-agent delegation", "agent.sub_agents"),
+    (Field::MaxDelegations, "Delegations per turn", "agent.max_delegations"),
+    (Field::Timeout, "Task timeout (seconds)", "agent.task_timeout_secs"),
+    (Field::MaxDepth, "Maximum agent depth", "agent.max_agent_depth"),
+    (Field::Concurrency, "Concurrent tasks", "agent.max_concurrent_tasks"),
+    (Field::StallTimeout, "Overwatch stall timeout (seconds)", "agent.stall_timeout_secs"),
+    (Field::GeneratedTools, "Pure generated functions", "agent.generated_tools"),
+    (Field::Toolkit, "Extended AI toolkit", "agent.toolkit"),
+    (Field::ToolkitGroups, "Toolkit groups", "agent.toolkit_groups"),
+    (Field::OutputTokens, "Model output token budget", "agent.max_output_tokens"),
+    (Field::AutoContext, "Attach editor context", "agent.auto_context"),
+    (Field::EmbeddingModel, "Embedding model", "agent.embedding_model"),
+    (Field::OnnxProviders, "ONNX execution providers", "agent.onnx.execution_providers"),
+    (Field::OnnxDeviceId, "ONNX device ID", "agent.onnx.device_id"),
+    (Field::OnnxPrecision, "ONNX precision / variant", "agent.onnx.precision"),
+    (Field::OnnxThreads, "ONNX intra-op threads", "agent.onnx.intra_threads"),
+    (Field::OnnxInterThreads, "ONNX inter-op threads", "agent.onnx.inter_threads"),
+    (Field::OnnxGraphOptimization, "ONNX graph optimization", "agent.onnx.graph_optimization"),
+    (Field::OnnxOptimizedCache, "ONNX optimized-graph cache", "agent.onnx.optimized_cache"),
+    (Field::OnnxEpContextCache, "ONNX EP context cache", "agent.onnx.ep_context_cache"),
+    (Field::OnnxAllowSpinning, "ONNX thread spinning", "agent.onnx.allow_spinning"),
+    (Field::OnnxSpinDuration, "ONNX spin duration (µs)", "agent.onnx.spin_duration_us"),
+    (Field::OnnxThreadAffinity, "ONNX thread affinity", "agent.onnx.thread_affinity"),
+    (Field::OnnxMemoryPattern, "ONNX memory pattern", "agent.onnx.memory_pattern"),
+    (Field::OnnxCpuArena, "ONNX CPU arena", "agent.onnx.cpu_arena"),
+    (Field::OnnxDenormalAsZero, "ONNX denormals as zero", "agent.onnx.denormal_as_zero"),
+    (Field::OnnxPrepacking, "ONNX weight prepacking", "agent.onnx.prepacking"),
+    (Field::OnnxDeterministic, "ONNX deterministic compute", "agent.onnx.deterministic"),
+    (Field::OnnxProfiling, "ONNX profiling path", "agent.onnx.profiling"),
+    (Field::OnnxWarmup, "ONNX warmup inference", "agent.onnx.warmup"),
+    (Field::OnnxContext, "ONNX context length", "agent.onnx.context_length"),
+    (Field::OnnxChunkedPrefill, "ONNX chunked prefill tokens", "agent.onnx.chunked_prefill_tokens"),
+    (Field::OnnxPrefixCache, "ONNX prefix KV cache", "agent.onnx.prefix_cache"),
+    (Field::OnnxPrefixCacheEntries, "ONNX prefix cache entries", "agent.onnx.prefix_cache_entries"),
+    (Field::OnnxPrefixCacheMb, "ONNX prefix cache size (MiB)", "agent.onnx.prefix_cache_mb"),
+    (Field::OnnxTemperature, "Local temperature", "agent.onnx.temperature"),
+    (Field::OnnxTopP, "Local top-p", "agent.onnx.top_p"),
+    (Field::OnnxTopK, "Local top-k", "agent.onnx.top_k"),
+    (Field::OnnxMinP, "Local min-p", "agent.onnx.min_p"),
+    (Field::OnnxRepetitionPenalty, "Local repetition penalty", "agent.onnx.repetition_penalty"),
+    (Field::OnnxFrequencyPenalty, "Local frequency penalty", "agent.onnx.frequency_penalty"),
+    (Field::OnnxPresencePenalty, "Local presence penalty", "agent.onnx.presence_penalty"),
+    (Field::OnnxSeed, "Local sampling seed", "agent.onnx.seed"),
+    (Field::OnnxDraftModel, "ONNX draft model (speculative)", "agent.onnx.draft_model"),
+    (Field::OnnxSpeculativeTokens, "ONNX speculative tokens", "agent.onnx.speculative_tokens"),
+    (Field::EmbeddingPooling, "Embedding pooling", "agent.onnx.embedding_pooling"),
+    (Field::EmbeddingQueryPrefix, "Embedding query prefix", "agent.onnx.embedding_query_prefix"),
+    (Field::EmbeddingPassagePrefix, "Embedding passage prefix", "agent.onnx.embedding_passage_prefix"),
+    (Field::EmbeddingDimensions, "Embedding dimensions", "agent.onnx.embedding_dimensions"),
+    (Field::EmbeddingBatchTokens, "Embedding batch tokens", "agent.onnx.embedding_batch_tokens"),
+    (Field::EmbeddingMaxLength, "Embedding max length", "agent.onnx.embedding_max_length"),
+    (Field::RerankModel, "Rerank model", "agent.onnx.rerank_model"),
+    (Field::OnnxAdminHacks, "ONNX admin memory hacks (opt-in)", "agent.onnx.memory.admin_opt_in"),
+    (Field::OnnxLockWeights, "Memory: lock weights", "agent.onnx.memory.lock_weights"),
+    (Field::OnnxLargePages, "Memory: large pages", "agent.onnx.memory.large_pages"),
+    (Field::OnnxMmapWeights, "Memory: mmap weights", "agent.onnx.memory.mmap_weights"),
+    (Field::OnnxSharedMemoryIpc, "ONNX shared-memory IPC", "agent.onnx.memory.shared_memory_ipc"),
+    (Field::OnnxPCorePinning, "Memory: P-core pinning", "agent.onnx.memory.p_core_pinning"),
+    (Field::OnnxPriorityBoost, "Memory: priority boost", "agent.onnx.memory.priority_boost"),
+    (Field::OnnxTimerResolution, "Memory: timer resolution (ms)", "agent.onnx.memory.timer_resolution_ms"),
+    (Field::OnnxNumaAware, "Memory: NUMA aware", "agent.onnx.memory.numa_aware"),
+    (Field::OnnxGpuPinnedMemory, "Memory: GPU pinned memory", "agent.onnx.memory.gpu_pinned_memory"),
+    (Field::OnnxPrefetch, "Memory: prefetch weights", "agent.onnx.memory.prefetch"),
+    (Field::OnnxProtectIndexAndCache, "Memory: protect index and cache", "agent.onnx.memory.protect_index_and_cache"),
+    (Field::OnnxMaxLockedMb, "Memory: max locked (MiB)", "agent.onnx.memory.max_locked_mb"),
+    (Field::RetrievalHybrid, "Hybrid retrieval (BM25 + vectors)", "agent.retrieval.hybrid"),
+    (Field::RetrievalMmrLambda, "Retrieval MMR lambda", "agent.retrieval.mmr_lambda"),
+    (Field::RetrievalPersistIndex, "Retrieval: persist index", "agent.retrieval.persist_index"),
+    (Field::RetrievalChunkBytes, "Retrieval chunk bytes", "agent.retrieval.chunk_bytes"),
+    (Field::RetrievalChunkOverlapLines, "Retrieval chunk overlap lines", "agent.retrieval.chunk_overlap_lines"),
+    (Field::RetrievalMinScore, "Retrieval minimum score", "agent.retrieval.min_score"),
+    (Field::RetrievalMaxHitsPerFile, "Retrieval max hits per file", "agent.retrieval.max_hits_per_file"),
+    (Field::RetrievalAgentContext, "Retrieved context in prompts", "agent.retrieval.agent_context"),
+    (Field::RetrievalAgentContextBytes, "Retrieved context budget (bytes)", "agent.retrieval.agent_context_bytes"),
 ];
+
+/// Configuration that is not per-agent: editor, search, skills, unattended
+/// fixes and services. Same registry contract as `FIELDS`; rows render in
+/// the top-level Settings menu and never write into a sub-agent profile.
+#[derive(Clone, Copy)]
+pub(crate) enum GlobalField {
+    Theme,
+    Minimap,
+    Whitespace,
+    IndentGuides,
+    LineNumbers,
+    WordWrap,
+    Toolbar,
+    NerdFont,
+    Mobile,
+    Truecolor,
+    DpiScale,
+    ImageProtocol,
+    CellPixels,
+    SearchMaxResults,
+    SearchIgnoreBinary,
+    DisabledSkills,
+    AutofixEnabled,
+    AutofixApplyHighConfidence,
+    AutofixMaxFileBytes,
+    AutofixMaxProposals,
+    AguiPort,
+}
+
+const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
+    (GlobalField::Theme, "Color theme", "editor.theme"),
+    (GlobalField::Minimap, "Minimap", "editor.minimap"),
+    (GlobalField::Whitespace, "Render whitespace", "editor.whitespace"),
+    (GlobalField::IndentGuides, "Indent guides", "editor.indent_guides"),
+    (GlobalField::LineNumbers, "Line numbers", "editor.line_numbers"),
+    (GlobalField::WordWrap, "Word wrap", "editor.word_wrap"),
+    (GlobalField::Toolbar, "Touch toolbar", "editor.toolbar"),
+    (GlobalField::NerdFont, "Nerd Font icons", "editor.nerd_font"),
+    (GlobalField::Mobile, "Mobile (compact) layout", "editor.mobile"),
+    (GlobalField::Truecolor, "Truecolor (24-bit)", "editor.truecolor"),
+    (GlobalField::DpiScale, "Image DPI scale", "editor.dpi_scale"),
+    (GlobalField::ImageProtocol, "Image protocol", "editor.image_protocol"),
+    (GlobalField::CellPixels, "Cell pixels (WxH)", "editor.cell_pixels"),
+    (GlobalField::SearchMaxResults, "Search result limit", "search.max_results"),
+    (
+        GlobalField::SearchIgnoreBinary,
+        "Search: skip binary files",
+        "search.ignore_binary",
+    ),
+    (GlobalField::DisabledSkills, "Disabled skills", "disabled_skills"),
+    (GlobalField::AutofixEnabled, "Unattended fixes", "autofix.enabled"),
+    (
+        GlobalField::AutofixApplyHighConfidence,
+        "Unattended: apply high-confidence",
+        "autofix.apply_high_confidence",
+    ),
+    (
+        GlobalField::AutofixMaxFileBytes,
+        "Unattended: max file bytes",
+        "autofix.max_file_bytes",
+    ),
+    (
+        GlobalField::AutofixMaxProposals,
+        "Unattended: max proposals",
+        "autofix.max_proposals",
+    ),
+    (GlobalField::AguiPort, "AG-UI server port", "agui_port"),
+];
+
+/// Settings-JSON leaf paths with no in-app editor, each with the reason.
+/// The coverage test asserts every serialized leaf is either registered
+/// above (agent rows also cover `sub_agents[].agent.*`) or listed here.
+pub const CONFIG_UI_ALLOWLIST: &[(&str, &str)] = &[
+    (
+        "version",
+        "settings schema version, written by migration; editing it would corrupt upgrades",
+    ),
+    (
+        "agent.inherited_instructions",
+        "runtime-only ancestor rules derived during delegation (serde-skipped, never persisted); editing them would widen a worker beyond its parent",
+    ),
+    (
+        "sub_agents[].id",
+        "profile identity chosen at creation (New Sub-agent) and used as the delegation key; rename via Name instead",
+    ),
+];
+
+/// Every settings-JSON leaf path editable in the management UI, from the
+/// real registries plus the sub-agent profile header rows (enabled, name,
+/// description). Used by the configuration-coverage test.
+pub fn registered_config_paths() -> Vec<&'static str> {
+    FIELDS
+        .iter()
+        .map(|&(_, _, path)| path)
+        .chain(GLOBAL_FIELDS.iter().map(|&(_, _, path)| path))
+        .chain([
+            "sub_agents[].enabled",
+            "sub_agents[].name",
+            "sub_agents[].description",
+        ])
+        .collect()
+}
+
+fn global_value(field: GlobalField, prefs: &Preferences) -> String {
+    match field {
+        GlobalField::Theme => prefs.editor.theme.clone(),
+        GlobalField::Minimap => on(prefs.editor.minimap).into(),
+        GlobalField::Whitespace => on(prefs.editor.whitespace).into(),
+        GlobalField::IndentGuides => on(prefs.editor.indent_guides).into(),
+        GlobalField::LineNumbers => on(prefs.editor.line_numbers).into(),
+        GlobalField::WordWrap => auto(prefs.editor.word_wrap).into(),
+        GlobalField::Toolbar => auto(prefs.editor.toolbar).into(),
+        GlobalField::NerdFont => on(prefs.editor.nerd_font).into(),
+        GlobalField::Mobile => on(prefs.editor.mobile).into(),
+        GlobalField::Truecolor => auto(prefs.editor.truecolor).into(),
+        GlobalField::DpiScale => prefs.editor.dpi_scale.to_string(),
+        GlobalField::ImageProtocol => prefs.editor.image_protocol.clone(),
+        GlobalField::CellPixels => prefs.editor.cell_pixels.clone(),
+        GlobalField::SearchMaxResults => prefs.search.max_results.to_string(),
+        GlobalField::SearchIgnoreBinary => on(prefs.search.ignore_binary).into(),
+        GlobalField::DisabledSkills => prefs.disabled_skills.join(", "),
+        GlobalField::AutofixEnabled => on(prefs.autofix.enabled).into(),
+        GlobalField::AutofixApplyHighConfidence => {
+            on(prefs.autofix.apply_high_confidence).into()
+        }
+        GlobalField::AutofixMaxFileBytes => prefs.autofix.max_file_bytes.to_string(),
+        GlobalField::AutofixMaxProposals => prefs.autofix.max_proposals.to_string(),
+        GlobalField::AguiPort => prefs
+            .agui_port
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+    }
+}
+
+fn global_hint(field: GlobalField) -> &'static str {
+    match field {
+        GlobalField::Theme => "Choose an editor theme (live preview)",
+        GlobalField::Minimap => "Enter to change; saved for this user across folders",
+        GlobalField::Whitespace => "Render whitespace glyphs in the editor",
+        GlobalField::IndentGuides => "Vertical guides at each indentation level",
+        GlobalField::LineNumbers => "Line numbers in the editor gutter",
+        GlobalField::WordWrap => "Automatic = on in the compact/phone layout; Enter cycles",
+        GlobalField::Toolbar => "Automatic = on in the compact/phone layout; Enter cycles",
+        GlobalField::NerdFont => {
+            "Nerd Font file icons; --nerd-font / TERMED_NERD_FONT also enable at startup"
+        }
+        GlobalField::Mobile => {
+            "Always use the compact phone layout; --mobile / TERMED_MOBILE also enable at startup"
+        }
+        GlobalField::Truecolor => {
+            "Automatic = detect from the terminal; TERMED_TRUECOLOR forces on; Enter cycles"
+        }
+        GlobalField::DpiScale => {
+            "Supersampling for native image graphics, 1.0–4.0; --dpi / TERMED_DPI override"
+        }
+        GlobalField::ImageProtocol => {
+            "auto, kitty, iterm2, quadrant or half-block; empty = auto. TERMED_IMAGE_PROTOCOL overrides"
+        }
+        GlobalField::CellPixels => {
+            "Cell size override like 10x20; empty = detect. TERMED_CELL_PIXELS overrides"
+        }
+        GlobalField::SearchMaxResults => "Maximum find-in-files results, 1–100000",
+        GlobalField::SearchIgnoreBinary => "Skip files containing NUL bytes in find-in-files",
+        GlobalField::DisabledSkills => {
+            "Comma-separated skill IDs never exposed to the AI; also toggled in the Skills menu"
+        }
+        GlobalField::AutofixEnabled => {
+            "Background analysis for obvious problems; proposals need approval unless high-confidence apply is on"
+        }
+        GlobalField::AutofixApplyHighConfidence => {
+            "Apply high-confidence unattended fixes without asking"
+        }
+        GlobalField::AutofixMaxFileBytes => "Refuse to analyse files larger than this many bytes",
+        GlobalField::AutofixMaxProposals => "Stop after this many unattended-fix proposals",
+        GlobalField::AguiPort => {
+            "AG-UI streaming server port, started at launch; empty = off. --agui-port / TERMED_AGUI_PORT override; changes apply next launch"
+        }
+    }
+}
+
+fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) -> Result<()> {
+    match field {
+        GlobalField::DpiScale => {
+            prefs.editor.dpi_scale = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a DPI scale from 1.0 to 4.0"))?
+        }
+        GlobalField::ImageProtocol => {
+            prefs.editor.image_protocol = input.trim().to_ascii_lowercase()
+        }
+        GlobalField::CellPixels => prefs.editor.cell_pixels = input.trim().into(),
+        GlobalField::SearchMaxResults => {
+            prefs.search.max_results = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a search result limit from 1 to 100000"))?
+        }
+        GlobalField::DisabledSkills => prefs.disabled_skills = csv(input),
+        GlobalField::AutofixMaxFileBytes => {
+            prefs.autofix.max_file_bytes = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a max file size in bytes"))?
+        }
+        GlobalField::AutofixMaxProposals => {
+            prefs.autofix.max_proposals = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a max proposal count"))?
+        }
+        GlobalField::AguiPort => {
+            prefs.agui_port = if input.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    input
+                        .trim()
+                        .parse()
+                        .map_err(|_| anyhow::anyhow!("Enter a port number, or empty for off"))?,
+                )
+            }
+        }
+        _ => bail!("This setting is a toggle"),
+    }
+    Ok(())
+}
 
 fn on(b: bool) -> &'static str {
     if b { "on" } else { "off" }
@@ -219,6 +553,60 @@ fn value(field: Field, a: &AgentConfig) -> String {
         Field::EmbeddingPooling => a.onnx.embedding_pooling.clone(),
         Field::RetrievalHybrid => on(a.retrieval.hybrid).into(),
         Field::RetrievalAgentContext => on(a.retrieval.agent_context).into(),
+        Field::AutoAllowThreshold => a.auto_allow_threshold.to_string(),
+        Field::BlockThreshold => a.block_threshold.to_string(),
+        Field::ShellCommand => a.shell_command.clone(),
+        Field::PythonCommand => a.python_command.clone(),
+        Field::JevUrl => a.jev_url.clone(),
+        Field::DeniedPlugins => a.denied_plugins.join(", "),
+        Field::EmbeddingModel => a.embedding_model.clone(),
+        Field::OnnxDeviceId => a.onnx.device_id.map(|v| v.to_string()).unwrap_or_default(),
+        Field::OnnxInterThreads => a.onnx.inter_threads.to_string(),
+        Field::OnnxGraphOptimization => a.onnx.graph_optimization.clone(),
+        Field::OnnxOptimizedCache => on(a.onnx.optimized_cache).into(),
+        Field::OnnxEpContextCache => on(a.onnx.ep_context_cache).into(),
+        Field::OnnxAllowSpinning => on(a.onnx.allow_spinning).into(),
+        Field::OnnxSpinDuration => a.onnx.spin_duration_us.to_string(),
+        Field::OnnxThreadAffinity => a.onnx.thread_affinity.clone(),
+        Field::OnnxMemoryPattern => on(a.onnx.memory_pattern).into(),
+        Field::OnnxCpuArena => on(a.onnx.cpu_arena).into(),
+        Field::OnnxDenormalAsZero => on(a.onnx.denormal_as_zero).into(),
+        Field::OnnxPrepacking => on(a.onnx.prepacking).into(),
+        Field::OnnxDeterministic => on(a.onnx.deterministic).into(),
+        Field::OnnxProfiling => a.onnx.profiling.clone(),
+        Field::OnnxWarmup => on(a.onnx.warmup).into(),
+        Field::OnnxChunkedPrefill => a.onnx.chunked_prefill_tokens.to_string(),
+        Field::OnnxPrefixCacheEntries => a.onnx.prefix_cache_entries.to_string(),
+        Field::OnnxPrefixCacheMb => a.onnx.prefix_cache_mb.to_string(),
+        Field::OnnxRepetitionPenalty => a.onnx.repetition_penalty.to_string(),
+        Field::OnnxFrequencyPenalty => a.onnx.frequency_penalty.to_string(),
+        Field::OnnxPresencePenalty => a.onnx.presence_penalty.to_string(),
+        Field::OnnxSeed => a.onnx.seed.map(|v| v.to_string()).unwrap_or_default(),
+        Field::OnnxSpeculativeTokens => a.onnx.speculative_tokens.to_string(),
+        Field::EmbeddingQueryPrefix => a.onnx.embedding_query_prefix.clone().unwrap_or_default(),
+        Field::EmbeddingPassagePrefix => a.onnx.embedding_passage_prefix.clone().unwrap_or_default(),
+        Field::EmbeddingDimensions => a.onnx.embedding_dimensions.to_string(),
+        Field::EmbeddingBatchTokens => a.onnx.embedding_batch_tokens.to_string(),
+        Field::EmbeddingMaxLength => a.onnx.embedding_max_length.to_string(),
+        Field::RerankModel => a.onnx.rerank_model.clone(),
+        Field::OnnxLockWeights => on(a.onnx.memory.lock_weights).into(),
+        Field::OnnxLargePages => on(a.onnx.memory.large_pages).into(),
+        Field::OnnxMmapWeights => on(a.onnx.memory.mmap_weights).into(),
+        Field::OnnxPCorePinning => on(a.onnx.memory.p_core_pinning).into(),
+        Field::OnnxPriorityBoost => on(a.onnx.memory.priority_boost).into(),
+        Field::OnnxTimerResolution => a.onnx.memory.timer_resolution_ms.to_string(),
+        Field::OnnxNumaAware => on(a.onnx.memory.numa_aware).into(),
+        Field::OnnxGpuPinnedMemory => on(a.onnx.memory.gpu_pinned_memory).into(),
+        Field::OnnxPrefetch => on(a.onnx.memory.prefetch).into(),
+        Field::OnnxProtectIndexAndCache => on(a.onnx.memory.protect_index_and_cache).into(),
+        Field::OnnxMaxLockedMb => a.onnx.memory.max_locked_mb.to_string(),
+        Field::RetrievalMmrLambda => a.retrieval.mmr_lambda.to_string(),
+        Field::RetrievalPersistIndex => on(a.retrieval.persist_index).into(),
+        Field::RetrievalChunkBytes => a.retrieval.chunk_bytes.to_string(),
+        Field::RetrievalChunkOverlapLines => a.retrieval.chunk_overlap_lines.to_string(),
+        Field::RetrievalMinScore => a.retrieval.min_score.to_string(),
+        Field::RetrievalMaxHitsPerFile => a.retrieval.max_hits_per_file.to_string(),
+        Field::RetrievalAgentContextBytes => a.retrieval.agent_context_bytes.to_string(),
     }
 }
 
@@ -332,6 +720,60 @@ fn hint(field: Field) -> &'static str {
         Field::RetrievalAgentContext => {
             "Inject hybrid-retrieved workspace chunks into agent prompts automatically"
         }
+        Field::AutoAllowThreshold => "Shell commands scoring below this risk (0–1) run without asking; 0 = always ask. TERMED_AUTO_ALLOW=0 forces 0",
+        Field::BlockThreshold => "Shell commands scoring at or above this risk (0–1) are blocked outright",
+        Field::ShellCommand => "Shell program plus leading arguments, e.g. bash -c; empty = detect. TERMED_SHELL overrides",
+        Field::PythonCommand => "Python interpreter for the local ONNX server; empty = python3 (python on Windows). TERMED_PYTHON overrides",
+        Field::JevUrl => "Jev decision endpoint; empty = default. The key stays environment-only (TERMED_JEV_API_KEY); TERMED_JEV_URL overrides",
+        Field::DeniedPlugins => "Comma-separated plugin names the AI may never run; also toggled per plugin in the Plugins menu",
+        Field::EmbeddingModel => "Encoder model for semantic search: Hugging Face repo id or local directory; empty = built-in default. TERMED_EMBEDDING_MODEL overrides",
+        Field::OnnxDeviceId => "GPU/NPU device index for providers that take one; empty = provider default",
+        Field::OnnxInterThreads => "Inter-op threads for parallel graph execution; 0 = runtime default, at most 256",
+        Field::OnnxGraphOptimization => "Graph optimization level: all, extended, basic or disabled",
+        Field::OnnxOptimizedCache => "Cache the optimized graph on disk so later loads skip optimization",
+        Field::OnnxEpContextCache => "Cache compiled execution-provider context on disk so later loads skip kernel compilation",
+        Field::OnnxAllowSpinning => "Let thread pools spin briefly for work (lower latency, more idle CPU)",
+        Field::OnnxSpinDuration => "Spin window bound in microseconds when spinning is on; 0 = runtime default",
+        Field::OnnxThreadAffinity => "Intra-op thread affinities, e.g. 1,2;3,4; empty = runtime default",
+        Field::OnnxMemoryPattern => "Memory-pattern optimization: plan allocations from a warmup shape",
+        Field::OnnxCpuArena => "CPU memory arena (BFC allocator) for activation buffers",
+        Field::OnnxDenormalAsZero => "Flush denormal floats to zero in CPU kernels",
+        Field::OnnxPrepacking => "Prepack constant weights into kernel-friendly layouts at load",
+        Field::OnnxDeterministic => "Deterministic compute: reproducible, usually slower",
+        Field::OnnxProfiling => "Profiling output path prefix; empty = profiling off",
+        Field::OnnxWarmup => "Run a tiny warmup inference after load so lazy allocation misses the first real token",
+        Field::OnnxChunkedPrefill => "Prefill chunk size in tokens, at most 65536; 0 = single prefill",
+        Field::OnnxPrefixCacheEntries => "Prefix KV cache capacity in entries, at most 1024",
+        Field::OnnxPrefixCacheMb => "Prefix KV cache capacity in MiB, at most 65536",
+        Field::OnnxRepetitionPenalty => "Local repetition penalty, 0.5–2",
+        Field::OnnxFrequencyPenalty => "Local frequency penalty, -2 to 2",
+        Field::OnnxPresencePenalty => "Local presence penalty, -2 to 2",
+        Field::OnnxSeed => "Fixed sampling seed for reproducible output; empty = random",
+        Field::OnnxSpeculativeTokens => "Tokens proposed per speculative-decoding step, at most 32",
+        Field::EmbeddingQueryPrefix => "Query instruction prefix; empty = per-model preset, a single space forces no prefix",
+        Field::EmbeddingPassagePrefix => "Passage instruction prefix; empty = per-model preset, a single space forces no prefix",
+        Field::EmbeddingDimensions => "Matryoshka truncation: keep this many leading dimensions, at most 8192; 0 = full width",
+        Field::EmbeddingBatchTokens => "Token budget per embedding batch, 128–1048576",
+        Field::EmbeddingMaxLength => "Encoder truncation length in tokens, 16–8192",
+        Field::RerankModel => "Optional cross-encoder model for reranking retrieval candidates; empty = no reranker",
+        Field::OnnxLockWeights => "Lock weight pages in RAM; privilege-requiring, needs admin opt-in plus the OS grant",
+        Field::OnnxLargePages => "Back weights with large (2 MiB) pages; privilege-requiring, needs admin opt-in plus the OS grant",
+        Field::OnnxMmapWeights => "Memory-map weight files so the OS page cache is the single shared copy",
+        Field::OnnxPCorePinning => "Pin inference threads to performance cores on hybrid CPUs where the OS permits",
+        Field::OnnxPriorityBoost => "Raise server scheduling priority; privilege-requiring, needs admin opt-in plus the OS grant",
+        Field::OnnxTimerResolution => "Requested OS timer resolution in ms, at most 15; 0 = OS default, 1 = finest",
+        Field::OnnxNumaAware => "Place weights and thread pools on the NUMA node that runs them",
+        Field::OnnxGpuPinnedMemory => "Page-locked host buffers for GPU transfers; falls back to pageable buffers",
+        Field::OnnxPrefetch => "Prefetch/pre-fault weight and index pages at load",
+        Field::OnnxProtectIndexAndCache => "Mark loaded index/cache pages read-only where the OS supports it",
+        Field::OnnxMaxLockedMb => "Cap on locked memory in MiB, at most 1048576; 0 = server-chosen bound",
+        Field::RetrievalMmrLambda => "Maximal-marginal-relevance lambda: 1 = pure relevance, 0 = pure diversity",
+        Field::RetrievalPersistIndex => "Persist the embeddings index in the user config directory between runs",
+        Field::RetrievalChunkBytes => "Chunk budget in bytes before splitting at a line boundary, 128–65536",
+        Field::RetrievalChunkOverlapLines => "Lines of overlap carried into the next chunk, at most 64",
+        Field::RetrievalMinScore => "Minimum dense cosine score for a hit to count as related, -1 to 1",
+        Field::RetrievalMaxHitsPerFile => "Cap hits per file so one file cannot flood results, at most 1000",
+        Field::RetrievalAgentContextBytes => "Byte budget for retrieved context injected per turn, at most 1048576",
     }
 }
 
@@ -363,6 +805,33 @@ impl App {
         self.settings.line_numbers = prefs.editor.line_numbers;
         self.settings.word_wrap = prefs.editor.word_wrap;
         self.settings.toolbar = prefs.editor.toolbar;
+        self.settings.nerd_font = prefs.editor.nerd_font;
+        self.settings.force_compact = prefs.editor.mobile;
+        // Environment overrides keep winning over the persisted graphics
+        // values, matching startup; the persisted value applies otherwise.
+        self.graphics.dpi_scale = std::env::var("TERMED_DPI")
+            .ok()
+            .and_then(|v| crate::graphics::parse_dpi_scale(&v))
+            .unwrap_or(prefs.editor.dpi_scale);
+        self.graphics.protocol = if std::env::var_os("TERMED_IMAGE_PROTOCOL").is_some() {
+            crate::graphics::Protocol::detect()
+        } else {
+            crate::graphics::Protocol::from_config(&prefs.editor.image_protocol)
+                .unwrap_or_else(crate::graphics::Protocol::detect)
+        };
+        if let Some(cell) = std::env::var("TERMED_CELL_PIXELS")
+            .ok()
+            .and_then(|v| crate::graphics::parse_cell_pixels(&v))
+            .or_else(|| crate::graphics::parse_cell_pixels(&prefs.editor.cell_pixels))
+        {
+            self.image_cell_pixels = cell;
+        }
+        self.autofix = crate::autofix::Policy {
+            enabled: prefs.autofix.enabled,
+            apply_high_confidence: prefs.autofix.apply_high_confidence,
+            max_file_bytes: prefs.autofix.max_file_bytes,
+            max_proposals: prefs.autofix.max_proposals,
+        };
         self.search.options.max_results = prefs.search.max_results;
         self.search.options.ignore_binary = prefs.search.ignore_binary;
         self.search.limit_input = prefs.search.max_results.to_string();
@@ -437,17 +906,43 @@ impl App {
 
     pub(crate) fn persist_editor_preferences(&mut self) {
         let mut prefs = self.preferences.clone();
-        prefs.editor = config::EditorConfig {
-            theme: self.theme.name.clone(),
-            minimap: self.settings.minimap,
-            whitespace: self.settings.whitespace,
-            indent_guides: self.settings.indent_guides,
-            line_numbers: self.settings.line_numbers,
-            word_wrap: self.settings.word_wrap,
-            toolbar: self.settings.toolbar,
-        };
+        prefs.editor.theme = self.theme.name.clone();
+        prefs.editor.minimap = self.settings.minimap;
+        prefs.editor.whitespace = self.settings.whitespace;
+        prefs.editor.indent_guides = self.settings.indent_guides;
+        prefs.editor.line_numbers = self.settings.line_numbers;
+        prefs.editor.word_wrap = self.settings.word_wrap;
+        prefs.editor.toolbar = self.settings.toolbar;
         if let Err(e) = self.save_preferences(prefs) {
             self.toast(format!("Settings not saved: {e:#}"), ToastKind::Error);
+        }
+    }
+
+    /// Re-derive the image cell size after startup/resize. A configured or
+    /// environment override wins over terminal detection.
+    pub fn refresh_cell_pixels(
+        &mut self,
+        window_width: u16,
+        window_height: u16,
+        columns: u16,
+        rows: u16,
+    ) {
+        if let Some(cell) = std::env::var("TERMED_CELL_PIXELS")
+            .ok()
+            .and_then(|v| crate::graphics::parse_cell_pixels(&v))
+            .or_else(|| {
+                crate::graphics::parse_cell_pixels(&self.preferences.editor.cell_pixels)
+            })
+        {
+            self.image_cell_pixels = cell;
+        } else {
+            self.image_cell_pixels = crate::graphics::cell_pixels(
+                window_width,
+                window_height,
+                columns,
+                rows,
+                self.image_cell_pixels,
+            );
         }
     }
 
@@ -464,7 +959,6 @@ impl App {
                     ("Sub-agents", "Create and configure specialist profiles"),
                     ("Skills", "Manage local Markdown instruction skills"),
                     ("Plugins", "Commands, enable/disable and AI access"),
-                    ("Color theme", "Choose an editor theme"),
                     (
                         "Backends",
                         "Jev decisions, MCP tools, embeddings and unattended agents",
@@ -472,18 +966,16 @@ impl App {
                 ] {
                     row(label.into(), description.into());
                 }
-                for (label, v) in [
-                    ("Minimap", on(self.settings.minimap)),
-                    ("Render whitespace", on(self.settings.whitespace)),
-                    ("Indent guides", on(self.settings.indent_guides)),
-                    ("Line numbers", on(self.settings.line_numbers)),
-                    ("Word wrap", auto(self.settings.word_wrap)),
-                    ("Touch toolbar", auto(self.settings.toolbar)),
-                ] {
-                    row(
-                        format!("{label}: {v}"),
-                        "Enter to change; saved for this user across folders".into(),
-                    );
+                for &(field, label, _) in GLOBAL_FIELDS {
+                    let v = global_value(field, &self.preferences);
+                    let display = if matches!(field, GlobalField::Theme) && v.is_empty() {
+                        self.theme.name.clone()
+                    } else if v.is_empty() {
+                        "(default / empty)".into()
+                    } else {
+                        v
+                    };
+                    row(format!("{label}: {display}"), global_hint(field).into());
                 }
                 row(
                     "Open User Settings JSON".into(),
@@ -532,7 +1024,7 @@ impl App {
                         "Helps the main AI choose a specialist".into(),
                     );
                 }
-                for &(field, label) in FIELDS.iter().skip(if sub { 2 } else { 0 }) {
+                for &(field, label, _) in FIELDS.iter().skip(if sub { 2 } else { 0 }) {
                     let v = value(field, config);
                     let display = if !sub && v.is_empty() && config.uses_local() {
                         match field {
@@ -718,11 +1210,8 @@ impl App {
             } else {
                 "local heuristic (offline)".into()
             },
-            if jev_key {
-                "Enter to replace the API key; Esc keeps it".into()
-            } else {
-                "Enter to add an API key for calibrated judgments".into()
-            },
+            "Enter to edit the endpoint; the API key is environment-only (TERMED_JEV_API_KEY)"
+                .into(),
         ));
 
         // MCP: how many tools are exposed and whether the bridge is running.
@@ -764,11 +1253,14 @@ impl App {
 
     /// Flip the unattended-analysis switch. Approval stays required: the
     /// toggle only decides whether analysis runs, never whether edits land.
-    fn toggle_automation(&mut self) {
-        self.autofix.enabled = !self.autofix.enabled;
-        let policy = self.autofix.clone();
-        let note = policy.describe();
+    fn toggle_automation(&mut self) -> Result<()> {
+        let mut prefs = self.preferences.clone();
+        prefs.autofix.enabled = !prefs.autofix.enabled;
+        self.save_preferences(prefs)?;
+        let note = self.autofix.describe();
         self.toast(format!("Unattended fixes: {note}"), ToastKind::Info);
+        self.open_palette(PaletteMode::Backends);
+        Ok(())
     }
 
     fn reload_plugins_and_report(&mut self) {
@@ -778,6 +1270,63 @@ impl App {
             format!("Reloaded {count} plugin(s) and refreshed MCP tools"),
             ToastKind::Success,
         );
+    }
+
+    fn select_global_field(&mut self, field: GlobalField, label: &str) -> Result<()> {
+        if matches!(field, GlobalField::Theme) {
+            self.open_palette(PaletteMode::Themes);
+            return Ok(());
+        }
+        let toggle = matches!(
+            field,
+            GlobalField::Minimap
+                | GlobalField::Whitespace
+                | GlobalField::IndentGuides
+                | GlobalField::LineNumbers
+                | GlobalField::WordWrap
+                | GlobalField::Toolbar
+                | GlobalField::NerdFont
+                | GlobalField::Mobile
+                | GlobalField::Truecolor
+                | GlobalField::SearchIgnoreBinary
+                | GlobalField::AutofixEnabled
+                | GlobalField::AutofixApplyHighConfidence
+        );
+        if toggle {
+            let mut prefs = self.preferences.clone();
+            match field {
+                GlobalField::Minimap => prefs.editor.minimap = !prefs.editor.minimap,
+                GlobalField::Whitespace => prefs.editor.whitespace = !prefs.editor.whitespace,
+                GlobalField::IndentGuides => {
+                    prefs.editor.indent_guides = !prefs.editor.indent_guides
+                }
+                GlobalField::LineNumbers => {
+                    prefs.editor.line_numbers = !prefs.editor.line_numbers
+                }
+                GlobalField::WordWrap => prefs.editor.word_wrap = cycle(prefs.editor.word_wrap),
+                GlobalField::Toolbar => prefs.editor.toolbar = cycle(prefs.editor.toolbar),
+                GlobalField::NerdFont => prefs.editor.nerd_font = !prefs.editor.nerd_font,
+                GlobalField::Mobile => prefs.editor.mobile = !prefs.editor.mobile,
+                GlobalField::Truecolor => {
+                    prefs.editor.truecolor = cycle(prefs.editor.truecolor)
+                }
+                GlobalField::SearchIgnoreBinary => {
+                    prefs.search.ignore_binary = !prefs.search.ignore_binary
+                }
+                GlobalField::AutofixEnabled => prefs.autofix.enabled = !prefs.autofix.enabled,
+                GlobalField::AutofixApplyHighConfidence => {
+                    prefs.autofix.apply_high_confidence =
+                        !prefs.autofix.apply_high_confidence
+                }
+                _ => unreachable!("toggle set checked above"),
+            }
+            self.save_preferences(prefs)?;
+            self.open_palette(PaletteMode::Settings);
+        } else {
+            let value = global_value(field, &self.preferences);
+            self.edit_value(EditTarget::Global(field), label, global_hint(field), value);
+        }
+        Ok(())
     }
 
     fn edit_value(&mut self, target: EditTarget, title: &str, hint: &str, value: String) {
@@ -810,6 +1359,25 @@ impl App {
                 | Field::OnnxSharedMemoryIpc
                 | Field::RetrievalHybrid
                 | Field::RetrievalAgentContext
+                | Field::OnnxOptimizedCache
+                | Field::OnnxEpContextCache
+                | Field::OnnxAllowSpinning
+                | Field::OnnxMemoryPattern
+                | Field::OnnxCpuArena
+                | Field::OnnxDenormalAsZero
+                | Field::OnnxPrepacking
+                | Field::OnnxDeterministic
+                | Field::OnnxWarmup
+                | Field::OnnxLockWeights
+                | Field::OnnxLargePages
+                | Field::OnnxMmapWeights
+                | Field::OnnxPCorePinning
+                | Field::OnnxPriorityBoost
+                | Field::OnnxNumaAware
+                | Field::OnnxGpuPinnedMemory
+                | Field::OnnxPrefetch
+                | Field::OnnxProtectIndexAndCache
+                | Field::RetrievalPersistIndex
         );
         if toggle {
             let mut prefs = self.preferences.clone();
@@ -841,6 +1409,25 @@ impl App {
                 Field::RetrievalAgentContext => {
                     config.retrieval.agent_context = !config.retrieval.agent_context
                 }
+                Field::OnnxOptimizedCache => config.onnx.optimized_cache = !config.onnx.optimized_cache,
+                Field::OnnxEpContextCache => config.onnx.ep_context_cache = !config.onnx.ep_context_cache,
+                Field::OnnxAllowSpinning => config.onnx.allow_spinning = !config.onnx.allow_spinning,
+                Field::OnnxMemoryPattern => config.onnx.memory_pattern = !config.onnx.memory_pattern,
+                Field::OnnxCpuArena => config.onnx.cpu_arena = !config.onnx.cpu_arena,
+                Field::OnnxDenormalAsZero => config.onnx.denormal_as_zero = !config.onnx.denormal_as_zero,
+                Field::OnnxPrepacking => config.onnx.prepacking = !config.onnx.prepacking,
+                Field::OnnxDeterministic => config.onnx.deterministic = !config.onnx.deterministic,
+                Field::OnnxWarmup => config.onnx.warmup = !config.onnx.warmup,
+                Field::OnnxLockWeights => config.onnx.memory.lock_weights = !config.onnx.memory.lock_weights,
+                Field::OnnxLargePages => config.onnx.memory.large_pages = !config.onnx.memory.large_pages,
+                Field::OnnxMmapWeights => config.onnx.memory.mmap_weights = !config.onnx.memory.mmap_weights,
+                Field::OnnxPCorePinning => config.onnx.memory.p_core_pinning = !config.onnx.memory.p_core_pinning,
+                Field::OnnxPriorityBoost => config.onnx.memory.priority_boost = !config.onnx.memory.priority_boost,
+                Field::OnnxNumaAware => config.onnx.memory.numa_aware = !config.onnx.memory.numa_aware,
+                Field::OnnxGpuPinnedMemory => config.onnx.memory.gpu_pinned_memory = !config.onnx.memory.gpu_pinned_memory,
+                Field::OnnxPrefetch => config.onnx.memory.prefetch = !config.onnx.memory.prefetch,
+                Field::OnnxProtectIndexAndCache => config.onnx.memory.protect_index_and_cache = !config.onnx.memory.protect_index_and_cache,
+                Field::RetrievalPersistIndex => config.retrieval.persist_index = !config.retrieval.persist_index,
                 Field::Commands => {
                     config.commands = match config.commands {
                         CommandPolicy::Ask => CommandPolicy::Deny,
@@ -890,9 +1477,8 @@ impl App {
             Some(EditTarget::CreateSub) => Some(PaletteMode::SubAgents),
             Some(EditTarget::Main(_)) => Some(PaletteMode::AgentSettings),
             Some(EditTarget::RenameSymbol { .. }) => None,
-            Some(EditTarget::JevKey)
-            | Some(EditTarget::JevUrl)
-            | Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
+            Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
+            Some(EditTarget::Global(_)) => Some(PaletteMode::Settings),
             Some(_) => Some(PaletteMode::SubAgentSettings),
             None => return,
         };
@@ -936,18 +1522,26 @@ impl App {
         let i = index.unwrap_or(0);
         match mode {
             PaletteMode::Settings => match i {
-                0 => self.open_palette(PaletteMode::AgentSettings), 1 => self.open_palette(PaletteMode::SubAgents),
-                2 => self.open_palette(PaletteMode::Skills), 3 => self.open_palette(PaletteMode::Plugins), 4 => self.open_palette(PaletteMode::Themes),
-                5 => self.open_palette(PaletteMode::Backends),
-                6..=11 => {
-                    let mut prefs = self.preferences.clone();
-                    match i { 6=>prefs.editor.minimap=!prefs.editor.minimap, 7=>prefs.editor.whitespace=!prefs.editor.whitespace,
-                        8=>prefs.editor.indent_guides=!prefs.editor.indent_guides, 9=>prefs.editor.line_numbers=!prefs.editor.line_numbers,
-                        10=>prefs.editor.word_wrap=cycle(prefs.editor.word_wrap), _=>prefs.editor.toolbar=cycle(prefs.editor.toolbar) }
-                    self.save_preferences(prefs)?; self.open_palette(mode);
+                0 => self.open_palette(PaletteMode::AgentSettings),
+                1 => self.open_palette(PaletteMode::SubAgents),
+                2 => self.open_palette(PaletteMode::Skills),
+                3 => self.open_palette(PaletteMode::Plugins),
+                4 => self.open_palette(PaletteMode::Backends),
+                _ if i < 5 + GLOBAL_FIELDS.len() => {
+                    let (field, label, _) = GLOBAL_FIELDS[i - 5];
+                    self.select_global_field(field, label)?;
                 }
-                12 => { let path = config::user_settings_path(); if !path.exists() { self.save_preferences(self.preferences.clone())?; } self.open_file(&path); }
-                13 => { self.reload_preferences(); self.open_palette(mode); }
+                _ if i == 5 + GLOBAL_FIELDS.len() => {
+                    let path = config::user_settings_path();
+                    if !path.exists() {
+                        self.save_preferences(self.preferences.clone())?;
+                    }
+                    self.open_file(&path);
+                }
+                _ if i == 6 + GLOBAL_FIELDS.len() => {
+                    self.reload_preferences();
+                    self.open_palette(mode);
+                }
                 _ => {}
             },
             PaletteMode::AgentSettings | PaletteMode::SubAgentSettings => {
@@ -964,7 +1558,7 @@ impl App {
                     }
                 } else {
                     let field_index = if sub { i - 2 } else { i - 1 };
-                    if let Some(&(field,label)) = FIELDS.get(field_index) { self.select_field(field,label,sub)?; }
+                    if let Some(&(field,label,_)) = FIELDS.get(field_index) { self.select_field(field,label,sub)?; }
                     else if sub { self.open_palette(PaletteMode::ConfirmRemoveSubAgent); }
                     else { match field_index - FIELDS.len() {
                         0 => {
@@ -1070,26 +1664,20 @@ impl App {
             }
             PaletteMode::Backends => match i {
                 0 => self.open_palette(PaletteMode::Settings),
-                1 => self.toggle_automation(),
-                2 => self.edit_value(
-                    EditTarget::JevKey,
-                    "Jev API key",
-                    "Stored privately; decides permissions with calibrated confidence",
-                    String::new(),
-                ),
-                3 => self.edit_value(
-                    EditTarget::JevUrl,
+                1 => self.edit_value(
+                    EditTarget::Main(Field::JevUrl),
                     "Jev endpoint",
-                    "Example: https://api.typesafe.ai/v1",
-                    std::env::var("TERMED_JEV_URL").unwrap_or_default(),
+                    hint(Field::JevUrl),
+                    self.preferences.agent.jev_url.clone(),
                 ),
-                4 => self.edit_value(
+                2 => self.reload_plugins_and_report(),
+                3 => self.edit_value(
                     EditTarget::EmbeddingModel,
                     "Embedding model",
                     "Hugging Face repo id or local directory; used for semantic search",
                     self.preferences.agent.embedding_model.clone(),
                 ),
-                5 => self.reload_plugins_and_report(),
+                4 => self.toggle_automation()?,
                 _ => {}
             },
             PaletteMode::Input => self.accept_edit(input)?,
@@ -1104,38 +1692,12 @@ impl App {
             .edit
             .clone()
             .ok_or_else(|| anyhow::anyhow!("No setting selected"))?;
+        // Embedding prefixes keep their exact whitespace: a single space
+        // is the documented "force no prefix" value, and a trailing space
+        // in a real prefix is meaningful. Everything else is trimmed.
+        let raw = input.clone();
         let input = input.trim();
         let return_mode = match edit.target {
-            EditTarget::JevKey => {
-                // Environment-only: the key never enters the settings file.
-                self.management.edit = None;
-                if input.is_empty() {
-                    self.toast(
-                        "No key entered; Jev stays on the local heuristic",
-                        ToastKind::Info,
-                    );
-                } else {
-                    self.toast(
-                        "Set TERMED_JEV_API_KEY in your shell (the key is not written to settings)",
-                        ToastKind::Info,
-                    );
-                }
-                self.open_palette(PaletteMode::Backends);
-                return Ok(());
-            }
-            EditTarget::JevUrl => {
-                self.management.edit = None;
-                self.toast(
-                    if input.is_empty() {
-                        "Set TERMED_JEV_URL in your shell to use a non-default endpoint".to_string()
-                    } else {
-                        format!("Set TERMED_JEV_URL={input} in your shell to use it")
-                    },
-                    ToastKind::Info,
-                );
-                self.open_palette(PaletteMode::Backends);
-                return Ok(());
-            }
             EditTarget::EmbeddingModel => {
                 let mut prefs = self.preferences.clone();
                 prefs.agent.embedding_model = input.to_string();
@@ -1204,7 +1766,7 @@ impl App {
                         PaletteMode::SubAgentSettings
                     }
                     EditTarget::Main(field) => {
-                        set_field(&mut prefs.agent, field, input)?;
+                        set_field(&mut prefs.agent, field, field_input(field, input, &raw))?;
                         PaletteMode::AgentSettings
                     }
                     EditTarget::Sub(id, field) => {
@@ -1213,8 +1775,12 @@ impl App {
                             .iter_mut()
                             .find(|p| p.id == id)
                             .ok_or_else(|| anyhow::anyhow!("Profile not found"))?;
-                        set_field(&mut profile.agent, field, input)?;
+                        set_field(&mut profile.agent, field, field_input(field, input, &raw))?;
                         PaletteMode::SubAgentSettings
+                    }
+                    EditTarget::Global(field) => {
+                        set_global_field(&mut prefs, field, input)?;
+                        PaletteMode::Settings
                     }
                     _ => unreachable!("every other target returned above"),
                 };
@@ -1225,6 +1791,13 @@ impl App {
         self.management.edit = None;
         self.open_palette(return_mode);
         Ok(())
+    }
+}
+
+fn field_input<'a>(field: Field, trimmed: &'a str, raw: &'a str) -> &'a str {
+    match field {
+        Field::EmbeddingQueryPrefix | Field::EmbeddingPassagePrefix => raw,
+        _ => trimmed,
     }
 }
 
@@ -1353,6 +1926,41 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter a timeout in seconds"))?
         }
+        Field::AutoAllowThreshold => a.auto_allow_threshold = input.parse().map_err(|_| anyhow::anyhow!("Enter an auto-allow threshold from 0 to 1"))?,
+        Field::BlockThreshold => a.block_threshold = input.parse().map_err(|_| anyhow::anyhow!("Enter a block threshold from 0 to 1"))?,
+        Field::ShellCommand => a.shell_command = input.into(),
+        Field::PythonCommand => a.python_command = input.into(),
+        Field::JevUrl => a.jev_url = input.into(),
+        Field::DeniedPlugins => a.denied_plugins = csv(input),
+        Field::EmbeddingModel => a.embedding_model = input.into(),
+        Field::OnnxDeviceId => a.onnx.device_id = if input.trim().is_empty() { None } else { Some(input.trim().parse().map_err(|_| anyhow::anyhow!("Enter a device index, or empty for the provider default"))?) },
+        Field::OnnxInterThreads => a.onnx.inter_threads = input.parse().map_err(|_| anyhow::anyhow!("Enter an inter-op thread count (0 = runtime default)"))?,
+        Field::OnnxGraphOptimization => a.onnx.graph_optimization = input.trim().to_ascii_lowercase(),
+        Field::OnnxSpinDuration => a.onnx.spin_duration_us = input.parse().map_err(|_| anyhow::anyhow!("Enter a spin duration in microseconds"))?,
+        Field::OnnxThreadAffinity => a.onnx.thread_affinity = input.into(),
+        Field::OnnxProfiling => a.onnx.profiling = input.into(),
+        Field::OnnxChunkedPrefill => a.onnx.chunked_prefill_tokens = input.parse().map_err(|_| anyhow::anyhow!("Enter a prefill chunk size (0 = single prefill)"))?,
+        Field::OnnxPrefixCacheEntries => a.onnx.prefix_cache_entries = input.parse().map_err(|_| anyhow::anyhow!("Enter a prefix cache entry count"))?,
+        Field::OnnxPrefixCacheMb => a.onnx.prefix_cache_mb = input.parse().map_err(|_| anyhow::anyhow!("Enter a prefix cache size in MiB"))?,
+        Field::OnnxRepetitionPenalty => a.onnx.repetition_penalty = input.parse().map_err(|_| anyhow::anyhow!("Enter a repetition penalty from 0.5 to 2"))?,
+        Field::OnnxFrequencyPenalty => a.onnx.frequency_penalty = input.parse().map_err(|_| anyhow::anyhow!("Enter a frequency penalty from -2 to 2"))?,
+        Field::OnnxPresencePenalty => a.onnx.presence_penalty = input.parse().map_err(|_| anyhow::anyhow!("Enter a presence penalty from -2 to 2"))?,
+        Field::OnnxSeed => a.onnx.seed = if input.trim().is_empty() { None } else { Some(input.trim().parse().map_err(|_| anyhow::anyhow!("Enter a seed, or empty for random sampling"))?) },
+        Field::OnnxSpeculativeTokens => a.onnx.speculative_tokens = input.parse().map_err(|_| anyhow::anyhow!("Enter speculative tokens per step"))?,
+        Field::EmbeddingQueryPrefix => a.onnx.embedding_query_prefix = if input.is_empty() { None } else { Some(input.into()) },
+        Field::EmbeddingPassagePrefix => a.onnx.embedding_passage_prefix = if input.is_empty() { None } else { Some(input.into()) },
+        Field::EmbeddingDimensions => a.onnx.embedding_dimensions = input.parse().map_err(|_| anyhow::anyhow!("Enter embedding dimensions (0 = full width)"))?,
+        Field::EmbeddingBatchTokens => a.onnx.embedding_batch_tokens = input.parse().map_err(|_| anyhow::anyhow!("Enter an embedding batch token budget"))?,
+        Field::EmbeddingMaxLength => a.onnx.embedding_max_length = input.parse().map_err(|_| anyhow::anyhow!("Enter an embedding max length"))?,
+        Field::RerankModel => a.onnx.rerank_model = input.into(),
+        Field::OnnxTimerResolution => a.onnx.memory.timer_resolution_ms = input.parse().map_err(|_| anyhow::anyhow!("Enter a timer resolution in ms (0 = OS default)"))?,
+        Field::OnnxMaxLockedMb => a.onnx.memory.max_locked_mb = input.parse().map_err(|_| anyhow::anyhow!("Enter a locked-memory cap in MiB (0 = automatic)"))?,
+        Field::RetrievalMmrLambda => a.retrieval.mmr_lambda = input.parse().map_err(|_| anyhow::anyhow!("Enter an MMR lambda from 0 to 1"))?,
+        Field::RetrievalChunkBytes => a.retrieval.chunk_bytes = input.parse().map_err(|_| anyhow::anyhow!("Enter a chunk size in bytes"))?,
+        Field::RetrievalChunkOverlapLines => a.retrieval.chunk_overlap_lines = input.parse().map_err(|_| anyhow::anyhow!("Enter chunk overlap lines"))?,
+        Field::RetrievalMinScore => a.retrieval.min_score = input.parse().map_err(|_| anyhow::anyhow!("Enter a minimum score from -1 to 1"))?,
+        Field::RetrievalMaxHitsPerFile => a.retrieval.max_hits_per_file = input.parse().map_err(|_| anyhow::anyhow!("Enter max hits per file"))?,
+        Field::RetrievalAgentContextBytes => a.retrieval.agent_context_bytes = input.parse().map_err(|_| anyhow::anyhow!("Enter a retrieved-context byte budget"))?,
         _ => bail!("This setting is a toggle"),
     }
     Ok(())

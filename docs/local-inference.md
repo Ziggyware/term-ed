@@ -52,8 +52,9 @@ the tool set is trimmed while local inference is active.
 
 ## Runtime configuration (`agent.onnx`)
 
-Every knob below is editable in **Settings → AI agent configuration** (the
-common ones) or settings JSON (all of them). Changing any of them restarts
+Every knob below is editable in **Settings → AI agent configuration** —
+all of them, including every `agent.onnx.memory` and `agent.retrieval`
+field — or in settings JSON. Changing any of them restarts
 the local server with the new configuration on the next prompt — the
 server reports a config hash in `/healthz` and termed compares it.
 
@@ -163,9 +164,11 @@ means an automatic cap set as a fraction of installed RAM (see Risks).
 
 Ways to enable the admin-gated hacks:
 
-- **Settings UI:** **Settings → AI agent configuration** has management
-  toggles for the admin opt-in and for shared-memory IPC. The remaining
-  fields are settings-JSON only.
+- **Settings UI:** **Settings → AI agent configuration** has a toggle or
+  editor for every memory-hack field (admin opt-in, lock weights, large
+  pages, mmap, shared-memory IPC, P-core pinning, priority boost, timer
+  resolution, NUMA, GPU pinned memory, prefetch, index/cache protection
+  and the locked-memory cap).
 - **Settings JSON:** set `"admin_opt_in": true` in the block above.
 - **CLI / environment:** `termed --onnx-admin-hacks` (or
   `TERMED_ONNX_ADMIN_HACKS=1`) sets `admin_opt_in` for the launch.

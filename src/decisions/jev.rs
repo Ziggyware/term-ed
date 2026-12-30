@@ -10,6 +10,7 @@ use crate::decisions::types::{ChoiceResult, DecisionContext, NoulResult, ScoreRe
 /// Communicates over HTTP with the Jev API to obtain calibrated probabilistic decisions.
 /// Falls back transparently to LocalHeuristicBackend if the network or endpoint is unavailable.
 #[derive(Debug)]
+
 pub struct JevHttpBackend {
     endpoint: String,
     api_key: String,
@@ -32,6 +33,19 @@ impl JevHttpBackend {
                 .new_agent(),
         }
     }
+}
+
+/// Decision responses are tiny JSON; cap the body so a hostile or broken
+/// endpoint cannot stream unbounded data into memory.
+fn read_capped(res: ureq::http::Response<ureq::Body>) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    let _ = res
+        .into_body()
+        .into_reader()
+        .take(1024 * 1024)
+        .read_to_string(&mut text);
+    text
 }
 
 impl DecisionEngine for JevHttpBackend {
@@ -60,7 +74,7 @@ impl DecisionEngine for JevHttpBackend {
 
         if let Ok(res) = resp {
             if res.status().as_u16() == 200 {
-                let text = res.into_body().read_to_string().unwrap_or_default();
+                let text = read_capped(res);
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let (Some(judgment), Some(confidence)) = (
                         parsed.get("judgment").and_then(|v| v.as_bool()),
@@ -107,7 +121,7 @@ impl DecisionEngine for JevHttpBackend {
 
         if let Ok(res) = resp {
             if res.status().as_u16() == 200 {
-                let text = res.into_body().read_to_string().unwrap_or_default();
+                let text = read_capped(res);
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let (Some(selected), Some(index)) = (
                         parsed.get("selected").and_then(|v| v.as_str()),
@@ -160,7 +174,7 @@ impl DecisionEngine for JevHttpBackend {
 
         if let Ok(res) = resp {
             if res.status().as_u16() == 200 {
-                let text = res.into_body().read_to_string().unwrap_or_default();
+                let text = read_capped(res);
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let Some(score) = parsed.get("score").and_then(|v| v.as_f64()) {
                         let uncertainty = parsed.get("uncertainty").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;

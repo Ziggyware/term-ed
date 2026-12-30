@@ -139,6 +139,7 @@ fn main() -> Result<()> {
                 .as_deref()
                 .unwrap_or(termed::embeddings::DEFAULT_EMBEDDING_MODEL),
             &onnx,
+            "",
         )
         .map_err(anyhow::Error::msg);
     }
@@ -165,6 +166,7 @@ fn main() -> Result<()> {
                 .unwrap_or(termed::embeddings::DEFAULT_EMBEDDING_MODEL),
             port,
             &onnx,
+            "",
         )
         .map_err(anyhow::Error::msg);
     }
@@ -260,7 +262,7 @@ fn main() -> Result<()> {
         .configure(app.preferences.agent.clone(), String::new())
         .map_err(anyhow::Error::msg)?;
 
-    if let Some(port) = args.agui_port {
+    if let Some(port) = args.agui_port.or(app.preferences.agui_port) {
         let _ = termed::agui::spawn_agui_server(port, app.agent.agui.clone());
     }
 
@@ -269,7 +271,12 @@ fn main() -> Result<()> {
     let touch_terminal = std::env::var_os("TERMUX_VERSION").is_some()
         || std::env::var("PREFIX").is_ok_and(|p| p.contains("com.termux"))
         || std::env::var("TERM_PROGRAM").is_ok_and(|t| matches!(t.as_str(), "Blink" | "a-Shell"));
+    if args.nerd_font {
+        app.preferences.editor.nerd_font = true;
+        app.settings.nerd_font = true;
+    }
     if args.mobile {
+        app.preferences.editor.mobile = true;
         app.settings.force_compact = true;
         app.settings.toolbar = Some(true);
     } else if touch_terminal {
@@ -281,17 +288,12 @@ fn main() -> Result<()> {
     if let Some(dpi) = args.dpi {
         app.graphics.dpi_scale = termed::graphics::clamp_dpi_scale(dpi)
             .ok_or_else(|| anyhow::anyhow!("--dpi must be a positive number (1.0–4.0)"))?;
+        app.preferences.editor.dpi_scale = app.graphics.dpi_scale;
     }
 
     let mut terminal = ratatui::init();
     if let Ok(size) = ratatui::crossterm::terminal::window_size() {
-        app.image_cell_pixels = termed::graphics::cell_pixels(
-            size.width,
-            size.height,
-            size.columns,
-            size.rows,
-            app.image_cell_pixels,
-        );
+        app.refresh_cell_pixels(size.width, size.height, size.columns, size.rows);
     }
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     let mut out = stdout();
@@ -325,9 +327,17 @@ fn main() -> Result<()> {
     result
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) -> Result<()> {
+fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, detected_truecolor: bool) -> Result<()> {
+    let env_truecolor = std::env::var_os("TERMED_TRUECOLOR").is_some();
     let mut dirty = true;
     loop {
+        // Persisted editor.truecolor wins over detection; the env force wins over both.
+        let truecolor = env_truecolor
+            || app
+                .preferences
+                .editor
+                .truecolor
+                .unwrap_or(detected_truecolor);
         if dirty {
             terminal.draw(|f| ui::draw(f, app, truecolor))?;
             if app.graphics.repaint_needed() {
@@ -367,13 +377,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, truecolor: bool) 
                 // Zero pixel dimensions (common on Windows) keep the known
                 // cell size instead of collapsing it to 1×1.
                 if let Ok(size) = ratatui::crossterm::terminal::window_size() {
-                    app.image_cell_pixels = termed::graphics::cell_pixels(
-                        size.width,
-                        size.height,
-                        size.columns,
-                        size.rows,
-                        app.image_cell_pixels,
-                    );
+                    app.refresh_cell_pixels(size.width, size.height, size.columns, size.rows);
                 }
                 app.graphics.last_resize();
             }

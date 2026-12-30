@@ -18,7 +18,7 @@ pub use jev::JevHttpBackend;
 pub use policy::{ModelSelector, PermissionPolicy, PermissionVerdict};
 pub use types::{ChoiceResult, DecisionContext, NoulResult, ScoreResult};
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Default decision engine instance based on environment configuration.
 /// Defaults to LocalHeuristicBackend (zero config, free, offline).
@@ -33,17 +33,42 @@ use std::sync::{Arc, OnceLock};
 /// Jev, rebuilding the HTTP agent) per worker. The environment is read
 /// once, on first use.
 pub fn default_engine() -> Arc<dyn DecisionEngine> {
-    static ENGINE: OnceLock<Arc<dyn DecisionEngine>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| {
-            if let Ok(key) = std::env::var("TERMED_JEV_API_KEY") {
-                if !key.trim().is_empty() {
-                    let url = std::env::var("TERMED_JEV_URL")
-                        .unwrap_or_else(|_| "https://api.typesafe.ai/v1".into());
-                    return Arc::new(JevHttpBackend::new(url, key));
+    engine_for("")
+}
+
+/// Decision engine honoring the persisted `agent.jev_url`. The API key
+/// stays environment-only (`TERMED_JEV_API_KEY`); `TERMED_JEV_URL`
+/// overrides the configured endpoint. Engines are cached per resolved
+/// URL so workers do not recompile the heuristic regex set (or rebuild
+/// the HTTP agent) on every spawn.
+pub fn engine_for(configured_url: &str) -> Arc<dyn DecisionEngine> {
+    type EngineCache = Mutex<Vec<(String, Arc<dyn DecisionEngine>)>>;
+    static CACHE: OnceLock<EngineCache> = OnceLock::new();
+    let key = std::env::var("TERMED_JEV_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty());
+    let url = match &key {
+        Some(_) => std::env::var("TERMED_JEV_URL")
+            .ok()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| {
+                if configured_url.trim().is_empty() {
+                    "https://api.typesafe.ai/v1".into()
+                } else {
+                    configured_url.trim().to_string()
                 }
-            }
-            Arc::new(LocalHeuristicBackend::new())
-        })
-        .clone()
+            }),
+        None => String::new(),
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut cache = cache.lock().expect("decision engine cache poisoned");
+    if let Some((_, engine)) = cache.iter().find(|(u, _)| *u == url) {
+        return engine.clone();
+    }
+    let engine: Arc<dyn DecisionEngine> = match key {
+        Some(key) => Arc::new(JevHttpBackend::new(url.clone(), key)),
+        None => Arc::new(LocalHeuristicBackend::new()),
+    };
+    cache.push((url, engine.clone()));
+    engine
 }

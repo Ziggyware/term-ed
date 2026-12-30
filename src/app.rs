@@ -588,9 +588,28 @@ impl App {
         };
         let theme =
             theme::load(theme_name).unwrap_or_else(|| theme::load("Visual Studio Dark").unwrap());
+        let mut graphics = crate::graphics::GraphicsState::default();
+        if std::env::var_os("TERMED_DPI").is_none() {
+            graphics.dpi_scale = preferences.editor.dpi_scale;
+        }
+        if std::env::var_os("TERMED_IMAGE_PROTOCOL").is_none()
+            && let Some(protocol) =
+                crate::graphics::Protocol::from_config(&preferences.editor.image_protocol)
+        {
+            graphics.protocol = protocol;
+        }
+        let autofix = crate::autofix::Policy {
+            enabled: preferences.autofix.enabled,
+            apply_high_confidence: preferences.autofix.apply_high_confidence,
+            max_file_bytes: preferences.autofix.max_file_bytes,
+            max_proposals: preferences.autofix.max_proposals,
+        };
         let mut app = Self {
-            image_cell_pixels: crate::graphics::DEFAULT_CELL_PIXELS,
-            graphics: crate::graphics::GraphicsState::default(),
+            image_cell_pixels: crate::graphics::parse_cell_pixels(
+                &preferences.editor.cell_pixels,
+            )
+            .unwrap_or(crate::graphics::DEFAULT_CELL_PIXELS),
+            graphics,
             editors: Vec::new(),
             active: 0,
             explorer: Explorer::new(root.clone()),
@@ -620,15 +639,15 @@ impl App {
                 whitespace: saved.whitespace,
                 indent_guides: saved.indent_guides,
                 line_numbers: saved.line_numbers,
-                nerd_font,
+                nerd_font: nerd_font || saved.nerd_font,
                 word_wrap: saved.word_wrap,
                 toolbar: saved.toolbar,
-                force_compact: false,
+                force_compact: saved.mobile,
             },
             skills: crate::skills::discover(&root, &preferences.disabled_skills),
             preferences,
             management: Management::default(),
-            autofix: crate::autofix::Policy::default(),
+            autofix,
             automation: Automation::default(),
             compact: false,
             mods: StickyMods::default(),
@@ -1961,6 +1980,7 @@ impl App {
                     &self.preferences.agent.model,
                     &self.preferences.agent.embedding_model,
                     &self.preferences.agent.onnx,
+                    &self.preferences.agent.python_command,
                     || cancel.load(std::sync::atomic::Ordering::SeqCst),
                     |_| {},
                 ) {

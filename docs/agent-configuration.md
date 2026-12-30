@@ -44,6 +44,56 @@
 
 Full runtime reference: [local-inference.md](local-inference.md).
 
+## Everything is configurable in the app
+
+Every persisted configuration value is viewable and editable inside
+termed — no settings-JSON, CLI or environment edit is required:
+
+- **Settings** (top level): color theme, minimap, whitespace, indent
+  guides, line numbers, word wrap, touch toolbar, Nerd Font icons,
+  mobile layout, truecolor, image DPI scale, image protocol, cell-pixel
+  override, search result limit, search binary skipping, disabled
+  skills, the unattended-fix policy (enabled, apply-high-confidence,
+  max file bytes, max proposals) and the AG-UI server port.
+- **Settings → AI agent configuration**: every `agent.*` leaf, including
+  the full `agent.onnx` runtime/sampling/embedding surface, every
+  `agent.onnx.memory` hack, every `agent.retrieval` field, the plugin
+  allow/deny lists, shell and Python commands, the Jev endpoint and the
+  auto-allow/block risk thresholds. The same rows edit each sub-agent
+  profile under **Settings → Sub-agents** (backend and custom command
+  stay primary-only).
+- Lists are comma-separated; empty clears an optional value back to its
+  default (device ID, seed, AG-UI port). A single space in an embedding
+  prefix forces no prefix. Invalid values are rejected by validation
+  with the previous value kept.
+
+A coverage test (`every_config_leaf_has_a_management_ui_field`) walks the
+serialized settings tree and fails if any leaf lacks a UI row, so new
+configuration fields cannot silently ship without one. The only
+exceptions, by design:
+
+- `version` — the settings schema version, written by migration.
+- `agent.inherited_instructions` — runtime-only ancestor rules derived
+  during delegation; never persisted, and editing them would let a
+  worker widen beyond its parent.
+- `sub_agents[].id` — the profile identity chosen at creation; the
+  display name is editable instead.
+- Secrets are never stored in settings: the API key is referenced by
+  environment-variable *name* (`api_key_env`), and the Jev key is
+  environment-only (`TERMED_JEV_API_KEY`).
+
+CLI flags and `TERMED_*` environment variables remain as startup
+overrides (for example `--dpi`/`TERMED_DPI`, `TERMED_IMAGE_PROTOCOL`,
+`TERMED_CELL_PIXELS`, `--nerd-font`, `--mobile`, `--agui-port`,
+`TERMED_SHELL`, `TERMED_PYTHON`, `TERMED_JEV_URL`,
+`TERMED_AUTO_ALLOW=0`, and the `--onnx-*` flags); each one overrides the
+persisted value it names, and the persisted value is what the settings
+UI edits. Process-mode flags (`--local-serve`, `--local-prefetch`,
+`--local-model`, `--local-port`, `--list-themes`, `--list-languages`)
+select what a single invocation does rather than configuring the app,
+so they stay CLI-only; the in-app equivalents are the local endpoint,
+model and embedding-model settings.
+
 ## Minimal Example
 
 ```json

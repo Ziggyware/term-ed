@@ -85,56 +85,116 @@ pub struct Hit {
     pub lexical: f32,
 }
 
+/// Per-file chunk ceiling: one pathological file must not flood the
+/// index build (the index-level fair truncation runs afterwards).
+pub const MAX_CHUNKS_PER_FILE: usize = 8192;
+/// Total text budget for one workspace collection pass.
+pub const MAX_COLLECTED_BYTES: usize = 64 * 1024 * 1024;
+/// Persisted-index load ceiling; a larger file is ignored and rebuilt.
+pub const MAX_PERSISTED_INDEX_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Split a file into embeddable chunks at line boundaries, preferring to
 /// break after a blank line or a closing brace so a chunk is usually one
 /// item. Consecutive chunks overlap by `chunk_overlap_lines` so a definition
 /// split across a boundary is still retrievable whole.
+///
+/// Forward progress is guaranteed for every input: a single line longer
+/// than `chunk_bytes` (minified/generated code) is split into
+/// byte-bounded pieces at char boundaries, and the overlap restart is
+/// trimmed from the front until the next piece fits alongside it. The
+/// previous implementation rebuilt the overlap including the over-long
+/// line and retried the same line forever, doubling the chunk vector
+/// until allocation aborted (10 GiB on a real workspace).
 pub fn chunk_file_with(path: &Path, text: &str, config: &RetrievalConfig) -> Vec<Chunk> {
     let max_bytes = config.chunk_bytes.max(200);
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut out = Vec::new();
-    let mut start = 0usize;
+    // Segments are whole lines, except over-long lines split into
+    // max_bytes pieces; every segment therefore fits in an empty chunk.
+    let mut segments: Vec<(usize, &str)> = Vec::new();
+    for (line_no, line) in text.split('\n').enumerate() {
+        if line.len() <= max_bytes {
+            segments.push((line_no, line));
+        } else {
+            let mut rest = line;
+            while rest.len() > max_bytes {
+                let mut cut = max_bytes;
+                while !rest.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                let (piece, tail) = rest.split_at(cut);
+                segments.push((line_no, piece));
+                rest = tail;
+            }
+            if !rest.is_empty() {
+                segments.push((line_no, rest));
+            }
+        }
+    }
+    let mut out: Vec<Chunk> = Vec::new();
+    let mut start = 0usize; // segment index where `current` begins
     let mut current = String::new();
     let mut i = 0usize;
-    while i < lines.len() {
-        let line = lines[i];
-        let natural = line.trim().is_empty() || line.trim_end().ends_with('}');
-        if !current.is_empty() && current.len() + line.len() + 1 > max_bytes {
-            out.push(Chunk::new(
-                path,
-                start,
-                i.saturating_sub(1),
-                std::mem::take(&mut current),
-            ));
-            // Overlap: restart a few lines before the boundary.
-            let overlap = config.chunk_overlap_lines.min(i - start);
-            start = i - overlap;
-            for prev in &lines[start..i] {
-                current.push_str(prev);
-                current.push('\n');
-            }
-            continue;
+    // Rebuild `current` from the overlap segments before `next`, dropping
+    // from the front until `next` fits alongside (or nothing remains).
+    fn overlap(
+        segments: &[(usize, &str)],
+        from: usize,
+        next: usize,
+        next_len: usize,
+        max_bytes: usize,
+    ) -> (usize, String) {
+        let mut start = from;
+        let mut len: usize = segments[start..next]
+            .iter()
+            .map(|(_, seg)| seg.len() + 1)
+            .sum();
+        while start < next && len + next_len + 1 > max_bytes {
+            len -= segments[start].1.len() + 1;
+            start += 1;
         }
-        current.push_str(line);
-        if i + 1 < lines.len() {
+        let mut current = String::new();
+        for (_, seg) in &segments[start..next] {
+            current.push_str(seg);
             current.push('\n');
         }
-        if natural && current.len() > max_bytes / 2 {
-            out.push(Chunk::new(path, start, i, std::mem::take(&mut current)));
-            let overlap = config.chunk_overlap_lines.min(i + 1 - start);
-            start = i + 1 - overlap;
-            for prev in &lines[start..=i] {
-                current.push_str(prev);
-                current.push('\n');
-            }
+        (start, current)
+    }
+    while i < segments.len() && out.len() < MAX_CHUNKS_PER_FILE {
+        let (line_no, seg) = segments[i];
+        let natural = seg.trim().is_empty() || seg.trim_end().ends_with('}');
+        if !current.is_empty() && current.len() + seg.len() + 1 > max_bytes {
+            out.push(Chunk::new(
+                path,
+                segments[start].0,
+                segments[i - 1].0,
+                std::mem::take(&mut current),
+            ));
+            let from = i - config.chunk_overlap_lines.min(i - start);
+            (start, current) = overlap(&segments, from, i, seg.len(), max_bytes);
+            // Fall through and consume segment i: the trimmed overlap
+            // plus this segment always fits, so i always advances.
+        }
+        current.push_str(seg);
+        if i + 1 < segments.len() {
+            current.push('\n');
+        }
+        if natural && current.len() > max_bytes / 2 && i + 1 < segments.len() {
+            out.push(Chunk::new(path, segments[start].0, line_no, std::mem::take(&mut current)));
+            let from = i + 1 - config.chunk_overlap_lines.min(i + 1 - start);
+            (start, current) = overlap(
+                &segments,
+                from,
+                i + 1,
+                segments[i + 1].1.len(),
+                max_bytes,
+            );
         }
         i += 1;
     }
-    if !current.trim().is_empty() {
+    if !current.trim().is_empty() && out.len() < MAX_CHUNKS_PER_FILE {
         out.push(Chunk::new(
             path,
-            start,
-            lines.len().saturating_sub(1),
+            segments[start].0,
+            segments[segments.len() - 1].0,
             current,
         ));
     }
@@ -1351,10 +1411,14 @@ pub fn build_or_refresh(
     // Reuse persisted vectors by content hash.
     let mut cached: HashMap<u64, Vec<f32>> = HashMap::new();
     if config.persist_index {
-        if let Ok(text) = std::fs::read_to_string(index_path(workspace)) {
+        let index_file = index_path(workspace);
+        let index_size = std::fs::metadata(&index_file).map(|m| m.len()).unwrap_or(0);
+        if index_size <= MAX_PERSISTED_INDEX_BYTES
+            && let Ok(text) = std::fs::read_to_string(&index_file)
+        {
             if let Ok(persisted) = serde_json::from_str::<PersistedIndex>(&text) {
                 if persisted.version == 1 && persisted.model == model {
-                    for entry in persisted.entries {
+                    for entry in persisted.entries.into_iter().take(MAX_INDEX_CHUNKS * 2) {
                         cached.insert(entry.hash, dequantize(&entry.vector));
                     }
                 }
@@ -1528,9 +1592,10 @@ pub fn collect_workspace_files(
         "lock",
     ];
     let mut out = Vec::new();
+    let mut total_bytes = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        if out.len() >= max_files {
+        if out.len() >= max_files || total_bytes >= MAX_COLLECTED_BYTES {
             break;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1564,8 +1629,12 @@ pub fn collect_workspace_files(
             if meta.len() == 0 || meta.len() > max_bytes as u64 {
                 continue;
             }
+            if total_bytes + meta.len() as usize > MAX_COLLECTED_BYTES {
+                continue;
+            }
             if let Ok(text) = std::fs::read_to_string(&path) {
                 if !text.contains('\0') {
+                    total_bytes += text.len();
                     out.push((path, text));
                 }
             }
@@ -1734,6 +1803,65 @@ mod tests {
         assert_ne!(chunks[0].hash, chunks[1].hash);
         let again = chunk_file_with(Path::new("a.rs"), &text, &config);
         assert_eq!(chunks[0].hash, again[0].hash);
+    }
+
+    // Regression: a line longer than chunk_bytes used to make the
+    // overlap restart retry the same line forever, doubling the chunk
+    // vector until allocation aborted (10 GiB). These inputs hung/OOMed
+    // on the old code; they must terminate with bounded chunks.
+    #[test]
+    fn chunking_one_huge_line_terminates_bounded() {
+        let config = RetrievalConfig::default();
+        let mut text = "x".repeat(100 * 1024);
+        text.push_str("\nfn after() {}\n");
+        text.push_str(&"normal line\n".repeat(50));
+        let chunks = chunk_file_with(Path::new("min.js"), &text, &config);
+        assert!(!chunks.is_empty());
+        assert!(chunks.len() < 500, "chunk count {}", chunks.len());
+        for chunk in &chunks {
+            assert!(
+                chunk.text.len() <= config.chunk_bytes + 1,
+                "chunk of {} bytes exceeds budget",
+                chunk.text.len()
+            );
+        }
+        assert!(chunks.iter().any(|c| c.text.contains("fn after")));
+    }
+
+    #[test]
+    fn chunking_overlap_larger_than_chunk_terminates() {
+        let config = RetrievalConfig {
+            chunk_bytes: 200,
+            chunk_overlap_lines: 64,
+            ..Default::default()
+        };
+        let text = (0..40)
+            .map(|i| format!("line {i} with some content here"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let chunks = chunk_file_with(Path::new("a.rs"), &text, &config);
+        assert!(!chunks.is_empty() && chunks.len() < 200);
+        assert!(chunks.iter().all(|c| c.text.len() <= 201));
+    }
+
+    #[test]
+    fn chunking_all_lines_longer_than_budget_terminates() {
+        let config = RetrievalConfig::default();
+        let text = (0..20)
+            .map(|i| format!("{} {i}", "y".repeat(5000)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let chunks = chunk_file_with(Path::new("gen.rs"), &text, &config);
+        assert!(!chunks.is_empty() && chunks.len() < 500);
+        assert!(
+            chunks
+                .iter()
+                .all(|c| c.text.len() <= config.chunk_bytes + 1)
+        );
+        // Multi-byte chars split only at char boundaries.
+        let text = "é".repeat(50_000);
+        let chunks = chunk_file_with(Path::new("uni.txt"), &text, &config);
+        assert!(chunks.iter().all(|c| c.text.len() <= config.chunk_bytes + 1));
     }
 
     #[test]

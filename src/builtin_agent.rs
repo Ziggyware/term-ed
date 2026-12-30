@@ -26,9 +26,9 @@ use crate::agui::AGUIHub;
 use crate::config::{AgentConfig, CommandPolicy};
 use crate::decisions::{
     DecisionContext, DecisionEngine, ModelSelector, PermissionPolicy, PermissionVerdict,
-    default_engine,
+    default_engine, engine_for,
 };
-use crate::shell::{ShellAnalysis, analyze_command, build_shell_command};
+use crate::shell::{ShellAnalysis, analyze_command, build_shell_command_with};
 
 /// Output cap for on-device ONNX inference: small CPU models are slow, and a
 /// runaway reply should not hold the turn open for the whole task budget.
@@ -115,6 +115,21 @@ pub fn spawn_configured_with_agui(
             // Custom endpoint: discovered from /models on first use.
             w.model = String::new();
         }
+        // Persisted decision configuration: Jev endpoint and risk
+        // thresholds. TERMED_AUTO_ALLOW=0 still forces ask-always.
+        let decisions = engine_for(&options.jev_url);
+        w.policy.set_engine(decisions.clone());
+        w.decisions = decisions.clone();
+        w.model_selector = ModelSelector::new(decisions);
+        let auto_allow = if std::env::var("TERMED_AUTO_ALLOW")
+            .map(|v| v == "0")
+            .unwrap_or(false)
+        {
+            0.0
+        } else {
+            options.auto_allow_threshold
+        };
+        w.policy.set_thresholds(auto_allow, options.block_threshold);
         w.options = options;
         w.skill_context = skill_context;
         for msg in work_rx {
@@ -464,15 +479,7 @@ impl Worker {
         cancel: Arc<AtomicBool>,
     ) -> Self {
         let decisions = default_engine();
-        let auto_allow_thresh = if std::env::var("TERMED_AUTO_ALLOW")
-            .map(|v| v == "0")
-            .unwrap_or(false)
-        {
-            0.0
-        } else {
-            0.20
-        };
-        let policy = PermissionPolicy::with_thresholds(decisions.clone(), auto_allow_thresh, 0.75);
+        let policy = PermissionPolicy::with_thresholds(decisions.clone(), 0.20, 0.75);
         let model_selector = ModelSelector::new(decisions.clone());
         let agui = AGUIHub::new();
 
@@ -610,6 +617,7 @@ impl Worker {
                             &self.model,
                             &self.options.embedding_model,
                             &self.options.onnx,
+                            &self.options.python_command,
                             move || cancel.load(Ordering::SeqCst),
                             waiting,
                         ) {
@@ -1365,6 +1373,7 @@ impl Worker {
             requested,
             &self.options.embedding_model,
             &self.options.onnx,
+            &self.options.python_command,
             cancelled,
             waiting,
         ) {
@@ -1461,6 +1470,7 @@ impl Worker {
                 &self.model,
                 &self.options.embedding_model,
                 &self.options.onnx,
+                &self.options.python_command,
                 move || cancel.load(Ordering::SeqCst),
                 waiting,
             )
@@ -2642,7 +2652,7 @@ impl Worker {
                         cmd_line.push(' ');
                         cmd_line.push_str(arg);
                     }
-                    return build_shell_command(&cmd_line, &work_dir);
+                    return build_shell_command_with(&self.options.shell_command, &cmd_line, &work_dir);
                 }
             };
             cmd.current_dir(&work_dir);
@@ -2833,7 +2843,8 @@ impl Worker {
         }
         self.tool_start(id, &title, "execute", None);
         let started = Instant::now();
-        let mut process = build_shell_command(command, &self.cwd)?;
+        let mut process =
+            build_shell_command_with(&self.options.shell_command, command, &self.cwd)?;
         process
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -3003,6 +3014,7 @@ impl Worker {
                     &requested,
                     &self.options.embedding_model,
                     &self.options.onnx,
+                    &self.options.python_command,
                 ) {
                     Ok(()) => {
                         let name = crate::local_server::model_for(&requested);
@@ -3038,6 +3050,7 @@ impl Worker {
                     &wait_requested,
                     &self.options.embedding_model,
                     &self.options.onnx,
+                    &self.options.python_command,
                     move || cancel.load(Ordering::SeqCst),
                     waiting,
                 ) {

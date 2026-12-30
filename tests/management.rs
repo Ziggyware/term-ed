@@ -903,3 +903,220 @@ fn provider_field_edit_normalizes_aliases_and_related_fields() {
     let b = app(&root);
     assert!(b.agent.options.uses_local());
 }
+
+/// Every serialized configuration leaf must be editable in the management
+/// UI (registered in `management::registered_config_paths`) or explicitly
+/// allowlisted with a reason. Adding a config field without a UI row
+/// fails this test.
+#[test]
+fn every_config_leaf_has_a_management_ui_field() {
+    fn leaves(value: &serde_json::Value, prefix: &str, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    let path = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    leaves(child, &path, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                // Structural array: its element leaves are the config
+                // surface (e.g. sub_agents[].agent.* maps to agent.*).
+                if let Some(first) = items.first() {
+                    leaves(first, &format!("{prefix}[]"), out);
+                } else {
+                    out.push(prefix.to_string());
+                }
+            }
+            _ => out.push(prefix.to_string()),
+        }
+    }
+
+    let serialized = serde_json::to_value(Preferences::default()).unwrap();
+    let mut leaf_paths = Vec::new();
+    leaves(&serialized, "", &mut leaf_paths);
+    assert!(leaf_paths.len() > 100, "leaf walk found {leaf_paths:?}");
+
+    let registered = termed::management::registered_config_paths();
+    let mut seen = std::collections::HashSet::new();
+    for path in &registered {
+        assert!(seen.insert(path), "duplicate registered path {path}");
+    }
+    let allowlisted: std::collections::HashSet<&str> = termed::management::CONFIG_UI_ALLOWLIST
+        .iter()
+        .map(|(path, reason)| {
+            assert!(!reason.trim().is_empty(), "allowlist {path} needs a reason");
+            *path
+        })
+        .collect();
+
+    let mut missing = Vec::new();
+    for leaf in &leaf_paths {
+        // Sub-agent agent leaves are edited by the same agent registry.
+        let mapped = leaf
+            .strip_prefix("sub_agents[].agent.")
+            .map(|rest| format!("agent.{rest}"))
+            .unwrap_or_else(|| leaf.clone());
+        if !registered.contains(&mapped.as_str()) && !allowlisted.contains(leaf.as_str()) {
+            missing.push(leaf.clone());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "config leaves with no management UI field (add a registry row or allowlist with a reason): {missing:?}"
+    );
+
+    // Registered paths must name real leaves, so a typo cannot fake coverage.
+    let leaf_set: std::collections::HashSet<&str> = leaf_paths.iter().map(String::as_str).collect();
+    for path in &registered {
+        let exists = leaf_set.contains(path)
+            || path.strip_prefix("agent.").is_some_and(|rest| {
+                leaf_set.contains(format!("sub_agents[].agent.{rest}").as_str())
+            });
+        assert!(exists, "registered path {path} is not a config leaf");
+    }
+}
+
+fn clear_value(app: &mut App) {
+    key(app, KeyCode::Backspace);
+    key(app, KeyCode::Enter);
+}
+
+#[test]
+fn extended_agent_fields_edit_and_persist() {
+    if common::isolate("extended_agent_fields_edit_and_persist") {
+        return;
+    }
+    let root = project("extended-fields");
+    let mut a = app(&root);
+    a.run(Command::AgentSettings);
+
+    // Bool toggle (memory hack).
+    assert!(a.preferences.agent.onnx.memory.lock_weights);
+    choose(&mut a, "Memory: lock weights:");
+    assert!(!a.preferences.agent.onnx.memory.lock_weights);
+
+    // Int, float, csv.
+    choose(&mut a, "ONNX inter-op threads:");
+    type_value(&mut a, "3");
+    choose(&mut a, "Local repetition penalty:");
+    type_value(&mut a, "1.25");
+    choose(&mut a, "Plugin denylist:");
+    type_value(&mut a, "alpha, beta");
+    choose(&mut a, "Retrieval MMR lambda:");
+    type_value(&mut a, "0.5");
+    choose(&mut a, "ONNX graph optimization:");
+    type_value(&mut a, "extended");
+
+    // Option fields: set, then empty restores None.
+    choose(&mut a, "ONNX device ID:");
+    type_value(&mut a, "1");
+    assert_eq!(a.preferences.agent.onnx.device_id, Some(1));
+    choose(&mut a, "ONNX device ID:");
+    clear_value(&mut a);
+    assert_eq!(a.preferences.agent.onnx.device_id, None);
+    choose(&mut a, "Local sampling seed:");
+    type_value(&mut a, "42");
+    assert_eq!(a.preferences.agent.onnx.seed, Some(42));
+
+    // A single-space embedding prefix forces no prefix and must survive.
+    choose(&mut a, "Embedding query prefix:");
+    type_value(&mut a, " ");
+    assert_eq!(
+        a.preferences.agent.onnx.embedding_query_prefix.as_deref(),
+        Some(" ")
+    );
+
+    // Invalid values are rejected by validation, previous value kept.
+    choose(&mut a, "Local temperature:");
+    type_value(&mut a, "9");
+    assert_eq!(a.preferences.agent.onnx.temperature, 0.2);
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Input);
+    key(&mut a, KeyCode::Esc);
+
+    let saved = Preferences::load(&root).unwrap();
+    assert!(!saved.agent.onnx.memory.lock_weights);
+    assert_eq!(saved.agent.onnx.inter_threads, 3);
+    assert_eq!(saved.agent.onnx.repetition_penalty, 1.25);
+    assert_eq!(saved.agent.denied_plugins, ["alpha", "beta"]);
+    assert_eq!(saved.agent.retrieval.mmr_lambda, 0.5);
+    assert_eq!(saved.agent.onnx.graph_optimization, "extended");
+    assert_eq!(saved.agent.onnx.seed, Some(42));
+    assert_eq!(
+        saved.agent.onnx.embedding_query_prefix.as_deref(),
+        Some(" ")
+    );
+    let text = std::fs::read_to_string(user_settings_path()).unwrap();
+    assert!(text.contains("\"inter_threads\": 3"), "{text}");
+    assert!(text.contains("\"lock_weights\": false"), "{text}");
+}
+
+#[test]
+fn global_fields_edit_and_persist_without_touching_agents() {
+    if common::isolate("global_fields_edit_and_persist_without_touching_agents") {
+        return;
+    }
+    let root = project("global-fields");
+    let mut a = app(&root);
+    a.run(Command::Settings);
+
+    // Editor toggle.
+    assert!(a.preferences.editor.indent_guides);
+    choose(&mut a, "Indent guides:");
+    assert!(!a.preferences.editor.indent_guides);
+    assert!(!a.settings.indent_guides);
+
+    // Text/float/int global fields.
+    choose(&mut a, "Image DPI scale:");
+    type_value(&mut a, "1.5");
+    assert_eq!(a.preferences.editor.dpi_scale, 1.5);
+    assert_eq!(a.graphics.dpi_scale, 1.5);
+    choose(&mut a, "Search result limit:");
+    type_value(&mut a, "250");
+    assert_eq!(a.preferences.search.max_results, 250);
+    assert_eq!(a.search.options.max_results, 250);
+    choose(&mut a, "Disabled skills:");
+    type_value(&mut a, "one, two");
+    assert_eq!(a.preferences.disabled_skills, ["one", "two"]);
+
+    // Option port: set, then empty clears.
+    choose(&mut a, "AG-UI server port:");
+    type_value(&mut a, "8765");
+    assert_eq!(a.preferences.agui_port, Some(8765));
+    choose(&mut a, "AG-UI server port:");
+    clear_value(&mut a);
+    assert_eq!(a.preferences.agui_port, None);
+
+    // Global edits never write into agent or sub-agent configs.
+    assert_eq!(a.preferences.agent.onnx.inter_threads, 0);
+    let saved = Preferences::load(&root).unwrap();
+    assert!(!saved.editor.indent_guides);
+    assert_eq!(saved.editor.dpi_scale, 1.5);
+    assert_eq!(saved.search.max_results, 250);
+    assert_eq!(saved.disabled_skills, ["one", "two"]);
+}
+
+#[test]
+fn sub_agent_extended_fields_apply_to_profile_only() {
+    if common::isolate("sub_agent_extended_fields_apply_to_profile_only") {
+        return;
+    }
+    let root = project("sub-extended");
+    let mut a = app(&root);
+    a.run(Command::SubAgents);
+    choose(&mut a, "[on] Worker (worker)");
+    choose(&mut a, "ONNX inter-op threads:");
+    type_value(&mut a, "7");
+    choose(&mut a, "Memory: mmap weights:");
+    let saved = Preferences::load(&root).unwrap();
+    let worker = saved.sub_agents.iter().find(|p| p.id == "worker").unwrap();
+    assert_eq!(worker.agent.onnx.inter_threads, 7);
+    assert!(!worker.agent.onnx.memory.mmap_weights);
+    // The primary agent and global editor/search config are untouched.
+    assert_eq!(saved.agent.onnx.inter_threads, 0);
+    assert!(saved.agent.onnx.memory.mmap_weights);
+    assert!(saved.editor.minimap);
+}

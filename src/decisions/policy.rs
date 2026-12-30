@@ -34,6 +34,18 @@ impl PermissionPolicy {
         }
     }
 
+    /// Update the risk thresholds from persisted configuration.
+    pub fn set_thresholds(&mut self, auto_allow_threshold: f32, block_threshold: f32) {
+        self.auto_allow_threshold = auto_allow_threshold;
+        self.block_threshold = block_threshold;
+    }
+
+    /// Swap the decision engine (e.g. when the configured Jev endpoint
+    /// changes between worker spawns).
+    pub fn set_engine(&mut self, engine: Arc<dyn DecisionEngine>) {
+        self.engine = engine;
+    }
+
     pub fn with_thresholds(
         engine: Arc<dyn DecisionEngine>,
         auto_allow_threshold: f32,
