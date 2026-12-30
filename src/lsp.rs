@@ -142,8 +142,22 @@ pub fn find_root(path: &Path, language: &str, workspace: &Path) -> PathBuf {
 
 pub fn path_to_uri(path: &Path) -> String {
     let mut out = String::from("file://");
-    let text = path.to_string_lossy().replace('\\', "/");
-    if !text.starts_with('/') {
+    let raw = path.to_string_lossy();
+    // Windows canonicalize() yields verbatim paths (\\?\C:\... or
+    // \\?\UNC\server\share\...). Left in, the URI becomes
+    // file:////%3F/C:/... and servers reject it ("url is not a file").
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+    let text = stripped.replace('\\', "/");
+    // UNC //server/share -> file://server/share (host form), not
+    // file:////server/share.
+    let text = text.strip_prefix("//").unwrap_or(&text);
+    if !text.starts_with('/') && !stripped.starts_with(r"\\") {
         out.push('/');
     }
     for byte in text.bytes() {
