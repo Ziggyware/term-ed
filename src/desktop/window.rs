@@ -1550,24 +1550,53 @@ impl DesktopApp {
                     col(pal.accent),
                 );
             }
+            // UE-67: change markers vs the saved file, same colours and
+            // meaning as the TUI gutter (added / modified / deleted-above).
+            if line.change > 0 {
+                let color = match line.change {
+                    1 => col(pal.diff_added),
+                    2 => col(pal.diff_modified),
+                    _ => col(pal.diff_deleted),
+                };
+                if line.change == 3 {
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(10.0, 2.5)),
+                        0.0,
+                        color,
+                    );
+                } else {
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(3.0, line_h)),
+                        0.0,
+                        color,
+                    );
+                }
+            }
             if line.diag_severity > 0 {
                 let color = if line.diag_severity == 1 {
                     Color32::from_rgb(240, 100, 100)
                 } else {
                     Color32::from_rgb(240, 190, 80)
                 };
-                painter.text(
-                    Pos2::new(rect.left() + gutter_w - 12.0, y + line_h / 2.0),
-                    Align2::RIGHT_CENTER,
-                    if line.diag_severity == 1 {
-                        "✕"
-                    } else {
-                        "⚠"
-                    },
-                    FontId::proportional(11.0),
-                    color,
-                );
+                // UE-78: the diagnostics gutter/underline preferences gate
+                // desktop painting exactly as they gate the TUI.
+                if self.app.preferences.intellisense.diagnostics_gutter {
+                    painter.text(
+                        Pos2::new(rect.left() + gutter_w - 12.0, y + line_h / 2.0),
+                        Align2::RIGHT_CENTER,
+                        if line.diag_severity == 1 {
+                            "✕"
+                        } else {
+                            "⚠"
+                        },
+                        FontId::proportional(11.0),
+                        color,
+                    );
+                }
                 for (start, end, sev) in &line.diag_ranges {
+                    if !self.app.preferences.intellisense.diagnostics_underline {
+                        break;
+                    }
                     let x0 = x_of(display_col(&line.text, *start));
                     let x1 = x_of(display_col(&line.text, *end));
                     let c = if *sev == 1 {

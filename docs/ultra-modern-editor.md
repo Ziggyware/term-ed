@@ -571,3 +571,71 @@ timestamp/UUID; persist bookmarks/frecency/recent files in session
 state; sticky scroll (#3); code folding (#2); split editor groups
 (#1); SCM panel (#46); macro record/playback (#71); user keybindings
 file (#70).
+
+## UE round 4 — 20 features (2026-12-30)
+
+Selection: carry-over partials first — bookmarks/frecency/recent files
+and the UE-19/20/27/28/29 view state were all session-only, and the
+desktop gutter lacked the TUI's change markers — then navigation/
+selection essentials, encoding/wrap transforms, one git, one AI, one
+LSP item. Mix adjusted from the default because carry-overs dominated:
+6 tighten/persist, 5 parity/navigation, 6 editor-core, 1 git, 1 AI,
+1 LSP. 14 new registry commands (205 total), both palettes; UE-61..65
+are persistence and UE-67 is painting, with no command of their own.
+Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in.
+
+- UE-61 Bookmarks persist in `session.json` (restored even when files
+  are named on the command line; capped at 512).
+- UE-62 Recent files persist (this launch's opens stay first, saved
+  recents merge behind them, capped at 20).
+- UE-63 Command-palette frecency persists (usage counts keyed by
+  registry slug id; unknown ids from removed commands are dropped).
+- UE-64 View toggles persist (cursor-line highlight, relative line
+  numbers, bracket-pair highlight).
+- UE-65 Reduced motion + desktop zoom persist (zoom clamped on load).
+  Session state now also saves on quit, not only on focus loss.
+- UE-66 Clear recent files command (saves the session immediately).
+- UE-67 Desktop change-marker gutter parity: `LineView.change`
+  (added/modified/deleted-above vs the saved file) painted with the
+  same theme colours as the TUI gutter.
+- UE-68 Next change (jump between unsaved-change lines, wrapping,
+  with "change n of m" feedback; recorded in jump history).
+- UE-69 Previous change.
+- UE-70 Select paragraph (blank-line-delimited block under the caret).
+- UE-71 Select inside brackets (innermost enclosing pair, or the pair
+  the caret touches; bracket-stack scan).
+- UE-72 URL encode selection/word (RFC 3986 unreserved set kept).
+- UE-73 URL decode selection/word (validated `%XX` + UTF-8 before
+  touching the buffer; `+` reads as a space, form-style).
+- UE-74 Wrap / unwrap selection in parentheses.
+- UE-75 Wrap / unwrap selection in square brackets.
+- UE-76 Copy git remote URL (`origin`, else first remote; parsed from
+  `.git/config`, worktree `commondir` honoured, no subprocess). The
+  branch/HEAD/remote lookups now share one git-dir resolver, so the
+  status-bar branch also works in worktrees/submodules.
+- UE-77 Send file diagnostics to agent input (`file:line:col severity
+  message [source]` lines appended, panel focused, nothing sent).
+- UE-78 Toggle diagnostics gutter (flips and persists the real
+  IntelliSense preference; desktop painting now honours the gutter and
+  underline preferences exactly as the TUI does — it ignored both).
+- UE-79 Insert UTC timestamp (ISO-8601 `...Z` at the caret, replacing
+  any selection; civil-from-days, no new dependency).
+- UE-80 Insert UUID (version-4; `/dev/urandom` entropy where present).
+
+Partials (honest): persistence rides the existing `restore_session`
+preference and per-workspace session file (one workspace's state at a
+time, as before); select-inside-brackets does not skip brackets inside
+strings/comments; URL decode treats `+` as a space; the UUID fallback
+on platforms without `/dev/urandom` (Windows) is time/pid/counter
+seeded — unique, not cryptographic. Still partial from before:
+image/archive preview painting, desktop soft-wrap rendering, explorer
+read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: wrap in backticks/braces/single
+quotes; sort lines natural/numeric; align lines on `=`; delete bookmark
+from the list palette; copy diagnostics to clipboard; refresh git
+branch command; toggle diagnostics underline / semantic tokens /
+signature help commands; per-workspace session files; sticky scroll
+(#3); code folding (#2); split editor groups (#1); SCM panel (#46);
+macro record/playback (#71); user keybindings file (#70).

@@ -241,6 +241,20 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::CopyGitCommitHash,
     Command::SendSelectionToAgent,
     Command::ToggleHighContrastTheme,
+    Command::ClearRecentFiles,
+    Command::NextChange,
+    Command::PrevChange,
+    Command::SelectParagraph,
+    Command::SelectInsideBrackets,
+    Command::UrlEncodeSelection,
+    Command::UrlDecodeSelection,
+    Command::WrapSelectionInParentheses,
+    Command::WrapSelectionInBrackets,
+    Command::CopyGitRemoteUrl,
+    Command::SendDiagnosticsToAgent,
+    Command::ToggleDiagnosticsGutter,
+    Command::InsertTimestamp,
+    Command::InsertUuid,
 ];
 
 /// Stable slug id for a command. Exhaustive on purpose: a new variant
@@ -438,6 +452,20 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::CopyGitCommitHash => "copy-git-commit-hash",
         Command::SendSelectionToAgent => "send-selection-to-agent",
         Command::ToggleHighContrastTheme => "toggle-high-contrast-theme",
+        Command::ClearRecentFiles => "clear-recent-files",
+        Command::NextChange => "next-change",
+        Command::PrevChange => "previous-change",
+        Command::SelectParagraph => "select-paragraph",
+        Command::SelectInsideBrackets => "select-inside-brackets",
+        Command::UrlEncodeSelection => "url-encode-selection",
+        Command::UrlDecodeSelection => "url-decode-selection",
+        Command::WrapSelectionInParentheses => "wrap-selection-in-parentheses",
+        Command::WrapSelectionInBrackets => "wrap-selection-in-brackets",
+        Command::CopyGitRemoteUrl => "copy-git-remote-url",
+        Command::SendDiagnosticsToAgent => "send-diagnostics-to-agent",
+        Command::ToggleDiagnosticsGutter => "toggle-diagnostics-gutter",
+        Command::InsertTimestamp => "insert-timestamp",
+        Command::InsertUuid => "insert-uuid",
     }
 }
 

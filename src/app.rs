@@ -2466,6 +2466,61 @@ impl App {
                 }
                 self.persist_editor_preferences();
             }
+            // ---- UE round 4 (UE-61..UE-80) ----
+            ClearRecentFiles => {
+                let n = self.recent_files.len();
+                self.recent_files.clear();
+                self.save_session();
+                self.toast(
+                    if n == 0 {
+                        "Recent files already empty".to_owned()
+                    } else {
+                        format!("Cleared {n} recent file(s)")
+                    },
+                    ToastKind::Info,
+                );
+            }
+            NextChange => self.goto_change(true),
+            PrevChange => self.goto_change(false),
+            SelectParagraph => self.select_paragraph(),
+            SelectInsideBrackets => self.select_inside_brackets(),
+            UrlEncodeSelection => self.url_selection(true),
+            UrlDecodeSelection => self.url_selection(false),
+            WrapSelectionInParentheses => {
+                self.wrap_selection("Parentheses", '(', ')');
+            }
+            WrapSelectionInBrackets => {
+                self.wrap_selection("Brackets", '[', ']');
+            }
+            CopyGitRemoteUrl => match git_remote_url(&self.explorer.root) {
+                Some(url) => {
+                    self.clipboard.set(url.clone(), false);
+                    self.toast(format!("Copied remote {url}"), ToastKind::Success);
+                }
+                None => self.toast("No git remote found for this workspace", ToastKind::Info),
+            },
+            SendDiagnosticsToAgent => self.send_diagnostics_to_agent(),
+            ToggleDiagnosticsGutter => {
+                self.preferences.intellisense.diagnostics_gutter =
+                    !self.preferences.intellisense.diagnostics_gutter;
+                let on = self.preferences.intellisense.diagnostics_gutter;
+                let prefs = self.preferences.clone();
+                match self.save_preferences(prefs) {
+                    Ok(()) => self.toast(
+                        format!("Diagnostics gutter {}", if on { "on" } else { "off" }),
+                        ToastKind::Info,
+                    ),
+                    Err(e) => self.toast(
+                        format!(
+                            "Diagnostics gutter {} (not saved: {e:#})",
+                            if on { "on" } else { "off" }
+                        ),
+                        ToastKind::Error,
+                    ),
+                }
+            }
+            InsertTimestamp => self.insert_at_caret(&utc_timestamp_now(), "Inserted UTC timestamp"),
+            InsertUuid => self.insert_at_caret(&new_uuid_v4(), "Inserted UUID"),
         }
         if matches!(
             cmd,
@@ -4135,6 +4190,237 @@ impl App {
         );
     }
 
+    // ---- UE round 4 helpers (UE-61..UE-80) ----
+
+    /// UE-68/69: jump to the next/previous line that differs from the
+    /// saved file (the same change markers both gutters paint), wrapping
+    /// around the document.
+    fn goto_change(&mut self, forward: bool) {
+        let (cur, changed) = match self.editor_mut() {
+            Some(e) => {
+                let cur = e.cursor().0;
+                let changed: Vec<usize> = e
+                    .line_changes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| **c != crate::editor::LineChange::None)
+                    .map(|(i, _)| i)
+                    .collect();
+                (cur, changed)
+            }
+            None => return,
+        };
+        if changed.is_empty() {
+            self.toast("No unsaved changes in this file", ToastKind::Info);
+            return;
+        }
+        let target = if forward {
+            changed
+                .iter()
+                .copied()
+                .find(|l| *l > cur)
+                .unwrap_or(changed[0])
+        } else {
+            changed
+                .iter()
+                .rev()
+                .copied()
+                .find(|l| *l < cur)
+                .unwrap_or(*changed.last().unwrap())
+        };
+        self.record_nav();
+        if let Some(e) = self.editor_mut() {
+            e.goto_line(target);
+            e.scroll_into_view();
+        }
+        self.focus = Focus::Editor;
+        self.toast(
+            format!(
+                "Change {} of {} — line {}",
+                changed.iter().position(|l| *l == target).unwrap_or(0) + 1,
+                changed.len(),
+                target + 1
+            ),
+            ToastKind::Info,
+        );
+    }
+
+    /// UE-70: select the blank-line-delimited paragraph under the caret.
+    fn select_paragraph(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        let total = e.doc.len_lines();
+        let cur = e.cursor().0.min(total.saturating_sub(1));
+        if e.doc.line_str(cur).trim().is_empty() {
+            self.toast("Put the cursor inside a paragraph first", ToastKind::Info);
+            return;
+        }
+        let mut top = cur;
+        while top > 0 && !e.doc.line_str(top - 1).trim().is_empty() {
+            top -= 1;
+        }
+        let mut bottom = cur;
+        while bottom + 1 < total && !e.doc.line_str(bottom + 1).trim().is_empty() {
+            bottom += 1;
+        }
+        let start = e.doc.idx(top, 0);
+        let end = e.doc.idx(bottom, e.doc.line_len(bottom));
+        e.sel = Selection::new(start, end);
+        e.scroll_into_view();
+    }
+
+    /// UE-71: select the contents of the innermost bracket pair around
+    /// the caret (or the pair the caret touches). The scan is bracket-
+    /// stack based and does not skip brackets inside strings/comments.
+    fn select_inside_brackets(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        let head = e.sel.head;
+        let chars: Vec<char> = e.doc.rope.chars().collect();
+        let pairs = bracket_pairs(&chars);
+        let touching = pairs
+            .iter()
+            .copied()
+            .find(|(open, close)| *open == head || *close == head || *close + 1 == head);
+        let enclosing = pairs
+            .iter()
+            .copied()
+            .filter(|(open, close)| *open < head && head <= *close)
+            .min_by_key(|(open, close)| close - open);
+        match touching.or(enclosing) {
+            Some((open, close)) if close > open + 1 => {
+                e.sel = Selection::new(open + 1, close);
+                e.scroll_into_view();
+            }
+            Some(_) => self.toast("Nothing inside those brackets", ToastKind::Info),
+            None => self.toast("No enclosing brackets here", ToastKind::Info),
+        }
+    }
+
+    /// UE-72/73: percent-encode/decode the selection (or word at caret).
+    /// Decode validates first (`%XX` hex + UTF-8; `+` reads as a space,
+    /// form-style) so bad input never mangles the buffer.
+    fn url_selection(&mut self, encode: bool) {
+        if !encode {
+            let probe = self.editor().and_then(|e| {
+                if e.sel.is_empty() {
+                    e.word_at(e.sel.head)
+                        .map(|(a, b)| e.doc.rope.slice(a..b).to_string())
+                } else {
+                    Some(e.selected_text())
+                }
+            });
+            match probe {
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+                Some(text) if url_decode(&text).is_none() => {
+                    self.toast(
+                        "Selection is not valid percent-encoded UTF-8",
+                        ToastKind::Error,
+                    );
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+        self.transform_selection_text(
+            if encode { "URL encoded" } else { "URL decoded" },
+            move |t| {
+                if encode {
+                    url_encode(t)
+                } else {
+                    url_decode(t).unwrap_or_else(|| t.to_owned())
+                }
+            },
+        );
+    }
+
+    /// UE-74/75: wrap the selection (or word) in a bracket pair, or
+    /// unwrap it when it already carries that pair.
+    fn wrap_selection(&mut self, label: &str, open: char, close: char) {
+        self.transform_selection_text(label, move |t| {
+            let inner = t.strip_prefix(open).and_then(|s| s.strip_suffix(close));
+            match inner {
+                Some(inner) if t.chars().count() >= 2 => inner.to_owned(),
+                _ => format!("{open}{t}{close}"),
+            }
+        });
+    }
+
+    /// UE-77: append the active file's diagnostics to the agent input
+    /// (file:line:col severity message), then focus the panel. Nothing
+    /// is sent — the user still types the question and presses Enter.
+    fn send_diagnostics_to_agent(&mut self) {
+        let Some(e) = self.editor() else {
+            self.toast("Open a file first", ToastKind::Info);
+            return;
+        };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast(
+                "Save the file first — diagnostics are per path",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let diags = self.lsp.diagnostics_for(&path).to_vec();
+        if diags.is_empty() {
+            self.toast("No diagnostics in this file", ToastKind::Info);
+            return;
+        }
+        let rel = crate::search::relative(&self.explorer.root, &path);
+        let mut block = format!("Diagnostics in {rel} ({}):\n", diags.len());
+        for d in &diags {
+            let label = match d.severity {
+                1 => "ERROR",
+                2 => "WARN",
+                3 => "INFO",
+                _ => "HINT",
+            };
+            block.push_str(&format!(
+                "- {label} {}:{}:{} {}{}\n",
+                rel,
+                d.line + 1,
+                d.col + 1,
+                d.message.lines().next().unwrap_or(""),
+                if d.source.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", d.source)
+                }
+            ));
+        }
+        if !self.agent.input.is_empty() && !self.agent.input.ends_with('\n') {
+            self.agent.input.push('\n');
+        }
+        self.agent.input.push_str(&block);
+        self.agent.cursor = self.agent.input.chars().count();
+        self.show_agent = true;
+        self.agent_expanded = false;
+        self.focus = Focus::Agent;
+        self.toast(
+            format!(
+                "{} diagnostic(s) added to agent input — type your question",
+                diags.len()
+            ),
+            ToastKind::Success,
+        );
+    }
+
+    /// UE-79/80: insert generated text at the caret, replacing any
+    /// selection; the caret lands after the inserted text.
+    fn insert_at_caret(&mut self, text: &str, label: &str) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let (start, end) = (e.sel.start(), e.sel.end());
+        e.replace_range(start, end, text);
+        e.sel = Selection::caret(start + text.chars().count());
+        e.scroll_into_view();
+        self.toast(label.to_owned(), ToastKind::Success);
+    }
+
     fn transform_lines(&mut self, dedupe: bool) {
         let Some(e) = self.editor_mut() else { return };
         let text = e.doc.rope.to_string();
@@ -4330,6 +4616,9 @@ impl App {
             PendingClose::Quit => {
                 self.cancel_automation();
                 self.agent.stop();
+                // UE-61..UE-65: persist session state on quit, not only
+                // on focus loss.
+                self.save_session();
                 self.quit = true;
             }
             PendingClose::Tab(i) => {
@@ -7855,73 +8144,275 @@ fn byte_at(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
-/// UE-58: full HEAD commit hash, read straight from `.git` (loose ref,
-/// packed-refs, detached HEAD, and `gitdir:` worktree files) — no git
-/// subprocess, matching `git_branch` below.
-fn git_head_hash(root: &Path) -> Option<String> {
+/// UE round 4 free helpers (UE-71..UE-80).
+
+/// All matched bracket pairs in `chars` as (open, close) char indices,
+/// via a stack; mismatched closers are ignored.
+fn bracket_pairs(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut pairs = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        match c {
+            '(' | '[' | '{' => stack.push((*c, i)),
+            ')' | ']' | '}' => {
+                let want = match c {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if let Some(pos) = stack.iter().rposition(|(o, _)| *o == want) {
+                    let (_, open) = stack.remove(pos);
+                    pairs.push((open, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs
+}
+
+/// UE-72: percent-encode everything outside the RFC 3986 unreserved set.
+fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// UE-73: percent-decode (`+` = space, form-style); `None` on a bad
+/// escape or non-UTF-8 result.
+fn url_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hi = char::from(*bytes.get(i + 1)?).to_digit(16)?;
+                let lo = char::from(*bytes.get(i + 2)?).to_digit(16)?;
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
+/// the civil-from-days algorithm — no chrono dependency.
+fn format_unix_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+fn utc_timestamp_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_unix_utc(secs)
+}
+
+/// UE-80: a version-4 UUID. Entropy from `/dev/urandom` where present;
+/// elsewhere a xorshift seeded from time, pid and a counter (unique,
+/// not cryptographic — labelled as such in the ledger).
+fn new_uuid_v4() -> String {
+    let mut bytes = [0u8; 16];
+    let filled = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| {
+            use std::io::Read as _;
+            f.read_exact(&mut bytes)
+        })
+        .is_ok();
+    if !filled {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut state = nanos
+            ^ (u64::from(std::process::id()) << 32)
+            ^ COUNTER.fetch_add(0x9E37_79B9_7F4A_7C15, std::sync::atomic::Ordering::Relaxed);
+        if state == 0 {
+            state = 0x2545_F491_4F6C_DD1D;
+        }
+        for chunk in bytes.chunks_mut(8) {
+            // xorshift64*
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            let v = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            chunk.copy_from_slice(&v.to_le_bytes()[..chunk.len()]);
+        }
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    )
+}
+
+/// The real git dir for `root` or any parent: `.git` directory, or the
+/// `gitdir:` file a worktree/submodule leaves behind. Shared by the
+/// branch, HEAD-hash and remote lookups so they cannot drift.
+fn git_dir_for(root: &Path) -> Option<PathBuf> {
     let mut dir = Some(root);
     while let Some(d) = dir {
         let dot = d.join(".git");
-        let git_dir = if dot.is_dir() {
-            Some(dot)
-        } else if dot.is_file() {
-            // Worktree/submodule: ".git" is a file naming the real git dir.
-            std::fs::read_to_string(&dot)
-                .ok()
-                .and_then(|s| s.trim().strip_prefix("gitdir:").map(|p| d.join(p.trim())))
-        } else {
-            None
-        };
-        if let Some(git_dir) = git_dir {
-            let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-            let head = head.trim();
-            let is_hash = |s: &str| s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit());
-            if is_hash(head) {
-                return Some(head.to_owned());
-            }
-            let refname = head.strip_prefix("ref:")?.trim();
-            if let Ok(s) = std::fs::read_to_string(git_dir.join(refname)) {
-                let s = s.trim();
-                if is_hash(s) {
-                    return Some(s.to_owned());
-                }
-            }
-            // Packed refs live in the common dir; for a plain repo that
-            // is the git dir itself.
-            let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
-            for line in packed.lines() {
-                let line = line.trim();
-                if line.starts_with('#') || line.starts_with('^') {
-                    continue;
-                }
-                if let Some((hash, name)) = line.split_once(' ')
-                    && name.trim() == refname
-                    && is_hash(hash.trim())
-                {
-                    return Some(hash.trim().to_owned());
-                }
-            }
-            return None;
+        if dot.is_dir() {
+            return Some(dot);
+        }
+        if dot.is_file()
+            && let Ok(s) = std::fs::read_to_string(&dot)
+            && let Some(p) = s.trim().strip_prefix("gitdir:")
+        {
+            let p = Path::new(p.trim());
+            return Some(if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                d.join(p)
+            });
         }
         dir = d.parent();
     }
     None
 }
 
-fn git_branch(root: &Path) -> Option<String> {
-    let mut dir = Some(root);
-    while let Some(d) = dir {
-        let head = d.join(".git").join("HEAD");
-        if let Ok(s) = std::fs::read_to_string(&head) {
-            let s = s.trim();
-            return Some(match s.strip_prefix("ref: refs/heads/") {
-                Some(b) => b.to_string(),
-                None => s.chars().take(8).collect(),
-            });
+/// UE-58: full HEAD commit hash, read straight from `.git` (loose ref,
+/// packed-refs, detached HEAD, worktrees) — no git subprocess.
+fn git_head_hash(root: &Path) -> Option<String> {
+    let git_dir = git_dir_for(root)?;
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let is_hash = |s: &str| s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit());
+    if is_hash(head) {
+        return Some(head.to_owned());
+    }
+    let refname = head.strip_prefix("ref:")?.trim();
+    if let Ok(s) = std::fs::read_to_string(git_dir.join(refname)) {
+        let s = s.trim();
+        if is_hash(s) {
+            return Some(s.to_owned());
         }
-        dir = d.parent();
+    }
+    // Packed refs live in the common dir; for a plain repo that is the
+    // git dir itself. Worktrees name it in `commondir`.
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map(|s| {
+            let p = Path::new(s.trim());
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                git_dir.join(p)
+            }
+        })
+        .unwrap_or_else(|_| git_dir.clone());
+    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+    for line in packed.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with('^') {
+            continue;
+        }
+        if let Some((hash, name)) = line.split_once(' ')
+            && name.trim() == refname
+            && is_hash(hash.trim())
+        {
+            return Some(hash.trim().to_owned());
+        }
     }
     None
+}
+
+fn git_branch(root: &Path) -> Option<String> {
+    let git_dir = git_dir_for(root)?;
+    let s = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let s = s.trim();
+    Some(match s.strip_prefix("ref: refs/heads/") {
+        Some(b) => b.to_string(),
+        None => s.chars().take(8).collect(),
+    })
+}
+
+/// UE-76: the `origin` remote URL (first remote when there is no
+/// origin), parsed from `.git/config` — no git subprocess. Worktrees
+/// keep config in the common dir.
+fn git_remote_url(root: &Path) -> Option<String> {
+    let git_dir = git_dir_for(root)?;
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map(|s| {
+            let p = Path::new(s.trim());
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                git_dir.join(p)
+            }
+        })
+        .unwrap_or_else(|_| git_dir.clone());
+    let config = std::fs::read_to_string(common.join("config"))
+        .or_else(|_| std::fs::read_to_string(git_dir.join("config")))
+        .ok()?;
+    let mut section = String::new();
+    let mut first: Option<String> = None;
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.to_owned();
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim() == "url"
+            && section.starts_with("[remote")
+        {
+            let url = value.trim().to_owned();
+            if section.contains("\"origin\"") {
+                return Some(url);
+            }
+            first.get_or_insert(url);
+        }
+    }
+    first
 }
 
 impl App {
@@ -7967,10 +8458,34 @@ impl App {
                 }))
             })
             .collect();
+        // UE-61..UE-65: bookmarks, recent files, command frecency,
+        // view toggles and reduced-motion/zoom ride along in the same
+        // crash-safe session file (they were session-only before).
+        let bookmarks: Vec<Value> = self
+            .bookmarks
+            .iter()
+            .take(512)
+            .map(|(path, line)| json!({ "path": path.to_string_lossy(), "line": line }))
+            .collect();
+        let usage: serde_json::Map<String, Value> = self
+            .command_usage
+            .iter()
+            .map(|(id, n)| (id.to_string(), json!(n)))
+            .collect();
         let body = json!({
             "root": self.explorer.root.to_string_lossy(),
             "active": self.active,
             "files": files,
+            "bookmarks": bookmarks,
+            "recent_files": self.recent_files,
+            "command_usage": usage,
+            "view": {
+                "cursor_line_highlight": self.cursor_line_highlight,
+                "relative_line_numbers": self.relative_line_numbers,
+                "bracket_pair_highlight": self.bracket_pair_highlight,
+                "reduced_motion": self.reduced_motion,
+                "zoom": self.zoom,
+            },
         });
         let path = self.session_path();
         if let Some(parent) = path.parent() {
@@ -7983,7 +8498,7 @@ impl App {
     }
 
     pub(crate) fn restore_session(&mut self) {
-        if !self.preferences.editor.restore_session || !self.editors.is_empty() {
+        if !self.preferences.editor.restore_session {
             return;
         }
         let Ok(text) = std::fs::read_to_string(self.session_path()) else {
@@ -7993,6 +8508,65 @@ impl App {
             return;
         };
         if body["root"].as_str() != Some(self.explorer.root.to_string_lossy().as_ref()) {
+            return;
+        }
+        // UE-61..UE-65 state restores even when files were named on the
+        // command line; only the open-file list is skipped then.
+        if let Some(items) = body["bookmarks"].as_array() {
+            self.bookmarks = items
+                .iter()
+                .take(512)
+                .filter_map(|b| {
+                    Some((
+                        PathBuf::from(b["path"].as_str()?),
+                        b["line"].as_u64().unwrap_or(0) as usize,
+                    ))
+                })
+                .collect();
+        }
+        if let Some(items) = body["recent_files"].as_array() {
+            // Files opened this launch stay first; saved recents follow.
+            let mut merged = self.recent_files.clone();
+            for item in items.iter().filter_map(Value::as_str) {
+                if !merged.iter().any(|f| f == item) {
+                    merged.push(item.to_owned());
+                }
+            }
+            merged.truncate(20);
+            self.recent_files = merged;
+        }
+        if let Some(usage) = body["command_usage"].as_object() {
+            for (id, n) in usage {
+                // Keys must be the registry's &'static str ids; unknown
+                // ids (removed commands) are dropped, never leaked.
+                if let Some(cmd) = crate::core::registry::ALL_COMMANDS
+                    .iter()
+                    .find(|c| crate::core::registry::command_id(**c) == id.as_str())
+                {
+                    self.command_usage.insert(
+                        crate::core::registry::command_id(*cmd),
+                        n.as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+                    );
+                }
+            }
+        }
+        let view = &body["view"];
+        if let Some(v) = view["cursor_line_highlight"].as_bool() {
+            self.cursor_line_highlight = v;
+        }
+        if let Some(v) = view["relative_line_numbers"].as_bool() {
+            self.relative_line_numbers = v;
+        }
+        if let Some(v) = view["bracket_pair_highlight"].as_bool() {
+            self.bracket_pair_highlight = v;
+        }
+        if let Some(v) = view["reduced_motion"].as_bool() {
+            self.reduced_motion = v;
+        }
+        if let Some(v) = view["zoom"].as_f64() {
+            self.zoom = (v as f32).clamp(0.5, 2.5);
+        }
+        if !self.editors.is_empty() {
             return;
         }
         let Some(files) = body["files"].as_array() else {
@@ -8017,8 +8591,10 @@ impl App {
                 e.scroll_line = file["scroll"].as_u64().unwrap_or(0) as usize;
             }
         }
-        if let Some(active) = body["active"].as_u64() {
-            self.active = (active as usize).min(self.editors.len().saturating_sub(1));
+        if let Some(active) = body["active"].as_u64()
+            && !self.editors.is_empty()
+        {
+            self.active = (active as usize).min(self.editors.len() - 1);
         }
     }
 
@@ -8431,6 +9007,91 @@ mod ue_tests {
         app.run(Command::SendSelectionToAgent);
         assert!(app.agent.input.contains("let x = 1;"));
         assert!(app.show_agent);
+    }
+
+    #[test]
+    fn ue4_url_wrap_and_insert() {
+        let mut app = app_with("a b&c");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::UrlEncodeSelection);
+        assert_eq!(text(&app), "a%20b%26c");
+        app.editors[0].sel = Selection::new(0, 9);
+        app.run(Command::UrlDecodeSelection);
+        assert_eq!(text(&app), "a b&c");
+        // Invalid percent escape leaves the buffer untouched.
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::WrapSelectionInParentheses);
+        assert_eq!(text(&app), "(a b&c)");
+        app.editors[0].sel = Selection::new(0, 7);
+        app.run(Command::WrapSelectionInParentheses);
+        assert_eq!(text(&app), "a b&c");
+        app.editors[0].sel = Selection::new(0, 5);
+        app.run(Command::WrapSelectionInBrackets);
+        assert_eq!(text(&app), "[a b&c]");
+        assert_eq!(url_decode("%zz"), None);
+        assert_eq!(url_decode("a+b").as_deref(), Some("a b"));
+    }
+
+    #[test]
+    fn ue4_select_paragraph_and_inside_brackets() {
+        let mut app = app_with("one\ntwo\n\nfn f(x) { g(y) }");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::SelectParagraph);
+        assert_eq!(app.editor().unwrap().selected_text(), "one\ntwo");
+        let pos = text(&app).find('y').unwrap();
+        app.editors[0].sel = Selection::caret(pos);
+        app.run(Command::SelectInsideBrackets);
+        assert_eq!(app.editor().unwrap().selected_text(), "y");
+        let pos = text(&app).find('x').unwrap();
+        app.editors[0].sel = Selection::caret(pos);
+        app.run(Command::SelectInsideBrackets);
+        assert_eq!(app.editor().unwrap().selected_text(), "x");
+    }
+
+    #[test]
+    fn ue4_timestamp_uuid_and_clear_recents() {
+        assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_unix_utc(1_767_225_600), "2026-01-01T00:00:00Z");
+        let uuid = new_uuid_v4();
+        assert_eq!(uuid.len(), 36);
+        assert_eq!(uuid.as_bytes()[14], b'4');
+        assert!(matches!(uuid.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+        let mut app = app_with("x");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::InsertUuid);
+        assert_eq!(text(&app).chars().count(), 37);
+        app.recent_files = vec!["a.rs".into(), "b.rs".into()];
+        app.run(Command::ClearRecentFiles);
+        assert!(app.recent_files.is_empty());
+    }
+
+    #[test]
+    fn ue4_git_remote_parses_config() {
+        let root = std::env::temp_dir().join("termed-ue4-git-remote");
+        let git = root.join(".git");
+        let _ = std::fs::create_dir_all(&git);
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(
+            git.join("config"),
+            "[remote \"upstream\"]\n\turl = https://example.com/up.git\n[remote \"origin\"]\n\turl = https://example.com/origin.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            git_remote_url(&root).as_deref(),
+            Some("https://example.com/origin.git")
+        );
+        assert_eq!(git_branch(&root).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn ue4_goto_change_wraps() {
+        let mut app = app_with("a\nb\nc");
+        app.editors[0].doc.saved_text = "a\nB\nc".to_owned();
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::NextChange);
+        assert_eq!(app.editor().unwrap().cursor().0, 1);
+        app.run(Command::PrevChange);
+        assert_eq!(app.editor().unwrap().cursor().0, 1);
     }
 
     #[test]

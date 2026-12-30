@@ -200,6 +200,22 @@ pub enum Command {
     CopyGitCommitHash,
     SendSelectionToAgent,
     ToggleHighContrastTheme,
+    // Ultra-modern round 4 UE-61..UE-80 (UE-61..UE-65, UE-67 are
+    // persistence / painting, no command of their own).
+    ClearRecentFiles,
+    NextChange,
+    PrevChange,
+    SelectParagraph,
+    SelectInsideBrackets,
+    UrlEncodeSelection,
+    UrlDecodeSelection,
+    WrapSelectionInParentheses,
+    WrapSelectionInBrackets,
+    CopyGitRemoteUrl,
+    SendDiagnosticsToAgent,
+    ToggleDiagnosticsGutter,
+    InsertTimestamp,
+    InsertUuid,
 }
 
 pub struct CommandInfo {
@@ -396,6 +412,20 @@ cmds! {
     CopyGitCommitHash, "File: Copy Git Commit Hash", "";
     SendSelectionToAgent, "Agent: Send Selection to Agent Input", "";
     ToggleHighContrastTheme, "Preferences: Toggle High Contrast Theme", "";
+    ClearRecentFiles, "File: Clear Recent Files", "";
+    NextChange, "Go: Next Change", "";
+    PrevChange, "Go: Previous Change", "";
+    SelectParagraph, "Selection: Select Paragraph", "";
+    SelectInsideBrackets, "Selection: Select Inside Brackets", "";
+    UrlEncodeSelection, "Edit: URL Encode Selection", "";
+    UrlDecodeSelection, "Edit: URL Decode Selection", "";
+    WrapSelectionInParentheses, "Edit: Wrap / Unwrap Selection in Parentheses", "";
+    WrapSelectionInBrackets, "Edit: Wrap / Unwrap Selection in Brackets", "";
+    CopyGitRemoteUrl, "File: Copy Git Remote URL", "";
+    SendDiagnosticsToAgent, "Agent: Send File Diagnostics to Agent Input", "";
+    ToggleDiagnosticsGutter, "IntelliSense: Toggle Diagnostics Gutter", "";
+    InsertTimestamp, "Edit: Insert UTC Timestamp", "";
+    InsertUuid, "Edit: Insert UUID", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

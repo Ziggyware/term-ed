@@ -232,6 +232,10 @@ pub struct LineView {
     /// Bracket chars on this line: (char col, nesting depth) for
     /// desktop bracket-pair colorization (UE-30; TUI already paints it).
     pub brackets: Vec<(usize, usize)>,
+    /// Change vs the saved file (UE-67): 0 none, 1 added, 2 modified,
+    /// 3 deleted-above. The TUI gutter already paints these markers;
+    /// desktop now paints the same ones.
+    pub change: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -832,6 +836,16 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         Instant::now() + std::time::Duration::from_millis(8),
     );
     let cursor_line = editor.cursor().0;
+    let changes: Vec<u8> = editor
+        .line_changes()
+        .iter()
+        .map(|c| match c {
+            crate::editor::LineChange::None => 0,
+            crate::editor::LineChange::Added => 1,
+            crate::editor::LineChange::Modified => 2,
+            crate::editor::LineChange::DeletedAbove => 3,
+        })
+        .collect();
     let diags: Vec<(usize, usize, usize, u8)> = editor
         .doc
         .path
@@ -886,6 +900,7 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                     .line(line)
                     .map(|hl| hl.brackets.iter().map(|b| (b.col, b.depth)).collect())
                     .unwrap_or_default(),
+                change: changes.get(line).copied().unwrap_or(0),
             }
         })
         .collect()
