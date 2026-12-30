@@ -77,7 +77,7 @@ pub fn gradient(stops: &[Rgb], t: f64) -> Rgb {
 /// along the row while a sine highlight band races through it —
 /// the classic demoscene chrome-text sheen.
 pub fn chrome_color(tick: f64, x: usize) -> Rgb {
-    let base = gradient(CHROME_STOPS, x as f64 * 0.011 + tick * 0.021);
+    let base = gradient(&CHROME_STOPS, x as f64 * 0.011 + tick * 0.021);
     let band = 0.45 + 0.55 * (0.5 + 0.5 * (x as f64 * 0.30 - tick * 2.4).sin());
     dim_rgb(base, band)
 }
@@ -87,7 +87,7 @@ pub fn chrome_color(tick: f64, x: usize) -> Rgb {
 /// dark bronze between bands, hue drifting along the row.
 pub fn copper_color(tick: f64, x: usize, y: usize) -> Rgb {
     let v = 0.5 + 0.5 * (y as f64 * 0.55 - tick * 1.7).sin();
-    let base = gradient(COPPER_STOPS, x as f64 * 0.004 + v * 0.55);
+    let base = gradient(&COPPER_STOPS, x as f64 * 0.004 + v * 0.55);
     dim_rgb(base, 0.30 + 0.70 * v.powf(1.5))
 }
 
@@ -103,7 +103,7 @@ pub fn plasma_value(x: f64, y: f64, tick: f64) -> f64 {
 
 /// Plasma colour at (`x`, `y`, `tick`) through the luxe ramp.
 pub fn plasma_color(x: f64, y: f64, tick: f64) -> Rgb {
-    gradient(PLASMA_STOPS, plasma_value(x, y, tick))
+    gradient(&PLASMA_STOPS, plasma_value(x, y, tick))
 }
 
 fn splitmix(mut z: u64) -> u64 {

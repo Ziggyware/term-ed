@@ -440,20 +440,20 @@ fn describe_generation(health: &Value) -> String {
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let Some(gen) = health.get("generation").filter(|g| !g.is_null()) else {
+    let Some(generation) = health.get("generation").filter(|g| !g.is_null()) else {
         return format!("server health: status={status}, no generation active");
     };
-    let phase = gen.get("phase").and_then(Value::as_str).unwrap_or("?");
-    let prompt_tokens = gen
+    let phase = generation.get("phase").and_then(Value::as_str).unwrap_or("?");
+    let prompt_tokens = generation
         .get("prompt_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let generated = gen
+    let generated = generation
         .get("generated_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let elapsed = gen.get("elapsed_s").and_then(Value::as_f64).unwrap_or(0.0);
-    let in_think = gen.get("in_think").and_then(Value::as_bool).unwrap_or(false);
+    let elapsed = generation.get("elapsed_s").and_then(Value::as_f64).unwrap_or(0.0);
+    let in_think = generation.get("in_think").and_then(Value::as_bool).unwrap_or(false);
     if phase == "prefill" {
         format!(
             "server is still prefilling the prompt ({prompt_tokens} tokens, \

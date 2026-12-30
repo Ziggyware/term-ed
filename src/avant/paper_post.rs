@@ -117,7 +117,8 @@ pub fn courier_route(
         let to = (starts[leg + 1] - 1) as f64;
         (from + (to - from) * frac) as usize
     };
-    if let Some(slot) = row.get_mut(env_col.min(row.len().saturating_sub(1))) {
+    let env_idx = env_col.min(row.len().saturating_sub(1));
+    if let Some(slot) = row.get_mut(env_idx) {
         *slot = ENVELOPE;
     }
     Some(row.into_iter().collect())
