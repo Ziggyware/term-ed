@@ -205,10 +205,11 @@ fn python_with(configured: &str) -> String {
     }
 }
 
-/// The interpreter termed would use for the local server before any managed
-/// environment fallback: `TERMED_PYTHON`, then `agent.python_command`, then
-/// the platform default. Used by Setup Check so the row names the same
-/// Python the lifecycle will actually launch.
+/// The interpreter termed tries first for the local server:
+/// `TERMED_PYTHON`, then `agent.python_command`, then the platform
+/// default. The lifecycle probes further candidates after it (see
+/// `python_candidates`) and skips names that do not run Python 3.10+.
+/// Used by Setup Check so the row names the primary Python.
 pub fn configured_python(configured: &str) -> String {
     python_with(configured)
 }
@@ -239,8 +240,101 @@ fn auto_python_install_disabled() -> bool {
     auto_install_disabled_value(std::env::var(NO_MANAGED_PYTHON_ENV).ok().as_deref())
 }
 
+/// A `Command` for one of the probe/spawn interpreters, adding `-3`
+/// when the program is the Windows `py` launcher so it cannot land on
+/// an old Python 2 install.
+fn interpreter_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    let is_py_launcher = PathBuf::from(program)
+        .file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("py"));
+    if is_py_launcher {
+        command.arg("-3");
+    }
+    command
+}
+
+/// Parse a `Python 3.12.4` `--version` banner into `(major, minor)`.
+/// Anything else — including the Microsoft Store stub's "Python was
+/// not found" text — returns `None`.
+fn parse_python_version(banner: &str) -> Option<(u32, u32)> {
+    let rest = banner.trim().strip_prefix("Python ")?;
+    let mut parts = rest.split('.');
+    let major: u32 = parts
+        .next()?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    let minor: u32 = parts
+        .next()?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    Some((major, minor))
+}
+
+/// The `(major, minor)` of the interpreter at `program`, when it runs
+/// at all and answers `--version` like a real Python.
+fn python_version(program: &str) -> Option<(u32, u32)> {
+    let output = interpreter_command(program)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut banner = String::from_utf8_lossy(&output.stdout).into_owned();
+    banner.push_str(&String::from_utf8_lossy(&output.stderr));
+    parse_python_version(&banner)
+}
+
+/// True when `program` is a working Python 3.10+ interpreter. The
+/// Microsoft Store AppExec alias (`python`/`python3` on Windows with
+/// no real install) fails this: it exits without running anything.
+fn python_runs(program: &str) -> bool {
+    python_version(program).is_some_and(|version| version >= (3, 10))
+}
+
+/// Interpreter candidates in trust order: the explicit choice
+/// ([`python_with`]: `TERMED_PYTHON`, then `agent.python_command`,
+/// then the platform default) first, then the platform fallbacks.
+/// On Windows the `py` launcher leads the fallbacks because bare
+/// `python`/`python3` there often resolve to the Store stub (the
+/// same ordering `run_code` uses); elsewhere `python3` leads.
+fn python_candidates(configured: &str) -> Vec<String> {
+    let mut out = vec![python_with(configured)];
+    let fallbacks: &[&str] = if cfg!(windows) {
+        &["py", "python", "python3"]
+    } else {
+        &["python3", "python"]
+    };
+    for fallback in fallbacks {
+        if !out.iter().any(|c| c.eq_ignore_ascii_case(fallback)) {
+            out.push((*fallback).to_string());
+        }
+    }
+    out
+}
+
+/// True when `program -m pip` runs (a venv created without
+/// ensurepip has an interpreter but no pip module).
+fn pip_runs(program: &str) -> bool {
+    interpreter_command(program)
+        .args(["-m", "pip", "--version"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 fn python_has_deps(program: &str) -> bool {
-    Command::new(program)
+    interpreter_command(program)
         .args(["-c", "import onnxruntime, tokenizers, numpy"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -259,6 +353,55 @@ fn remember_resolved_python(base: &str, selected: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     *guard = Some((base.to_string(), selected.to_string()));
+}
+
+/// The last stretch of the server log (bounded, so a long-lived
+/// server's file is never loaded whole). Empty when unreadable.
+fn log_tail_text() -> String {
+    let mut log = match std::fs::File::open(log_path()) {
+        Ok(log) => log,
+        Err(_) => return String::new(),
+    };
+    use std::io::{Read, Seek, SeekFrom};
+    let len = log.metadata().map(|m| m.len()).unwrap_or(0);
+    if log.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).is_err() {
+        return String::new();
+    }
+    let mut text = String::new();
+    let _ = log.read_to_string(&mut text);
+    text
+}
+
+/// The last few meaningful log lines, flattened for embedding in an
+/// error message. A bare "exited with status" tells the user nothing;
+/// the log's final lines almost always name the concrete cause
+/// (missing package, syntax error, failed download…).
+fn log_tail_excerpt() -> String {
+    let tail = log_tail_text();
+    let mut lines: Vec<&str> = tail
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let keep_from = lines.len().saturating_sub(3);
+    let joined = lines.drain(keep_from..).collect::<Vec<_>>().join(" | ");
+    if joined.chars().count() > 400 {
+        let skip = joined.chars().count() - 400;
+        joined.chars().skip(skip).collect()
+    } else {
+        joined
+    }
+}
+
+/// `" (last log output: {excerpt})"` when the log has anything to
+/// say, else empty. Parenthetical so it composes at any sentence end.
+fn log_cause_suffix() -> String {
+    let excerpt = log_tail_excerpt();
+    if excerpt.is_empty() {
+        String::new()
+    } else {
+        format!(" (last log output: {excerpt})")
+    }
 }
 
 /// Run a one-off Python-environment setup command (venv creation or pip
@@ -302,7 +445,8 @@ fn run_setup_command<F: Fn() -> bool, P: Fn(Duration)>(
                     Ok(())
                 } else {
                     Err(format!(
-                        "{label} exited with {status}. See {}",
+                        "{label} exited with {status}{}. See {}",
+                        log_cause_suffix(),
                         log_path().display()
                     ))
                 };
@@ -325,17 +469,21 @@ fn run_setup_command<F: Fn() -> bool, P: Fn(Duration)>(
 }
 
 /// Resolve the Python interpreter for the embedded server, preparing
-/// termed's managed virtual environment when the configured interpreter
-/// does not have the ONNX packages. System Python with the packages
-/// installed is always preferred, so existing setups (including GPU
-/// `onnxruntime-*` wheels) are untouched; the managed environment is only
-/// a fallback, and `TERMED_NO_MANAGED_PYTHON=1` disables it entirely.
+/// termed's managed virtual environment when no candidate interpreter
+/// has the ONNX packages. Candidates are probed in trust order
+/// ([`python_candidates`]): an interpreter that already has the
+/// packages always wins, so existing setups (including GPU
+/// `onnxruntime-*` wheels) are untouched; otherwise the first working
+/// Python 3.10+ builds the managed environment. Broken candidates —
+/// notably the Windows Store alias stub — are skipped, not fatal.
+/// `TERMED_NO_MANAGED_PYTHON=1` disables the fallback entirely.
 fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
     configured: &str,
     cancelled: &F,
     progress: &P,
 ) -> Result<String, String> {
-    let base = python_with(configured);
+    let candidates = python_candidates(configured);
+    let base = candidates[0].clone();
     {
         let guard = resolved_python_cache()
             .lock()
@@ -347,17 +495,33 @@ fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
             return Ok(cached_selected.clone());
         }
     }
-    if python_has_deps(&base) {
-        remember_resolved_python(&base, &base);
-        return Ok(base);
+    for candidate in &candidates {
+        if python_has_deps(candidate) {
+            remember_resolved_python(&base, candidate);
+            return Ok(candidate.clone());
+        }
     }
     if auto_python_install_disabled() {
         return Err(format!(
-            "Python {base} does not have onnxruntime, tokenizers and numpy, and \
-             {NO_MANAGED_PYTHON_ENV} disables automatic setup. Install the packages \
-             for that interpreter or point agent.python_command at a Python that has them."
+            "None of the Python interpreters ({}) has onnxruntime, tokenizers \
+             and numpy, and {NO_MANAGED_PYTHON_ENV} disables automatic setup. \
+             Install the packages for one of those interpreters or point \
+             agent.python_command at a Python that has them.",
+            candidates.join(", ")
         ));
     }
+    // The first candidate that actually runs Python 3.10+ builds the
+    // managed environment; a name that resolves to a stub (or nothing)
+    // must not be handed to `venv`/`pip` to fail obscurely later.
+    let Some(venv_base) = candidates.iter().find(|c| python_runs(c)).cloned() else {
+        return Err(format!(
+            "No working Python 3.10+ interpreter was found (tried {}). Install \
+             Python 3.10+ and put it on PATH (Windows: winget install \
+             Python.Python.3.12), or set agent.python_command / TERMED_PYTHON \
+             to a working interpreter.",
+            candidates.join(", ")
+        ));
+    };
     let _ = materialize()?;
     let venv_python = managed_python_path();
     let venv_python_string = venv_python.to_string_lossy().into_owned();
@@ -367,14 +531,30 @@ fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
     }
     progress(Duration::ZERO);
     if !venv_python.exists() {
-        let mut create = Command::new(&base);
+        let mut create = interpreter_command(&venv_base);
         create
             .arg("-m")
             .arg("venv")
             .arg(crate::config::config_dir().join("python-env"));
         run_setup_command(
             create,
-            &format!("Could not create termed's managed Python environment with {base}"),
+            &format!("Could not create termed's managed Python environment with {venv_base}"),
+            cancelled,
+            progress,
+        )?;
+    }
+    // A venv created without ensurepip (common on Debian/Ubuntu, where
+    // `python3 -m venv` needs the separate python3-venv package) has
+    // no pip: bootstrap it instead of failing the install obscurely.
+    if !pip_runs(&venv_python_string) {
+        let mut ensure_pip = Command::new(&venv_python_string);
+        ensure_pip
+            .arg("-m")
+            .arg("ensurepip")
+            .arg("--default-pip");
+        run_setup_command(
+            ensure_pip,
+            "Could not bootstrap pip in termed's managed Python environment",
             cancelled,
             progress,
         )?;
@@ -396,7 +576,8 @@ fn managed_python<F: Fn() -> bool, P: Fn(Duration)>(
     if !python_has_deps(&venv_python_string) {
         return Err(format!(
             "termed's managed Python environment still cannot import onnxruntime, \
-             tokenizers and numpy. See {}",
+             tokenizers and numpy{}. See {}",
+            log_cause_suffix(),
             log_path().display()
         ));
     }
@@ -740,17 +921,10 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
             && let Some(status) = child.try_wait().map_err(|e| e.to_string())?
         {
             // Only the tail matters for the hint; never load an
-            // unbounded log into memory.
-            let log = std::fs::File::open(log_path())
-                .and_then(|mut f| {
-                    use std::io::{Read, Seek, SeekFrom};
-                    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-                    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))?;
-                    let mut text = String::new();
-                    f.read_to_string(&mut text)?;
-                    Ok(text)
-                })
-                .unwrap_or_default();
+            // unbounded log into memory. The excerpt rides along in
+            // every case: the exit status alone ("python errored")
+            // gives the user nothing actionable.
+            let log = log_tail_text();
             let hint = if log.contains("ModuleNotFoundError") || log.contains("No module named") {
                 " A Python package the local server needs is missing from the \
                  selected interpreter."
@@ -760,8 +934,9 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
             } else {
                 ""
             };
+            let cause = log_cause_suffix();
             return Err(format!(
-                "Local ONNX server exited with {status} while loading {model}.{hint} \
+                "Local ONNX server exited with {status} while loading {model}.{hint}{cause} \
                  See {}",
                 log_path().display()
             ));
@@ -795,8 +970,9 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
         }
     }
     Err(format!(
-        "Local ONNX server did not become ready within {}s. See {}",
+        "Local ONNX server did not become ready within {}s{}. See {}",
         READY_TIMEOUT.as_secs(),
+        log_cause_suffix(),
         log_path().display()
     ))
 }
@@ -1125,7 +1301,13 @@ pub fn prefetch(
         "Fetching {model} and {} ...",
         embedding_model_for(embedding_model)
     );
-    let status = Command::new(python_with(python_command))
+    // Prefetch needs only a runnable Python (the heavy imports are
+    // lazy), but the same broken-stub names must be skipped here.
+    let python = python_candidates(python_command)
+        .into_iter()
+        .find(|candidate| python_runs(candidate))
+        .unwrap_or_else(|| python_with(python_command));
+    let status = interpreter_command(&python)
         .arg(&script)
         .arg("--model")
         .arg(model_for(model))
@@ -1139,7 +1321,7 @@ pub fn prefetch(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
-        .map_err(|e| format!("Could not run {}: {e}", python_with(python_command)))?;
+        .map_err(|e| format!("Could not run {python}: {e}"))?;
     if status.success() {
         Ok(())
     } else {
@@ -1378,6 +1560,41 @@ mod tests {
         assert!(REQUIREMENTS_SOURCE.contains("onnxruntime"));
         assert!(REQUIREMENTS_SOURCE.contains("tokenizers"));
         assert!(REQUIREMENTS_SOURCE.contains("numpy"));
+    }
+
+    #[test]
+    fn python_version_banner_parsing_rejects_stubs_and_old_pythons() {
+        assert_eq!(parse_python_version("Python 3.12.4"), Some((3, 12)));
+        assert_eq!(parse_python_version("Python 3.10.11\n"), Some((3, 10)));
+        assert_eq!(parse_python_version("Python 3.9.18"), Some((3, 9)));
+        // The Microsoft Store AppExec alias stub: not a version banner.
+        assert_eq!(
+            parse_python_version(
+                "Python was not found; run without arguments to install from the \
+                 Microsoft Store, or disable this shortcut from Settings > Apps."
+            ),
+            None
+        );
+        assert_eq!(parse_python_version(""), None);
+        assert_eq!(parse_python_version("3.12.4"), None);
+    }
+
+    #[test]
+    fn python_candidates_put_the_explicit_choice_first_without_duplicates() {
+        let candidates = python_candidates("my-python");
+        assert_eq!(candidates[0], "my-python");
+        assert!(
+            candidates.len() >= 2,
+            "fallbacks must be present: {candidates:?}"
+        );
+        // The platform default must not appear twice (case-insensitively).
+        let lowered: Vec<String> = candidates.iter().map(|c| c.to_ascii_lowercase()).collect();
+        let mut deduped = lowered.clone();
+        deduped.sort();
+        deduped.dedup();
+        assert_eq!(lowered.len(), deduped.len(), "{candidates:?}");
+        // No explicit choice: the head is the established default.
+        assert_eq!(python_candidates("")[0], python_with(""));
     }
 
     #[test]

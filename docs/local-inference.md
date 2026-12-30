@@ -27,9 +27,13 @@ the configured port. The same embedded server provides chat completions,
 `/v1/embeddings`, and optional reranking.
 
 The only prerequisite is Python 3.10+ (on `PATH`, or named by
-`agent.python_command` / `TERMED_PYTHON`). If that interpreter already has
-`onnxruntime`, `tokenizers`, and `numpy`, termed uses it directly. If it does
-not, termed automatically creates a managed virtual environment at
+`agent.python_command` / `TERMED_PYTHON`). termed probes `python3`/`python`
+(on Windows also the `py` launcher, first) plus any interpreter you named, and
+skips names that do not actually run Python — notably the Microsoft Store
+alias stub that bare `python` resolves to on Windows when no real install
+exists. If a probed interpreter already has
+`onnxruntime`, `tokenizers`, and `numpy`, termed uses it directly. If none
+does, termed automatically creates a managed virtual environment at
 `~/.config/termed/python-env/` and pip-installs the embedded requirements
 there on first use — no manual `pip install` and no manually started server.
 Set `TERMED_NO_MANAGED_PYTHON=1` to disable that fallback (termed then uses
