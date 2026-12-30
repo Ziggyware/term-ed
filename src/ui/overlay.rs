@@ -175,6 +175,7 @@ pub fn render_palette(
             .as_ref()
             .map(|p| p.title.as_str())
             .unwrap_or("Choose"),
+        PaletteMode::Keybindings => "Keyboard Shortcuts · Enter runs the command",
     };
     panel(buf, r, pal.accent, pal.popup_bg, Some(title));
 
@@ -372,17 +373,23 @@ pub fn render_palette(
         // Menu labels are "Area: Action"; tinting the area prefix by area makes
         // a long list scannable without reading every row. Match highlights
         // still win, so search stays legible.
-        let area_len = display
+        // Byte offset of the value start, converted to a char count:
+        // comparing a byte offset against char indices colours the
+        // value's first character as label whenever the label holds a
+        // multibyte character (e.g. the "·" in grouped settings rows).
+        let area_bytes = display
             .find(": ")
             .filter(|_| p.mode == PaletteMode::Commands || managed)
             .map(|i| i + 2)
             .unwrap_or(0);
+        let area_len = display[..area_bytes].chars().count();
+        let area_style = fgbg(area_color(&display[..area_bytes], pal), bg);
         for (ci, ch) in display.chars().enumerate() {
             let hit = item.positions.binary_search(&ci).is_ok();
             let st = if hit {
                 bold(fgbg(pal.match_fg, bg))
             } else if ci < area_len {
-                fgbg(area_color(&display[..area_len], pal), bg)
+                area_style
             } else {
                 fgbg(pal.popup_fg, bg)
             };
