@@ -1608,13 +1608,20 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
     // the scene is built from.
     let (mut users, mut agents, mut thoughts) = (0usize, 0usize, 0usize);
     let (mut notices, mut notice_err) = (0usize, 0usize);
-    let (mut perms, mut perm_done) = (0usize, 0usize);
+    let (mut perms, mut perm_done, mut perm_options) = (0usize, 0usize, 0usize);
     let (mut t_done, mut t_fail, mut t_run, mut t_pend) = (0usize, 0usize, 0usize, 0usize);
     let (mut lead_succ, mut lead_fail) = (0u64, 0u64);
     let (mut delegates, mut diff_files, mut locations) = (0usize, 0usize, 0usize);
+    // Tool rack by kind (read/edit/delete/move/search/execute/think/fetch/other)
+    // and diff sheet volume (added/removed bytes, log-scaled on stage).
+    let mut kind_done = [0usize; 9];
+    let mut kind_fail = [0usize; 9];
+    let (mut diff_add, mut diff_del) = (0usize, 0usize);
+    let mut last_err_idx: Option<usize> = None;
     let mut plan = (0usize, 0usize, 0usize); // done, running, pending (latest plan)
+    let mut plan_items: Vec<PlanStatus> = Vec::new();
     let mut have_plan = false;
-    for e in &a.entries {
+    for (idx, e) in a.entries.iter().enumerate() {
         match e {
             Entry::User(_) => users += 1,
             Entry::Agent(_) => agents += 1,
@@ -1623,10 +1630,12 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
                 notices += 1;
                 if *error {
                     notice_err += 1;
+                    last_err_idx = Some(idx);
                 }
             }
             Entry::Permission(p) => {
                 perms += 1;
+                perm_options += p.options.len();
                 if p.chosen.is_some() {
                     perm_done += 1;
                 }
@@ -1634,6 +1643,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             Entry::Plan(items) => {
                 have_plan = true;
                 plan = (0, 0, 0);
+                plan_items = items.iter().map(|(_, s)| s.clone()).collect();
                 for (_, s) in items {
                     match s {
                         PlanStatus::Done => plan.0 += 1,
@@ -1645,19 +1655,38 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             Entry::Tool(t) => {
                 diff_files += t.diffs.len();
                 locations += t.locations.len();
+                for d in &t.diffs {
+                    diff_add += d.new.len();
+                    if let Some(old) = &d.old {
+                        diff_del += old.len();
+                    }
+                }
                 let delegate = is_delegate_card(t);
                 if delegate {
                     delegates += 1;
                 }
+                let kidx = match t.kind.as_str() {
+                    "read" => 0,
+                    "edit" => 1,
+                    "delete" => 2,
+                    "move" => 3,
+                    "search" => 4,
+                    "execute" => 5,
+                    "think" => 6,
+                    "fetch" => 7,
+                    _ => 8,
+                };
                 match t.status {
                     ToolStatus::Done => {
                         t_done += 1;
+                        kind_done[kidx] += 1;
                         if !delegate {
                             lead_succ += 1;
                         }
                     }
                     ToolStatus::Failed => {
                         t_fail += 1;
+                        kind_fail[kidx] += 1;
                         if !delegate {
                             lead_fail += 1;
                         }
@@ -1668,6 +1697,8 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             }
         }
     }
+    let snap = stage_snapshot(app);
+    let recent_err = last_err_idx.is_some_and(|i| i + 5 >= a.entries.len());
     let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
     let health_inputs = crate::avant::faces::HealthInputs {
         successes: lead_succ,
@@ -1688,6 +1719,216 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             ..Default::default()
         });
     };
+
+    // Physical bodies: the cast as little figures standing in the
+    // room — hearts over heads tinted by health, heads bowed or
+    // sweating under deadline pressure, torsos slumped when
+    // failing, arms holding the current tool, satchels on the
+    // helpers, feet shuffling while work runs, long shadows as
+    // the budget drains. Extra sub-agents wait as dim shadows.
+    {
+        use crate::avant::faces::{HealthBand, SystemMood, ToolSnapState};
+        let sleeping = !a.is_working() && a.idle_for() >= Duration::from_secs(25);
+        let failing = health.band == HealthBand::Failing;
+        let tool_running =
+            matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
+        let (mut head_g, mut head_st): (&str, Style) = ("●", fg);
+        if matches!(a.state, State::Failed(_)) {
+            head_g = "✕";
+            head_st = err_bold;
+        } else if sleeping {
+            head_g = "☾";
+            head_st = dim;
+        } else if failing {
+            head_g = "◒";
+            head_st = err;
+        } else if snap.awaiting_permission {
+            head_g = "◎";
+            head_st = warn;
+        } else {
+            match snap.system {
+                Some(SystemMood::Stalled) => {
+                    head_g = "✕";
+                    head_st = err_bold;
+                }
+                Some(SystemMood::Starting) | Some(SystemMood::Switching) => {
+                    head_g = "◐";
+                    head_st = warn;
+                }
+                Some(SystemMood::Busy) => {
+                    head_g = spinner();
+                    head_st = fg;
+                }
+                Some(SystemMood::Waiting) => {
+                    head_g = "◌";
+                    head_st = dim;
+                }
+                None => {
+                    if tool_running {
+                        head_g = "◉";
+                        head_st = accent;
+                    } else if snap.thought_streaming {
+                        head_g = "◌";
+                        head_st = fg;
+                    } else if snap.message_streaming {
+                        head_g = "●";
+                        head_st = fg;
+                    } else if snap.working {
+                        head_g = spinner();
+                        head_st = accent;
+                    }
+                }
+            }
+        }
+        let (torso_s, torso_st): (&str, Style) = if sleeping {
+            ("╲╱", dim)
+        } else if failing {
+            ("╲╱", err)
+        } else if tool_running {
+            ("╱│", accent)
+        } else if snap.plan.is_some_and(|(d, t, _)| t > 0 && d == t) {
+            ("││", ok)
+        } else {
+            ("││", fg)
+        };
+        let arm_l: &str = if sleeping || failing {
+            "╲"
+        } else if snap.working {
+            "╱"
+        } else {
+            "│"
+        };
+        let (prop_g, prop_st): (&str, Style) = match &snap.tool {
+            Some(t) => {
+                let g = match t.kind.as_str() {
+                    "read" | "search" => "⌕",
+                    "edit" => "✎",
+                    "delete" => "✗",
+                    "move" => "⇄",
+                    "execute" => "▶",
+                    "think" => "∴",
+                    "fetch" => "⇣",
+                    _ => "•",
+                };
+                let st = match t.state {
+                    ToolSnapState::Running => accent,
+                    ToolSnapState::Done => ok,
+                    ToolSnapState::Failed => err,
+                    ToolSnapState::Pending => dim,
+                };
+                (g, st)
+            }
+            None => {
+                if snap.plan.is_some() {
+                    ("▤", accent)
+                } else {
+                    ("·", dim)
+                }
+            }
+        };
+        let drops: &str = match lead_frac {
+            Some(f) if f < 0.2 => "⋮⋮",
+            Some(f) if f < 0.5 => "⋮",
+            _ => "",
+        };
+        let drop_st = if lead_frac.is_some_and(|f| f < 0.2) { err } else { warn };
+        let shadow_n = lead_frac
+            .map(|f| ((1.0 - f.clamp(0.0, 1.0)) * 3.0).round() as usize)
+            .unwrap_or(0);
+        let feet_s: &str = if failing {
+            "┬┬"
+        } else if tool_running {
+            if pulse { "┴╱" } else { "╱┴" }
+        } else {
+            "┴┴"
+        };
+        let feet_st = if failing {
+            err
+        } else if tool_running {
+            accent
+        } else {
+            fg
+        };
+
+        let mut body: [Vec<(String, Style)>; 4] =
+            [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let pad = |used: usize, slot: usize| " ".repeat(slot.saturating_sub(used));
+        // Lead figure (7 cells wide).
+        body[0].push((health_hearts.0.clone(), health_hearts.1));
+        body[0].push((pad(3, 7), dim));
+        body[1].push((head_g.into(), head_st));
+        if !drops.is_empty() {
+            body[1].push((drops.to_string(), drop_st));
+        }
+        body[1].push((
+            pad(head_g.chars().count() + drops.chars().count(), 7),
+            dim,
+        ));
+        body[2].push((arm_l.into(), torso_st));
+        body[2].push((torso_s.into(), torso_st));
+        body[2].push((prop_g.into(), prop_st));
+        body[2].push((pad(4, 7), dim));
+        body[3].push((feet_s.into(), feet_st));
+        if shadow_n > 0 {
+            body[3].push(("─".repeat(shadow_n), dim));
+        }
+        body[3].push((pad(2 + shadow_n, 7), dim));
+        // Helper figures (5 cells each): satchel in hand.
+        for sub in snap.subagents.iter().take(3) {
+            for r in body.iter_mut() {
+                r.push((" ".into(), dim));
+            }
+            let sh = crate::avant::faces::agent_health(&sub.health);
+            let bonded = sub.health.has_signal();
+            let (heart_g, heart_st): (&str, Style) = if bonded {
+                (
+                    if sh.band == HealthBand::Failing { "♡" } else { "♥" },
+                    health_band_style(sh.band, pal),
+                )
+            } else {
+                ("♡", dim)
+            };
+            body[0].push((heart_g.into(), heart_st));
+            body[0].push((pad(1, 5), dim));
+            let (shead_g, shead_st): (&str, Style) = match sub.state {
+                ToolSnapState::Pending => ("○", dim),
+                ToolSnapState::Running => (if pulse { "◉" } else { "●" }, accent),
+                ToolSnapState::Done => ("●", ok),
+                ToolSnapState::Failed => ("✕", err),
+            };
+            body[1].push((shead_g.into(), shead_st));
+            body[1].push((pad(1, 5), dim));
+            let (sarm, storso, sprop, sst): (&str, &str, &str, Style) = match sub.state {
+                ToolSnapState::Pending => ("│", "│·", "▢", dim),
+                ToolSnapState::Running => ("╱", "╱│", "▣", accent),
+                ToolSnapState::Done => ("│", "││", "✓", ok),
+                ToolSnapState::Failed => ("╲", "╲╱", "✗", err),
+            };
+            body[2].push((sarm.into(), sst));
+            body[2].push((storso.into(), sst));
+            body[2].push((sprop.into(), sst));
+            body[2].push((pad(4, 5), dim));
+            let (sfeet_g, sfeet_st): (&str, Style) = match sub.state {
+                ToolSnapState::Running => (if pulse { "┴╱" } else { "╱┴" }, accent),
+                ToolSnapState::Done => ("┴┴", ok),
+                ToolSnapState::Failed => ("┬┬", err),
+                ToolSnapState::Pending => ("┴┴", dim),
+            };
+            body[3].push((sfeet_g.into(), sfeet_st));
+            body[3].push((pad(2, 5), dim));
+        }
+        let extra_subs = snap.subagents.len().saturating_sub(3);
+        if extra_subs > 0 {
+            body[3].push(("○".repeat(extra_subs.min(4)), dim));
+        }
+        let prefixes = ["✦ ", "  ", "  ", "  "];
+        for (i, row) in body.into_iter().enumerate() {
+            let mut s: Vec<(String, Style)> =
+                vec![(prefixes[i].into(), if i == 0 { bold(accent) } else { dim })];
+            s.extend(row);
+            push(s);
+        }
+    }
 
     // ✦ The lead's body: state lamp, process heartbeat, permission
     // bell, queued letter, session ring, silent-model cracks;
@@ -1734,6 +1975,9 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             scene_cells(&mut s, notices, 3, "▤", fg, dim);
             scene_cells(&mut s, notice_err, 3, "✕", err, dim);
             scene_cells(&mut s, perm_done, 3, "✓", ok, dim);
+            if perms > 0 {
+                scene_cells(&mut s, perm_options, 3, "▮", fg, dim);
+            }
             if perms > perm_done {
                 s.push(("!".into(), err));
             }
@@ -1802,7 +2046,87 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             scene_toggle(&mut s, a.embedded_context, fg, dim);
             scene_toggle(&mut s, !cfg.skills.is_empty(), accent, dim);
             scene_toggle(&mut s, !a.skill_context.is_empty(), ok, dim);
+            // Attached-context paperclip and the typed-letter tray.
+            scene_toggle(&mut s, app.agent_context_label().is_some(), accent, dim);
+            scene_meter(&mut s, scene_log(a.input.len() as u64, 3), 3, fg, dim);
         }
+        push(s);
+    }
+
+    // ◷ Turn clock + weather: the wall clock hand sweeps with the
+    // turn, a candle meter burns toward the stall fuse, frost
+    // creeps in while idle, coins stack with session cost, and
+    // the system mood hangs overhead (☀ clear, ◐ warming up,
+    // ⇄ switching, ◌ waiting, ✕ storming stalled) with recent
+    // status events as raindrops and a ringing alarm bell.
+    {
+        use crate::avant::faces::SystemMood;
+        let mut s: Vec<(String, Style)> = vec![("◷ ".into(), bold(accent))];
+        let turn_secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let stall_secs = a.stall_after.as_secs().max(1);
+        let working_now = a.is_working();
+        let clock_g = ["◷", "◶", "◴", "◵"][(turn_secs % 4) as usize];
+        s.push((
+            if working_now { clock_g } else { "◷" }.into(),
+            if working_now { accent } else { fg },
+        ));
+        let stall_ratio = turn_secs as f64 / stall_secs as f64;
+        scene_meter(
+            &mut s,
+            if working_now {
+                scene_frac_cells(turn_secs, stall_secs, 6)
+            } else {
+                0
+            },
+            6,
+            scene_pressure(stall_ratio, pal),
+            dim,
+        );
+        s.push((" ".into(), dim));
+        let idle_secs = a.idle_for().as_secs();
+        let asleep = !working_now && idle_secs >= 25;
+        scene_meter(
+            &mut s,
+            if working_now {
+                0
+            } else {
+                scene_frac_cells(idle_secs, 25, 6)
+            },
+            6,
+            if asleep { accent } else { dim },
+            dim,
+        );
+        s.push((" ".into(), dim));
+        match a.usage {
+            None => s.push(("○".into(), dim)),
+            Some((_, _, cost)) if cost == 0.0 => s.push(("●".into(), ok)),
+            Some((_, _, cost)) => {
+                scene_meter(
+                    &mut s,
+                    scene_log((cost * 100.0) as u64, 5),
+                    5,
+                    warn,
+                    dim,
+                );
+            }
+        }
+        s.push((" ".into(), dim));
+        match snap.system {
+            Some(SystemMood::Stalled) => {
+                s.push(("✕".into(), err_bold));
+                scene_cells(&mut s, a.status_history.len(), 3, "▮", err, dim);
+            }
+            Some(SystemMood::Starting) => s.push(("◐".into(), accent)),
+            Some(SystemMood::Switching) => s.push(("⇄".into(), warn)),
+            Some(SystemMood::Waiting) => s.push(("◌".into(), dim)),
+            Some(SystemMood::Busy) => s.push((spinner().into(), fg)),
+            None => s.push(("☀".into(), ok)),
+        }
+        scene_cells(&mut s, a.status_history.len(), 4, "●", fg, dim);
+        s.push((
+            if recent_err { "◉" } else { "○" }.into(),
+            if recent_err { err_bold } else { dim },
+        ));
         push(s);
     }
 
@@ -1821,9 +2145,45 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
         scene_cells(&mut s, delegates, 4, "▣", accent, dim);
         scene_cells(&mut s, diff_files, 4, "▤", fg, dim);
         scene_meter(&mut s, scene_log(locations as u64, 4), 4, fg, dim);
-        if med {
+        if wide {
+            // Tool rack: one hooked tool per kind, tinted by its
+            // own outcome history (green clean, amber bruised,
+            // red mostly broken, hollow never used).
             s.push((" ".into(), dim));
-            if have_plan {
+            let rack: [&str; 9] = ["⌕", "✎", "✗", "⇄", "⌕", "▶", "∴", "⇣", "•"];
+            for (i, g) in rack.iter().enumerate() {
+                let total = kind_done[i] + kind_fail[i];
+                if total == 0 {
+                    s.push(("▱".into(), dim));
+                } else {
+                    let st = if kind_fail[i] == 0 {
+                        ok
+                    } else if kind_fail[i] >= kind_done[i] {
+                        err
+                    } else {
+                        warn
+                    };
+                    s.push((g.repeat(total.min(2)), st));
+                }
+            }
+        }
+        if med {
+            // Diff sheet stacks: green added volume, red removed.
+            s.push((" ".into(), dim));
+            scene_meter(&mut s, scene_log(diff_add as u64, 3), 3, ok, dim);
+            scene_meter(&mut s, scene_log(diff_del as u64, 3), 3, err, dim);
+            s.push((" ".into(), dim));
+            if have_plan && wide && !plan_items.is_empty() && plan_items.len() <= 14 {
+                // Blueprint pins, one per step.
+                for st in &plan_items {
+                    let (g, sty) = match st {
+                        PlanStatus::Done => ("✓", ok),
+                        PlanStatus::Running => ("▸", warn),
+                        PlanStatus::Pending => ("○", dim),
+                    };
+                    s.push((g.into(), sty));
+                }
+            } else if have_plan {
                 scene_stacked(
                     &mut s,
                     &[(plan.0, ok), (plan.1, warn), (plan.2, dim)],
@@ -1927,6 +2287,78 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
         push(s);
     }
 
+    // Shelf under-row: each jar's fill level (its deadline sand,
+    // drained by elapsed time) with depth studs — how many ▮
+    // before the fill, the deeper in the delegation tree it sits —
+    // then crate stacks summarising the tree by depth.
+    if med && !app.automation.overwatch.records.is_empty() {
+        use crate::supervision::Status as TaskStatus;
+        let now = std::time::Instant::now();
+        let mut s: Vec<(String, Style)> = vec![("  ".into(), dim)];
+        let cap = 10usize;
+        for r in app.automation.overwatch.records.iter().take(cap) {
+            let d = r.depth.min(3);
+            if d == 0 {
+                s.push(("·".into(), dim));
+            } else {
+                scene_push(&mut s, "▮", d, accent);
+            }
+            let total = r.deadline.saturating_duration_since(r.started).as_secs_f64();
+            let frac = if total > 0.0 {
+                (r.deadline.saturating_duration_since(now).as_secs_f64() / total).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (g, st): (&str, Style) = match r.status {
+                TaskStatus::Completed => ("▰", ok),
+                TaskStatus::Failed
+                | TaskStatus::TimedOut
+                | TaskStatus::Cancelled
+                | TaskStatus::Stalled
+                | TaskStatus::Orphaned => ("▱", err),
+                _ => {
+                    if frac > 0.66 {
+                        ("▰", ok)
+                    } else if frac > 0.33 {
+                        ("◐", warn)
+                    } else {
+                        ("▱", err)
+                    }
+                }
+            };
+            s.push((g.into(), st));
+            s.push((" ".into(), dim));
+        }
+        if app.automation.overwatch.records.len() > cap {
+            s.push(("…".into(), dim));
+        }
+        s.push((" ".into(), dim));
+        for depth in 0..4usize {
+            let c = app
+                .automation
+                .overwatch
+                .records
+                .iter()
+                .filter(|r| r.depth == depth)
+                .count();
+            let (g, st): (&str, Style) = match depth {
+                0 => ("▢", dim),
+                1 => ("▣", fg),
+                2 => ("▣", accent),
+                _ => ("▣", warn),
+            };
+            if c == 0 {
+                s.push(("○".into(), dim));
+            } else {
+                scene_push(&mut s, g, c.min(3), st);
+                if c > 3 {
+                    s.push(("…".into(), dim));
+                }
+            }
+        }
+        push(s);
+    }
+
     // ▣ Extension machines: one plugin machine per active plugin
     // (lamp green running, amber ◐ busy, hollow idle, ✕ broken),
     // the LSP antenna with its client rods and diagnostic cracks,
@@ -2021,6 +2453,9 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             fg,
             dim,
         );
+        if med && !app.explorer.expanded.is_empty() {
+            scene_cells(&mut s, app.explorer.expanded.len(), 3, "▦", fg, dim);
+        }
         let (fglyph, fst) = match app.focus {
             Focus::Editor => ("▣", accent),
             Focus::Explorer => ("⌂", accent),
@@ -2069,6 +2504,20 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
             if ed.doc.is_dirty() {
                 s.push(("●".into(), warn));
             }
+            if med {
+                // Sheet wear (edit count) and the viewport window:
+                // a dim gauge tracking where the visible page sits.
+                scene_meter(&mut s, scene_log(ed.doc.version, 3), 3, dim, dim);
+                if ed.scroll_line > 0 {
+                    scene_meter(
+                        &mut s,
+                        scene_frac_cells(ed.scroll_line as u64, total, 6),
+                        6,
+                        dim,
+                        dim,
+                    );
+                }
+            }
         }
         if med {
             s.push((" ".into(), dim));
@@ -2086,6 +2535,9 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
                 s.push(("…".into(), dim));
             }
             scene_toggle(&mut s, app.terminal_focused, accent, dim);
+            // Scrollback liquid level across all terminal wells.
+            let term_lines: usize = app.terminals.iter().map(|t| t.lines.len()).sum();
+            scene_meter(&mut s, scene_log(term_lines as u64, 4), 4, fg, dim);
             if !app.closed_tabs.is_empty() {
                 scene_meter(
                     &mut s,
@@ -2212,6 +2664,50 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> Vec<Row> {
         scene_toggle(&mut s, !cfg.shell_command.trim().is_empty(), fg, dim);
         scene_toggle(&mut s, !cfg.python_command.trim().is_empty(), fg, dim);
         scene_toggle(&mut s, !cfg.jev_url.trim().is_empty(), accent, dim);
+        push(s);
+    }
+
+    // ◎ Sampling dials (very wide): each dial's needle is a small
+    // segmented gauge — temperature, top-p, min-p, the three
+    // penalties — with top-k, speculative-chunk and embedding
+    // lengths as log-scaled rods, and seed/draft/reranker lamps.
+    if w >= 64 {
+        let onx = &cfg.onnx;
+        let mut s: Vec<(String, Style)> = vec![("◎ ".into(), bold(accent))];
+        let dial = |s: &mut Vec<(String, Style)>, v: f32, max: f32, width: usize, st: Style| {
+            let frac = if max > 0.0 { (v / max).clamp(0.0, 1.0) } else { 0.0 };
+            scene_meter(s, (frac * width as f32).round() as usize, width, st, dim);
+        };
+        dial(&mut s, onx.temperature, 2.0, 4, fg);
+        s.push((" ".into(), dim));
+        dial(&mut s, onx.top_p, 1.0, 4, fg);
+        s.push((" ".into(), dim));
+        dial(&mut s, onx.min_p, 0.2, 3, fg);
+        s.push((" ".into(), dim));
+        dial(&mut s, (onx.repetition_penalty - 1.0).max(0.0), 1.0, 3, warn);
+        s.push((" ".into(), dim));
+        dial(&mut s, onx.frequency_penalty.abs(), 1.0, 3, warn);
+        s.push((" ".into(), dim));
+        dial(&mut s, onx.presence_penalty.abs(), 1.0, 3, warn);
+        s.push((" ".into(), dim));
+        scene_meter(&mut s, scene_log(onx.top_k as u64, 3), 3, fg, dim);
+        scene_meter(&mut s, scene_log(onx.speculative_tokens as u64, 3), 3, accent, dim);
+        scene_toggle(&mut s, onx.seed.is_some(), accent, dim);
+        scene_toggle(&mut s, !onx.draft_model.trim().is_empty(), accent, dim);
+        scene_toggle(&mut s, !onx.rerank_model.trim().is_empty(), warn, dim);
+        s.push((" ".into(), dim));
+        scene_meter(&mut s, scene_log(onx.embedding_dimensions as u64, 4), 4, fg, dim);
+        scene_meter(&mut s, scene_log(onx.embedding_batch_tokens as u64, 3), 3, fg, dim);
+        scene_meter(&mut s, scene_log(onx.embedding_max_length as u64, 3), 3, fg, dim);
+        scene_toggle(
+            &mut s,
+            !(onx.embedding_pooling.trim().is_empty()
+                || onx.embedding_pooling.trim() == "auto"),
+            fg,
+            dim,
+        );
+        scene_toggle(&mut s, onx.embedding_query_prefix.is_some(), fg, dim);
+        scene_toggle(&mut s, onx.embedding_passage_prefix.is_some(), fg, dim);
         push(s);
     }
 
@@ -3156,6 +3652,13 @@ mod tests {
                 );
             }
         }
+        // Elaborate at width: bodies (4) + core/context/weather/
+        // tools/overwatch/extensions/workspace/config/engine/
+        // sampling dials.
+        assert!(
+            system_scene_rows(&app, 140, &app.theme.palette).len() >= 14,
+            "wide scene should have at least 14 physical rows"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

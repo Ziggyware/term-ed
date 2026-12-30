@@ -85,16 +85,24 @@ recent system status events the lead is reacting to.
 
 Below the transcript, a whole-system scene objectifies the
 machine's operation as physical things in the room — never as
-text blocks: overwatch tasks are jars on a shelf (rattling while
-running, cracked when troubled), tool outcomes are stacked
-crates, the context window is a draining tank, plugin machines
-carry status lamps, editor sheets dog-ear when dirty, terminal
-wells show their levels, and policy/inference settings are
-levers and rods. Fill, colour, cracks and motion carry the
-information; counts too large for a shelf collapse to log-scale
-cells with an ellipsis stud. The scene renders at every width
-(capped and truncated to fit) outside the AV-81 gate — it is
-host instrumentation (`system_scene_rows`), not a suite feature.
+text blocks: the cast stand as little figures (hearts tinted by
+health over their heads, sweat drops as deadlines drain, torsos
+slumped when failing, arms holding the current tool, satchels
+on the helpers, long shadows near sunset), overwatch tasks are
+jars on a shelf (rattling while running, cracked when troubled)
+with a second under-row showing each jar's fill level and
+delegation depth, tool outcomes are stacked crates with a
+per-kind tool rack, plan steps are blueprint pins, the context
+window is a draining tank, a wall clock and candle track the
+turn against its stall fuse while frost creeps in during idle,
+plugin machines carry status lamps, editor sheets dog-ear when
+dirty, terminal wells show their levels, and policy/inference
+settings are levers, rods and sampling dials. Fill, colour,
+cracks and motion carry the information; counts too large for
+a shelf collapse to log-scale cells with an ellipsis stud. The
+scene renders at every width (capped and truncated to fit)
+outside the AV-81 gate — it is host instrumentation
+(`system_scene_rows`), not a suite feature.
 
 ## Verification
 
