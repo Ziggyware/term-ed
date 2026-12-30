@@ -122,14 +122,6 @@ impl Automation {
     pub fn scratchpad_entry_count(&self) -> usize {
         self.scratchpad.len()
     }
-    /// Whether a started delegation task is still running.
-    pub fn is_task_running(&self, id: u64) -> bool {
-        self.tasks.iter().any(|t| t.id == id)
-    }
-    /// Whether a delegation is queued waiting for a slot.
-    pub fn is_task_queued(&self, id: u64) -> bool {
-        self.queued.iter().any(|q| q.brief.task_id == id)
-    }
 }
 
 /// Length of a JSON value's compact serialization, computed without
@@ -969,11 +961,6 @@ impl App {
         self.automation
             .overwatch
             .begin(goal, context, self.agent.options.task_timeout_secs, true);
-    }
-
-    /// Cancel a task tree from the physical scene (jar click).
-    pub(crate) fn cancel_scene_task(&mut self, id: u64) {
-        self.finish_task_tree(id, TaskStatus::Cancelled, "Cancelled from the scene");
     }
 
     /// Cancel deepest descendants first, return an error to every live caller,
