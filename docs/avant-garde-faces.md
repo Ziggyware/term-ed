@@ -46,6 +46,24 @@ focus/activity. Faces react to *semantics* — the difference
 between thinking, speaking, succeeding, failing, and asking
 permission — and each sub-agent is a character, not a counter.
 
+## Health
+
+Every cast member carries a health score (0–100) blended from two
+measured signals (`agent_health` in `src/avant/faces.rs`):
+command-set outcomes (65%) — the success ratio over counted tool
+operations, so partial working with mixed results lands mid-scale
+— and deadline pressure (35%) — the fraction of the nearest
+overwatch task budget remaining, draining as time runs out. An
+expired deadline caps the score into the failing band.
+
+Bands render green (healthy ≥70), amber (degraded ≥40) and red
+(failing <40) on the cue text, with a heart meter and percentage
+(`♥♥♡ 68%`) appended whenever signals exist. Failing health holds
+a worried face until outcomes or deadlines recover. The lead's
+outcomes count finished tool cards in the transcript; sub-agents
+count their overwatch task outcomes (falling back to their own
+card), with per-worker deadline fractions from live records.
+
 ## Controls
 
 Shipped enabled like the rest of the suite; turn it off by adding

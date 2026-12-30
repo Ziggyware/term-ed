@@ -940,8 +940,53 @@ fn sub_label(t: &ToolCard) -> String {
 /// AV-81: derive the troupe snapshot from the transcript tail —
 /// streaming state, the latest tool, plan progress, permission and
 /// notice state, and every delegate card still on stage.
-fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot {
-    use crate::avant::faces::{StageSnapshot, SubSnap, ToolSnap, ToolSnapState};
+/// AV-81 health signals from overwatch records: terminal outcomes
+/// counted; nearest active deadline fraction (0 = expired).
+/// `agent: None` aggregates all records (lead deadline pressure);
+/// `Some(name)` filters to one worker's records.
+fn overwatch_health(
+    records: &std::collections::VecDeque<crate::supervision::Record>,
+    agent: Option<&str>,
+) -> (u64, u64, Option<f64>) {
+    use crate::supervision::Status as TaskStatus;
+    let now = std::time::Instant::now();
+    let mut successes = 0u64;
+    let mut failures = 0u64;
+    let mut frac: Option<f64> = None;
+    for r in records {
+        if agent.is_some_and(|n| r.agent != n) {
+            continue;
+        }
+        match r.status {
+            TaskStatus::Completed => successes += 1,
+            TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => {
+                failures += 1
+            }
+            _ => {}
+        }
+        if matches!(
+            r.status,
+            TaskStatus::Queued
+                | TaskStatus::Running
+                | TaskStatus::WaitingChild
+                | TaskStatus::WaitingPermission
+                | TaskStatus::Stalled
+                | TaskStatus::Orphaned
+        ) {
+            let total = r.deadline.saturating_duration_since(r.started).as_secs_f64();
+            if total > 0.0 {
+                let f = (r.deadline.saturating_duration_since(now).as_secs_f64() / total)
+                    .clamp(0.0, 1.0);
+                frac = Some(frac.map_or(f, |b| b.min(f)));
+            }
+        }
+    }
+    (successes, failures, frac)
+}
+
+fn stage_snapshot(app: &App) -> crate::avant::faces::StageSnapshot {
+    use crate::avant::faces::{HealthInputs, StageSnapshot, SubSnap, ToolSnap, ToolSnapState};
+    let a = &app.agent;
     let working = a.is_working();
     let last_idx = a.entries.len().saturating_sub(1);
     let mut snap = StageSnapshot {
@@ -957,6 +1002,9 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
         ),
         ..StageSnapshot::default()
     };
+    // Lead health outcomes: every finished command set counts.
+    let mut lead_successes = 0u64;
+    let mut lead_failures = 0u64;
     for (idx, entry) in a.entries.iter().enumerate() {
         match entry {
             Entry::Thought(t)
@@ -977,12 +1025,36 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
                     ToolStatus::Failed => ToolSnapState::Failed,
                 };
                 if is_delegate_card(t) {
+                    let name = sub_label(t);
+                    let (mut succ, mut fail, frac) = overwatch_health(
+                        &app.automation.overwatch.records,
+                        Some(&name),
+                    );
+                    if succ + fail == 0 {
+                        // No matching overwatch history: the card's
+                        // own outcome is the only signal.
+                        match state {
+                            ToolSnapState::Done => succ = 1,
+                            ToolSnapState::Failed => fail = 1,
+                            _ => {}
+                        }
+                    }
                     snap.subagents.push(SubSnap {
                         id: t.id.clone(),
-                        name: sub_label(t),
+                        name,
                         state,
+                        health: HealthInputs {
+                            successes: succ,
+                            failures: fail,
+                            deadline_frac: frac,
+                        },
                     });
                 } else {
+                    match t.status {
+                        ToolStatus::Done => lead_successes += 1,
+                        ToolStatus::Failed => lead_failures += 1,
+                        _ => {}
+                    }
                     snap.tool = Some(ToolSnap {
                         id: t.id.clone(),
                         kind: t.kind.clone(),
@@ -1001,6 +1073,13 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
             _ => {}
         }
     }
+    // Lead deadline pressure: nearest active overwatch budget.
+    let (_, _, lead_frac) = overwatch_health(&app.automation.overwatch.records, None);
+    snap.lead_health = HealthInputs {
+        successes: lead_successes,
+        failures: lead_failures,
+        deadline_frac: lead_frac,
+    };
     // Keep the cast bounded: only the most recent delegations.
     if snap.subagents.len() > 6 {
         let drop = snap.subagents.len() - 6;
@@ -1094,6 +1173,13 @@ fn stage_rows(
             &format!("{indent}{} · {}", frame.name, frame.cue),
             w.saturating_sub(8),
         );
+        // Health band colours the cue: amber degraded, red failing
+        // (healthy keeps the role colour; luxe plasma overrides).
+        let rest_st = match frame.health.band {
+            crate::avant::faces::HealthBand::Failing => Style::default().fg(pal.error),
+            crate::avant::faces::HealthBand::Degraded => Style::default().fg(pal.warning),
+            crate::avant::faces::HealthBand::Healthy => rest_st,
+        };
         let spans = if luxe {
             let mut spans = chrome_spans(&face_part, tick);
             spans.extend(luxe_spans(&rest, tick, rows.len() as f64, 0.8));
@@ -1306,7 +1392,20 @@ fn mini_stage_rows(
     } else {
         vec![
             (face_part, bold(Style::default().fg(pal.accent))),
-            (rest, Style::default().fg(pal.fg)),
+            (
+                rest,
+                match frame.health.band {
+                    crate::avant::faces::HealthBand::Failing => {
+                        Style::default().fg(pal.error)
+                    }
+                    crate::avant::faces::HealthBand::Degraded => {
+                        Style::default().fg(pal.warning)
+                    }
+                    crate::avant::faces::HealthBand::Healthy => {
+                        Style::default().fg(pal.fg)
+                    }
+                },
+            ),
         ]
     };
     vec![Row {
@@ -1326,7 +1425,7 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let (stage_rows, stage_has_entries) = if app.preferences.avant.allows("AV-81")
         && !matches!(app.agent.state, State::NoAgent | State::Failed(_))
     {
-        let snap = stage_snapshot(&app.agent);
+        let snap = stage_snapshot(app);
         let has_entries = !app.agent.entries.is_empty();
         app.agent.faces.set_lead_name(app.agent.name());
         let tick = tick_secs();

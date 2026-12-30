@@ -45,8 +45,9 @@ pub enum Role {
 }
 
 /// Tool lifecycle as far as the stage cares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolSnapState {
+    #[default]
     Pending,
     Running,
     Done,
@@ -82,12 +83,103 @@ pub struct ToolSnap {
     pub state: ToolSnapState,
 }
 
+/// Raw health signals for one cast member: command-set outcomes
+/// (successful vs failed tool operations) and deadline pressure
+/// (fraction of the nearest task budget remaining; 0 = expired).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HealthInputs {
+    pub successes: u64,
+    pub failures: u64,
+    pub deadline_frac: Option<f64>,
+}
+
+impl HealthInputs {
+    /// Whether any signal is present (readouts show health only then).
+    pub fn has_signal(&self) -> bool {
+        self.successes + self.failures > 0 || self.deadline_frac.is_some()
+    }
+}
+
+/// Overall condition band, coloured green / amber / red in the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HealthBand {
+    Healthy,
+    Degraded,
+    Failing,
+}
+
+/// Computed agent health: a 0..100 score plus its band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Health {
+    pub score: u32,
+    pub band: HealthBand,
+}
+
+impl Health {
+    pub fn label(&self) -> &'static str {
+        match self.band {
+            HealthBand::Healthy => "healthy",
+            HealthBand::Degraded => "degraded",
+            HealthBand::Failing => "failing",
+        }
+    }
+
+    /// Three-heart meter: one filled heart per third of the score.
+    pub fn glyphs(&self) -> &'static str {
+        match (self.score + 16) / 33 {
+            0 => "♡♡♡",
+            1 => "♥♡♡",
+            2 => "♥♥♡",
+            _ => "♥♥♥",
+        }
+    }
+
+    /// Compact readout suffix, e.g. `♥♥♥ 82%`.
+    pub fn suffix(&self) -> String {
+        format!("{} {}%", self.glyphs(), self.score)
+    }
+}
+
+/// Blend operation outcomes with deadline pressure into a score.
+///
+/// Outcomes dominate (65%): the success ratio over counted command
+/// sets, so partial working (mixed success/failure) lands mid-scale.
+/// Deadlines contribute 35% of the nearest budget remaining, or a
+/// neutral 100 when no deadline is tracked. An expired deadline
+/// caps the score into the failing band; an all-failure history
+/// scores 0. No signals at all → 100 healthy (neutral default).
+pub fn agent_health(inputs: &HealthInputs) -> Health {
+    let total = inputs.successes + inputs.failures;
+    let outcome = if total == 0 {
+        100.0
+    } else {
+        100.0 * inputs.successes as f64 / total as f64
+    };
+    let time = inputs
+        .deadline_frac
+        .map(|f| f.clamp(0.0, 1.0) * 100.0)
+        .unwrap_or(100.0);
+    let mut score = (0.65 * outcome + 0.35 * time).round() as u32;
+    if matches!(inputs.deadline_frac, Some(f) if f <= 0.0) {
+        score = score.min(39);
+    }
+    let band = if score >= 70 {
+        HealthBand::Healthy
+    } else if score >= 40 {
+        HealthBand::Degraded
+    } else {
+        HealthBand::Failing
+    };
+    Health { score, band }
+}
+
 /// One delegated sub-agent on stage.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubSnap {
     pub id: String,
     pub name: String,
     pub state: ToolSnapState,
+    pub health: HealthInputs,
 }
 
 /// Everything the troupe needs this frame, derived by the host from
@@ -108,6 +200,8 @@ pub struct StageSnapshot {
     pub notice: Option<(u64, bool)>,
     /// Latest system status mood (see [`SystemMood`]), if any.
     pub system: Option<SystemMood>,
+    /// Lead agent health signals: tool outcomes + deadline pressure.
+    pub lead_health: HealthInputs,
     pub subagents: Vec<SubSnap>,
 }
 
@@ -138,6 +232,8 @@ pub struct Frame {
     pub prop: String,
     /// A few words of body language, e.g. `editing… · plan 2/5`.
     pub cue: String,
+    /// This character's computed health (score + band).
+    pub health: Health,
 }
 
 /// The full stage for one tick: the lead, up to three sub-agents,
@@ -166,6 +262,7 @@ struct Performer {
     celebrate_until: f64,
     worry_until: f64,
     prev_state: ToolSnapState,
+    health: HealthInputs,
 }
 
 impl Performer {
@@ -328,6 +425,7 @@ impl Troupe {
                 p.name = sub.name.clone();
                 p.present = true;
                 p.prev_state = sub.state;
+                p.health = sub.health;
             } else {
                 self.subs.push(Performer {
                     id: sub.id.clone(),
@@ -336,6 +434,7 @@ impl Troupe {
                     celebrate_until: 0.0,
                     worry_until: 0.0,
                     prev_state: sub.state,
+                    health: sub.health,
                 });
             }
         }
@@ -363,6 +462,11 @@ impl Troupe {
         }
         if tick < self.proud_until {
             return Expression::Proud;
+        }
+        // Failing health (outcomes collapsed or a deadline expired)
+        // holds a worried face until the signals recover.
+        if agent_health(&snap.lead_health).band == HealthBand::Failing {
+            return Expression::Worried;
         }
         // System status events, held while they stand — but visible
         // streaming wins: a reply in flight is never "stalled", and
@@ -412,6 +516,7 @@ impl Troupe {
             face: face_for(expression, tick, phase),
             prop,
             cue,
+            health: agent_health(&snap.lead_health),
         }
     }
 }
@@ -455,6 +560,12 @@ fn sub_frame(p: &Performer, tick: f64) -> Frame {
         Expression::Thinking => ("…".to_string(), "queued…".to_string()),
         _ => (String::new(), "standing by".to_string()),
     };
+    let health = agent_health(&p.health);
+    let cue = if p.health.has_signal() {
+        format!("{cue} · {}", health.suffix())
+    } else {
+        cue
+    };
     Frame {
         name: p.name.clone(),
         role: Role::Subagent,
@@ -462,6 +573,7 @@ fn sub_frame(p: &Performer, tick: f64) -> Frame {
         face: face_for(expression, tick, phase),
         prop,
         cue,
+        health,
     }
 }
 
@@ -480,9 +592,16 @@ fn lead_prop_cue(
             None
         }
     });
-    let with_plan = |cue: &str| match &plan_cue {
-        Some(p) => format!("{cue} · {p}"),
-        None => cue.to_string(),
+    let health = agent_health(&snap.lead_health);
+    let with_plan = |cue: &str| {
+        let mut out = cue.to_string();
+        if snap.lead_health.has_signal() {
+            out.push_str(&format!(" · {}", health.suffix()));
+        }
+        if let Some(p) = &plan_cue {
+            out.push_str(&format!(" · {p}"));
+        }
+        out
     };
     match expression {
         Expression::Working => {
@@ -506,7 +625,7 @@ fn lead_prop_cue(
             if snap.system == Some(SystemMood::Stalled) {
                 ("?!".to_string(), "stalled — see status…".to_string())
             } else {
-                ("?!".to_string(), "oh no…".to_string())
+                ("?!".to_string(), with_plan("oh no…"))
             }
         }
         Expression::Alert => {
@@ -656,7 +775,7 @@ pub fn system_mood_for(starting: bool, status_text: &str) -> Option<SystemMood> 
 }
 
 pub fn lead_cue(snap: &StageSnapshot) -> String {
-    match snap.tool.as_ref().map(|t| t.state) {
+    let base = match snap.tool.as_ref().map(|t| t.state) {
         Some(ToolSnapState::Running) => {
             let kind = snap.tool.as_ref().map(|t| t.kind.as_str()).unwrap_or("");
             tool_cue(kind).to_string()
@@ -671,6 +790,11 @@ pub fn lead_cue(snap: &StageSnapshot) -> String {
         _ if snap.system == Some(SystemMood::Busy) => "preparing…".to_string(),
         _ if snap.working => "pondering…".to_string(),
         _ => "ready".to_string(),
+    };
+    if snap.lead_health.has_signal() {
+        format!("{base} · {}", agent_health(&snap.lead_health).suffix())
+    } else {
+        base
     }
 }
 
@@ -846,6 +970,7 @@ mod tests {
                 id: format!("s{i}"),
                 name: format!("helper-{i}"),
                 state: ToolSnapState::Running,
+                ..Default::default()
             });
         }
         let stage = troupe.sync(&snap, 1.0);
@@ -1100,5 +1225,73 @@ mod tests {
         let b = ticker_line(&history, 2.0, 24).unwrap();
         assert_ne!(a, b, "ticker must scroll");
         assert_eq!(ticker_line(&history, 1.0, 0), Some(String::new()));
+    }
+
+    #[test]
+    fn health_blends_outcomes_and_deadline_pressure() {
+        let h = |successes, failures, frac| {
+            agent_health(&HealthInputs {
+                successes,
+                failures,
+                deadline_frac: frac,
+            })
+        };
+        // No signals → neutral healthy.
+        assert_eq!(h(0, 0, None), Health { score: 100, band: HealthBand::Healthy });
+        // All-success and all-failure command sets.
+        assert_eq!(h(10, 0, None).score, 100);
+        assert_eq!(h(0, 10, None), Health { score: 35, band: HealthBand::Failing });
+        // Partial working: half the command sets landed → outcome 50,
+        // blended with neutral time (100): 0.65*50 + 0.35*100 = 67.5 → 68.
+        let partial = h(5, 5, None);
+        assert_eq!(partial.score, 68);
+        assert_eq!(partial.band, HealthBand::Degraded);
+        // Deadline pressure drains even a perfect record.
+        assert_eq!(h(10, 0, Some(0.5)).score, 83); // 65 + 17.5 → 83 (0.65*100+0.35*50=82.5→83)
+        assert_eq!(h(10, 0, Some(0.25)).band, HealthBand::Healthy); // 65+8.75=73.75→74
+        // Expired deadline caps into the failing band.
+        let expired = h(10, 0, Some(0.0));
+        assert_eq!(expired.band, HealthBand::Failing);
+        assert!(expired.score <= 39);
+        // Hearts meter + labels follow the score.
+        assert_eq!(Health { score: 100, band: HealthBand::Healthy }.glyphs(), "♥♥♥");
+        assert_eq!(Health { score: 50, band: HealthBand::Degraded }.glyphs(), "♥♥♡");
+        assert_eq!(Health { score: 0, band: HealthBand::Failing }.glyphs(), "♡♡♡");
+        assert_eq!(Health { score: 50, band: HealthBand::Degraded }.label(), "degraded");
+        assert_eq!(Health { score: 82, band: HealthBand::Healthy }.suffix(), "♥♥♡ 82%");
+        // Signal detection: bare defaults stay silent.
+        assert!(!HealthInputs::default().has_signal());
+        assert!(HealthInputs { successes: 1, failures: 0, deadline_frac: None }.has_signal());
+        assert!(HealthInputs { successes: 0, failures: 0, deadline_frac: Some(0.9) }.has_signal());
+    }
+
+    #[test]
+    fn failing_health_worries_the_lead_and_shows_in_cues() {
+        let mut troupe = Troupe::new("termed");
+        // Mostly-failed command sets (1/10 landed): degraded health
+        // (0.65*10 + 0.35*100 = 41.5 → 42) shown in the cue.
+        let snap = StageSnapshot {
+            working: true,
+            lead_health: HealthInputs { successes: 1, failures: 9, deadline_frac: None },
+            ..StageSnapshot::default()
+        };
+        let stage = troupe.sync(&snap, 1.0);
+        assert_eq!(stage.frames[0].health.band, HealthBand::Degraded);
+        assert_eq!(stage.frames[0].health.score, 42);
+        assert!(stage.frames[0].cue.contains("42%"), "{}", stage.frames[0].cue);
+        // Collapsed outcomes (0/10): failing health holds a worried face.
+        let snap = StageSnapshot {
+            working: true,
+            lead_health: HealthInputs { successes: 0, failures: 10, deadline_frac: None },
+            ..StageSnapshot::default()
+        };
+        let stage = troupe.sync(&snap, 2.0);
+        assert_eq!(stage.frames[0].expression, Expression::Worried);
+        assert_eq!(stage.frames[0].health.score, 35);
+        // Stateless cue helper agrees, and stays bare without signals.
+        assert!(lead_cue(&snap).contains("♥"), "{}", lead_cue(&snap));
+        let bare = StageSnapshot { working: true, ..StageSnapshot::default() };
+        assert_eq!(lead_cue(&bare), "pondering…");
+        assert_eq!(troupe.sync(&bare, 3.0).frames[0].health.score, 100);
     }
 }
