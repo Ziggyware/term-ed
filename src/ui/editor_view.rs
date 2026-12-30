@@ -79,6 +79,10 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         })
         .unwrap_or_default();
     let intel_cfg = app.preferences.intellisense.clone();
+    let bookmarked: Vec<usize> = intel_path
+        .as_deref()
+        .map(|p| app.bookmark_lines(p))
+        .unwrap_or_default();
     let bg = pal.bg;
     let e = app.editors.get_mut(app.active)?;
 
@@ -212,6 +216,16 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                 y,
                 "↪",
                 Style::default().fg(pal.indent_guide).bg(bg),
+                gutter.right(),
+            );
+        }
+        if k == 0 && bookmarked.contains(&line) {
+            put(
+                buf,
+                gutter.x,
+                y,
+                "●",
+                Style::default().fg(pal.accent).bg(bg),
                 gutter.right(),
             );
         }

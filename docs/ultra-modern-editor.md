@@ -348,3 +348,59 @@ effective behavior (preset fields are labels over the same knobs).
   preset, editor density preset, agent autonomy preset, avant on/off
   row, Advanced collapse for rarely-touched global rows, reset-all
   with confirmation.
+
+## UE round 1 — 20 features (2026-12-30)
+
+Selection: carry-over partials were desktop painting gaps + weak
+commands (ShowKeybindings alias, FormatDocument toast-only fallback,
+goto type/impl silent fallback, Ctrl+W double-claim); mix = 6 tighten,
+5 desktop/parity, 4 editor-core, 3 LSP/AI-adjacent, 2 a11y/polish.
+All 30 new commands are registry entries (151 total), reachable from
+both palettes; state lives in `App` and is exposed via
+`core::session`. Tests written, not run (Michael's cadence);
+verification = `cargo build --release` after check-in.
+
+- UE-01 Bookmarks: toggle/next/prev (`Ctrl+K Ctrl+B` / `Ctrl+K B`),
+  gutter dot on TUI + desktop (`LineView.bookmark`).
+- UE-02 Zen mode (`Ctrl+K Z`): hides sidebar/agent/toolbar, restores
+  exact prior panel state.
+- UE-03 Trim trailing whitespace (selection or document).
+- UE-04 Remove empty lines (selection or document).
+- UE-05 Sort lines descending + reverse lines.
+- UE-06 Join lines into one.
+- UE-07 Case transforms: UPPERCASE / lowercase / snake_case /
+  camelCase on selection or word under caret.
+- UE-08 Expand selection: word → line → paragraph → document.
+- UE-09 Close other / to-the-right / saved editors; dirty and pinned
+  editors are kept and counted in the toast.
+- UE-10 Pin/unpin tab (📌 on both tab bars; close-batch skips pinned).
+- UE-11 Jump back/forward (`Alt+Left`/`Alt+Right`) over a navigation
+  history recorded on definition/reference/bookmark jumps.
+- UE-12 Copy absolute path / relative path / file name.
+- UE-13 Document statistics (lines/words/chars + selection counts).
+- UE-14 Command-palette frecency: most-used commands first, item→
+  command mapping preserved through filtering.
+- UE-15 Recent files first in Quick Open (last 20, deduped).
+- UE-16 ShowKeybindings is a real shortcut list (title + binding,
+  "unbound" shown honestly); Enter runs the command.
+- UE-17 Format selection: built-in fallback (trim + indent-style
+  normalization) so formatting works without an LSP formatter.
+- UE-18 Restart language servers command; goto type-definition /
+  implementation now toast when falling back to definition.
+- UE-19 Reduced-motion toggle: freezes the neon animation clock.
+- UE-20 Desktop zoom in/out/reset (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`, font
+  scale in session) + desktop indent-guide and whitespace painting
+  (parity with TUI toggles). Bonus: Ctrl+W labels now name the focus
+  they apply to.
+
+Partials (honest): bookmarks are session-only (not persisted);
+frecency/recent-files are session-only; zoom scales the desktop
+editor font only (TUI font is the terminal's); reduced motion covers
+neon animation, not every animation; format-selection is a fallback,
+not a language formatter.
+
+New backlog candidates discovered: persist bookmarks/frecency/recent
+files in session state; bookmark list palette; shrink-selection;
+tab context menu using pin/close-batch; desktop search-results and
+terminal-dock rendering still partial (backlog #11/#12); minimap
+painting on desktop (#14); sticky scroll (#3); code folding (#2).

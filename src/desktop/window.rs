@@ -483,7 +483,12 @@ impl DesktopApp {
         let pal = self.app.theme.palette.clone();
         ui.horizontal_wrapped(|ui| {
             for tab in &view.tabs {
-                let label = format!("{}{}", if tab.dirty { "● " } else { "" }, tab.title);
+                let label = format!(
+                    "{}{}{}",
+                    if tab.pinned { "📌 " } else { "" },
+                    if tab.dirty { "● " } else { "" },
+                    tab.title
+                );
                 if chip(ui, &pal, &label, tab.active).clicked() {
                     self.app.active = tab.index;
                     self.app.focus = Focus::Editor;
@@ -581,8 +586,9 @@ impl DesktopApp {
 
     fn editor_surface(&mut self, ui: &mut egui::Ui, view: &SessionView) {
         let pal = self.app.theme.palette.clone();
-        let line_h = self.font_size * 1.35;
-        let font = FontId::monospace(self.font_size);
+        let font_size = (self.font_size * view.zoom).clamp(8.0, 40.0);
+        let line_h = font_size * 1.35;
+        let font = FontId::monospace(font_size);
         let char_w = ui
             .painter()
             .layout_no_wrap("M".to_owned(), font.clone(), col(pal.fg))
@@ -668,6 +674,47 @@ impl DesktopApp {
                             ),
                             0.0,
                             bg,
+                        );
+                    }
+                }
+            }
+            if line.bookmark {
+                painter.circle_filled(
+                    Pos2::new(rect.left() + 6.0, y + line_h / 2.0),
+                    3.5,
+                    col(pal.accent),
+                );
+            }
+            // Indent guides + whitespace marks (parity with the TUI).
+            if self.app.settings.indent_guides {
+                let unit = self
+                    .app
+                    .editor()
+                    .map(|e| e.doc.tab_width.max(1))
+                    .unwrap_or(4);
+                let lead = line
+                    .text
+                    .chars()
+                    .take_while(|c| *c == ' ' || *c == '\t')
+                    .map(|c| if c == '\t' { unit } else { 1 })
+                    .sum::<usize>();
+                let mut g = unit;
+                while g < lead {
+                    let x = text_x + g as f32 * char_w;
+                    painter.line_segment(
+                        [Pos2::new(x, y), Pos2::new(x, y + line_h)],
+                        Stroke::new(1.0_f32, col(pal.indent_guide)),
+                    );
+                    g += unit;
+                }
+            }
+            if self.app.settings.whitespace {
+                for (ci, c) in line.text.chars().enumerate() {
+                    if c == ' ' || c == '\t' {
+                        painter.circle_filled(
+                            Pos2::new(text_x + ci as f32 * char_w + char_w / 2.0, y + line_h / 2.0),
+                            1.2,
+                            col(pal.whitespace),
                         );
                     }
                 }

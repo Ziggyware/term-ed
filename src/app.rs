@@ -85,6 +85,8 @@ pub enum PaletteMode {
     LspList,
     /// Settings dropdown: selectable options for an enum-like field.
     OptionPicker,
+    /// Keyboard shortcuts list (title + binding); Enter runs the command.
+    Keybindings,
 }
 
 #[derive(Default)]
@@ -108,6 +110,9 @@ pub struct Palette {
     pub restore_theme: Option<String>,
     /// Plugin commands appended to the command list, as (plugin, command).
     pub plugin_cmds: Vec<(usize, usize)>,
+    /// Commands mode: item index -> COMMANDS index (frecency order),
+    /// or COMMANDS.len() + plugin index. Empty = identity order.
+    pub cmd_order: Vec<usize>,
 }
 
 /// A sticky modifier for touch screens: soft keyboards cannot hold Ctrl,
@@ -590,6 +595,16 @@ pub struct App {
     next_terminal_id: u64,
     /// Whether a terminal currently owns keyboard input.
     pub terminal_focused: bool,
+    /// UE round shared state (both surfaces, via core::session).
+    pub bookmarks: Vec<(PathBuf, usize)>,
+    pub pinned_tabs: Vec<u64>,
+    pub zen_restore: Option<(bool, bool, Option<bool>)>,
+    pub reduced_motion: bool,
+    pub zoom: f32,
+    pub recent_files: Vec<String>,
+    pub command_usage: std::collections::HashMap<&'static str, u32>,
+    nav_history: Vec<(PathBuf, usize, usize)>,
+    nav_index: Option<usize>,
 }
 
 impl App {
@@ -696,6 +711,15 @@ impl App {
             terminals: Vec::new(),
             next_terminal_id: 1,
             terminal_focused: false,
+            bookmarks: Vec::new(),
+            pinned_tabs: Vec::new(),
+            zen_restore: None,
+            reduced_motion: false,
+            zoom: 1.0,
+            recent_files: Vec::new(),
+            command_usage: std::collections::HashMap::new(),
+            nav_history: Vec::new(),
+            nav_index: None,
         };
         if let Err(e) = app.agent.configure(
             app.preferences.agent.clone(),
@@ -870,7 +894,12 @@ impl App {
             .retain(|t| t.at.elapsed() < Duration::from_millis(3500));
 
         // Animate neon creatures and poll terminal output.
-        let now = self.neon.t();
+        // Reduced motion freezes the neon clock (UE-19).
+        let now = if self.reduced_motion {
+            0.0
+        } else {
+            self.neon.t()
+        };
         let mut changed = false;
         self.neon_guardian.tick(
             now,
@@ -949,6 +978,10 @@ impl App {
             }
         }
         self.focus = Focus::Editor;
+        let rel = crate::search::relative(&self.explorer.root, &path);
+        self.recent_files.retain(|f| f != &rel);
+        self.recent_files.insert(0, rel);
+        self.recent_files.truncate(20);
         self.explorer.reveal(&path);
         self.lsp_did_open(&path);
         self.plugins
@@ -1231,6 +1264,13 @@ impl App {
                 } else {
                     Command::SaveAll
                 }),
+                KeyCode::Char('b') => Some(if ctrl {
+                    Command::ToggleBookmark
+                } else {
+                    Command::NextBookmark
+                }),
+                KeyCode::Char('z') => Some(Command::ToggleZenMode),
+                KeyCode::Char('f') if ctrl => Some(Command::FormatSelection),
                 _ => None,
             };
             if let Some(c) = cmd {
@@ -1337,6 +1377,13 @@ impl App {
             (KeyCode::F(6), _, true, _) => Some(Command::FocusPrevTerminal),
             (KeyCode::F(6), ..) => Some(Command::FocusNextTerminal),
             (KeyCode::Char('`'), true, ..) => Some(Command::NewTerminal),
+            (KeyCode::Left, false, _, true) => Some(Command::JumpBack),
+            (KeyCode::Right, false, _, true) => Some(Command::JumpForward),
+            (KeyCode::Char('='), true, ..) | (KeyCode::Char('+'), true, ..) => {
+                Some(Command::ZoomIn)
+            }
+            (KeyCode::Char('-'), true, ..) => Some(Command::ZoomOut),
+            (KeyCode::Char('0'), true, ..) => Some(Command::ZoomReset),
             _ => None,
         };
         if let Some(c) = global {
@@ -1594,6 +1641,16 @@ impl App {
 
     pub fn run(&mut self, cmd: Command) {
         use Command::*;
+        *self
+            .command_usage
+            .entry(crate::core::registry::command_id(cmd))
+            .or_insert(0) += 1;
+        if matches!(
+            cmd,
+            GotoDefinition | GotoTypeDefinition | GotoImplementation | FindReferences
+        ) {
+            self.record_nav();
+        }
         match cmd {
             ImageZoomIn | ImageZoomOut | ImageFit | ImageActualSize => {
                 let (cw, ch) = self.image_cell_pixels;
@@ -1628,7 +1685,8 @@ impl App {
                 }
             }
             QuickOpen => self.open_palette(PaletteMode::Files),
-            CommandPalette | ShowKeybindings => self.open_palette(PaletteMode::Commands),
+            CommandPalette => self.open_palette(PaletteMode::Commands),
+            ShowKeybindings => self.open_palette(PaletteMode::Keybindings),
             GotoLine => {
                 if self.editor().is_some() {
                     self.open_palette(PaletteMode::GotoLine);
@@ -2010,6 +2068,10 @@ impl App {
                     .map(|w| w.text)
                     .unwrap_or_default();
                 if !self.lsp_navigate("textDocument/typeDefinition", &word) {
+                    self.toast(
+                        "No type definition from language server — showing definition",
+                        ToastKind::Info,
+                    );
                     self.goto_definition();
                 }
             }
@@ -2019,8 +2081,134 @@ impl App {
                     .map(|w| w.text)
                     .unwrap_or_default();
                 if !self.lsp_navigate("textDocument/implementation", &word) {
+                    self.toast(
+                        "No implementation from language server — showing definition",
+                        ToastKind::Info,
+                    );
                     self.goto_definition();
                 }
+            }
+            ToggleBookmark => self.toggle_bookmark(),
+            NextBookmark => self.goto_bookmark(true),
+            PrevBookmark => self.goto_bookmark(false),
+            ToggleZenMode => self.toggle_zen(),
+            TrimTrailingWhitespace => self
+                .transform_selected_lines("Trimmed trailing whitespace", |lines| {
+                    lines.into_iter().map(|l| l.trim_end().to_owned()).collect()
+                }),
+            RemoveEmptyLines => self.transform_selected_lines("Removed empty lines", |lines| {
+                lines.into_iter().filter(|l| !l.trim().is_empty()).collect()
+            }),
+            SortLinesDescending => {
+                self.transform_selected_lines("Sorted lines descending", |mut lines| {
+                    lines.sort_by(|a, b| b.to_lowercase().cmp(&a.to_lowercase()));
+                    lines
+                })
+            }
+            ReverseLines => self.transform_selected_lines("Reversed lines", |mut lines| {
+                lines.reverse();
+                lines
+            }),
+            JoinLines => self.transform_selected_lines("Joined lines", |lines| {
+                vec![
+                    lines
+                        .iter()
+                        .map(|l| l.trim())
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ]
+            }),
+            UppercaseSelection => self.transform_selection_text("Uppercase", |t| t.to_uppercase()),
+            LowercaseSelection => self.transform_selection_text("Lowercase", |t| t.to_lowercase()),
+            SnakeCaseSelection => self.transform_selection_text("snake_case", |t| {
+                let mut out = String::new();
+                let mut prev_lower = false;
+                for c in t.chars() {
+                    if c.is_alphanumeric() {
+                        if c.is_uppercase() && prev_lower && !out.ends_with('_') {
+                            out.push('_');
+                        }
+                        out.extend(c.to_lowercase());
+                        prev_lower = c.is_lowercase() || c.is_numeric();
+                    } else {
+                        if !out.is_empty() && !out.ends_with('_') {
+                            out.push('_');
+                        }
+                        prev_lower = false;
+                    }
+                }
+                out.trim_matches('_').to_owned()
+            }),
+            CamelCaseSelection => self.transform_selection_text("camelCase", |t| {
+                let mut out = String::new();
+                let mut upper_next = false;
+                for c in t.chars() {
+                    if c.is_alphanumeric() {
+                        if upper_next && !out.is_empty() {
+                            out.extend(c.to_uppercase());
+                        } else {
+                            out.extend(c.to_lowercase());
+                        }
+                        upper_next = false;
+                    } else {
+                        upper_next = true;
+                    }
+                }
+                out
+            }),
+            ExpandSelection => self.expand_selection(),
+            CloseOtherEditors => self.close_editors("others"),
+            CloseEditorsToRight => self.close_editors("right"),
+            CloseSavedEditors => self.close_editors("saved"),
+            TogglePinTab => {
+                if let Some(e) = self.editor() {
+                    let id = e.doc.id;
+                    let name = e.doc.name();
+                    if let Some(i) = self.pinned_tabs.iter().position(|p| *p == id) {
+                        self.pinned_tabs.remove(i);
+                        self.toast(format!("Unpinned {name}"), ToastKind::Info);
+                    } else {
+                        self.pinned_tabs.push(id);
+                        self.toast(format!("Pinned {name}"), ToastKind::Success);
+                    }
+                }
+            }
+            JumpBack => self.jump_nav(false),
+            JumpForward => self.jump_nav(true),
+            CopyFilePath => self.copy_path_variant("absolute"),
+            CopyRelativePath => self.copy_path_variant("relative"),
+            CopyFileName => self.copy_path_variant("name"),
+            DocumentStatistics => self.document_statistics(),
+            FormatSelection => self.format_selection(),
+            RestartLanguageServers => {
+                let n = self.lsp.restart_all();
+                self.toast(
+                    format!("Restarted language servers ({n} stopped; they relaunch on demand)"),
+                    ToastKind::Success,
+                );
+            }
+            ToggleReducedMotion => {
+                self.reduced_motion = !self.reduced_motion;
+                self.toast(
+                    if self.reduced_motion {
+                        "Reduced motion on — neon animation paused"
+                    } else {
+                        "Reduced motion off"
+                    },
+                    ToastKind::Info,
+                );
+            }
+            ZoomIn | ZoomOut | ZoomReset => {
+                self.zoom = match cmd {
+                    ZoomIn => (self.zoom * 1.1).min(2.5),
+                    ZoomOut => (self.zoom / 1.1).max(0.5),
+                    _ => 1.0,
+                };
+                self.toast(
+                    format!("Zoom {:.0}% (desktop font)", self.zoom * 100.0),
+                    ToastKind::Info,
+                );
             }
         }
         if matches!(
@@ -2839,6 +3027,400 @@ impl App {
     }
 
     /// Sort or dedupe the selected lines (or the whole buffer).
+
+    // ============================================================ UE round
+    // Ultra-modern round UE-01..UE-20: shared-core features, reachable
+    // from both surfaces through the command registry / palette.
+
+    pub fn is_pinned(&self, doc_id: u64) -> bool {
+        self.pinned_tabs.contains(&doc_id)
+    }
+
+    pub fn bookmark_lines(&self, path: &Path) -> Vec<usize> {
+        self.bookmarks
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, l)| *l)
+            .collect()
+    }
+
+    fn record_nav(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let Some(path) = e.doc.path.clone() else {
+            return;
+        };
+        let (line, col) = e.cursor();
+        if self.nav_history.last() == Some(&(path.clone(), line, col)) {
+            return;
+        }
+        // A fresh jump truncates any forward history (browser semantics).
+        if let Some(i) = self.nav_index {
+            self.nav_history.truncate(i + 1);
+        }
+        self.nav_history.push((path, line, col));
+        if self.nav_history.len() > 100 {
+            self.nav_history.remove(0);
+        }
+        self.nav_index = Some(self.nav_history.len() - 1);
+    }
+
+    fn jump_nav(&mut self, forward: bool) {
+        let Some(i) = self.nav_index else {
+            self.toast("No navigation history yet", ToastKind::Info);
+            return;
+        };
+        // First jump-back records where we are so forward can return.
+        if !forward && i + 1 == self.nav_history.len() {
+            let cur = self.editor().and_then(|e| {
+                e.doc.path.clone().map(|p| {
+                    let (l, c) = e.cursor();
+                    (p, l, c)
+                })
+            });
+            if let Some(cur) = cur
+                && self.nav_history.last() != Some(&cur)
+            {
+                self.nav_history.push(cur);
+            }
+        }
+        let target = if forward {
+            if i + 1 >= self.nav_history.len() {
+                self.toast("Nothing to jump forward to", ToastKind::Info);
+                return;
+            }
+            i + 1
+        } else {
+            if i == 0 {
+                self.toast("Nothing to jump back to", ToastKind::Info);
+                return;
+            }
+            i - 1
+        };
+        let (path, line, col) = self.nav_history[target].clone();
+        self.nav_index = Some(target);
+        self.open_file(&path);
+        if let Some(e) = self.editor_mut() {
+            let at = e.doc.idx(line, col);
+            e.sel = Selection::caret(at);
+            e.center_on_cursor();
+            e.scroll_into_view();
+        }
+        self.focus = Focus::Editor;
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast("Save the file before bookmarking it", ToastKind::Info);
+            return;
+        };
+        let line = e.cursor().0;
+        if let Some(i) = self
+            .bookmarks
+            .iter()
+            .position(|(p, l)| *p == path && *l == line)
+        {
+            self.bookmarks.remove(i);
+            self.toast(
+                format!("Bookmark removed (line {})", line + 1),
+                ToastKind::Info,
+            );
+        } else {
+            self.bookmarks.push((path, line));
+            self.bookmarks.sort();
+            self.toast(
+                format!("Bookmark set (line {})", line + 1),
+                ToastKind::Success,
+            );
+        }
+    }
+
+    fn goto_bookmark(&mut self, forward: bool) {
+        if self.bookmarks.is_empty() {
+            self.toast("No bookmarks — toggle one first", ToastKind::Info);
+            return;
+        }
+        self.record_nav();
+        let cur = self
+            .editor()
+            .and_then(|e| e.doc.path.clone().map(|p| (p, e.cursor().0)));
+        let mut sorted = self.bookmarks.clone();
+        sorted.sort();
+        let pick = match (&cur, forward) {
+            (Some(cur), true) => sorted.iter().find(|b| *b > cur).or_else(|| sorted.first()),
+            (Some(cur), false) => sorted
+                .iter()
+                .rev()
+                .find(|b| *b < cur)
+                .or_else(|| sorted.last()),
+            (None, true) => sorted.first(),
+            (None, false) => sorted.last(),
+        };
+        if let Some((path, line)) = pick.cloned() {
+            self.open_file(&path);
+            if let Some(e) = self.editor_mut() {
+                e.goto_line(line);
+                e.scroll_into_view();
+            }
+            self.focus = Focus::Editor;
+        }
+    }
+
+    fn toggle_zen(&mut self) {
+        if let Some((sidebar, agent, toolbar)) = self.zen_restore.take() {
+            self.show_sidebar = sidebar;
+            self.show_agent = agent;
+            self.settings.toolbar = toolbar;
+            self.toast("Zen mode off", ToastKind::Info);
+        } else {
+            self.zen_restore = Some((self.show_sidebar, self.show_agent, self.settings.toolbar));
+            self.show_sidebar = false;
+            self.show_agent = false;
+            self.agent_expanded = false;
+            self.settings.toolbar = Some(false);
+            if self.focus != Focus::Editor && !self.editors.is_empty() {
+                self.focus = Focus::Editor;
+            }
+            self.toast("Zen mode on — run again to restore panels", ToastKind::Info);
+        }
+    }
+
+    /// (start_line, end_line) the selection touches, or the whole document.
+    fn line_span(e: &Editor) -> (usize, usize) {
+        if e.sel.is_empty() {
+            (0, e.doc.len_lines().saturating_sub(1))
+        } else {
+            let (a, _) = e.doc.pos(e.sel.start());
+            let (b, _) = e.doc.pos(e.sel.end());
+            (a, b)
+        }
+    }
+
+    /// Apply a line transform to the selected lines (or whole document).
+    fn transform_selected_lines(&mut self, label: &str, f: impl Fn(Vec<String>) -> Vec<String>) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let (from, to) = Self::line_span(e);
+        let text = e.doc.rope.to_string();
+        let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        let to = to.min(lines.len().saturating_sub(1));
+        let segment: Vec<String> = lines[from..=to].to_vec();
+        let next = f(segment);
+        if next == lines[from..=to] {
+            self.toast("Nothing to change", ToastKind::Info);
+            return;
+        }
+        lines.splice(from..=to, next);
+        let joined = lines.join("\n");
+        e.replace_document(&joined);
+        self.toast(label.to_owned(), ToastKind::Success);
+    }
+
+    fn transform_selection_text(&mut self, label: &str, f: impl Fn(&str) -> String) {
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let (start, end) = if e.sel.is_empty() {
+            match e.word_at(e.sel.head) {
+                Some(w) => w,
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+            }
+        } else {
+            (e.sel.start(), e.sel.end())
+        };
+        let text = e.doc.rope.slice(start..end).to_string();
+        let next = f(&text);
+        if next == text {
+            self.toast("Nothing to change", ToastKind::Info);
+            return;
+        }
+        e.replace_range(start, end, &next);
+        e.sel = Selection::new(start, start + next.chars().count());
+        self.toast(label.to_owned(), ToastKind::Success);
+    }
+
+    fn expand_selection(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        let total = e.doc.rope.len_chars();
+        if e.sel.is_empty() {
+            if let Some((s, en)) = e.word_at(e.sel.head) {
+                e.sel = Selection::new(s, en);
+                return;
+            }
+        }
+        let (a, _) = e.doc.pos(e.sel.start());
+        let (b, _) = e.doc.pos(e.sel.end());
+        let line_start = e.doc.idx(a, 0);
+        let line_end = if b + 1 < e.doc.len_lines() {
+            e.doc.idx(b + 1, 0).saturating_sub(1)
+        } else {
+            total
+        };
+        if e.sel.start() > line_start || e.sel.end() < line_end {
+            e.sel = Selection::new(line_start, line_end);
+            return;
+        }
+        // Grow to the enclosing paragraph (blank-line delimited).
+        let text = e.doc.rope.to_string();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut top = a;
+        while top > 0 && !lines[top - 1].trim().is_empty() {
+            top -= 1;
+        }
+        let mut bottom = b;
+        while bottom + 1 < lines.len() && !lines[bottom + 1].trim().is_empty() {
+            bottom += 1;
+        }
+        let p_start = e.doc.idx(top, 0);
+        let p_end = if bottom + 1 < e.doc.len_lines() {
+            e.doc.idx(bottom + 1, 0).saturating_sub(1)
+        } else {
+            total
+        };
+        if p_start < e.sel.start() || p_end > e.sel.end() {
+            e.sel = Selection::new(p_start, p_end);
+        } else {
+            e.sel = Selection::new(0, total);
+        }
+    }
+
+    fn close_editors(&mut self, mode: &str) {
+        let active = self.active;
+        let active_id = self.editors.get(active).map(|e| e.doc.id);
+        let mut kept_dirty = 0usize;
+        let mut kept_pinned = 0usize;
+        let mut closed = 0usize;
+        let mut i = 0usize;
+        while i < self.editors.len() {
+            let e = &self.editors[i];
+            let in_scope = match mode {
+                "others" => i != active,
+                "right" => i > active,
+                _ => true, // saved
+            };
+            if !in_scope {
+                i += 1;
+                continue;
+            }
+            if self.pinned_tabs.contains(&e.doc.id) {
+                kept_pinned += 1;
+                i += 1;
+                continue;
+            }
+            if e.doc.is_dirty() {
+                kept_dirty += 1;
+                i += 1;
+                continue;
+            }
+            if let Some(p) = e.doc.path.clone() {
+                self.closed_tabs.push(p);
+            }
+            self.editors.remove(i);
+            closed += 1;
+        }
+        if self.editors.is_empty() {
+            self.active = 0;
+            self.focus = Focus::Explorer;
+        } else {
+            // Keep the previously active editor active when it survived.
+            self.active = active_id
+                .and_then(|id| self.editors.iter().position(|e| e.doc.id == id))
+                .unwrap_or_else(|| self.active.min(self.editors.len() - 1));
+            self.focus = Focus::Editor;
+        }
+        let mut msg = format!("Closed {closed} editor(s)");
+        if kept_dirty > 0 {
+            msg.push_str(&format!("; kept {kept_dirty} unsaved"));
+        }
+        if kept_pinned > 0 {
+            msg.push_str(&format!("; kept {kept_pinned} pinned"));
+        }
+        self.toast(msg, ToastKind::Info);
+    }
+
+    fn copy_path_variant(&mut self, variant: &str) {
+        let Some(e) = self.editor() else { return };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast("Untitled buffer has no path yet", ToastKind::Info);
+            return;
+        };
+        let text = match variant {
+            "relative" => crate::search::relative(&self.explorer.root, &path),
+            "name" => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| e.doc.name()),
+            _ => path.to_string_lossy().into_owned(),
+        };
+        self.clipboard.set(text.clone(), false);
+        self.toast(format!("Copied {text}"), ToastKind::Success);
+    }
+
+    fn document_statistics(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let text = e.doc.rope.to_string();
+        let words = text.split_whitespace().count();
+        let chars = text.chars().count();
+        let lines = e.doc.len_lines();
+        let sel = e.selected_text();
+        let sel_note = if sel.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · selection {} chars / {} words",
+                sel.chars().count(),
+                sel.split_whitespace().count()
+            )
+        };
+        self.toast(
+            format!("{lines} lines · {words} words · {chars} chars{sel_note}"),
+            ToastKind::Info,
+        );
+    }
+
+    fn format_selection(&mut self) {
+        // Built-in fallback formatter for the selection (or document):
+        // trim trailing whitespace and normalize leading indentation to
+        // the document's indent style. LSP Format Document stays primary.
+        let Some(e) = self.editor_mut() else { return };
+        if e.doc.is_read_only() {
+            self.toast("Read-only buffer", ToastKind::Info);
+            return;
+        }
+        let width = match e.doc.indent {
+            Indent::Spaces(n) => n.max(1),
+            Indent::Tabs => e.doc.tab_width.max(1),
+        };
+        let to_tabs = matches!(e.doc.indent, Indent::Tabs);
+        self.transform_selected_lines("Formatted selection", move |lines| {
+            lines
+                .into_iter()
+                .map(|line| {
+                    let trimmed = line.trim_end();
+                    let ws_len = trimmed.len() - trimmed.trim_start().len();
+                    let (ws, rest) = trimmed.split_at(ws_len);
+                    let cols: usize = ws.chars().map(|c| if c == '\t' { width } else { 1 }).sum();
+                    let indent = if rest.is_empty() {
+                        String::new()
+                    } else if to_tabs {
+                        format!("{}{}", "\t".repeat(cols / width), " ".repeat(cols % width))
+                    } else {
+                        " ".repeat(cols)
+                    };
+                    format!("{indent}{rest}")
+                })
+                .collect()
+        });
+    }
+
     fn transform_lines(&mut self, dedupe: bool) {
         let Some(e) = self.editor_mut() else { return };
         let text = e.doc.rope.to_string();
@@ -3115,11 +3697,31 @@ impl App {
 
     pub fn open_palette(&mut self, mode: PaletteMode) {
         let mut plugin_cmds: Vec<(usize, usize)> = Vec::new();
+        let mut cmd_order: Vec<usize> = Vec::new();
         let (items, hints): (Vec<String>, Vec<String>) = match mode {
             PaletteMode::Commands => {
-                let mut items: Vec<String> = COMMANDS.iter().map(|c| c.title.to_string()).collect();
-                let mut hints: Vec<String> = COMMANDS.iter().map(|c| c.keys.to_string()).collect();
+                // Frecency (UE-14): most-used commands first; ties keep
+                // registry order. cmd_order maps item -> COMMANDS index
+                // (or COMMANDS.len() + plugin index) for palette_accept.
+                let mut order: Vec<usize> = (0..COMMANDS.len()).collect();
+                order.sort_by_key(|&i| {
+                    std::cmp::Reverse(
+                        self.command_usage
+                            .get(crate::core::registry::command_id(COMMANDS[i].cmd))
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                });
+                let mut items: Vec<String> = order
+                    .iter()
+                    .map(|&i| COMMANDS[i].title.to_string())
+                    .collect();
+                let mut hints: Vec<String> = order
+                    .iter()
+                    .map(|&i| COMMANDS[i].keys.to_string())
+                    .collect();
                 for (pi, ci, title) in self.plugins.commands() {
+                    order.push(COMMANDS.len() + plugin_cmds.len());
                     items.push(title);
                     hints.push(
                         self.plugins
@@ -3131,6 +3733,23 @@ impl App {
                     );
                     plugin_cmds.push((pi, ci));
                 }
+                cmd_order = order;
+                (items, hints)
+            }
+            PaletteMode::Keybindings => {
+                // Real shortcut list (UE-16): every command with its
+                // binding (or "unbound"); Enter runs it.
+                let items: Vec<String> = COMMANDS
+                    .iter()
+                    .map(|c| {
+                        if c.keys.is_empty() {
+                            format!("{}  —  unbound", c.title)
+                        } else {
+                            format!("{}  —  {}", c.title, c.keys)
+                        }
+                    })
+                    .collect();
+                let hints: Vec<String> = COMMANDS.iter().map(|c| c.keys.to_string()).collect();
                 (items, hints)
             }
             PaletteMode::Plugins => {
@@ -3158,16 +3777,20 @@ impl App {
                 (items, hints)
             }
             PaletteMode::Files => {
-                let files = self.cached_project_files(50_000).to_vec();
-                let hints = files
-                    .iter()
-                    .map(|f| {
-                        Path::new(f)
-                            .parent()
-                            .map(|p| p.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    })
-                    .collect();
+                // Recent files first (UE-15), then the project list.
+                let mut files: Vec<String> = self.recent_files.clone();
+                let mut hints: Vec<String> = files.iter().map(|_| "recent".to_string()).collect();
+                for f in self.cached_project_files(50_000).to_vec() {
+                    if !files.contains(&f) {
+                        hints.push(
+                            Path::new(&f)
+                                .parent()
+                                .map(|p| p.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        );
+                        files.push(f);
+                    }
+                }
                 (files, hints)
             }
             PaletteMode::Themes => (
@@ -3333,6 +3956,7 @@ impl App {
             scroll: 0,
             restore_theme,
             plugin_cmds,
+            cmd_order,
         });
         self.refilter();
         if mode == PaletteMode::Themes
@@ -3543,11 +4167,19 @@ impl App {
         match p.mode {
             PaletteMode::Commands => {
                 if let Some(s) = p.filtered.get(p.selected) {
-                    if let Some(cmd) = COMMANDS.get(s.index) {
+                    let mapped = p.cmd_order.get(s.index).copied().unwrap_or(s.index);
+                    if let Some(cmd) = COMMANDS.get(mapped) {
                         self.run(cmd.cmd);
-                    } else if let Some(&(pi, ci)) = p.plugin_cmds.get(s.index - COMMANDS.len()) {
+                    } else if let Some(&(pi, ci)) = p.plugin_cmds.get(mapped - COMMANDS.len()) {
                         self.run_plugin(pi, ci);
                     }
+                }
+            }
+            PaletteMode::Keybindings => {
+                if let Some(s) = p.filtered.get(p.selected)
+                    && let Some(cmd) = COMMANDS.get(s.index)
+                {
+                    self.run(cmd.cmd);
                 }
             }
             PaletteMode::Plugins => {
@@ -6712,6 +7344,7 @@ impl App {
             scroll: 0,
             restore_theme: None,
             plugin_cmds: Vec::new(),
+            cmd_order: Vec::new(),
         });
         self.lsp.list_actions = vec![crate::intellisense::ListAction::None; 256];
     }
@@ -6745,5 +7378,100 @@ pub fn human_error(error: &anyhow::Error) -> String {
         )
     } else {
         first.to_string()
+    }
+}
+
+#[cfg(test)]
+mod ue_tests {
+    use super::*;
+
+    fn app_with(text: &str) -> App {
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        let _ = std::fs::create_dir_all(&root);
+        let mut app = App::new(root, Vec::new(), "Visual Studio Dark", false);
+        app.editors
+            .push(Editor::new(Document::from_text(text, None)));
+        app.active = app.editors.len() - 1;
+        app
+    }
+
+    fn text(app: &App) -> String {
+        app.editor().unwrap().doc.rope.to_string()
+    }
+
+    #[test]
+    fn trim_and_remove_empty_and_sort_descending() {
+        let mut app = app_with("b  \n\na \n");
+        app.run(Command::TrimTrailingWhitespace);
+        assert_eq!(text(&app), "b\n\na\n");
+        app.run(Command::RemoveEmptyLines);
+        assert_eq!(text(&app), "b\na\n");
+        app.run(Command::SortLinesDescending);
+        assert_eq!(text(&app), "b\na\n");
+        app.run(Command::ReverseLines);
+        assert_eq!(text(&app), "a\nb\n");
+    }
+
+    #[test]
+    fn case_transforms_on_word_under_caret() {
+        let mut app = app_with("helloWorld rest");
+        app.editor_mut().unwrap().sel = Selection::caret(2);
+        app.run(Command::SnakeCaseSelection);
+        assert_eq!(text(&app), "hello_world rest");
+        let mut app = app_with("hello_world rest");
+        app.editor_mut().unwrap().sel = Selection::caret(2);
+        app.run(Command::CamelCaseSelection);
+        assert_eq!(text(&app), "helloWorld rest");
+    }
+
+    #[test]
+    fn expand_selection_word_line_paragraph_document() {
+        let mut app = app_with("one two\nthree\n\nfour");
+        app.editor_mut().unwrap().sel = Selection::caret(5);
+        app.run(Command::ExpandSelection);
+        assert_eq!(app.editor().unwrap().selected_text(), "two");
+        app.run(Command::ExpandSelection);
+        assert_eq!(app.editor().unwrap().selected_text(), "one two");
+        app.run(Command::ExpandSelection);
+        assert_eq!(app.editor().unwrap().selected_text(), "one two\nthree");
+        app.run(Command::ExpandSelection);
+        assert_eq!(
+            app.editor().unwrap().selected_text(),
+            "one two\nthree\n\nfour"
+        );
+    }
+
+    #[test]
+    fn zen_toggles_and_restores_panels() {
+        let mut app = app_with("x");
+        app.show_sidebar = true;
+        app.run(Command::ToggleZenMode);
+        assert!(!app.show_sidebar);
+        app.run(Command::ToggleZenMode);
+        assert!(app.show_sidebar);
+    }
+
+    #[test]
+    fn close_saved_keeps_dirty_and_pinned() {
+        let mut app = app_with("clean");
+        app.run(Command::TogglePinTab);
+        app.editors
+            .push(Editor::new(Document::from_text("dirty", None)));
+        app.editors[1].doc.mark_modified();
+        app.active = 1;
+        app.run(Command::CloseSavedEditors);
+        // Pinned clean tab and dirty tab both survive.
+        assert_eq!(app.editors.len(), 2);
+    }
+
+    #[test]
+    fn zoom_clamps_and_resets() {
+        let mut app = app_with("x");
+        for _ in 0..30 {
+            app.run(Command::ZoomIn);
+        }
+        assert!(app.zoom <= 2.5);
+        app.run(Command::ZoomReset);
+        assert_eq!(app.zoom, 1.0);
     }
 }

@@ -25,6 +25,7 @@ pub struct TabView {
     pub dirty: bool,
     pub active: bool,
     pub read_only: bool,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +139,7 @@ pub struct LineView {
     pub text: String,
     pub spans: Vec<SpanView>,
     pub is_cursor_line: bool,
+    pub bookmark: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +164,11 @@ pub struct SessionView {
     pub selection: Option<((usize, usize), (usize, usize))>,
     pub cursor: (usize, usize),
     pub line_count: usize,
+    /// UE round state, shared by both surfaces.
+    pub zen: bool,
+    pub reduced_motion: bool,
+    pub zoom: f32,
+    pub bookmark_count: usize,
 }
 
 fn palette_title(mode: PaletteMode) -> &'static str {
@@ -193,6 +200,7 @@ fn palette_title(mode: PaletteMode) -> &'static str {
         PaletteMode::Review => "Review Findings",
         PaletteMode::LspList => "Results",
         PaletteMode::OptionPicker => "Choose Option",
+        PaletteMode::Keybindings => "Keyboard Shortcuts",
     }
 }
 
@@ -298,6 +306,7 @@ pub fn snapshot(app: &App) -> SessionView {
             dirty: e.doc.is_dirty(),
             active: index == app.active,
             read_only: e.doc.is_read_only(),
+            pinned: app.is_pinned(e.doc.id),
         })
         .collect();
 
@@ -443,6 +452,10 @@ pub fn snapshot(app: &App) -> SessionView {
         selection,
         cursor,
         line_count,
+        zen: app.zen_restore.is_some(),
+        reduced_motion: app.reduced_motion,
+        zoom: app.zoom,
+        bookmark_count: app.bookmarks.len(),
     }
 }
 
@@ -470,6 +483,12 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         Instant::now() + std::time::Duration::from_millis(8),
     );
     let cursor_line = editor.cursor().0;
+    let bookmarked: Vec<usize> = editor
+        .doc
+        .path
+        .as_deref()
+        .map(|p| app.bookmark_lines(p))
+        .unwrap_or_default();
     (top..=bottom)
         .map(|line| {
             let text = editor.doc.line_str(line);
@@ -495,6 +514,7 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                 text: text.trim_end_matches(['\n', '\r']).to_owned(),
                 spans,
                 is_cursor_line: line == cursor_line,
+                bookmark: bookmarked.contains(&line),
             }
         })
         .collect()

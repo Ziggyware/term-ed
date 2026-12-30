@@ -784,7 +784,11 @@ fn render_tabs(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::
         .editors
         .iter()
         .map(|e| {
-            let name = ellipsize(&e.doc.name(), 28);
+            let name = if app.is_pinned(e.doc.id) {
+                format!("📌 {}", ellipsize(&e.doc.name(), 25))
+            } else {
+                ellipsize(&e.doc.name(), 28)
+            };
             let w = width(&name).saturating_add(7);
             (name, w)
         })

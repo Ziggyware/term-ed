@@ -190,6 +190,23 @@ impl IntelliSense {
     pub fn unavailable_count(&self) -> usize {
         self.unavailable.len()
     }
+
+    /// Stop every language server and forget crash/backoff state; the
+    /// next IntelliSense request relaunches on demand (UE-18). Returns
+    /// how many clients were stopped.
+    pub fn restart_all(&mut self) -> usize {
+        let stopped = self.clients.len();
+        self.clients.clear();
+        self.open_docs.clear();
+        self.restarts.clear();
+        self.unavailable.clear();
+        self.pending.clear();
+        self.completion = None;
+        self.hover = None;
+        self.signature = None;
+        self.status = "Language servers restarted".to_owned();
+        stopped
+    }
 }
 
 impl App {
@@ -485,9 +502,8 @@ impl App {
                             .restarts
                             .insert(server.clone(), (count, Instant::now() + backoff));
                         if count == 1 {
-                            self.lsp.status = format!(
-                                "{server} server crashed ({reason}); built-in fallback"
-                            );
+                            self.lsp.status =
+                                format!("{server} server crashed ({reason}); built-in fallback");
                         }
                     }
                     // Open docs must re-open on the restarted server.

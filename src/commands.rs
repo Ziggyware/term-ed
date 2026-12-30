@@ -128,6 +128,37 @@ pub enum Command {
     MeetingToCode,
     SelfHealingBuild,
     SovereigntyDashboard,
+    // Ultra-modern round UE-01..UE-20 (docs/ultra-modern-editor.md).
+    ToggleBookmark,
+    NextBookmark,
+    PrevBookmark,
+    ToggleZenMode,
+    TrimTrailingWhitespace,
+    RemoveEmptyLines,
+    SortLinesDescending,
+    ReverseLines,
+    JoinLines,
+    UppercaseSelection,
+    LowercaseSelection,
+    SnakeCaseSelection,
+    CamelCaseSelection,
+    ExpandSelection,
+    CloseOtherEditors,
+    CloseEditorsToRight,
+    CloseSavedEditors,
+    TogglePinTab,
+    JumpBack,
+    JumpForward,
+    CopyFilePath,
+    CopyRelativePath,
+    CopyFileName,
+    DocumentStatistics,
+    FormatSelection,
+    RestartLanguageServers,
+    ToggleReducedMotion,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 pub struct CommandInfo {
@@ -149,7 +180,7 @@ cmds! {
     Save, "File: Save", "Ctrl+S";
     SaveAs, "File: Save As...", "Ctrl+Alt+S";
     SaveAll, "File: Save All", "Ctrl+K S";
-    CloseTab, "View: Close Editor", "Ctrl+W";
+    CloseTab, "View: Close Editor", "Ctrl+W (editor focused)";
     NextTab, "View: Next Editor", "Ctrl+PgDn";
     PrevTab, "View: Previous Editor", "Ctrl+PgUp";
     Quit, "File: Exit", "Ctrl+Q";
@@ -208,7 +239,7 @@ cmds! {
     NewTerminal, "Terminal: New Terminal", "Ctrl+Shift+`";
     FocusNextTerminal, "Terminal: Focus Next", "F6";
     FocusPrevTerminal, "Terminal: Focus Previous", "Shift+F6";
-    CloseTerminal, "Terminal: Close", "Ctrl+W";
+    CloseTerminal, "Terminal: Close", "Ctrl+W (terminal focused)";
     ContextMenu, "Editor: Context Menu", "Ctrl+Shift+Space";
     GotoDefinition, "Go: Go to Definition", "F12";
     FindReferences, "Go: Find All References", "Shift+F12";
@@ -255,6 +286,36 @@ cmds! {
     MeetingToCode, "AI L-18: Meeting-to-Code (transcript -> tasks)", "";
     SelfHealingBuild, "AI L-19: Self-Healing Build (diagnose + fix)", "";
     SovereigntyDashboard, "AI L-20: Sovereignty Dashboard (AI audit/wipe)", "";
+    ToggleBookmark, "View: Toggle Bookmark", "Ctrl+K Ctrl+B";
+    NextBookmark, "View: Next Bookmark", "Ctrl+K B";
+    PrevBookmark, "View: Previous Bookmark", "";
+    ToggleZenMode, "View: Toggle Zen Mode", "Ctrl+K Z";
+    TrimTrailingWhitespace, "Edit: Trim Trailing Whitespace", "";
+    RemoveEmptyLines, "Edit: Remove Empty Lines", "";
+    SortLinesDescending, "Edit: Sort Lines Descending", "";
+    ReverseLines, "Edit: Reverse Lines", "";
+    JoinLines, "Edit: Join Lines", "";
+    UppercaseSelection, "Edit: Transform to Uppercase", "";
+    LowercaseSelection, "Edit: Transform to Lowercase", "";
+    SnakeCaseSelection, "Edit: Transform to snake_case", "";
+    CamelCaseSelection, "Edit: Transform to camelCase", "";
+    ExpandSelection, "Selection: Expand Selection", "";
+    CloseOtherEditors, "File: Close Other Editors", "";
+    CloseEditorsToRight, "File: Close Editors to the Right", "";
+    CloseSavedEditors, "File: Close Saved Editors", "";
+    TogglePinTab, "File: Pin / Unpin Editor", "";
+    JumpBack, "Go: Jump Back", "Alt+Left";
+    JumpForward, "Go: Jump Forward", "Alt+Right";
+    CopyFilePath, "File: Copy Absolute Path", "";
+    CopyRelativePath, "File: Copy Relative Path", "";
+    CopyFileName, "File: Copy File Name", "";
+    DocumentStatistics, "View: Document Statistics", "";
+    FormatSelection, "IntelliSense: Format Selection", "Ctrl+K Ctrl+F";
+    RestartLanguageServers, "IntelliSense: Restart Language Servers", "";
+    ToggleReducedMotion, "Preferences: Toggle Reduced Motion", "";
+    ZoomIn, "View: Zoom In", "Ctrl+=";
+    ZoomOut, "View: Zoom Out", "Ctrl+-";
+    ZoomReset, "View: Reset Zoom", "Ctrl+0";
 }
 
 /// Stable access keys in the command menu, independent of the search results.
