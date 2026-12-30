@@ -441,6 +441,8 @@ pub struct Layout {
     pub agent_body: Rect,
     pub agent_rows_start: usize,
     pub agent_rows_total: usize,
+    /// Scene object nearest the 3D viewport centre (play-mode reticle).
+    pub scene_reticle: Option<AgentTarget>,
 }
 
 /// Text selected in the AI chat transcript. Rows are absolute transcript
@@ -462,6 +464,31 @@ impl AgentSelection {
             (self.end, self.start)
         }
     }
+}
+
+/// Operable controls in the physical system scene (agent panel):
+/// levers that flip live settings, the command-policy valve, and
+/// the suite master switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneControl {
+    ReadOnly,
+    SubAgents,
+    PluginTools,
+    GeneratedTools,
+    AutoContext,
+    Warmup,
+    PrefixCache,
+    OptimizedCache,
+    EpContextCache,
+    CpuArena,
+    Prepacking,
+    MemoryPattern,
+    Deterministic,
+    HybridRetrieval,
+    PersistIndex,
+    RetrievalContext,
+    AvantSuite,
+    Ludicrous,
 }
 
 /// Tappable things in the agent panel.
@@ -489,6 +516,22 @@ pub enum AgentTarget {
     DismissDiagnostics,
     /// A one-tap starter prompt.
     Suggest(String),
+    /// Flip a physical lever in the system scene.
+    SceneToggle(SceneControl),
+    /// Cycle the command-policy valve (deny → ask → risk → allow).
+    ScenePolicy,
+    /// Start/stop a plugin machine in the scene.
+    ScenePlugin(usize),
+    /// Focus an editor sheet in the scene.
+    SceneEditor(usize),
+    /// Focus a terminal well in the scene.
+    SceneTerminal(u64),
+    /// Cancel a running task jar's tree, or inspect a finished one.
+    SceneTask(u64),
+    /// Cycle keyboard focus (focus totem in the scene).
+    SceneFocus,
+    /// Show a one-line explanation of a scene object in the detail strip.
+    SceneInspect(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -563,6 +606,19 @@ pub struct App {
     pub agent_transcript_text: String,
     /// The agent panel fills the main window (editor hidden) instead of docking.
     pub agent_expanded: bool,
+    /// Last scene object operated/inspected: shown as a one-line
+    /// detail strip above the physical system scene.
+    pub scene_detail: Option<String>,
+    /// Play mode on/off flag for the 3D system scene (Ctrl+G):
+    /// while on, arrows/WASD orbit the world camera and Enter
+    /// operates the object under the centre reticle. `Some(_)` =
+    /// play mode on (the payload is unused).
+    pub scene_cursor: Option<usize>,
+    /// 3D world camera for the system scene: orbit yaw/pitch
+    /// (radians) and distance to the room centre.
+    pub world_yaw: f32,
+    pub world_pitch: f32,
+    pub world_dist: f32,
     /// External plugin processes (see `plugin.rs`).
     pub plugins: PluginHost,
     pub show_agent: bool,
@@ -677,6 +733,11 @@ impl App {
             agent_selection_text: String::new(),
             agent_transcript_text: String::new(),
             agent_expanded: false,
+            scene_detail: None,
+            scene_cursor: None,
+            world_yaw: 0.0,
+            world_pitch: 0.12,
+            world_dist: 15.0,
             plugins: PluginHost::new(root.clone()),
             show_agent: false,
             toolbar_page: 0,
@@ -5968,10 +6029,387 @@ impl App {
                 self.agent.input = text;
                 self.agent_send();
             }
+            AgentTarget::SceneToggle(c) => self.scene_toggle(c),
+            AgentTarget::ScenePolicy => self.scene_cycle_policy(),
+            AgentTarget::ScenePlugin(pi) => self.scene_plugin(pi),
+            AgentTarget::SceneEditor(i) => {
+                if let Some(ed) = self.editors.get(i) {
+                    self.active = i;
+                    self.focus = Focus::Editor;
+                    let name = ed.doc.name();
+                    let dirty = ed.doc.is_dirty();
+                    let (line, _) = ed.doc.pos(ed.sel.head);
+                    self.scene_detail = Some(format!(
+                        "{name}: {} · line {} — sheet focused, typing goes to the editor",
+                        if dirty { "dirty" } else { "saved" },
+                        line + 1
+                    ));
+                }
+            }
+            AgentTarget::SceneTerminal(id) => {
+                self.focus_terminal(id);
+                if let Some(t) = self.terminals.iter().find(|t| t.id == id) {
+                    self.scene_detail = Some(format!(
+                        "{}: {} — well focused, typing goes to the terminal",
+                        t.title,
+                        if t.shell.is_some() {
+                            "shell alive"
+                        } else {
+                            "no live shell"
+                        }
+                    ));
+                }
+            }
+            AgentTarget::SceneTask(id) => {
+                if self.automation.is_task_running(id) {
+                    self.cancel_scene_task(id);
+                    self.scene_detail =
+                        Some(format!("Task #{id}: cancelled with its whole subtree"));
+                } else if let Some(r) = self
+                    .automation
+                    .overwatch
+                    .records
+                    .iter()
+                    .find(|r| r.task_id == id)
+                {
+                    let left = r.deadline.saturating_duration_since(Instant::now()).as_secs();
+                    let state = match r.status {
+                        crate::supervision::Status::Queued => "queued",
+                        crate::supervision::Status::Running => "running",
+                        crate::supervision::Status::WaitingChild => "waiting on a child",
+                        crate::supervision::Status::WaitingPermission => "waiting on permission",
+                        crate::supervision::Status::Completed => "completed",
+                        crate::supervision::Status::Failed => "failed",
+                        crate::supervision::Status::Cancelled => "cancelled",
+                        crate::supervision::Status::TimedOut => "timed out",
+                        crate::supervision::Status::Stalled => "stalled",
+                        crate::supervision::Status::Orphaned => "orphaned",
+                    };
+                    self.scene_detail = Some(format!(
+                        "Task #{} {state} · {} · {left}s left · depth {} — click a running jar to cancel it",
+                        r.task_id, r.agent, r.depth
+                    ));
+                }
+            }
+            AgentTarget::SceneFocus => {
+                let mut opts: Vec<Focus> = vec![Focus::Explorer, Focus::Agent];
+                if !self.editors.is_empty() {
+                    opts.push(Focus::Editor);
+                }
+                if !self.terminals.is_empty() {
+                    opts.push(Focus::Terminal);
+                }
+                let cur = opts.iter().position(|f| *f == self.focus).unwrap_or(0);
+                self.focus = opts[(cur + 1) % opts.len()];
+                let name = match self.focus {
+                    Focus::Editor => "Editor",
+                    Focus::Explorer => "Explorer",
+                    Focus::Find => "Find",
+                    Focus::Search => "Search",
+                    Focus::Agent => "Agent panel",
+                    Focus::Terminal => "Terminal",
+                    Focus::Palette => "Palette",
+                };
+                self.scene_detail =
+                    Some(format!("Focus: {name} — keyboard input goes there now"));
+            }
+            AgentTarget::SceneInspect(text) => {
+                self.scene_detail = Some(text);
+            }
+        }
+    }
+
+    fn scene_control_get(cfg: &crate::config::AgentConfig, c: SceneControl) -> bool {
+        use SceneControl::*;
+        match c {
+            ReadOnly => cfg.read_only,
+            SubAgents => cfg.sub_agents,
+            PluginTools => cfg.plugins,
+            GeneratedTools => cfg.generated_tools,
+            AutoContext => cfg.auto_context,
+            Warmup => cfg.onnx.warmup,
+            PrefixCache => cfg.onnx.prefix_cache,
+            OptimizedCache => cfg.onnx.optimized_cache,
+            EpContextCache => cfg.onnx.ep_context_cache,
+            CpuArena => cfg.onnx.cpu_arena,
+            Prepacking => cfg.onnx.prepacking,
+            MemoryPattern => cfg.onnx.memory_pattern,
+            Deterministic => cfg.onnx.deterministic,
+            HybridRetrieval => cfg.retrieval.hybrid,
+            PersistIndex => cfg.retrieval.persist_index,
+            RetrievalContext => cfg.retrieval.agent_context,
+            AvantSuite | Ludicrous => false,
+        }
+    }
+
+    fn scene_control_set(cfg: &mut crate::config::AgentConfig, c: SceneControl, v: bool) {
+        use SceneControl::*;
+        match c {
+            ReadOnly => cfg.read_only = v,
+            SubAgents => cfg.sub_agents = v,
+            PluginTools => cfg.plugins = v,
+            GeneratedTools => cfg.generated_tools = v,
+            AutoContext => cfg.auto_context = v,
+            Warmup => cfg.onnx.warmup = v,
+            PrefixCache => cfg.onnx.prefix_cache = v,
+            OptimizedCache => cfg.onnx.optimized_cache = v,
+            EpContextCache => cfg.onnx.ep_context_cache = v,
+            CpuArena => cfg.onnx.cpu_arena = v,
+            Prepacking => cfg.onnx.prepacking = v,
+            MemoryPattern => cfg.onnx.memory_pattern = v,
+            Deterministic => cfg.onnx.deterministic = v,
+            HybridRetrieval => cfg.retrieval.hybrid = v,
+            PersistIndex => cfg.retrieval.persist_index = v,
+            RetrievalContext => cfg.retrieval.agent_context = v,
+            AvantSuite | Ludicrous => {}
+        }
+    }
+
+    fn scene_control_label(c: SceneControl) -> &'static str {
+        use SceneControl::*;
+        match c {
+            ReadOnly => "Read-only gate",
+            SubAgents => "Sub-agent delegation",
+            PluginTools => "Plugin tools",
+            GeneratedTools => "Generated tools",
+            AutoContext => "Auto context",
+            Warmup => "ONNX warmup",
+            PrefixCache => "ONNX prefix cache",
+            OptimizedCache => "Optimized-graph cache",
+            EpContextCache => "EP context cache",
+            CpuArena => "CPU memory arena",
+            Prepacking => "Weight prepacking",
+            MemoryPattern => "Memory pattern",
+            Deterministic => "Deterministic compute",
+            HybridRetrieval => "Hybrid retrieval",
+            PersistIndex => "Persist retrieval index",
+            RetrievalContext => "Retrieval context injection",
+            AvantSuite => "Avant-garde suite",
+            Ludicrous => "Ludicrous features",
+        }
+    }
+
+    /// Flip a scene lever for real: persist preferences, mirror
+    /// into the live agent config, and narrate on the detail strip.
+    fn scene_toggle(&mut self, c: SceneControl) {
+        let onoff = |v: bool| if v { "on" } else { "off" };
+        if matches!(c, SceneControl::AvantSuite | SceneControl::Ludicrous) {
+            let label = Self::scene_control_label(c);
+            let mut prefs = self.preferences.clone();
+            let now = if c == SceneControl::AvantSuite {
+                prefs.avant.enabled = !prefs.avant.enabled;
+                prefs.avant.enabled
+            } else {
+                prefs.ludicrous.enabled = !prefs.ludicrous.enabled;
+                prefs.ludicrous.enabled
+            };
+            match prefs.validate().and_then(|_| prefs.save(&self.explorer.root)) {
+                Ok(()) => {
+                    self.preferences = prefs;
+                    self.scene_detail =
+                        Some(format!("{label}: {} — applies immediately", onoff(now)));
+                }
+                Err(e) => {
+                    self.scene_detail = Some(format!("{label}: could not save ({e:#})"));
+                }
+            }
+            return;
+        }
+        let label = Self::scene_control_label(c);
+        let mut prefs = self.preferences.clone();
+        let now = !Self::scene_control_get(&prefs.agent, c);
+        Self::scene_control_set(&mut prefs.agent, c, now);
+        match prefs.validate().and_then(|_| prefs.save(&self.explorer.root)) {
+            Ok(()) => {
+                self.preferences.agent = prefs.agent.clone();
+                Self::scene_control_set(&mut self.agent.options, c, now);
+                self.scene_detail =
+                    Some(format!("{label}: {} — click to flip back", onoff(now)));
+            }
+            Err(e) => {
+                self.scene_detail = Some(format!("{label}: could not save ({e:#})"));
+            }
+        }
+    }
+
+    fn scene_cycle_policy(&mut self) {
+        use crate::config::CommandPolicy::*;
+        let order = [Deny, Ask, RiskAssessed, Allow];
+        let cur = self.preferences.agent.commands;
+        let next = order[(cur.rank() as usize + 1) % order.len()];
+        let (name, desc) = match next {
+            Deny => ("Deny", "commands are blocked"),
+            Ask => ("Ask", "approval is asked first"),
+            RiskAssessed => ("Risk-assessed", "commands are risk-scored"),
+            Allow => ("Allow", "never ask (destructive commands still blocked)"),
+        };
+        let mut prefs = self.preferences.clone();
+        prefs.agent.commands = next;
+        match prefs.validate().and_then(|_| prefs.save(&self.explorer.root)) {
+            Ok(()) => {
+                self.preferences.agent.commands = next;
+                self.agent.options.commands = next;
+                self.scene_detail =
+                    Some(format!("Command policy: {name} — {desc}. Click valve to cycle"));
+            }
+            Err(e) => {
+                self.scene_detail = Some(format!("Command policy: could not save ({e:#})"));
+            }
+        }
+    }
+
+    fn scene_plugin(&mut self, pi: usize) {
+        let Some(p) = self.plugins.plugins.get(pi) else {
+            return;
+        };
+        let name = p.name.clone();
+        let problem = p.problem.clone();
+        if self.plugins.running_plugin(pi) {
+            self.plugins.stop(pi);
+            self.scene_detail = Some(format!("{name}: stopped — click again to start"));
+        } else if let Some(problem) = problem {
+            self.scene_detail = Some(format!("{name}: not runnable — {problem}"));
+        } else {
+            self.plugins.set_enabled(pi, true);
+            self.plugins.start(pi);
+            match self.plugins.start_errors.get(&pi) {
+                Some(e) => {
+                    self.scene_detail = Some(format!("{name}: start failed — {e}"));
+                }
+                None => {
+                    self.scene_detail = Some(format!("{name}: started — click again to stop"));
+                }
+            }
+        }
+    }
+
+    fn scene_describe_cursor(&mut self, t: &AgentTarget) {
+        let text = match t {
+            AgentTarget::SceneToggle(c) => {
+                format!("{} lever — Enter flips it", Self::scene_control_label(*c))
+            }
+            AgentTarget::ScenePolicy => {
+                "Command valve — Enter cycles deny/ask/risk/allow".to_string()
+            }
+            AgentTarget::ScenePlugin(pi) => {
+                let name = self
+                    .plugins
+                    .plugins
+                    .get(*pi)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("Plugin");
+                format!("{name} machine — Enter starts/stops it")
+            }
+            AgentTarget::SceneEditor(i) => {
+                let name = self
+                    .editors
+                    .get(*i)
+                    .map(|e| e.doc.name())
+                    .unwrap_or_else(|| "Editor".into());
+                format!("{name} sheet — Enter focuses it")
+            }
+            AgentTarget::SceneTerminal(id) => {
+                let name = self
+                    .terminals
+                    .iter()
+                    .find(|t| t.id == *id)
+                    .map(|t| t.title.as_str())
+                    .unwrap_or("Terminal");
+                format!("{name} well — Enter focuses it")
+            }
+            AgentTarget::SceneTask(id) => {
+                format!("Task #{id} jar — Enter cancels a running task")
+            }
+            AgentTarget::SceneFocus => "Focus totem — Enter cycles keyboard focus".into(),
+            AgentTarget::SceneInspect(s) => s.clone(),
+            AgentTarget::Diagnostics => {
+                "Diagnostics lamp — Enter probes the local ONNX server".into()
+            }
+            AgentTarget::Model => "Model lamp — Enter opens the model picker".into(),
+            AgentTarget::Permission(_, _) => {
+                "Permission — Enter chooses this option".into()
+            }
+            AgentTarget::Suggest(s) => format!("Starter prompt: {s}"),
+            AgentTarget::OpenFile(p, _) => format!("Open {}", p.display()),
+            _ => "Enter operates this object".into(),
+        };
+        self.scene_detail = Some(text);
+    }
+
+    /// Orbit/zoom the 3D world camera (play mode), then narrate
+    /// whatever object now sits under the centre reticle.
+    fn world_orbit(&mut self, dyaw: f32, dpitch: f32, zoom: f32) {
+        self.world_yaw += dyaw;
+        self.world_pitch = (self.world_pitch + dpitch).clamp(-0.45, 0.95);
+        self.world_dist = (self.world_dist * zoom).clamp(6.0, 30.0);
+        if let Some(t) = self.layout.scene_reticle.clone() {
+            self.scene_describe_cursor(&t);
+        }
+    }
+
+    fn scene_reticle_activate(&mut self) {
+        match self.layout.scene_reticle.clone() {
+            Some(t) => self.agent_target(t),
+            None => {
+                self.scene_detail =
+                    Some("Nothing under the reticle — orbit with ←→↑↓".into());
+            }
         }
     }
 
     fn agent_key(&mut self, code: KeyCode, ctrl: bool, shift: bool, alt: bool) {
+        // Play mode: the scene is a 3D world you fly around.
+        // Ctrl+G toggles it: arrows/WASD orbit and tilt the camera,
+        // +/− zoom, Enter/Space operates the object under the centre
+        // reticle, Esc/Ctrl+G/Q exits. While on, keys drive only it.
+        if ctrl && !alt && code == KeyCode::Char('g') {
+            if self.scene_cursor.is_some() {
+                self.scene_cursor = None;
+                self.scene_detail = Some("Play mode off — Ctrl+G to play again".into());
+            } else {
+                self.scene_cursor = Some(0);
+                match self.layout.scene_reticle.clone() {
+                    Some(t) => self.scene_describe_cursor(&t),
+                    None => {
+                        self.scene_detail = Some(
+                            "Play mode: ←→ orbit · ↑↓ tilt · +− zoom · Enter operates the centre object"
+                                .into(),
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        if self.scene_cursor.is_some() {
+            match code {
+                KeyCode::Esc => {
+                    self.scene_cursor = None;
+                    self.scene_detail =
+                        Some("Play mode off — Ctrl+G to play again".into());
+                }
+                KeyCode::Left => self.world_orbit(-0.18, 0.0, 1.0),
+                KeyCode::Right => self.world_orbit(0.18, 0.0, 1.0),
+                KeyCode::Up => self.world_orbit(0.0, 0.08, 1.0),
+                KeyCode::Down => self.world_orbit(0.0, -0.08, 1.0),
+                KeyCode::Enter => self.scene_reticle_activate(),
+                KeyCode::Char(' ') if !ctrl && !alt => self.scene_reticle_activate(),
+                KeyCode::Char('a') if !ctrl && !alt => self.world_orbit(-0.18, 0.0, 1.0),
+                KeyCode::Char('d') if !ctrl && !alt => self.world_orbit(0.18, 0.0, 1.0),
+                KeyCode::Char('w') if !ctrl && !alt => self.world_orbit(0.0, 0.08, 1.0),
+                KeyCode::Char('s') if !ctrl && !alt => self.world_orbit(0.0, -0.08, 1.0),
+                KeyCode::Char('+') | KeyCode::Char('=') if !ctrl && !alt => {
+                    self.world_orbit(0.0, 0.0, 0.85)
+                }
+                KeyCode::Char('-') if !ctrl && !alt => self.world_orbit(0.0, 0.0, 1.18),
+                KeyCode::Char('q') if !ctrl && !alt => {
+                    self.scene_cursor = None;
+                    self.scene_detail =
+                        Some("Play mode off — Ctrl+G to play again".into());
+                }
+                _ => {}
+            }
+            return;
+        }
         // Esc clears a transcript selection before it stops the task.
         if code == KeyCode::Esc && self.agent_selection.is_some() {
             self.agent_selection = None;
