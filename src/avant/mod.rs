@@ -12,6 +12,11 @@
 //! the integration points documented in `docs/avant-garde.md`.
 //! Features are individually disable-able via
 //! [`crate::config::AvantConfig::disabled`] using their `AV-NN` id.
+//!
+//! AV-21..AV-40 (`docs/avant-garde-2027.md`) extend the suite with
+//! frontier-inference, program-science, collective-intelligence and
+//! guarantee machinery; the original twenty are catalogued in
+//! `docs/avant-garde.md`.
 
 pub mod attention;
 pub mod debt;
@@ -32,6 +37,27 @@ pub mod sliders;
 pub mod sonify;
 pub mod speculation;
 pub mod time_travel;
+// AV-21..AV-40 — 2027 continuation (see docs/avant-garde-2027.md).
+pub mod auction;
+pub mod bitplan;
+pub mod conformal;
+pub mod constrained;
+pub mod crdt;
+pub mod ddmin;
+pub mod dependency;
+pub mod dpp;
+pub mod egraph;
+pub mod federated;
+pub mod harvester;
+pub mod intent_merge;
+pub mod invariants;
+pub mod intervals;
+pub mod movediff;
+pub mod paged_kv;
+pub mod pheromone;
+pub mod preference;
+pub mod sbfl;
+pub mod synthesis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AvantFeature {
@@ -44,7 +70,7 @@ pub struct AvantFeature {
     pub nearest_in_flight: &'static str,
 }
 
-/// The twenty avant-garde improvements, in AV-01..AV-20 order.
+/// The forty avant-garde improvements, in AV-01..AV-40 order.
 pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-01", name: "Counterfactual Futures Tournament", suite: "Speculation & Time", summary: "Mutually exclusive candidate futures compete in a Pareto tournament before any of them is executed.", nearest_in_flight: "DAG planning" },
     AvantFeature { id: "AV-02", name: "Causal Time-Travel Graph", suite: "Speculation & Time", summary: "Branching edit-history graph: undo navigates time instead of destroying it; branches reunite at their LCA.", nearest_in_flight: "checkpoints" },
@@ -66,6 +92,26 @@ pub const FEATURES: &[AvantFeature] = &[
     AvantFeature { id: "AV-18", name: "Polyphonic Lane Assignment", suite: "Body, People & Senses", summary: "Concurrent writers take musical lanes (melody/harmony/bass/percussion); collisions resolve by priority.", nearest_in_flight: "scoped permissions" },
     AvantFeature { id: "AV-19", name: "Presence Ghosts", suite: "Body, People & Senses", summary: "Expiring ambient presence records: who is where, on which line, doing what.", nearest_in_flight: "trust boundaries" },
     AvantFeature { id: "AV-20", name: "Dwell-to-Invoke Ambient Intent", suite: "Body, People & Senses", summary: "Cursor-rest timing infers micro-intents (explain/refactor/test/search) with no prompt box at all.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-21", name: "Paged KV Cache Allocator", suite: "Frontier Inference", summary: "Block pool with refcounts, content-hash prefix reuse and copy-on-write forks for the local server's KV cache.", nearest_in_flight: "model routing" },
+    AvantFeature { id: "AV-22", name: "Constrained-Decoding Mask Compiler", suite: "Frontier Inference", summary: "Compiles grammars to DFAs emitting per-step token masks, so small local models cannot produce unparseable output.", nearest_in_flight: "adaptive sampling" },
+    AvantFeature { id: "AV-23", name: "Equality-Saturation Engine", suite: "Program Science", summary: "E-graph saturation over algebraic laws with cheapest-term extraction for expression simplification.", nearest_in_flight: "DAG planning" },
+    AvantFeature { id: "AV-24", name: "Type-Directed Component Synthesis", suite: "Program Science", summary: "Enumerates well-typed programs from a component library by increasing size and cost — construction, not retrieval.", nearest_in_flight: "query planning" },
+    AvantFeature { id: "AV-25", name: "Delta Debugging (ddmin)", suite: "Program Science", summary: "Shrinks failing inputs to 1-minimal subsets against a host oracle.", nearest_in_flight: "evaluation" },
+    AvantFeature { id: "AV-26", name: "Invariant Miner", suite: "Program Science", summary: "Daikon-style mining of constants, ranges and relations from execution samples.", nearest_in_flight: "verification gates" },
+    AvantFeature { id: "AV-27", name: "Interval Abstract Interpreter", suite: "Program Science", summary: "Provable-range warnings (div-by-zero, overflow, undefined vars) over a straight-line IR.", nearest_in_flight: "verification gates" },
+    AvantFeature { id: "AV-28", name: "Dependency Lens: Slicing & Taint", suite: "Program Science", summary: "Backward/forward program slices and flow-sensitive taint propagation over one def/use graph.", nearest_in_flight: "scoped permissions" },
+    AvantFeature { id: "AV-29", name: "RGA Sequence CRDT", suite: "Collective Intelligence", summary: "Offline multi-device convergence: tombstoned replicated growable array with deterministic materialisation.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-30", name: "Contract-Net Auction Delegation", suite: "Collective Intelligence", summary: "Sealed-bid second-price auctions assign delegated tasks to the best capability/load/price bid.", nearest_in_flight: "DAG planning" },
+    AvantFeature { id: "AV-31", name: "Digital Pheromones", suite: "Collective Intelligence", summary: "Stigmergic trails with deposit, penalisation and evaporation biasing routing toward proven paths.", nearest_in_flight: "workspace prognostics" },
+    AvantFeature { id: "AV-32", name: "Bradley-Terry Preference Harvest", suite: "Collective Intelligence", summary: "Online pairwise ratings learn the user's edit-style taste from accept/reject outcomes.", nearest_in_flight: "evaluation" },
+    AvantFeature { id: "AV-33", name: "Conformal Prediction Sets", suite: "Guarantees & Reconciliation", summary: "Split-conformal quantiles give any scorer distribution-free coverage-guaranteed candidate sets.", nearest_in_flight: "evaluation" },
+    AvantFeature { id: "AV-34", name: "DPP Diverse Selection", suite: "Guarantees & Reconciliation", summary: "Greedy determinantal selection balancing quality against joint diversity.", nearest_in_flight: "review/test feedback" },
+    AvantFeature { id: "AV-35", name: "Rejection-Sampling Trace Harvester", suite: "Collective Intelligence", summary: "Builds deduped, quality-weighted, deterministically split RFT training pairs from verified traces.", nearest_in_flight: "persistent conversations" },
+    AvantFeature { id: "AV-36", name: "Intent Merge", suite: "Guarantees & Reconciliation", summary: "Semantic three-way merge over symbol tables; only divergent edits conflict.", nearest_in_flight: "dry-run patches" },
+    AvantFeature { id: "AV-37", name: "Move-Aware Diff", suite: "Guarantees & Reconciliation", summary: "Assignment-based detection of moved-and-edited lines beneath the line differ.", nearest_in_flight: "dry-run patches" },
+    AvantFeature { id: "AV-38", name: "Spectrum Localizer (Ochiai)", suite: "Program Science", summary: "Ranks lines by execution-spectrum suspiciousness — the localisation instrument agents lack.", nearest_in_flight: "review/test feedback" },
+    AvantFeature { id: "AV-39", name: "Mixed-Precision Bit Planner", suite: "Frontier Inference", summary: "Per-layer bit allocation under memory and quality budgets for on-device loads.", nearest_in_flight: "model routing" },
+    AvantFeature { id: "AV-40", name: "Federated Exchange (zCDP Accountant)", suite: "Collective Intelligence", summary: "Differential-privacy budget accounting and clipping/noise helpers for cross-device learning.", nearest_in_flight: "redaction" },
 ];
 
 /// Look up a feature descriptor by `AV-NN` id.
@@ -106,12 +152,12 @@ mod tests {
     use crate::config::AvantConfig;
 
     #[test]
-    fn exactly_twenty_unique_features() {
-        assert_eq!(FEATURES.len(), 20);
+    fn exactly_forty_unique_features() {
+        assert_eq!(FEATURES.len(), 40);
         let mut ids: Vec<&str> = FEATURES.iter().map(|f| f.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 20);
+        assert_eq!(ids.len(), 40);
         for (index, feature) in FEATURES.iter().enumerate() {
             assert_eq!(feature.id, format!("AV-{:02}", index + 1));
         }
@@ -120,11 +166,13 @@ mod tests {
     #[test]
     fn lookup_and_enablement_are_consistent() {
         assert_eq!(by_id("AV-07").unwrap().name, "Interruption Thermostat");
-        assert!(by_id("AV-21").is_none());
+        assert_eq!(by_id("AV-21").unwrap().name, "Paged KV Cache Allocator");
+        assert_eq!(by_id("AV-40").unwrap().name, "Federated Exchange (zCDP Accountant)");
+        assert!(by_id("AV-41").is_none());
         let mut config = AvantConfig::default();
-        assert_eq!(enabled_features(&config).len(), 20);
+        assert_eq!(enabled_features(&config).len(), 40);
         config.disabled = vec!["AV-03".into(), "AV-17".into()];
-        assert_eq!(enabled_features(&config).len(), 18);
+        assert_eq!(enabled_features(&config).len(), 38);
         config.enabled = false;
         assert!(enabled_features(&config).is_empty());
     }
@@ -134,8 +182,8 @@ mod tests {
         let mut config = AvantConfig::default();
         config.disabled = vec!["AV-01".into()];
         let report = report(&config);
-        assert_eq!(report["total_count"], 20);
-        assert_eq!(report["enabled_count"], 19);
+        assert_eq!(report["total_count"], 40);
+        assert_eq!(report["enabled_count"], 39);
         assert_eq!(report["features"][0]["id"], "AV-02");
     }
 }
