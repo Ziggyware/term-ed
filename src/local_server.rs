@@ -14,8 +14,10 @@
 //! `POST /admin/shutdown` or `pkill -f onnx_server.py`.
 
 use std::io::Read;
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -159,6 +161,127 @@ fn health(http: &ureq::Agent, endpoint: &str) -> Option<Value> {
 /// Returns `None` when nothing is answering on the endpoint.
 pub fn probe(http: &ureq::Agent, endpoint: &str) -> Option<serde_json::Value> {
     health(http, endpoint)
+}
+
+/// True when a `/healthz` body has the shape our server reports. A foreign
+/// app squatting on the port (another chat UI, a dev server) answers with
+/// HTML, a 501, or unrelated JSON — never this shape.
+fn is_our_health(info: &Value) -> bool {
+    matches!(
+        info.get("status").and_then(Value::as_str),
+        Some("ok" | "loading" | "failed")
+    ) && (info.get("version").is_some() || info.get("model").is_some())
+}
+
+/// What is answering on a loopback endpoint.
+#[derive(Debug, PartialEq, Eq)]
+enum Occupant {
+    /// Nothing accepts TCP connections: safe to spawn our server here.
+    Free,
+    /// Our ONNX server (any version/state).
+    Ours,
+    /// A foreign OpenAI-compatible server (`/v1/models` shaped like
+    /// OpenAI's): usable as-is, never spawn over it or shift away.
+    OpenAiCompatible,
+    /// Something else owns the port and cannot serve inference.
+    Foreign,
+}
+
+fn tcp_connects(host: &str, port: u16) -> bool {
+    let Ok(mut addrs) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addrs.any(|addr| {
+        TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+    })
+}
+
+fn port_bindable(host: &str, port: u16) -> bool {
+    // Binding then dropping races another process grabbing the port, but
+    // the spawn + wait_ready path reports that honestly if it happens.
+    TcpListener::bind((host, port)).is_ok()
+}
+
+fn occupant(http: &ureq::Agent, endpoint: &str) -> Occupant {
+    if let Some(info) = health(http, endpoint) {
+        if is_our_health(&info) {
+            return Occupant::Ours;
+        }
+        // JSON, but not our shape: could still be an OpenAI-compatible
+        // server whose /healthz means something else.
+        return if running_model(http, endpoint).is_some() {
+            Occupant::OpenAiCompatible
+        } else {
+            Occupant::Foreign
+        };
+    }
+    let Some((host, port)) = loopback_host_port(endpoint) else {
+        return Occupant::Free;
+    };
+    if !tcp_connects(&host, port) {
+        return Occupant::Free;
+    }
+    // Something accepts connections but /healthz is not our JSON (HTML,
+    // 501, …). An OpenAI-compatible server still lists models.
+    if running_model(http, endpoint).is_some() {
+        Occupant::OpenAiCompatible
+    } else {
+        Occupant::Foreign
+    }
+}
+
+/// Session-wide resolved-endpoint override, set when the configured
+/// loopback port was occupied by a foreign app and our server started on
+/// a shifted port instead. Keyed by the configured endpoint so chat,
+/// embeddings and retrieval all resolve to the same shifted endpoint
+/// (single source of truth) without rewriting the user's settings.
+fn resolved_override() -> &'static Mutex<Option<(String, String)>> {
+    static OVERRIDE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    OVERRIDE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn resolved_endpoint(configured: &str) -> Option<String> {
+    let guard = resolved_override().lock().unwrap_or_else(|e| e.into_inner());
+    match &*guard {
+        Some((from, to)) if from == configured => Some(to.clone()),
+        _ => None,
+    }
+}
+
+fn set_resolved_override(configured: &str, resolved: &str) {
+    let mut guard = resolved_override().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((configured.to_string(), resolved.to_string()));
+}
+
+/// Endpoint string with the port replaced, preserving host and path.
+fn endpoint_with_port(endpoint: &str, port: u16) -> Option<String> {
+    let (host, _) = loopback_host_port(endpoint)?;
+    let path = endpoint
+        .strip_prefix("http://")?
+        .split_once('/')
+        .map(|(_, path)| format!("/{path}"))
+        .unwrap_or_else(|| "/v1".into());
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    Some(format!("http://{host}:{port}{path}"))
+}
+
+/// First port in `port+1..=port+10` that is free or already runs our
+/// server (a shifted server from an earlier session is reused).
+fn shifted_port(http: &ureq::Agent, endpoint: &str) -> Option<u16> {
+    let (host, port) = loopback_host_port(endpoint)?;
+    (1..=10u16).find_map(|offset| {
+        let candidate = port.checked_add(offset)?;
+        let candidate_endpoint = endpoint_with_port(endpoint, candidate)?;
+        match occupant(http, &candidate_endpoint) {
+            Occupant::Free if port_bindable(&host, candidate) => Some(candidate),
+            Occupant::Ours => Some(candidate),
+            _ => None,
+        }
+    })
 }
 
 /// One-line summary of the per-hack status the server reports in the
@@ -379,12 +502,34 @@ pub fn model_for(model: &str) -> String {
     }
 }
 
+/// A local server confirmed answering: the model id to put in requests,
+/// the endpoint it actually answers on (shifted when the configured port
+/// was occupied by another app), and a user-facing notice when that
+/// shift happened.
+pub struct Ensured {
+    pub model: String,
+    pub endpoint: String,
+    pub notice: Option<String>,
+}
+
+impl Ensured {
+    fn at(model: String, endpoint: &str) -> Self {
+        Self {
+            model,
+            endpoint: endpoint.to_string(),
+            notice: None,
+        }
+    }
+}
+
 /// Ensure a local ONNX server answers at `endpoint`, starting one when it
-/// is a loopback endpoint and nothing is listening. Returns the model id to
-/// put in requests. `cancelled` aborts the wait for a still-loading server;
-/// `progress` receives the elapsed wait every [`PROGRESS_INTERVAL`] so a long
-/// first-run model download is reported instead of looking like a stalled
-/// turn to the supervisor.
+/// is a loopback endpoint and nothing is listening. When a foreign app
+/// already owns the configured loopback port, the server starts on the
+/// next free port instead and the resolved endpoint is remembered for
+/// the session (see [`resolved_endpoint`]). `cancelled` aborts the wait
+/// for a still-loading server; `progress` receives the elapsed wait
+/// every [`PROGRESS_INTERVAL`] so a long first-run model download is
+/// reported instead of looking like a stalled turn to the supervisor.
 #[allow(clippy::too_many_arguments)]
 pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     http: &ureq::Agent,
@@ -395,7 +540,7 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     python_command: &str,
     cancelled: F,
     progress: P,
-) -> Result<String, String> {
+) -> Result<Ensured, String> {
     let trimmed = model.trim();
     let mut model = model_for(trimmed);
     let embedding_model = embedding_model_for(embedding_model);
@@ -405,8 +550,52 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     let is_loopback = loopback_host_port(endpoint).is_some();
     if is_loopback {
         let _ = materialize();
+        match occupant(http, endpoint) {
+            Occupant::Foreign => {
+                // Another app owns the configured port (it answers, but
+                // not with our /healthz shape and not as an
+                // OpenAI-compatible server). Talking to it fails
+                // obscurely and spawning over it dies on bind, so start
+                // on the next free port and remember the shift.
+                let (_, configured_port) = loopback_host_port(endpoint).unwrap();
+                let Some(shifted) = shifted_port(http, endpoint) else {
+                    return Err(format!(
+                        "Port {configured_port} is used by another app and no free \
+                         port was found in {}..={}. Set agent.local_endpoint to a \
+                         free loopback port (Settings → Local ONNX endpoint).",
+                        configured_port + 1,
+                        configured_port + 10
+                    ));
+                };
+                let shifted_endpoint = endpoint_with_port(endpoint, shifted)
+                    .expect("loopback endpoint keeps its shape with a new port");
+                let mut ensured = ensure_running(
+                    http,
+                    &shifted_endpoint,
+                    &model,
+                    &embedding_model,
+                    onnx,
+                    python_command,
+                    cancelled,
+                    progress,
+                )?;
+                set_resolved_override(endpoint, &ensured.endpoint);
+                ensured.notice = Some(format!(
+                    "Port {configured_port} is used by another app; local ONNX \
+                     server started on {shifted} instead."
+                ));
+                return Ok(ensured);
+            }
+            Occupant::OpenAiCompatible => {
+                // The user pointed the local endpoint at their own
+                // OpenAI-compatible server: use it as-is.
+                let advertised = running_model(http, endpoint).unwrap_or(model);
+                return Ok(Ensured::at(advertised, endpoint));
+            }
+            Occupant::Free | Occupant::Ours => {}
+        }
     }
-    if let Some(info) = health(http, endpoint) {
+    if let Some(info) = health(http, endpoint).filter(is_our_health) {
         let same_version = info.get("version").and_then(Value::as_str) == Some(SERVER_VERSION);
         let wrong_model = explicit_model
             && is_loopback
@@ -424,7 +613,10 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
                     != Some(embedding_model.as_str()));
         if same_version && !wrong_model && !stale_runtime {
             if info.get("status").and_then(Value::as_str) == Some("ok") {
-                return Ok(running_model(http, endpoint).unwrap_or(model));
+                return Ok(Ensured::at(
+                    running_model(http, endpoint).unwrap_or(model),
+                    endpoint,
+                ));
             }
             if let Some(error) = ready_error(&info) {
                 if !is_loopback {
@@ -439,7 +631,8 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
             } else {
                 // Already loading (started by another termed instance): wait
                 // for it instead of spawning a second server.
-                return wait_ready(http, endpoint, &model, None, cancelled, progress);
+                let model = wait_ready(http, endpoint, &model, None, cancelled, progress)?;
+                return Ok(Ensured::at(model, endpoint));
             }
         }
         // Restarting only to apply new runtime options must not swap the
@@ -500,7 +693,8 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
             python_with(python_command)
         )
     })?;
-    wait_ready(http, endpoint, &model, Some(child), cancelled, progress)
+    let model = wait_ready(http, endpoint, &model, Some(child), cancelled, progress)?;
+    Ok(Ensured::at(model, endpoint))
 }
 
 /// Download (or verify) the chat and embedding models without starting the
@@ -695,5 +889,121 @@ mod tests {
         // Local directory paths and real repo ids pass through untouched.
         assert_eq!(model_for("~/models/qwen"), "~/models/qwen");
         assert_eq!(model_for(DEFAULT_MODEL), DEFAULT_MODEL);
+    }
+
+    /// Minimal HTTP responder: answers every request with `response`
+    /// (status line + headers + body chosen by the caller per path).
+    fn mock_server(
+        respond: impl Fn(&str) -> String + Send + 'static,
+    ) -> (u16, std::thread::JoinHandle<()>) {
+        use std::io::{Read as _, Write as _};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buf = [0u8; 4096];
+                        let read = stream.read(&mut buf).unwrap_or(0);
+                        let request = String::from_utf8_lossy(&buf[..read]);
+                        let path = request
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap_or("/")
+                            .to_string();
+                        let _ = stream.write_all(respond(&path).as_bytes());
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (port, handle)
+    }
+
+    fn http_response(status: &str, content_type: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn foreign_server_on_the_port_is_detected() {
+        // Another chat UI squatting on the port: HTML at /, 501 elsewhere.
+        let (port, _server) = mock_server(|path| {
+            if path == "/" {
+                http_response("200 OK", "text/html", "<h1>Hello there</h1>")
+            } else {
+                http_response(
+                    "501 Unsupported method",
+                    "text/html",
+                    "Unsupported method",
+                )
+            }
+        });
+        let http = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let endpoint = format!("http://127.0.0.1:{port}/v1");
+        assert_eq!(occupant(&http, &endpoint), Occupant::Foreign);
+        // A free port is Free, and the shift search skips the foreign one.
+        let shifted = shifted_port(&http, &endpoint).expect("a shifted port");
+        assert!((port + 1..=port + 10).contains(&shifted), "{shifted}");
+        assert_eq!(
+            endpoint_with_port(&endpoint, shifted),
+            Some(format!("http://127.0.0.1:{shifted}/v1"))
+        );
+    }
+
+    #[test]
+    fn our_server_and_openai_compatible_servers_are_not_foreign() {
+        let http = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let (port, _ours) = mock_server(|path| {
+            if path.ends_with("/healthz") {
+                http_response(
+                    "200 OK",
+                    "application/json",
+                    &format!(
+                        "{{\"status\":\"ok\",\"version\":\"{SERVER_VERSION}\",\"model\":\"m\"}}"
+                    ),
+                )
+            } else {
+                http_response("404 Not Found", "text/plain", "nope")
+            }
+        });
+        assert_eq!(
+            occupant(&http, &format!("http://127.0.0.1:{port}/v1")),
+            Occupant::Ours
+        );
+        // llama.cpp-style: no /healthz shape, but /v1/models is OpenAI's.
+        let (port, _llama) = mock_server(|path| {
+            if path.ends_with("/models") {
+                http_response(
+                    "200 OK",
+                    "application/json",
+                    "{\"data\":[{\"id\":\"llama\"}]}",
+                )
+            } else {
+                http_response("404 Not Found", "text/plain", "nope")
+            }
+        });
+        assert_eq!(
+            occupant(&http, &format!("http://127.0.0.1:{port}/v1")),
+            Occupant::OpenAiCompatible
+        );
+        assert!(is_our_health(&serde_json::json!({
+            "status": "loading", "version": "2.1.0"
+        })));
+        assert!(!is_our_health(&serde_json::json!({"status": "ok"})));
+        assert!(!is_our_health(&serde_json::json!({"hello": "there"})));
     }
 }

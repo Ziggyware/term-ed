@@ -621,7 +621,12 @@ impl Worker {
                             move || cancel.load(Ordering::SeqCst),
                             waiting,
                         ) {
-                            Ok(model) => {
+                            Ok(ensured) => {
+                                if let Some(notice) = &ensured.notice {
+                                    self.notice(notice, false);
+                                }
+                                let endpoint = ensured.endpoint;
+                                let model = ensured.model;
                                 self.local = Some(crate::config::LocalInference {
                                     endpoint: endpoint.clone(),
                                     model: model.clone(),
@@ -1050,7 +1055,7 @@ impl Worker {
         }
         let mut user_content = text.trim().to_string();
         if self.options.auto_context {
-            self.status("Scanning workspace files & attaching project context…");
+            self.status("Scanning workspace files…");
             let file_list = format!(
                 "Complete list of workspace files in project root: {}",
                 self.local_workspace_entries()
@@ -1060,14 +1065,23 @@ impl Worker {
             }
             // Hybrid local-ONNX retrieval first (dense + BM25 over a
             // persistent workspace index); keyword snippets are the
-            // fallback when the embedding server is unavailable.
+            // fallback when the embedding server is unavailable. The
+            // retrieval phase is deadline-bounded and reports its own
+            // phase (scanning / indexing / retrieving) so it never sits
+            // silently under one label.
+            let out = self.out.clone();
             let retrieved = crate::embeddings::context_snippets_cached(
                 &mut self.retrieval_cache,
                 &self.http,
                 &self.options,
                 &self.cwd,
                 &user_content,
+                &move |text| {
+                    out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                        "update":{"sessionUpdate":"status","text":text}}}));
+                },
             );
+            self.status("Attaching project context…");
             let snippets = if retrieved.is_empty() {
                 self.local_workspace_file_snippets(&user_content)
             } else {
@@ -1377,7 +1391,12 @@ impl Worker {
             cancelled,
             waiting,
         ) {
-            Ok(model) => {
+            Ok(ensured) => {
+                if let Some(notice) = &ensured.notice {
+                    self.notice(notice, false);
+                }
+                let endpoint = ensured.endpoint;
+                let model = ensured.model;
                 self.notice(
                     &format!(
                         "Custom provider failed ({reason}). Continuing on local ONNX inference ({model}) on this machine; tools are limited while it is active."
@@ -1464,7 +1483,7 @@ impl Worker {
                 out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
                     "update":{"sessionUpdate":"notice","severity":"info","title":title}}}));
             };
-            let model = crate::local_server::ensure_running(
+            let ensured = crate::local_server::ensure_running(
                 &self.http,
                 &endpoint,
                 &self.model,
@@ -1475,11 +1494,14 @@ impl Worker {
                 waiting,
             )
             .map_err(|e| Step::Failed(e, Some(503)))?;
+            if let Some(notice) = &ensured.notice {
+                self.notice(notice, false);
+            }
             self.local = Some(crate::config::LocalInference {
-                endpoint,
-                model: model.clone(),
+                endpoint: ensured.endpoint,
+                model: ensured.model.clone(),
             });
-            self.model = model;
+            self.model = ensured.model;
         }
         if self.model.is_empty() {
             self.status("Discovering available models from provider…");
@@ -3054,7 +3076,12 @@ impl Worker {
                     move || cancel.load(Ordering::SeqCst),
                     waiting,
                 ) {
-                    Ok(model) => {
+                    Ok(ensured) => {
+                        if let Some(notice) = &ensured.notice {
+                            self.notice(notice, false);
+                        }
+                        let endpoint = ensured.endpoint;
+                        let model = ensured.model;
                         self.notice(
                             &format!("Local ONNX server is running ({model}). Using on-device inference for this session."),
                             false,

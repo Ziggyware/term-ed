@@ -49,17 +49,21 @@ pub fn custom_endpoint(input: &str) -> String {
 /// then the environment overrides, then the loopback default. A bare host
 /// gets `/v1`, exactly like a custom endpoint.
 pub fn local_endpoint(options: &AgentConfig) -> String {
-    if !options.local_endpoint.trim().is_empty() {
-        return custom_endpoint(&options.local_endpoint);
-    }
-    for name in LOCAL_ENDPOINT_ENVS {
-        if let Ok(value) = std::env::var(name)
-            && !value.trim().is_empty()
-        {
-            return custom_endpoint(&value);
-        }
-    }
-    LOCAL_ENDPOINT.into()
+    let configured = if !options.local_endpoint.trim().is_empty() {
+        custom_endpoint(&options.local_endpoint)
+    } else if let Some(value) = LOCAL_ENDPOINT_ENVS
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.trim().is_empty())
+    {
+        custom_endpoint(&value)
+    } else {
+        LOCAL_ENDPOINT.into()
+    };
+    // When the configured loopback port was occupied by another app, the
+    // server auto-started on a shifted port; every consumer (chat,
+    // embeddings, retrieval) resolves through here so they all agree.
+    crate::local_server::resolved_endpoint(&configured).unwrap_or(configured)
 }
 
 /// The base URL requests go to. Local inference is the default; `auto`
