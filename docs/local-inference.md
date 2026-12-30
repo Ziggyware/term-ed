@@ -60,6 +60,15 @@ Only the weight variant your precision policy selects is fetched. Set
 Fetching ahead of time with `termed --local-prefetch` is optional; first use
 downloads automatically.
 
+The two roles are not interchangeable: an embedding-only model
+(BGE, E5, MiniLM, Nomic/Mxbai/Snowflake embed, GTE, Granite
+Embedding, EmbeddingGemma, …) set as the chat **Model** can never
+generate a first token, and a chat/instruct model set as the
+embedding model cannot encode. termed detects known families and
+fails fast with the fix instead of hanging — in Settings when you
+save, and again when the local server starts. Unknown model ids are
+never blocked, and custom-provider model names are not checked.
+
 Small on-device models emit `<tool_call>` text rather than schema tool
 calls; termed parses that (plus the other shapes providers produce), and
 the tool set is trimmed while local inference is active.
@@ -112,7 +121,7 @@ server reports a config hash in `/healthz` and termed compares it.
 
 ## Memory hacks (`agent.onnx.memory`)
 
-The local server (version 2.1.0) can apply ten operating-system memory
+The local server (version 2.1.1) can apply ten operating-system memory
 and scheduling optimizations ("hacks") around the model: locking weights
 in RAM, large pages, zero-copy mapping, shared-memory IPC, core pinning,
 priority, NUMA placement, GPU pinned staging, prefetch, and working-set
@@ -342,7 +351,7 @@ termed --onnx-admin-hacks                     # env TERMED_ONNX_ADMIN_HACKS; set
 termed --local-endpoint http://127.0.0.1:9090/v1
 ```
 
-`GET /healthz` on the server (version 2.1.0) reports status, models, the
+`GET /healthz` on the server (version 2.1.1) reports status, models, the
 config hash, and live runtime state: providers actually in use, weight
 variant, threads, prefix-cache hits/tokens saved, tokens/second,
 speculative acceptance, and the `memory_hacks` status plus `shm_segment`

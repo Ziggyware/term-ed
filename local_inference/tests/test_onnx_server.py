@@ -183,7 +183,8 @@ def request(port, method, path, body=None, raw=None):
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8")
+        with exc:
+            return exc.code, exc.read().decode("utf-8")
 
 
 class ServerTests(unittest.TestCase):
@@ -201,6 +202,9 @@ class ServerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        # Close the engine before deleting its model files (Windows
+        # WinError 32 while the ORT session holds them open).
+        cls.state.shutdown_memory()
         cls.tmp.cleanup()
 
     def test_healthz_ok(self):
@@ -322,6 +326,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(status, 200, body)
             self.assertEqual(json.loads(body)["status"], "shutting_down")
         finally:
+            server.server_close()
             onnx_server.STATE = self.state
 
     def test_tools_field_is_accepted_and_ignored(self):
@@ -532,6 +537,7 @@ class EmbeddingTests(unittest.TestCase):
 
     def tearDown(self):
         onnx_server.STATE = self.saved
+        self.state.shutdown_memory()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_batches_return_one_normalised_vector_each(self):
@@ -1045,6 +1051,7 @@ class KvEngineTests(unittest.TestCase):
         engine = onnx_server.OnnxEngine(
             self.model_dir, self.config, self.tmp.name, "tiny-kv"
         )
+        self.addCleanup(engine.close)
         self.assertTrue(engine.has_cache)
         prompt = engine.encode(
             "<|im_start|>system hello world hello world hello world "
@@ -1063,9 +1070,11 @@ class KvEngineTests(unittest.TestCase):
         engine = onnx_server.OnnxEngine(
             self.model_dir, self.config, self.tmp.name, "tiny-kv"
         )
+        self.addCleanup(engine.close)
         draft = onnx_server.OnnxEngine(
             self.model_dir, self.config, self.tmp.name, "tiny-kv-draft"
         )
+        self.addCleanup(draft.close)
         prompt = engine.encode("<|im_start|>user hello world<|im_end|> assistant")
         sampling = onnx_server.Sampling(temperature=0.0, repetition_penalty=1.0)
         plain = list(engine.generate_tokens(prompt, 12, sampling))
@@ -1125,6 +1134,7 @@ class EmbeddingFormatTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 onnx_server.STATE = saved
+                state.shutdown_memory()
 
 
 class MemoryHackTests(unittest.TestCase):
@@ -1162,7 +1172,7 @@ class MemoryHackTests(unittest.TestCase):
             try:
                 status, body = request(port, "GET", "/healthz")
                 payload = json.loads(body)
-                self.assertEqual(payload["version"], "2.1.0")
+                self.assertEqual(payload["version"], "2.1.1")
                 self.assertIn("memory_hacks", payload)
                 self.assertIn("shm_segment", payload)
                 self.assertEqual(payload["shm_segment"], state.shm_path)
@@ -1222,14 +1232,18 @@ class MemoryHackTests(unittest.TestCase):
                 )
             # Full segment roundtrip through the serve thread.
             self.assertTrue(onnx_server.start_shm_server(state))
+            client = onnx_server.ShmSegment.open(state.shm_path)
             try:
-                client = onnx_server.ShmSegment.open(state.shm_path)
                 response = client.request(
                     1, {"input": "alpha beta"}, timeout_s=10.0
                 )
                 self.assertEqual(len(response["data"]), 1)
                 self.assertTrue(response["data"][0]["embedding"])
             finally:
+                # Close the client mapping before shutdown unlinks the
+                # segment: on Windows an open mmap blocks deletion
+                # (WinError 32) in TemporaryDirectory cleanup.
+                client.close()
                 state.shutdown_memory()
 
     def test_prefix_cache_persists_restores_and_ignores_corrupt(self):
@@ -1284,23 +1298,35 @@ class MemoryHackTests(unittest.TestCase):
             hacks = onnx_server.MemoryHacks(
                 {"large_pages": True, "admin_opt_in": False}, cache_dir=tmp
             )
-            engine = onnx_server.OnnxEngine(
-                model_dir, config, tmp, "tiny", hacks=hacks
-            )
-            self.assertIn("mmap", engine.weight_source["detail"])
-            tokens = list(engine.generate_tokens(
-                engine.encode("hello world"), 2,
-                onnx_server.Sampling(temperature=0.0),
-            ))
-            self.assertEqual(len(tokens), 2)
-            # External-data sidecar present: path load, files still
-            # mmap/prefetch/locked.
-            with open(os.path.join(model_dir, "model.onnx.data"), "wb") as fh:
-                fh.write(b"sidecar")
-            engine2 = onnx_server.OnnxEngine(
-                model_dir, config, tmp, "tiny", hacks=hacks
-            )
-            self.assertIn("external-data", engine2.weight_source["detail"])
+            engines = []
+            try:
+                engine = onnx_server.OnnxEngine(
+                    model_dir, config, tmp, "tiny", hacks=hacks
+                )
+                engines.append(engine)
+                self.assertIn("mmap", engine.weight_source["detail"])
+                tokens = list(engine.generate_tokens(
+                    engine.encode("hello world"), 2,
+                    onnx_server.Sampling(temperature=0.0),
+                ))
+                self.assertEqual(len(tokens), 2)
+                # External-data sidecar present: path load, files still
+                # mmap/prefetch/locked.
+                with open(os.path.join(model_dir, "model.onnx.data"),
+                          "wb") as fh:
+                    fh.write(b"sidecar")
+                engine2 = onnx_server.OnnxEngine(
+                    model_dir, config, tmp, "tiny", hacks=hacks
+                )
+                engines.append(engine2)
+                self.assertIn("external-data", engine2.weight_source["detail"])
+            finally:
+                # Deterministic close before TemporaryDirectory deletes
+                # the model files: ORT sessions and weight mmaps keep
+                # them open on Windows (WinError 32).
+                for engine in engines:
+                    engine.close()
+                hacks.shutdown()
 
 
 if __name__ == "__main__":

@@ -13,3 +13,7 @@
 | 11 | Avant-garde suite host wiring (AV-01..AV-20) | Cores implemented in `src/avant/`; surfaces still to call them | Agent-loop tournament/intent hooks, supervision museum/dreaming, editor skeleton/presence/sonification views (see docs/avant-garde.md) |
 | 12 | Avant-garde 2027 host wiring (AV-21..AV-40) | Frontier/program-science/collective/guarantee cores implemented; surfaces still to call them | Local-server KV pool/masks/bit-plan, code-intel slice/invariant/localise commands, automation auctions/trails/harvest, CRDT sync transport (see docs/avant-garde-2027.md) |
 | 13 | Avant-garde Everyday host wiring (AV-41..AV-60) | User-utility cores implemented (macros, keymaps, gestures, voice, clipboard ring, snippets, notes/links, recall, inbox, sprints, queues, renames, releases, tabsets, worktrees, harvesting); surfaces still to call them | Macro palette/recorder, keybinding settings planner, touch stroke pad, ASR hookup, capture tray, sprint chip, explorer batch-rename and worktree/tabset switchers (see docs/avant-garde-everyday.md) |
+
+The [agentic runtime map](ai-runtime.md) tracks twenty additional capabilities. The
+named-conversation storage/resume API is implemented there; a conversation-picker
+UI remains a separate roadmap item.

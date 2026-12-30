@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import base64
+import gc
 import hashlib
 import json
 import math
@@ -77,7 +78,7 @@ except ImportError:  # imported from outside local_inference/: sibling module
         save_prefix_cache,
     )
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 DEFAULT_MODEL = "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
 # Small retrieval-grade encoder for /v1/embeddings. ~34 MB quantised, CLS
 # pooling with a query instruction (see EMBEDDING_PRESETS).
@@ -1431,6 +1432,15 @@ class OnnxEngine:
         if self.config.warmup:
             self._warmup()
 
+    def close(self) -> None:
+        """Release the ORT session deterministically. On Windows the
+        session keeps model files open, so deletion (temp dirs, model
+        cache eviction) fails with WinError 32 until it is dropped;
+        POSIX unlink-while-open masked this. Idempotent."""
+        self.session = None
+        self.tokenizer = None
+        gc.collect()
+
     # -- metadata -----------------------------------------------------------
     def _load_chat_template(self, model_dir: str) -> str | None:
         for name in ("chat_template.jinja", "chat_template.json"):
@@ -1879,6 +1889,13 @@ class EmbeddingEngine:
             except Exception as exc:  # noqa: BLE001
                 log(f"embedding warmup skipped: {exc}")
 
+    def close(self) -> None:
+        """Release the ORT session deterministically (Windows file
+        handles; see OnnxEngine.close). Idempotent."""
+        self.session = None
+        self.tokenizer = None
+        gc.collect()
+
     def _encode_batch(self, texts: list[str]):
         np = self.np
         max_len = self.config.embedding_max_length or 512
@@ -2068,6 +2085,13 @@ class RerankEngine:
         self.tokenizer = load_tokenizer(tokenizer_path)
         self.input_names = [i.name for i in self.session.get_inputs()]
 
+    def close(self) -> None:
+        """Release the ORT session deterministically (Windows file
+        handles; see OnnxEngine.close). Idempotent."""
+        self.session = None
+        self.tokenizer = None
+        gc.collect()
+
     def score(self, query: str, documents: list[str]) -> list[float]:
         np = self.np
         max_len = self.config.embedding_max_length or 512
@@ -2124,6 +2148,7 @@ class State:
         self.hacks = hacks
         self.shm_segment = None
         self.shm_path: str | None = None
+        self.shm_thread: threading.Thread | None = None
         self.shm_stop = threading.Event()
         self._memory_shutdown_done = False
         # Generation is serialized: one KV cache, one request at a time.
@@ -2136,8 +2161,20 @@ class State:
             return
         self._memory_shutdown_done = True
         self.shm_stop.set()
+        # Join the shm serve thread before hacks.shutdown() closes the
+        # segment under it; on Windows the still-open mmap/file handles
+        # also block deletion of the segment file (WinError 32).
+        if self.shm_thread is not None:
+            self.shm_thread.join(timeout=5.0)
+            self.shm_thread = None
         if self.engine is not None:
             self.engine.prefix_cache.persist(force=True)
+        for engine in (self.engine, self.draft, self.embeddings, self.rerank):
+            if engine is not None:
+                try:
+                    engine.close()
+                except Exception:  # noqa: BLE001 - shutdown is best-effort
+                    pass
         if self.hacks is not None:
             try:
                 self.hacks.shutdown()
@@ -2421,7 +2458,9 @@ def start_shm_server(state: State) -> bool:
                     log(f"shared-memory serve error ({exc})")
                     time.sleep(0.1)
 
-    threading.Thread(target=serve, daemon=True, name="shm-server").start()
+    state.shm_thread = threading.Thread(
+        target=serve, daemon=True, name="shm-server")
+    state.shm_thread.start()
     log(f"shared-memory segment ready: {state.shm_path}")
     return True
 
