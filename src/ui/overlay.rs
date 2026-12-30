@@ -117,8 +117,12 @@ pub fn render_palette(
         let w = screen.width.saturating_sub(2).max(10);
         (w, screen.x + 1, screen.y + 1)
     } else {
+        // Settings/managed panels carry long label+value rows and 100+
+        // entries: give them the width and height the screen allows
+        // instead of the command palette's compact box.
+        let max_w = if managed { 120 } else { 90 };
         let w = (screen.width.saturating_sub(8))
-            .clamp(30, 90)
+            .clamp(30, max_w)
             .min(screen.width);
         (w, screen.x + (screen.width - w) / 2, screen.y + 2)
     };
@@ -130,12 +134,14 @@ pub fn render_palette(
                 .saturating_sub(top + 4 + reserved + footer_h)
                 .max(1),
         ),
-        _ => (p.filtered.len() as u16).clamp(1, 14).min(
-            screen
-                .height
-                .saturating_sub(top + 4 + reserved + footer_h)
-                .max(1),
-        ),
+        _ => (p.filtered.len() as u16)
+            .clamp(1, if managed { 24 } else { 14 })
+            .min(
+                screen
+                    .height
+                    .saturating_sub(top + 4 + reserved + footer_h)
+                    .max(1),
+            ),
     };
     let h = list_rows + 4 + footer_h;
     let r = Rect::new(x, top, w, h);
@@ -373,17 +379,38 @@ pub fn render_palette(
         // Menu labels are "Area: Action"; tinting the area prefix by area makes
         // a long list scannable without reading every row. Match highlights
         // still win, so search stays legible.
-        let area_len = display
+        // Byte offset of the value start, converted to a char count:
+        // comparing a byte offset against char indices colours the
+        // value's first character as label whenever the label holds a
+        // multibyte character (e.g. the "·" in grouped settings rows).
+        let area_bytes = display
             .find(": ")
             .filter(|_| p.mode == PaletteMode::Commands || managed)
             .map(|i| i + 2)
             .unwrap_or(0);
+        let area_len = display[..area_bytes].chars().count();
+        let area_style = fgbg(area_color(&display[..area_bytes], pal), bg);
+        // Managed rows are "Group · Label: value": the value gets its
+        // own colour so the eye lands on the current setting, and the
+        // modified-from-default marker is called out in warning.
+        let value_style = fgbg(pal.success, bg);
+        let total_chars = display.chars().count();
         for (ci, ch) in display.chars().enumerate() {
+            if x >= max_x.saturating_sub(1) && ci + 1 < total_chars {
+                put_char(buf, x, y, '…', fgbg(pal.popup_dim, bg), max_x);
+                break;
+            }
             let hit = item.positions.binary_search(&ci).is_ok();
             let st = if hit {
                 bold(fgbg(pal.match_fg, bg))
             } else if ci < area_len {
-                fgbg(area_color(&display[..area_len], pal), bg)
+                area_style
+            } else if managed && area_len > 0 && ch == '●' {
+                bold(fgbg(pal.warning, bg))
+            } else if managed && area_len > 0 {
+                value_style
+            } else if selected {
+                bold(fgbg(pal.popup_fg, bg))
             } else {
                 fgbg(pal.popup_fg, bg)
             };
@@ -400,6 +427,24 @@ pub fn render_palette(
                 fgbg(pal.popup_dim, bg)
             };
             put(buf, hx, y, &format!(" {hint} "), st, list.right());
+        }
+    }
+    // Scrollbar: a settings list is 100+ rows in a 24-row window, so
+    // position in the list must be visible, not guessed.
+    if p.filtered.len() > list_rows as usize && list_rows > 1 {
+        let total = p.filtered.len();
+        let thumb_h = ((list_rows as usize * list_rows as usize) / total).max(1);
+        let thumb_y = (p.scroll * (list_rows as usize - thumb_h)) / total.max(1);
+        for row in 0..list_rows as usize {
+            let in_thumb = row >= thumb_y && row < thumb_y + thumb_h;
+            put(
+                buf,
+                list.right().saturating_sub(1),
+                list.y + row as u16,
+                if in_thumb { "█" } else { "│" },
+                fgbg(if in_thumb { pal.accent } else { pal.border }, pal.popup_bg),
+                list.right(),
+            );
         }
     }
     if managed {
@@ -450,8 +495,10 @@ pub fn render_palette(
 /// Related areas share a hue so the palette reads as groups rather than a
 /// uniform wall of text.
 fn area_color(label: &str, pal: &crate::theme::Palette) -> Color {
+    // Grouped settings rows are "Group · Label: value"; command rows are
+    // "Area: Action". The group/area is whichever separator comes first.
     let area = label
-        .split(':')
+        .split([':', '·'])
         .next()
         .unwrap_or("")
         .trim()
@@ -461,8 +508,11 @@ fn area_color(label: &str, pal: &crate::theme::Palette) -> Color {
         "edit" | "selection" => pal.success,
         "view" | "window" | "editor" => pal.warning,
         "go" | "navigate" => pal.match_fg,
-        "agent" | "ai" => pal.error,
-        "plugins" | "skills" | "preferences" | "settings" => pal.popup_dim,
+        "agent" | "ai" | "onnx runtime" => pal.error,
+        "onnx advanced" | "onnx advanced · memory" => pal.warning,
+        "retrieval" | "search" | "intellisense" => pal.match_fg,
+        "ludicrous ai" => pal.error,
+        "plugins" | "skills" | "preferences" | "settings" | "general" => pal.popup_dim,
         "markdown" | "statistics" | "text" => pal.success,
         _ => pal.accent,
     }
