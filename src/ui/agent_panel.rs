@@ -507,8 +507,10 @@ fn entry_rows_key(app: &App, w: usize, panel_bg: Color) -> u64 {
     }
     app.explorer.root.hash(&mut hasher);
     // AV-82 restyles entry rows (paper sheets/slips): toggling it
-    // must rebuild every cached segment.
+    // must rebuild every cached segment. AV-83 repaints sheet
+    // headers the same way.
     app.preferences.avant.allows("AV-82").hash(&mut hasher);
+    app.preferences.avant.allows("AV-83").hash(&mut hasher);
     hasher.finish()
 }
 
@@ -586,6 +588,8 @@ fn entry_rows(
     // AV-82 Paper Post Couriers: paper-slip messages and ruled
     // sheet diffs (see crate::avant::paper_post).
     let paper_post = app.preferences.avant.allows("AV-82");
+    // AV-83 Ultra Luxe Demoscene: plasma-painted sheet headers.
+    let luxe = app.preferences.avant.allows("AV-83");
     let mut rows: Vec<Row> = Vec::new();
     match e {
         Entry::User(t) => {
@@ -699,11 +703,18 @@ fn entry_rows(
                         .unwrap_or(&d.path)
                         .display()
                         .to_string();
+                    let header = crate::avant::paper_post::sheet_header(&rel, w);
+                    // AV-83: plasma-painted header. Static phase
+                    // (seeded by path) keeps cached entry rows stable.
+                    let spans = if luxe {
+                        let phase =
+                            rel.bytes().fold(0.0f64, |a, b| a + f64::from(b) * 0.37);
+                        luxe_spans(&header, phase, 0.0, 1.0)
+                    } else {
+                        vec![(header, Style::default().fg(pal.accent))]
+                    };
                     rows.push(Row {
-                        spans: vec![(
-                            crate::avant::paper_post::sheet_header(&rel, w),
-                            Style::default().fg(pal.accent),
-                        )],
+                        spans,
                         target: target.clone(),
                         ..Default::default()
                     });
@@ -988,14 +999,67 @@ fn stage_snapshot(a: &crate::agent::Agent) -> crate::avant::faces::StageSnapshot
     snap
 }
 
+/// AV-83: per-character plasma-gradient spans over `text`.
+fn luxe_spans(text: &str, tick: f64, y: f64, dim: f64) -> Vec<(String, Style)> {
+    text.chars()
+        .enumerate()
+        .map(|(x, c)| {
+            let (r, g, b) = crate::avant::demoscene::dim_rgb(
+                crate::avant::demoscene::plasma_color(x as f64, y, tick),
+                dim,
+            );
+            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        })
+        .collect()
+}
+
+/// AV-83: per-character chrome-sheen spans over `text`.
+fn chrome_spans(text: &str, tick: f64) -> Vec<(String, Style)> {
+    text.chars()
+        .enumerate()
+        .map(|(x, c)| {
+            let (r, g, b) = crate::avant::demoscene::chrome_color(tick, x);
+            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        })
+        .collect()
+}
+
 /// AV-81: render one stage (lead + sub-agent frames) as panel rows.
+/// AV-83 (`luxe`): a scrolling copper-bar header stamped with the
+/// scene title, chrome faces, plasma cues, and a starfield trailing
+/// the lead — the demo-scene luxe view of the system.
 fn stage_rows(
     stage: &crate::avant::faces::Stage,
     w: usize,
     pal: &Palette,
+    tick: f64,
+    luxe: bool,
 ) -> Vec<Row> {
     use crate::avant::faces::Role;
     let mut rows = Vec::new();
+    if luxe && w >= 16 {
+        let title: Vec<char> = crate::avant::demoscene::LUXE_TITLE.chars().collect();
+        let start = w.saturating_sub(title.len()) / 2;
+        let mut spans = Vec::with_capacity(w);
+        for x in 0..w {
+            let (ch, (r, g, b)) = if x >= start && x < start + title.len() {
+                (
+                    title[x - start].to_string(),
+                    crate::avant::demoscene::chrome_color(tick, x),
+                )
+            } else {
+                (
+                    "█".to_string(),
+                    crate::avant::demoscene::copper_color(tick, x, 0),
+                )
+            };
+            spans.push((ch, Style::default().fg(Color::Rgb(r, g, b))));
+        }
+        rows.push(Row {
+            spans,
+            ..Default::default()
+        });
+    }
     for frame in &stage.frames {
         let face_part = if frame.prop.is_empty() {
             format!("{} ", frame.face)
@@ -1014,12 +1078,29 @@ fn stage_rows(
                 "  ",
             ),
         };
-        let rest = format!("{indent}{} · {}", frame.name, frame.cue);
+        let rest = ellipsize(
+            &format!("{indent}{} · {}", frame.name, frame.cue),
+            w.saturating_sub(8),
+        );
+        let spans = if luxe {
+            let mut spans = chrome_spans(&face_part, tick);
+            spans.extend(luxe_spans(&rest, tick, rows.len() as f64, 0.8));
+            if frame.role == Role::Lead {
+                let seed = frame
+                    .name
+                    .bytes()
+                    .fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b)));
+                spans.push((
+                    crate::avant::demoscene::sparkle_suffix(6, tick, seed),
+                    Style::default().fg(pal.accent),
+                ));
+            }
+            spans
+        } else {
+            vec![(face_part, face_st), (rest, rest_st)]
+        };
         rows.push(Row {
-            spans: vec![
-                (face_part, face_st),
-                (ellipsize(&rest, w.saturating_sub(8)), rest_st),
-            ],
+            spans,
             ..Default::default()
         });
     }
@@ -1162,8 +1243,10 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         let snap = stage_snapshot(&app.agent);
         let has_entries = !app.agent.entries.is_empty();
         app.agent.faces.set_lead_name(app.agent.name());
-        let stage = app.agent.faces.sync(&snap, tick_secs());
-        (stage_rows(&stage, w, pal), has_entries)
+        let tick = tick_secs();
+        let stage = app.agent.faces.sync(&snap, tick);
+        let luxe = app.preferences.avant.allows("AV-83");
+        (stage_rows(&stage, w, pal, tick, luxe), has_entries)
     } else {
         (Vec::new(), false)
     };
@@ -1276,7 +1359,35 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
             } else {
                 Style::default().fg(pal.popup_dim)
             };
-            rows.push(Row::text(ellipsize(&route, w), st));
+            let route_text = ellipsize(&route, w);
+            // AV-83: plasma route with a gold envelope in transit.
+            let spans = if app.preferences.avant.allows("AV-83") {
+                let tick = tick_secs();
+                route_text
+                    .chars()
+                    .enumerate()
+                    .map(|(x, c)| {
+                        if c == crate::avant::paper_post::ENVELOPE {
+                            (
+                                c.to_string(),
+                                bold(Style::default().fg(Color::Rgb(255, 214, 64))),
+                            )
+                        } else {
+                            let (r, g, b) = crate::avant::demoscene::dim_rgb(
+                                crate::avant::demoscene::plasma_color(x as f64, 3.0, tick),
+                                0.85,
+                            );
+                            (c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                        }
+                    })
+                    .collect()
+            } else {
+                vec![(route_text, st)]
+            };
+            rows.push(Row {
+                spans,
+                ..Default::default()
+            });
         }
     }
 

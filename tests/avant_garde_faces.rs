@@ -1,5 +1,5 @@
 //! Integration tests for AV-81 Agent Face Theatre
-//! (docs/avant-garde-faces.md) and the eighty-two-feature registry.
+//! (docs/avant-garde-faces.md) and the eighty-three-feature registry.
 
 use termed::avant::faces::{
     Expression, Role, StageSnapshot, SubSnap, SystemMood, ToolSnap, ToolSnapState, Troupe,
@@ -9,16 +9,17 @@ use termed::avant::{FEATURES, by_id, enabled_features};
 use termed::config::Preferences;
 
 #[test]
-fn registry_now_spans_eighty_two_features() {
-    assert_eq!(FEATURES.len(), 82);
+fn registry_now_spans_eighty_three_features() {
+    assert_eq!(FEATURES.len(), 83);
     assert_eq!(by_id("AV-81").unwrap().name, "Agent Face Theatre");
     assert_eq!(by_id("AV-82").unwrap().name, "Paper Post Couriers");
-    assert!(by_id("AV-83").is_none());
+    assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
+    assert!(by_id("AV-84").is_none());
     let mut prefs = Preferences::default();
     prefs.avant.disabled = vec!["AV-81".into()];
-    assert_eq!(enabled_features(&prefs.avant).len(), 81);
+    assert_eq!(enabled_features(&prefs.avant).len(), 82);
     prefs.validate().unwrap();
-    prefs.avant.disabled = vec!["AV-83".into()];
+    prefs.avant.disabled = vec!["AV-84".into()];
     assert!(prefs.validate().is_err());
 }
 

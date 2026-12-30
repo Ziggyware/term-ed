@@ -26,7 +26,7 @@ use termed::avant::{by_id, enabled_features};
 use termed::config::Preferences;
 
 #[test]
-fn registry_now_spans_eighty_two_features() {
+fn registry_now_spans_eighty_three_features() {
     assert_eq!(by_id("AV-21").unwrap().name, "Paged KV Cache Allocator");
     assert_eq!(
         by_id("AV-40").unwrap().name,
@@ -34,7 +34,7 @@ fn registry_now_spans_eighty_two_features() {
     );
     let mut prefs = Preferences::default();
     prefs.avant.disabled = vec!["AV-35".into()];
-    assert_eq!(enabled_features(&prefs.avant).len(), 81);
+    assert_eq!(enabled_features(&prefs.avant).len(), 82);
     prefs.validate().unwrap();
 }
 
