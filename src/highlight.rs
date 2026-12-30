@@ -25,9 +25,68 @@ pub fn syntax_set() -> &'static SyntaxSet {
     SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
+fn syntax_named(ss: &'static SyntaxSet, name: &str) -> Option<&'static SyntaxReference> {
+    let name = name.trim_matches(|c| matches!(c, '#' | '/' | '*' | '-'));
+    let lower = name.to_ascii_lowercase();
+    let canonical = match lower.as_str() {
+        "rs" => "Rust",
+        "py" => "Python",
+        "cs" | "csharp" | "c#" => "C#",
+        "js" => "JavaScript",
+        "ts" | "tsx" => "TypeScript",
+        "md" => "Markdown",
+        _ => name,
+    };
+    ss.find_syntax_by_name(name)
+        .or_else(|| ss.find_syntax_by_name(canonical))
+        .or_else(|| {
+            ss.syntaxes()
+                .iter()
+                .find(|syntax| syntax.name.eq_ignore_ascii_case(name))
+        })
+        .or_else(|| ss.find_syntax_by_extension(&lower))
+}
+
+/// Read the small, deliberate subset of Vim/Emacs modelines that names a
+/// syntax. Ordinary source containing `syntax=` is not treated as a modeline.
+fn modeline_syntax(first_line: &str) -> Option<&'static SyntaxReference> {
+    let trimmed = first_line.trim_start();
+    // Restrict modelines to comment/header lines. This avoids interpreting a
+    // string literal in ordinary source as an instruction to change grammar.
+    if !(trimmed.starts_with('#')
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with("--")
+        || trimmed.starts_with(';'))
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.contains("vim:") && !lower.contains("-*-") {
+        return None;
+    }
+    let ss = syntax_set();
+    // Treat both `ft=python` and Emacs' `mode: python` as key/value pairs.
+    let normalized = first_line.replace([':', '='], " ");
+    let tokens: Vec<&str> = normalized.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        let key = pair[0].trim_matches(|c| matches!(c, '#' | '/' | '*' | '-'));
+        if matches!(key.to_ascii_lowercase().as_str(), "ft" | "filetype" | "syntax" | "mode") {
+            if let Some(syntax) = syntax_named(ss, pair[1]) {
+                return Some(syntax);
+            }
+        }
+    }
+    None
+}
+
 /// Pick a grammar from the file name, falling back to the first line (shebangs, modelines).
 pub fn detect_syntax(path: Option<&std::path::Path>, first_line: &str) -> &'static SyntaxReference {
     let ss = syntax_set();
+    // An explicit modeline is more specific than a filename extension.
+    if let Some(syntax) = modeline_syntax(first_line) {
+        return syntax;
+    }
     if let Some(p) = path {
         // `find_syntax_by_extension` is case-sensitive, while project files
         // commonly use upper-case extensions (README.MD, Main.CS, etc.).
@@ -411,21 +470,24 @@ fn highlight_line(
 }
 
 /// Find the bracket matching the one at (`line`, `col`), using the
-/// highlighter's string/comment-aware bracket lists.
+/// highlighter's string/comment-aware bracket lists. A stack of the actual
+/// delimiter pairs handles nested mixed brackets and rejects mismatches;
+/// depth alone is not sufficient because `(]` is not a pair.
 pub fn match_bracket(cache: &HighlightCache, line: usize, col: usize) -> Option<(usize, usize)> {
     let lh = cache.line(line)?;
     let b = lh.brackets.iter().find(|b| b.col == col)?;
     let pair = |c: char| match c {
-        '(' => ')',
-        '[' => ']',
-        '{' => '}',
-        ')' => '(',
-        ']' => '[',
-        '}' => '{',
-        _ => c,
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        ')' => Some('('),
+        ']' => Some('['),
+        '}' => Some('{'),
+        _ => None,
     };
-    let want = pair(b.ch);
     if b.open {
+        // Each stack entry is the closing delimiter we expect next.
+        let mut stack = vec![pair(b.ch)?];
         let mut l = line;
         let mut first = true;
         while let Some(lh) = cache.line(l) {
@@ -433,14 +495,25 @@ pub fn match_bracket(cache: &HighlightCache, line: usize, col: usize) -> Option<
                 if first && x.col <= col {
                     continue;
                 }
-                if !x.open && x.depth == b.depth {
-                    return (x.ch == want).then_some((l, x.col));
+                if x.open {
+                    stack.push(pair(x.ch)?);
+                } else {
+                    if stack.last().copied() != Some(x.ch) {
+                        return None;
+                    }
+                    stack.pop();
+                    if stack.is_empty() {
+                        return Some((l, x.col));
+                    }
                 }
             }
             first = false;
             l += 1;
         }
     } else {
+        // Walking backwards, each stack entry is an opening delimiter we
+        // expect to close before the requested bracket can match.
+        let mut stack = vec![pair(b.ch)?];
         let mut l = line as isize;
         let mut first = true;
         while l >= 0 {
@@ -449,8 +522,16 @@ pub fn match_bracket(cache: &HighlightCache, line: usize, col: usize) -> Option<
                 if first && x.col >= col {
                     continue;
                 }
-                if x.open && x.depth == b.depth {
-                    return (x.ch == want).then_some((l as usize, x.col));
+                if x.open {
+                    if stack.last().copied() != Some(x.ch) {
+                        return None;
+                    }
+                    stack.pop();
+                    if stack.is_empty() {
+                        return Some((l as usize, x.col));
+                    }
+                } else {
+                    stack.push(pair(x.ch)?);
                 }
             }
             first = false;
@@ -510,6 +591,60 @@ mod tests {
             detect_syntax(Some(std::path::Path::new("Main.RS")), "").name,
             "Rust"
         );
+    }
+
+    #[test]
+    fn vim_and_emacs_modelines_override_the_filename() {
+        assert_eq!(
+            detect_syntax(None, "# vim: set ft=python:").name,
+            "Python"
+        );
+        assert_eq!(
+            detect_syntax(
+                Some(std::path::Path::new("x.rs")),
+                "// vim: set ft=javascript:"
+            )
+            .name,
+            "JavaScript"
+        );
+        assert_eq!(
+            detect_syntax(None, "# -*- mode: python -*-").name,
+            "Python"
+        );
+        // A modeline-like string away from a comment header is not honored.
+        assert_ne!(
+            detect_syntax(Some(std::path::Path::new("x.rs")), "let s = \"vim: set ft=python:\";")
+                .name,
+            "Python"
+        );
+    }
+
+    #[test]
+    fn mixed_brackets_require_matching_pairs() {
+        fn bracket(col: usize, ch: char, open: bool) -> Bracket {
+            Bracket {
+                col,
+                ch,
+                depth: 0,
+                open,
+            }
+        }
+        let mut cache = HighlightCache::new(detect_syntax(None, ""));
+        cache.lines = vec![LineHighlight {
+            spans: Vec::new(),
+            brackets: vec![
+                bracket(0, '(', true),
+                bracket(1, '[', true),
+                bracket(2, ']', false),
+                bracket(3, ')', false),
+            ],
+        }];
+        assert_eq!(match_bracket(&cache, 0, 0), Some((0, 3)));
+        assert_eq!(match_bracket(&cache, 0, 3), Some((0, 0)));
+
+        cache.lines[0].brackets[2].ch = ')';
+        assert_eq!(match_bracket(&cache, 0, 0), None);
+        assert_eq!(match_bracket(&cache, 0, 2), None);
     }
 
     #[test]

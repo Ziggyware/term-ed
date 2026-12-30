@@ -138,13 +138,30 @@ impl Dock {
 
     /// Bring the focused window to the top (highest z).
     pub fn raise_focused(&mut self) {
-        if let Some(id) = self.focused {
-            let max_z = self.windows.iter().map(|w| w.z).max().unwrap_or(0);
-            if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
-                w.z = max_z + 1;
-            }
-            self.windows.sort_by_key(|w| w.z);
+        let Some(id) = self.focused else { return };
+        if self.windows.is_empty() {
+            self.focused = None;
+            return;
         }
+        if !self.windows.iter().any(|w| w.id == id) {
+            self.focused = None;
+            return;
+        }
+        let mut max_z = self.windows.iter().map(|w| w.z).max().unwrap_or(0);
+        if max_z == u32::MAX {
+            // Normalize before incrementing so a malicious or restored dock
+            // state cannot overflow in debug builds or stall z-ordering in
+            // release builds.
+            self.windows.sort_by_key(|w| w.z);
+            for (index, w) in self.windows.iter_mut().enumerate() {
+                w.z = u32::try_from(index).unwrap_or(u32::MAX);
+            }
+            max_z = self.windows.len().saturating_sub(1).min(u32::MAX as usize) as u32;
+        }
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+            w.z = max_z.saturating_add(1);
+        }
+        self.windows.sort_by_key(|w| w.z);
     }
 
     /// Dock/undock the focused window to the given edge.
@@ -192,13 +209,18 @@ impl Dock {
 
     /// Sync window focus flags from the terminal list (terminals own focus).
     pub fn sync_focus_from_terminals(&mut self, terminals: &[Terminal]) {
+        // There must be at most one focused window. Choose the first focused
+        // terminal in list order and clear stale flags when its window was
+        // removed or no terminal owns focus.
+        let focused = terminals
+            .iter()
+            .find(|t| t.focused)
+            .map(|t| t.id)
+            .filter(|id| self.windows.iter().any(|w| w.id == *id));
         for w in &mut self.windows {
-            let WindowKind::Terminal(tid) = w.kind;
-            w.focused = terminals.iter().any(|t| t.id == tid && t.focused);
-            if w.focused {
-                self.focused = Some(w.id);
-            }
+            w.focused = focused == Some(w.id);
         }
+        self.focused = focused;
     }
 }
 
@@ -392,7 +414,11 @@ pub fn render_terminal_content(
             content.right(),
         );
         if terminal.focused {
-            let cursor_x = content.left() + width("> ") + width(&terminal.input[..terminal.input_cursor]);
+            let cursor = terminal.cursor_byte();
+            let cursor_x = content
+                .left()
+                .saturating_add(width("> "))
+                .saturating_add(width(&terminal.input[..cursor]));
             if cursor_x < content.right() {
                 if let Some(c) = buf.cell_mut((cursor_x, input_y)) {
                     c.set_symbol(" ");
@@ -425,6 +451,25 @@ mod tests {
         assert_eq!(dock.focused, Some(1));
         dock.focus_next();
         assert_eq!(dock.focused, Some(0));
+    }
+
+    #[test]
+    fn raising_at_the_z_limit_stays_ordered() {
+        let mut dock = Dock::new();
+        dock.windows.push(Window {
+            id: 1,
+            z: u32::MAX,
+            ..Default::default()
+        });
+        dock.windows.push(Window {
+            id: 2,
+            z: 0,
+            ..Default::default()
+        });
+        dock.focused = Some(1);
+        dock.raise_focused();
+        assert_eq!(dock.windows.last().map(|w| w.id), Some(1));
+        assert!(dock.windows.windows(2).all(|pair| pair[0].z < pair[1].z));
     }
 
     #[test]

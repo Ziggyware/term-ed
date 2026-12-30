@@ -223,11 +223,10 @@ pub fn render_palette(
     } else {
         p.input.as_str()
     };
-    let cursor = if secret {
-        p.input[..p.cursor].chars().count() * "•".len()
-    } else {
-        p.cursor
-    };
+    // Palette cursors are character offsets. A secret is masked one bullet
+    // per character, so its caret uses the same offset; slicing at a character
+    // offset as though it were a byte offset can panic for non-ASCII secrets.
+    let cursor = p.cursor.min(p.input.chars().count());
     let caret = input(
         buf,
         Rect::new(px, iy, field.right().saturating_sub(px + 1), 1),

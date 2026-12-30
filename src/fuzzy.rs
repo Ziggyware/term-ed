@@ -3,6 +3,7 @@
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scored {
     pub index: usize,
     pub score: u32,
@@ -48,18 +49,34 @@ pub fn rank<T: AsRef<str>>(query: &str, items: &[T], paths: bool) -> Vec<Scored>
         })
         .collect();
     out.sort_by(|a, b| {
-        b.score.cmp(&a.score).then(
-            items[a.index]
-                .as_ref()
-                .len()
-                .cmp(&items[b.index].as_ref().len()),
-        )
+        b.score
+            .cmp(&a.score)
+            .then_with(|| {
+                items[a.index]
+                    .as_ref()
+                    .len()
+                    .cmp(&items[b.index].as_ref().len())
+            })
+            // Make the total order explicit. Stable sorting already preserves
+            // input order here, but an explicit index tie-break also keeps the
+            // incremental palette re-ranking path deterministic.
+            .then_with(|| a.index.cmp(&b.index))
     });
     out
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn equal_matches_keep_a_stable_total_order() {
+        let items = ["same", "same", "same"];
+        let ranked = super::rank("same", &items, false);
+        assert_eq!(
+            ranked.iter().map(|s| s.index).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+    }
+
     #[test]
     fn ranks_best_match_first() {
         let items = ["src/main.rs", "src/editor.rs", "README.md"];

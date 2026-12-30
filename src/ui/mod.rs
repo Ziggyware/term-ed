@@ -776,17 +776,21 @@ fn render_tabs(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::
         .iter()
         .map(|e| {
             let name = ellipsize(&e.doc.name(), 28);
-            let w = width(&name) + 7;
+            let w = width(&name).saturating_add(7);
             (name, w)
         })
         .collect();
+    if labels.is_empty() {
+        return;
+    }
+    let active_index = app.active.min(labels.len() - 1);
     let mut start = 0;
     loop {
-        let used: u16 = labels[start..=app.active.max(start)]
+        let used: u64 = labels[start..=active_index.max(start)]
             .iter()
-            .map(|l| l.1)
+            .map(|l| u64::from(l.1))
             .sum();
-        if used <= area.width || start >= app.active {
+        if used <= u64::from(area.width) || start >= active_index {
             break;
         }
         start += 1;
@@ -798,7 +802,7 @@ fn render_tabs(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::
         if x >= area.right() {
             break;
         }
-        let active = i == app.active;
+        let active = i == active_index;
         let bg = if active {
             pal.tab_active_bg
         } else {
@@ -872,7 +876,7 @@ fn render_tabs(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::
             Rect::new(close_x, area.y, 1, 1)
         };
         app.layout.tabs.push((r, close, i));
-        x += w;
+        x = x.saturating_add(*w);
     }
 }
 
