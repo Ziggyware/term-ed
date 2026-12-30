@@ -426,6 +426,81 @@ fn read_text(path: &std::path::Path) -> Result<(crate::text_encoding::TextEncodi
         .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+/// Interpret the local server's live generation state (from
+/// `/healthz`) as a one-line diagnosis. This is the measured answer
+/// to "why is there no first token yet": the server reports which
+/// phase it is in, how many prompt tokens it accepted, how many it
+/// has generated, and whether the output is being withheld inside a
+/// `<think>` block. Frozen generated-token counts across watchdog
+/// probes mean a wedged decode; rising counts in `in_think` mean
+/// the model is reasoning privately; `prefill` means the prompt is
+/// still being processed (slow on CPU for long contexts).
+fn describe_generation(health: &Value) -> String {
+    let status = health
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let Some(gen) = health.get("generation").filter(|g| !g.is_null()) else {
+        return format!("server health: status={status}, no generation active");
+    };
+    let phase = gen.get("phase").and_then(Value::as_str).unwrap_or("?");
+    let prompt_tokens = gen
+        .get("prompt_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let generated = gen
+        .get("generated_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let elapsed = gen.get("elapsed_s").and_then(Value::as_f64).unwrap_or(0.0);
+    let in_think = gen.get("in_think").and_then(Value::as_bool).unwrap_or(false);
+    if phase == "prefill" {
+        format!(
+            "server is still prefilling the prompt ({prompt_tokens} tokens, \
+             {elapsed:.0}s elapsed, no token yet) — long contexts process \
+             slowly on CPU"
+        )
+    } else if in_think {
+        format!(
+            "server is generating inside a <think> block ({generated} tokens \
+             so far in {elapsed:.0}s) — that text is withheld until the \
+             model finishes thinking"
+        )
+    } else {
+        format!(
+            "server is generating ({generated} tokens in {elapsed:.0}s, \
+             prompt {prompt_tokens} tokens)"
+        )
+    }
+}
+
+/// Probe the local server's `/healthz` with a short timeout and
+/// format its live diagnosis plus the server log tail. Used by the
+/// first-token watchdog and stall errors so a silent stream becomes
+/// a measurement instead of a guess. Local endpoint only.
+fn format_local_diagnostics(endpoint: &str) -> String {
+    let http = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(3)))
+        .build()
+        .new_agent();
+    let tail = crate::local_server::log_tail_excerpt();
+    let tail_suffix = if tail.is_empty() {
+        String::new()
+    } else {
+        format!(" Log tail: {tail}")
+    };
+    match crate::local_server::probe(&http, endpoint) {
+        Some(info) => format!(
+            "Diagnostics: {}.{tail_suffix}",
+            describe_generation(&info)
+        ),
+        None => format!(
+            "Diagnostics: local server did not answer a health probe at \
+             {endpoint}.{tail_suffix}"
+        ),
+    }
+}
+
 /// Whether an error text is a local model-load failure (the model could not
 /// be fetched or loaded) rather than a generic provider outage. Local
 /// failures come from the on-device server, whose message naming the cause
@@ -1726,9 +1801,15 @@ impl Worker {
         };
         let key = key
             .map_err(|e| Step::Failed(e, Some(401)))?;
+        let body_chars = body.len();
         self.status(&format!(
-            "Querying {source_label} ({}) — waiting for first token…",
-            self.model
+            "Querying {source_label} ({}) — waiting for first token{}…",
+            self.model,
+            if self.local.is_some() && body_chars >= 1024 {
+                format!(" (prompt ~{} KB)", body_chars / 1024)
+            } else {
+                String::new()
+            }
         ));
         // First-token watchdog: a silent server (still loading, model
         // downloading, generation queued behind another request, or a
@@ -1744,6 +1825,16 @@ impl Worker {
             let label = source_label.to_string();
             let model = self.model.clone();
             let stall_secs = self.options.stall_timeout_secs;
+            // Local stalls are diagnosed from the server's own live
+            // generation state (see describe_generation): each 30s
+            // escalation is a fresh measurement, so a frozen token
+            // count (wedged) reads differently from a rising one
+            // (slow prefill / hidden <think> reasoning).
+            let probe_endpoint = if self.local.is_some() {
+                Some(endpoint.clone())
+            } else {
+                None
+            };
             std::thread::spawn(move || {
                 let started = Instant::now();
                 let mut next = Duration::from_secs(30);
@@ -1757,6 +1848,12 @@ impl Worker {
                              of silence (stall timeout).",
                             started.elapsed().as_secs()
                         );
+                        let text = match &probe_endpoint {
+                            Some(ep) => {
+                                format!("{text} {}", format_local_diagnostics(ep))
+                            }
+                            None => text,
+                        };
                         out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
                             "update":{"sessionUpdate":"status","text":text}}}));
                         next += Duration::from_secs(30);
@@ -1795,13 +1892,18 @@ impl Worker {
         }
         let resp = request.send(body).map_err(|e| {
             if stall > 0 && request_started.elapsed() >= Duration::from_secs(stall) {
+                let diag = if self.local.is_some() {
+                    format!(" {}", format_local_diagnostics(&endpoint))
+                } else {
+                    String::new()
+                };
                 Step::Failed(
                     format!(
                         "No response from {source_label} ({}) for {stall}s — stall \
                          timeout. The server may still be loading/downloading the \
                          model, or the configured model may be wrong for chat \
                          (Settings → Model; embedding models cannot generate). \
-                         Raise Settings → Stall timeout if first runs are slow.",
+                         Raise Settings → Stall timeout if first runs are slow.{diag}",
                         self.model
                     ),
                     None,
@@ -1894,6 +1996,14 @@ impl Worker {
                     .map_err(|_| {
                         save_partial_on_cancel(&mut self.history, &response);
                         if stall > 0 && last_data.elapsed() >= Duration::from_secs(stall) {
+                            let diag = if self.local.is_some() {
+                                format!(
+                                    " Received {bytes} stream bytes so far. {}",
+                                    format_local_diagnostics(&endpoint)
+                                )
+                            } else {
+                                format!(" Received {bytes} stream bytes so far.")
+                            };
                             Step::Failed(
                                 format!(
                                     "No data from {source_label} ({}) for {stall}s — \
@@ -1901,7 +2011,7 @@ impl Worker {
                                      loading/downloading the model, or the configured \
                                      model may be wrong for chat (Settings → Model; \
                                      embedding models cannot generate). Raise \
-                                     Settings → Stall timeout if first runs are slow.",
+                                     Settings → Stall timeout if first runs are slow.{diag}",
                                     self.model
                                 ),
                                 None,
@@ -3803,6 +3913,38 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describe_generation_interprets_server_phases() {
+        // Idle / older servers without the field.
+        let idle = json!({"status": "ok", "generation": null});
+        assert!(describe_generation(&idle).contains("no generation active"));
+        let legacy = json!({"status": "ok"});
+        assert!(describe_generation(&legacy).contains("no generation active"));
+
+        // Prefill: prompt still processing, no token yet.
+        let prefill = json!({"status": "ok", "generation": {
+            "phase": "prefill", "prompt_tokens": 48210,
+            "generated_tokens": 0, "elapsed_s": 42.0, "in_think": false}});
+        let text = describe_generation(&prefill);
+        assert!(text.contains("prefilling"), "{text}");
+        assert!(text.contains("48210"), "{text}");
+
+        // Decode inside a think block: tokens exist but are withheld.
+        let think = json!({"status": "ok", "generation": {
+            "phase": "decode", "prompt_tokens": 9000,
+            "generated_tokens": 640, "elapsed_s": 55.0, "in_think": true}});
+        let text = describe_generation(&think);
+        assert!(text.contains("<think>"), "{text}");
+        assert!(text.contains("640"), "{text}");
+
+        // Plain decode.
+        let decode = json!({"status": "ok", "generation": {
+            "phase": "decode", "prompt_tokens": 9000,
+            "generated_tokens": 120, "elapsed_s": 30.0, "in_think": false}});
+        let text = describe_generation(&decode);
+        assert!(text.contains("generating (120 tokens"), "{text}");
+    }
 
     #[test]
     fn local_load_failure_recognizes_load_errors() {
