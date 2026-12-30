@@ -1669,97 +1669,257 @@ impl Grid {
     }
 }
 
-fn draw_seg(grid: &mut Grid, cam: &WorldCam, a: V3, b: V3, st: Style) {
-    if let (Some(pa), Some(pb)) = (
-        world_project(cam, a, grid.w, grid.h),
-        world_project(cam, b, grid.w, grid.h),
-    ) {
-        grid.line((pa.0, pa.1), (pb.0, pb.1), st);
-    }
+
+/// One depth-sorted sprite draw: resolved pixels relative to the
+/// anchor cell (dx right, dy up), painted back-to-front so nearer
+/// objects occlude farther ones like a real 3D scene.
+struct DrawJob {
+    depth: f32,
+    anchor: (i32, i32),
+    top_dy: i32,
+    px: Vec<(i32, i32, char, Style)>,
 }
 
-#[allow(unused_must_use)]
-fn draw_glyph(
-    grid: &mut Grid,
+/// A floating nameplate: short ASCII label above its object.
+struct SpriteLabel {
+    depth: f32,
+    x: i32,
+    y: i32,
+    text: String,
+}
+
+/// Nameplate background (also how the unit test tells label spans
+/// from world glyphs: only label spans may carry letters/digits).
+const LABEL_BG: Color = Color::Rgb(18, 20, 26);
+
+/// Resolve a role-char sprite template into pixels. `role(ch, col,
+/// row)` maps a template character to its final glyph/style, or
+/// None for transparent. '.' and ' ' are always transparent.
+fn sprite_pixels<F>(
+    rows: &[&str],
+    mut role: F,
+) -> (usize, usize, Vec<(usize, usize, char, Style)>)
+where
+    F: FnMut(char, usize, usize) -> Option<(char, Style)>,
+{
+    let mut px = Vec::new();
+    let mut w = 0usize;
+    for (r, row) in rows.iter().enumerate() {
+        let chars: Vec<char> = row.chars().collect();
+        w = w.max(chars.len());
+        for (c, ch) in chars.into_iter().enumerate() {
+            if ch == '.' || ch == ' ' {
+                continue;
+            }
+            if let Some((g, st)) = role(ch, c, r) {
+                px.push((c, r, g, st));
+            }
+        }
+    }
+    (w, rows.len(), px)
+}
+
+/// Turn resolved sprite pixels into a draw job anchored at `feet`
+/// (world position, sprite bottom-centre). Size follows perspective
+/// (distance downsamples the sprite by pixel-skipping) but clamps
+/// to `min_h` cells so distant objects stay readable. Returns the
+/// job plus the anchor cell; the label row is
+/// `anchor_y - job.top_dy - gap`.
+#[allow(clippy::too_many_arguments)]
+fn sprite_job(
     cam: &WorldCam,
-    p: V3,
-    ch: char,
+    feet: V3,
+    world_h: f32,
+    min_h: i32,
+    spr_w: usize,
+    spr_h: usize,
+    px: Vec<(usize, usize, char, Style)>,
+    shadow: Option<Style>,
+    vw: usize,
+    vh: usize,
+) -> Option<(DrawJob, i32, i32)> {
+    let (ax, ay, depth) = world_project(cam, feet, vw, vh)?;
+    let per_unit = cam.focal * 0.5 / depth.max(0.8);
+    let desired = (world_h * per_unit).max(min_h as f32);
+    let skip = ((spr_h as f32 / desired).round() as i32).clamp(1, 4);
+    let mut cells: Vec<(i32, i32, char, Style)> = Vec::new();
+    if let Some(sh_st) = shadow {
+        let half_w = ((spr_w as i32) / 2).div_euclid(skip).max(1);
+        for dx in -half_w..=half_w {
+            cells.push((dx, 0, '▄', sh_st));
+        }
+        let inner = (half_w - 1).max(0);
+        for dx in -inner..=inner {
+            cells.push((dx, -1, '▄', sh_st));
+        }
+    }
+    let half_w = spr_w as i32 / 2;
+    for (c, r, g, st) in px {
+        if (c as i32) % skip != 0 || (r as i32) % skip != 0 {
+            continue;
+        }
+        let dx = (c as i32 - half_w).div_euclid(skip);
+        let dy = ((spr_h - 1 - r) as i32).div_euclid(skip);
+        cells.push((dx, dy, g, st));
+    }
+    let top_dy = ((spr_h - 1) as i32).div_euclid(skip);
+    Some((
+        DrawJob {
+            depth,
+            anchor: (ax, ay),
+            top_dy,
+            px: cells,
+        },
+        ax,
+        ay,
+    ))
+}
+
+/// A projected straight segment (shelf plank, rail) as a job with
+/// absolute cells (anchor at the origin, dy negated).
+fn segment_job(
+    cam: &WorldCam,
+    a: V3,
+    b: V3,
     st: Style,
-) -> Option<(i32, i32, f32)> {
-    let r = world_project(cam, p, grid.w, grid.h)?;
-    grid.set(r.0, r.1, ch, st);
-    Some(r)
-}
-
-fn push_reg(
-    reg: &mut Vec<(i32, i32, f32, AgentTarget)>,
-    cam: &WorldCam,
-    p: V3,
-    t: AgentTarget,
-    w: usize,
-    h: usize,
-) {
-    if let Some((sx, sy, d)) = world_project(cam, p, w, h)
-        && sx >= 0
-        && sy >= 0
-        && (sx as usize) < w
-        && (sy as usize) < h
-    {
-        reg.push((sx, sy, d, t));
+    ch: char,
+    vw: usize,
+    vh: usize,
+) -> Option<DrawJob> {
+    let (ax, ay, da) = world_project(cam, a, vw, vh)?;
+    let (bx, by, db) = world_project(cam, b, vw, vh)?;
+    let steps = (bx - ax).abs().max((by - ay).abs()).max(1);
+    let mut cells = Vec::new();
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = ax + ((bx - ax) as f32 * t).round() as i32;
+        let y = ay + ((by - ay) as f32 * t).round() as i32;
+        cells.push((x, -y, ch, st));
     }
+    Some(DrawJob {
+        depth: (da + db) / 2.0,
+        anchor: (0, 0),
+        top_dy: 0,
+        px: cells,
+    })
 }
 
-/// A little figure standing at `base`: head glyph, leaning torso,
-/// an arm reaching to its prop, a satchel at its side, feet.
-#[allow(clippy::too_many_arguments, unused_must_use)]
-fn draw_figure(
-    grid: &mut Grid,
+/// A filled screen-space rectangle behind a wall-mounted board,
+/// from its four projected world corners.
+fn backing_job(
     cam: &WorldCam,
-    base: V3,
-    head: char,
-    head_st: Style,
+    corners: [V3; 4],
+    st: Style,
+    vw: usize,
+    vh: usize,
+) -> Option<DrawJob> {
+    let mut min_x = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut min_y = i32::MAX;
+    let mut max_y = i32::MIN;
+    let mut depth = 0.0f32;
+    for c in corners {
+        let (x, y, d) = world_project(cam, c, vw, vh)?;
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+        depth += d;
+    }
+    let mut cells = Vec::new();
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            cells.push((x, -y, '█', st));
+        }
+    }
+    Some(DrawJob {
+        depth: depth / 4.0,
+        anchor: (0, 0),
+        top_dy: 0,
+        px: cells,
+    })
+}
+
+/// Nameplate text: ASCII only (grid cells are width-1), trimmed to
+/// `max` glyphs.
+fn label_text(raw: &str, max: usize) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Cast figure template (11×14): hair, face with eye/mouth slots,
+/// torso, arms (right hand is the prop slot), legs, boots.
+const FIGURE_ROWS: [&str; 14] = [
+    "..HHHHHHH..",
+    ".HHHHHHHHH.",
+    ".HSSSSSSSH.",
+    ".SSSSSSSSS.",
+    ".SSESSSESS.",
+    ".SSSSSSSSS.",
+    "..SSmmmSS..",
+    "...TTTTT...",
+    "..ATTTTTA..",
+    "..ATTTTTP..",
+    "..ATTTTTA..",
+    "...LL.LL...",
+    "...LL.LL...",
+    "..BBB.BBB..",
+];
+
+/// Build a cast figure's pixels: face by state, torso colours by
+/// role, an optional tool prop in the right hand, an optional
+/// satchel at the left hip.
+#[allow(clippy::too_many_arguments)]
+fn figure_sprite(
     torso_st: Style,
+    torso_dark: Style,
+    eye_ch: char,
+    mouth_ch: char,
     prop: Option<(char, Style)>,
-    satchel: Option<(char, Style)>,
-) -> Option<(i32, i32, f32)> {
-    let hip: V3 = [base[0], base[1] + 0.5, base[2]];
-    let shoulder: V3 = [base[0], base[1] + 1.25, base[2]];
-    let head_p: V3 = [base[0], base[1] + 1.68, base[2]];
-    draw_seg(grid, cam, hip, shoulder, torso_st);
-    draw_seg(grid, cam, shoulder, head_p, torso_st);
-    draw_seg(
-        grid,
-        cam,
-        [base[0] - 0.22, base[1] + 0.02, base[2]],
-        [base[0] - 0.05, base[1] + 0.5, base[2]],
-        torso_st,
-    );
-    draw_seg(
-        grid,
-        cam,
-        [base[0] + 0.05, base[1] + 0.5, base[2]],
-        [base[0] + 0.22, base[1] + 0.02, base[2]],
-        torso_st,
-    );
-    if let Some((g, st)) = prop {
-        draw_seg(grid, cam, shoulder, [base[0] + 0.55, base[1] + 1.0, base[2]], torso_st);
-        draw_glyph(grid, cam, [base[0] + 0.6, base[1] + 0.98, base[2]], g, st);
+    satchel: bool,
+    skin_st: Style,
+    hair_st: Style,
+    dark_st: Style,
+    pants_st: Style,
+) -> (usize, usize, Vec<(usize, usize, char, Style)>) {
+    let (w, h, mut px) = sprite_pixels(&FIGURE_ROWS, |ch, _c, _r| match ch {
+        'H' => Some(('█', hair_st)),
+        'S' => Some(('█', skin_st)),
+        'E' => Some((eye_ch, dark_st)),
+        'm' => Some((mouth_ch, dark_st)),
+        'T' => Some(('█', torso_st)),
+        'A' => Some(('█', torso_dark)),
+        'P' => Some(prop.unwrap_or(('█', skin_st))),
+        'L' => Some(('█', pants_st)),
+        'B' => Some(('█', dark_st)),
+        _ => None,
+    });
+    if satchel {
+        let bag = Style::default().fg(Color::Rgb(150, 104, 58));
+        let bag_dark = Style::default().fg(Color::Rgb(96, 66, 36));
+        for (c, r, st) in [(1, 9, bag_dark), (2, 9, bag_dark), (1, 10, bag), (2, 10, bag)] {
+            px.push((c, r, '█', st));
+        }
     }
-    if let Some((g, st)) = satchel {
-        draw_glyph(grid, cam, [base[0] - 0.58, base[1] + 0.9, base[2]], g, st);
-    }
-    draw_glyph(grid, cam, [base[0] - 0.22, base[1] + 0.02, base[2]], '┴', torso_st);
-    draw_glyph(grid, cam, [base[0] + 0.22, base[1] + 0.02, base[2]], '┴', torso_st);
-    draw_glyph(grid, cam, head_p, head, head_st)
+    (w, h, px)
 }
 
-/// Whole-system 3D world: the machine's operation as a room you
-/// can orbit. Floor grid, walls and shelves are vector lines;
-/// tasks are jars, tools are crates, context is a glass tank,
-/// plugins are machines along the wall, the lead and helpers are
-/// figures standing in the space — depth, motion and accidents
-/// of posture carry the state. Returns rows plus the object
-/// nearest the centre reticle (play-mode Enter operates it).
+/// Whole-system 3D world rendered as sprite art: the machine's
+/// operation as a room you can orbit. Architecture is only shelf
+/// planks and backing boards; every subsystem is a big shaded
+/// block-character sprite at its world position — task jars on the
+/// shelves, the plan blueprint, tool hooks, skill bottles, the
+/// wall clock, the LSP antenna, the engine block with its
+/// diagnostics orb, plugin machines, editor sheets, the config
+/// lever board, terminal wells, tool crates, the hourglass, the
+/// context tank, and the cast standing as figures with faces,
+/// nameplates, hearts and a speech bubble while they work.
+/// Returns rows plus the object nearest the centre reticle
+/// (play-mode Enter operates it).
 fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<AgentTarget>) {
     use crate::avant::faces::{HealthBand, SystemMood, ToolSnapState};
     use crate::supervision::Status as TaskStatus;
@@ -1778,11 +1938,11 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     let wide = w >= 44;
     let med = w >= 28;
     let h: usize = if wide {
-        16
+        24
     } else if med {
-        13
+        18
     } else {
-        10
+        13
     };
     let vw = w.max(4);
 
@@ -1859,6 +2019,15 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     let sleeping = !a.is_working() && a.idle_for() >= Duration::from_secs(25);
     let failing = health.band == HealthBand::Failing;
 
+    // ---- Sprite art layer -------------------------------------------
+    // The world is still 3D (positions, orbit camera, depth), but the
+    // architecture is gone: no wireframe room lines to alias into
+    // noise. Every system is a big shaded block-character sprite at
+    // its world position, painter-sorted back to front, grounded by
+    // a contact shadow, with a nameplate label floating above it so
+    // anything on screen identifies itself. Sprite size follows
+    // perspective with a per-object minimum so distant objects stay
+    // readable (game-style size clamping).
     let cam = world_camera(
         [0.0, 1.7, -1.2],
         app.world_yaw,
@@ -1868,70 +2037,206 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     );
     let mut grid = Grid::new(vw, h, Style::default());
     let mut reg: Vec<(i32, i32, f32, AgentTarget)> = Vec::new();
+    let mut jobs: Vec<DrawJob> = Vec::new();
+    let mut labels: Vec<SpriteLabel> = Vec::new();
     let pulse = ((tick * 1.5) as usize) % 2 == 0;
 
-    // The room: floor grid, back wall, side walls, ceiling beams.
-    for z in [-9.0, -7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0] {
-        draw_seg(&mut grid, &cam, [-7.0, 0.0, z], [7.0, 0.0, z], dim);
-    }
-    for x in [-7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0] {
-        draw_seg(&mut grid, &cam, [x, 0.0, -9.0], [x, 0.0, 5.0], dim);
-    }
-    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [7.0, 6.0, -9.0], fg);
-    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [-7.0, 0.0, -9.0], fg);
-    draw_seg(&mut grid, &cam, [7.0, 6.0, -9.0], [7.0, 0.0, -9.0], fg);
-    draw_seg(&mut grid, &cam, [-7.0, 6.0, -9.0], [-7.0, 6.0, 5.0], dim);
-    draw_seg(&mut grid, &cam, [7.0, 6.0, -9.0], [7.0, 6.0, 5.0], dim);
-    draw_seg(&mut grid, &cam, [-7.0, 6.0, 5.0], [-7.0, 0.0, 5.0], dim);
-    draw_seg(&mut grid, &cam, [7.0, 6.0, 5.0], [7.0, 0.0, 5.0], dim);
-    for z in [-6.0, -2.0, 2.0] {
-        draw_seg(&mut grid, &cam, [-7.0, 6.0, z], [7.0, 6.0, z], dim);
-    }
-    // Shelf boards on the back wall.
-    draw_seg(&mut grid, &cam, [-6.2, 4.4, -8.9], [1.6, 4.4, -8.9], fg);
-    draw_seg(&mut grid, &cam, [-6.2, 3.5, -8.9], [6.0, 3.5, -8.9], fg);
+    let shadow_st = Style::default().fg(mix(pal.bg, Color::Black, 0.55));
+    let wood = Style::default().fg(Color::Rgb(168, 118, 70));
+    let wood_dark = Style::default().fg(Color::Rgb(104, 74, 42));
+    let skin_st = Style::default().fg(Color::Rgb(238, 200, 168));
+    let hair_st = Style::default().fg(Color::Rgb(78, 54, 38));
+    let dark_st = Style::default().fg(Color::Rgb(30, 28, 34));
+    let pants_st = Style::default().fg(Color::Rgb(54, 56, 68));
+    let glass_st = Style::default().fg(Color::Rgb(168, 202, 218));
+    let glass_dark = Style::default().fg(Color::Rgb(84, 96, 108));
+    let metal_st = Style::default().fg(Color::Rgb(132, 140, 154));
+    let metal_dark = Style::default().fg(Color::Rgb(72, 76, 88));
+    let paper_st = Style::default().fg(Color::Rgb(230, 225, 210));
+    let line_st = Style::default().fg(Color::Rgb(120, 128, 138));
+    let screen_st = Style::default().fg(Color::Rgb(26, 32, 40));
+    let sand_st = Style::default().fg(Color::Rgb(232, 197, 110));
+    let gold_dark = Style::default().fg(Color::Rgb(176, 146, 44));
+    let board_st = Style::default().fg(mix(pal.bg, pal.fg, 0.16));
 
-    // Tool hooks on the back wall: one per kind, tinted by its
-    // own outcome history (green clean, amber bruised, red broken).
+    // Shelf planks the jars and bottles stand on (two rows: top edge
+    // lit, face in shade), drawn as depth-sorted segment jobs.
+    for (a, b) in [
+        ([-6.2, 4.45, -8.55], [-0.2, 4.45, -8.55]),
+        ([-6.2, 3.55, -8.55], [6.1, 3.55, -8.55]),
+    ] {
+        if let Some(job) = segment_job(&cam, a, b, wood, '▬', vw, h) {
+            jobs.push(job);
+        }
+        let (a2, b2) = (
+            [a[0], a[1] - 0.14, a[2]],
+            [b[0], b[1] - 0.14, b[2]],
+        );
+        if let Some(job) = segment_job(&cam, a2, b2, wood_dark, '▬', vw, h) {
+            jobs.push(job);
+        }
+    }
+    // Tool-hook rail along the back wall.
+    if let Some(job) = segment_job(
+        &cam,
+        [-6.4, 5.28, -8.85],
+        [-0.8, 5.28, -8.85],
+        metal_st,
+        '▬',
+        vw,
+        h,
+    ) {
+        jobs.push(job);
+    }
+    // Hook backboard so the far row reads as one panel.
+    if let Some(job) = backing_job(
+        &cam,
+        [
+            [-6.5, 5.15, -8.95],
+            [-0.7, 5.15, -8.95],
+            [-0.7, 6.05, -8.95],
+            [-6.5, 6.05, -8.95],
+        ],
+        board_st,
+        vw,
+        h,
+    ) {
+        jobs.push(job);
+    }
+
+    // Tool hooks: one big tool glyph per kind on the rail, outcome
+    // pips beneath (green landed, red cracked).
     {
         let hooks: [&str; 9] = ["⌕", "✎", "✗", "⇄", "⌕", "▶", "∴", "⇣", "•"];
+        let mut mid_anchor: Option<(i32, i32, i32)> = None;
         for (i, g) in hooks.iter().enumerate() {
             let x = -6.0 + i as f32 * 0.62;
-            let total = kind_done[i] + kind_fail[i];
-            let (ch, st) = if total == 0 {
-                ('▱', dim)
-            } else if kind_fail[i] == 0 {
+            let done = kind_done[i];
+            let fail = kind_fail[i];
+            let total = done + fail;
+            let (glyph, gst) = if total == 0 {
+                (g.chars().next().unwrap_or('•'), dim)
+            } else if fail == 0 {
                 (g.chars().next().unwrap_or('•'), ok)
-            } else if kind_fail[i] >= kind_done[i] {
+            } else if fail >= done {
                 (g.chars().next().unwrap_or('•'), err)
             } else {
                 (g.chars().next().unwrap_or('•'), warn)
             };
-            draw_glyph(&mut grid, &cam, [x, 5.55, -8.9], ch, st);
+            let fail_m = fail.min(3);
+            let done_m = done.min(3).saturating_sub(fail_m);
+            let hrows: [&str; 5] = [".WWW.", "..X..", ".....", ".PPP.", ".WWW."];
+            let (sw, shh, px) = sprite_pixels(&hrows, |ch, c, _r| match ch {
+                'W' => Some(('█', metal_dark)),
+                'X' => Some((glyph, gst)),
+                'P' => {
+                    let s = c.saturating_sub(1);
+                    if s < fail_m {
+                        Some(('✗', err))
+                    } else if s < fail_m + done_m {
+                        Some(('●', ok))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            });
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, [x, 5.3, -8.85], 0.85, 5, sw, shh, px, None, vw, h)
+            {
+                if i == 4 {
+                    mid_anchor = Some((ax, ay, job.top_dy));
+                }
+                jobs.push(job);
+            }
+            if i == 0 {
+                push_reg(
+                    &mut reg,
+                    &cam,
+                    [-3.5, 5.55, -8.85],
+                    AgentTarget::SceneInspect(format!(
+                        "Tool wall: {t_done} calls landed clean · {t_fail} cracked · {t_run} running · {t_pend} queued · {delegates} delegate parcels"
+                    )),
+                    vw,
+                    h,
+                );
+            }
+        }
+        if let Some((ax, ay, top)) = mid_anchor {
+            labels.push(SpriteLabel {
+                depth: 20.0,
+                x: ax,
+                y: ay - top - 2,
+                text: label_text("TOOLS", 18),
+            });
         }
     }
 
-    // Plan blueprint pinned to the back wall.
+    // Plan blueprint: framed board, one pin per step.
     {
-        grid.box3(&cam, [0.7, 4.25, -8.92], [3.4, 1.6, 0.08], accent);
         let n = plan_items.len();
-        if n > 0 {
-            let step = if n > 1 { 3.0 / (n - 1) as f32 } else { 0.0 };
-            for (i, st) in plan_items.iter().enumerate() {
-                let (g, sty) = match st {
-                    PlanStatus::Done => ('✓', ok),
-                    PlanStatus::Running => ('▸', warn),
-                    PlanStatus::Pending => ('○', dim),
-                };
-                let x = -0.8 + i as f32 * step;
-                let y = 4.25 + if i % 2 == 0 { 0.3 } else { -0.3 };
-                draw_glyph(&mut grid, &cam, [x, y, -8.8], g, sty);
-            }
+        let mut pin_at: Vec<(usize, char, Style)> = Vec::new();
+        for (i, st) in plan_items.iter().enumerate() {
+            let (g, sty) = match st {
+                PlanStatus::Done => ('✓', ok),
+                PlanStatus::Running => ('▸', warn),
+                PlanStatus::Pending => ('○', dim),
+            };
+            let col = if n <= 1 {
+                6
+            } else {
+                3 + (i * 6) / (n - 1)
+            };
+            pin_at.push((col, g, sty));
+        }
+        let brows: [&str; 8] = [
+            ".WWWWWWWWWWW.",
+            ".W.........W.",
+            ".W.PPPPPPP.W.",
+            ".W..LLL....W.",
+            ".W.........W.",
+            ".W....LL...W.",
+            ".W.........W.",
+            ".WWWWWWWWWWW.",
+        ];
+        let frame = mix(pal.accent, pal.bg, 0.35);
+        let (sw, shh, px) = sprite_pixels(&brows, |ch, c, _r| match ch {
+            'W' => Some(('▓', Style::default().fg(frame))),
+            'L' => Some(('▬', line_st)),
+            'P' => pin_at
+                .iter()
+                .find(|(pc, _, _)| *pc == c)
+                .map(|(_, g, sty)| (*g, *sty)),
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [0.7, 3.45, -8.9], 1.7, 6, sw, shh, px, None, vw, h)
+        {
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax,
+                y: ay - job.top_dy - 2,
+                text: label_text(
+                    &if n == 0 {
+                        "PLAN".to_string()
+                    } else {
+                        format!("PLAN {n}")
+                    },
+                    18,
+                ),
+            });
+            jobs.push(job);
         }
         let (d, r, p) = (
             plan_items.iter().filter(|s| **s == PlanStatus::Done).count(),
-            plan_items.iter().filter(|s| **s == PlanStatus::Running).count(),
-            plan_items.iter().filter(|s| **s == PlanStatus::Pending).count(),
+            plan_items
+                .iter()
+                .filter(|s| **s == PlanStatus::Running)
+                .count(),
+            plan_items
+                .iter()
+                .filter(|s| **s == PlanStatus::Pending)
+                .count(),
         );
         push_reg(
             &mut reg,
@@ -1947,27 +2252,63 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         );
     }
 
-    // Skill bottles + MCP links on the lower shelf (right segment).
+    // Skill bottles + MCP diamonds on the lower shelf.
     {
         let skills_on = app.skills.iter().filter(|x| x.enabled).count();
         let cap = 7usize;
+        let brows: [&str; 5] = [".B.", ".B.", "BBB", "BLB", "BBB"];
+        let mut first: Option<(i32, i32, i32)> = None;
         for i in 0..skills_on.min(cap) {
-            draw_glyph(
-                &mut grid,
+            let (sw, shh, px) = sprite_pixels(&brows, |ch, _c, _r| match ch {
+                'B' => Some(('█', Style::default().fg(Color::Rgb(86, 178, 118)))),
+                'L' => Some(('▓', Style::default().fg(Color::Rgb(150, 224, 178)))),
+                _ => None,
+            });
+            if let Some((job, ax, ay)) = sprite_job(
                 &cam,
-                [3.0 + i as f32 * 0.42, 3.82, -8.85],
-                '●',
-                ok,
-            );
+                [3.0 + i as f32 * 0.42, 3.55, -8.85],
+                0.9,
+                5,
+                sw,
+                shh,
+                px,
+                Some(shadow_st),
+                vw,
+                h,
+            ) {
+                if i == 0 {
+                    first = Some((ax, ay, job.top_dy));
+                }
+                jobs.push(job);
+            }
         }
         for i in 0..a.mcp_servers.len().min(6) {
-            draw_glyph(
-                &mut grid,
+            let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('◆', accent)));
+            if let Some((job, _, _)) = sprite_job(
                 &cam,
-                [3.0 + i as f32 * 0.5, 4.18, -8.85],
-                '◆',
-                accent,
-            );
+                [3.0 + i as f32 * 0.5, 4.05, -8.85],
+                0.5,
+                3,
+                sw,
+                shh,
+                px,
+                None,
+                vw,
+                h,
+            ) {
+                jobs.push(job);
+            }
+        }
+        if let Some((ax, ay, top)) = first {
+            labels.push(SpriteLabel {
+                depth: 20.0,
+                x: ax + 4,
+                y: ay - top - 3,
+                text: label_text(
+                    &format!("SKILLS {skills_on} · MCP {}", a.mcp_servers.len()),
+                    22,
+                ),
+            });
         }
         push_reg(
             &mut reg,
@@ -1984,30 +2325,42 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         );
     }
 
-    // Overwatch jars on the shelves: one jar per supervised task,
-    // status glyph inside, deadline sand beneath.
+    // Overwatch jars on the shelves: status glyph in the glass,
+    // liquid level by state, deadline sand along the base.
     {
         let cap = if wide { 12 } else if med { 9 } else { 6 };
         let now = std::time::Instant::now();
+        let jrows: [&str; 8] = [
+            "..WWW..",
+            ".W...W.",
+            ".WXXXW.",
+            ".WLLLW.",
+            ".WLLLW.",
+            ".WLLLW.",
+            ".WDDDW.",
+            ".WWWWW.",
+        ];
         for (i, r) in app.automation.overwatch.records.iter().take(cap).enumerate() {
             let (x, shelf_y) = if i < 6 {
                 (-5.6 + i as f32 * 0.95, 4.45)
             } else {
                 (-5.6 + (i - 6) as f32 * 0.95, 3.55)
             };
-            let centre: V3 = [x, shelf_y + 0.45, -8.55];
-            let (g, st): (char, Style) = match r.status {
-                TaskStatus::Completed => ('✓', ok),
-                TaskStatus::Running => (if pulse { '▣' } else { '▢' }, accent),
-                TaskStatus::Queued => ('▢', dim),
-                TaskStatus::WaitingChild => ('◐', warn),
-                TaskStatus::WaitingPermission => ('!', warn),
-                TaskStatus::Failed | TaskStatus::TimedOut => ('✗', err),
-                TaskStatus::Cancelled => ('⊘', dim),
-                TaskStatus::Stalled | TaskStatus::Orphaned => ('✕', err_bold),
-            };
-            grid.box3(&cam, centre, [0.55, 0.9, 0.55], st);
-            draw_glyph(&mut grid, &cam, centre, g, st);
+            let (g, st, liq_rows, liq_st, word): (char, Style, i32, Style, &str) =
+                match r.status {
+                    TaskStatus::Completed => ('✓', ok, 3, ok, "DONE"),
+                    TaskStatus::Running => {
+                        (if pulse { '▣' } else { '▢' }, accent, 2, accent, "RUNNING")
+                    }
+                    TaskStatus::Queued => ('▢', dim, 1, dim, "QUEUED"),
+                    TaskStatus::WaitingChild => ('◐', warn, 2, warn, "WAITING"),
+                    TaskStatus::WaitingPermission => ('!', warn, 2, warn, "WAITING"),
+                    TaskStatus::Failed => ('✗', err, 2, err, "FAILED"),
+                    TaskStatus::TimedOut => ('✗', err, 2, err, "TIMEOUT"),
+                    TaskStatus::Cancelled => ('⊘', dim, 1, dim, "CANCELLED"),
+                    TaskStatus::Stalled => ('✕', err_bold, 2, err, "STALLED"),
+                    TaskStatus::Orphaned => ('✕', err_bold, 2, err, "STALLED"),
+                };
             let total_t = r.deadline.saturating_duration_since(r.started).as_secs_f64();
             let frac = if total_t > 0.0 {
                 (r.deadline.saturating_duration_since(now).as_secs_f64() / total_t)
@@ -2015,29 +2368,71 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
             } else {
                 0.0
             };
-            let (sg, ss) = match r.status {
-                TaskStatus::Completed => ('▰', ok),
-                TaskStatus::Failed
-                | TaskStatus::TimedOut
-                | TaskStatus::Cancelled
-                | TaskStatus::Stalled
-                | TaskStatus::Orphaned => ('▱', err),
-                _ => {
-                    if frac > 0.66 {
-                        ('▰', ok)
-                    } else if frac > 0.33 {
-                        ('◐', warn)
+            let sand_st = if matches!(
+                r.status,
+                TaskStatus::Completed
+            ) {
+                ok
+            } else if frac > 0.66 {
+                ok
+            } else if frac > 0.33 {
+                warn
+            } else {
+                err
+            };
+            let (sw, shh, px) = sprite_pixels(&jrows, |ch, c, row| match ch {
+                'W' => {
+                    if row == 0 || row == 7 {
+                        Some(('█', glass_dark))
+                    } else if c == 1 {
+                        Some(('▌', glass_st))
+                    } else if c == 5 {
+                        Some(('▐', glass_st))
                     } else {
-                        ('▱', err)
+                        Some(('█', glass_dark))
                     }
                 }
-            };
-            draw_glyph(&mut grid, &cam, [x, shelf_y - 0.2, -8.4], sg, ss);
-            push_reg(&mut reg, &cam, centre, AgentTarget::SceneTask(r.task_id), vw, h);
+                'X' => {
+                    if c == 3 {
+                        Some((g, st))
+                    } else {
+                        None
+                    }
+                }
+                'L' => {
+                    if (5 - row as i32) < liq_rows {
+                        Some(('█', liq_st))
+                    } else {
+                        None
+                    }
+                }
+                'D' => Some(('█', sand_st)),
+                _ => None,
+            });
+            let feet: V3 = [x, shelf_y, -8.55];
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, feet, 1.7, 6, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax,
+                    y: ay - job.top_dy - 2,
+                    text: label_text(&format!("TASK · {word}"), 18),
+                });
+                jobs.push(job);
+            }
+            push_reg(
+                &mut reg,
+                &cam,
+                [x, shelf_y + 0.45, -8.55],
+                AgentTarget::SceneTask(r.task_id),
+                vw,
+                h,
+            );
         }
     }
 
-    // Wall clock (turn time) + system-mood weather glyph beside it.
+    // Wall clock (turn time) — the centre glyph cycles while working.
     {
         let turn_secs = a.turn_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
         let (cg, cs) = if sleeping {
@@ -2047,20 +2442,42 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         } else {
             ('◷', fg)
         };
-        draw_glyph(&mut grid, &cam, [0.0, 5.35, -8.9], cg, cs);
-        let (mg, ms) = match snap.system {
-            Some(SystemMood::Stalled) => ('✕', err_bold),
-            Some(SystemMood::Starting) => ('◐', accent),
-            Some(SystemMood::Switching) => ('⇄', warn),
-            Some(SystemMood::Waiting) => ('◌', dim),
-            Some(SystemMood::Busy) => ('●', fg),
-            None => ('☀', ok),
-        };
-        draw_glyph(&mut grid, &cam, [-0.55, 5.35, -8.9], mg, ms);
+        let crows: [&str; 7] = [
+            "..WWWWW..",
+            ".W.....W.",
+            "W.......W",
+            "W...C...W",
+            "W.......W",
+            ".W.....W.",
+            "..WWWWW..",
+        ];
+        let (sw, shh, px) = sprite_pixels(&crows, |ch, _c, _r| match ch {
+            'W' => Some(('█', metal_st)),
+            'C' => Some((cg, cs)),
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [-0.4, 4.9, -8.9], 1.15, 5, sw, shh, px, None, vw, h)
+        {
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax,
+                y: ay - job.top_dy - 2,
+                text: label_text(
+                    &if sleeping {
+                        "ASLEEP".to_string()
+                    } else {
+                        format!("TURN {turn_secs}s")
+                    },
+                    18,
+                ),
+            });
+            jobs.push(job);
+        }
         push_reg(
             &mut reg,
             &cam,
-            [0.0, 5.35, -8.9],
+            [-0.4, 5.35, -8.9],
             AgentTarget::SceneInspect(format!(
                 "Turn clock: {}s elapsed (stall fuse {}s) · idle {}s{}",
                 turn_secs,
@@ -2073,39 +2490,71 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         );
     }
 
-    // LSP antenna tower (back-right): mast, crossbar, blinking tip,
-    // server box, diagnostic crack-ticks at its base.
+    // LSP antenna tower: mast and crossbar, blinking tip, server
+    // box at the base with client lamp and diagnostic ticks.
     {
-        let base: V3 = [6.15, 0.45, -7.9];
-        grid.box3(&cam, base, [1.1, 0.9, 1.1], fg);
-        draw_seg(&mut grid, &cam, [6.15, 0.9, -7.9], [6.15, 5.5, -7.9], accent);
-        draw_seg(&mut grid, &cam, [5.3, 5.15, -7.9], [7.0, 5.15, -7.9], accent);
-        draw_glyph(
-            &mut grid,
-            &cam,
-            [6.15, 5.68, -7.9],
-            if pulse { '●' } else { '○' },
-            accent,
-        );
         let clients = app.lsp.client_count();
-        draw_glyph(
-            &mut grid,
-            &cam,
-            [6.15, 0.5, -7.25],
+        let (lerr, lwarn) = app.lsp.error_warning_counts();
+        let tip_g = if pulse { '●' } else { '○' };
+        let lrows: [&str; 17] = [
+            "....X....",
+            "....T....",
+            "....T....",
+            ".TTTTTTT.",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "....T....",
+            "...TTT...",
+            "..TTTTT..",
+            ".BBBBBBB.",
+            ".BBBBBBB.",
+        ];
+        let (sw, shh, mut px) = sprite_pixels(&lrows, |ch, _c, row| match ch {
+            'X' => Some((tip_g, accent)),
+            'T' => {
+                if row == 3 {
+                    Some(('─', accent))
+                } else {
+                    Some(('│', accent))
+                }
+            }
+            'B' => Some(('█', metal_dark)),
+            _ => None,
+        });
+        // Client lamp + error/warning ticks on the base box face.
+        px.push((
+            4,
+            15,
             if clients > 0 { '●' } else { '○' },
             if clients > 0 { accent } else { dim },
-        );
-        let (lerr, lwarn) = app.lsp.error_warning_counts();
-        for k in 0..lerr.min(3) {
-            draw_glyph(&mut grid, &cam, [5.5 + k as f32 * 0.35, 0.22, -7.1], '▮', err);
+        ));
+        for k in 0..lerr.min(2) {
+            px.push((2 + k, 16, '▮', err));
         }
-        for k in 0..lwarn.min(3) {
-            draw_glyph(&mut grid, &cam, [5.5 + k as f32 * 0.35, 0.5, -7.1], '▮', warn);
+        for k in 0..lwarn.min(2) {
+            px.push((6 + k, 16, '▮', warn));
+        }
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [6.15, 0.0, -7.9], 5.6, 12, sw, shh, px, Some(shadow_st), vw, h)
+        {
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax,
+                y: ay - job.top_dy - 2,
+                text: label_text(&format!("LSP · {clients} CL"), 18),
+            });
+            jobs.push(job);
         }
         push_reg(
             &mut reg,
             &cam,
-            base,
+            [6.15, 0.45, -7.9],
             AgentTarget::SceneInspect(format!(
                 "Language servers: {clients} live · {lerr} errors · {lwarn} warnings · {} unavailable",
                 app.lsp.unavailable_count()
@@ -2115,25 +2564,87 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         );
     }
 
-    // Engine block (back-right floor): the inference machine with
-    // execution-provider rods on top; diagnostics orb floats above.
+    // Engine block (back-right floor) with execution-provider rods;
+    // the diagnostics orb floats above it either way.
     {
-        let centre: V3 = [5.0, 0.95, -6.1];
-        grid.box3(&cam, centre, [2.0, 1.9, 1.5], fg);
-        if cfg.onnx.execution_providers.is_empty() {
-            draw_glyph(&mut grid, &cam, [5.0, 2.05, -6.1], '◆', accent);
-        } else {
-            for i in 0..cfg.onnx.execution_providers.len().min(4) {
-                draw_glyph(
-                    &mut grid,
-                    &cam,
-                    [4.45 + i as f32 * 0.4, 2.05, -6.1],
-                    '▮',
-                    accent,
-                );
+        let nprov = cfg.onnx.execution_providers.len().min(4);
+        let erows: [&str; 10] = [
+            "..R.R.R.R..",
+            ".MMMMMMMMM.",
+            ".MLLLLLLLM.",
+            ".MMMMMMMMM.",
+            ".MMvMMvMMM.",
+            ".MMMMMMMMM.",
+            ".MMMMXMMMM.",
+            ".MMMMMMMMM.",
+            ".MMMMMMMMM.",
+            "..M.....M..",
+        ];
+        let (sw, shh, px) = sprite_pixels(&erows, |ch, c, _r| match ch {
+            'R' => {
+                let idx = (c as i32 - 2) / 2;
+                if idx >= 0 && (idx as usize) < nprov {
+                    Some(('█', accent))
+                } else {
+                    None
+                }
             }
+            'M' => Some(('█', metal_dark)),
+            'L' => Some(('█', metal_st)),
+            'v' => Some(('▬', dark_st)),
+            'X' => Some(('◈', accent)),
+            _ => None,
+        });
+        let mut orb_top: Option<(i32, i32, i32, f32)> = None;
+        let (dg, ds) = if app.diagnostics_loading {
+            (spinner().chars().next().unwrap_or('◐'), warn)
+        } else if let Some(rep) = &app.local_diagnostics {
+            if rep.server_error.is_some() {
+                ('✕', err)
+            } else if rep.loaded_model.is_some() {
+                ('●', ok)
+            } else {
+                ('◐', warn)
+            }
+        } else {
+            ('○', dim)
+        };
+        let orows: [&str; 3] = [".O.", "OCO", ".O."];
+        let (ow, oh, opx) = sprite_pixels(&orows, |ch, _c, _r| match ch {
+            'O' => Some(('█', metal_st)),
+            'C' => Some((dg, ds)),
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [5.0, 2.9, -6.1], 1.1, 4, ow, oh, opx, None, vw, h)
+        {
+            orb_top = Some((ax, ay, job.top_dy, job.depth));
+            jobs.push(job);
         }
-        draw_glyph(&mut grid, &cam, [5.0, 1.1, -5.3], '◈', accent);
+        push_reg(
+            &mut reg,
+            &cam,
+            [5.0, 3.3, -6.1],
+            AgentTarget::Diagnostics,
+            vw,
+            h,
+        );
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [5.0, 0.0, -6.1], 2.6, 8, sw, shh, px, Some(shadow_st), vw, h)
+        {
+            let (lx, ly, ltop, ldepth) = match orb_top {
+                Some((ox, oy, ot, od)) => (ox, oy - ot - 2, ot, od),
+                None => (ax, ay - job.top_dy - 2, job.top_dy, job.depth),
+            };
+            let _ = ltop;
+            labels.push(SpriteLabel {
+                depth: ldepth,
+                x: lx,
+                y: ly,
+                text: label_text("ENGINE", 18),
+            });
+            jobs.push(job);
+        }
         push_reg(
             &mut reg,
             &cam,
@@ -2155,53 +2666,71 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
             vw,
             h,
         );
-        let (dg, ds) = if app.diagnostics_loading {
-            (spinner().chars().next().unwrap_or('◐'), warn)
-        } else if let Some(rep) = &app.local_diagnostics {
-            if rep.server_error.is_some() {
-                ('✕', err)
-            } else if rep.loaded_model.is_some() {
-                ('●', ok)
-            } else {
-                ('◐', warn)
-            }
-        } else {
-            ('○', dim)
-        };
-        draw_glyph(&mut grid, &cam, [5.0, 2.5, -6.1], dg, ds);
-        push_reg(
-            &mut reg,
-            &cam,
-            [5.0, 2.5, -6.1],
-            AgentTarget::Diagnostics,
-            vw,
-            h,
-        );
     }
 
-    // Plugin machines along the left wall.
+    // Plugin machines along the left wall — names on the plates.
     {
         let active: Vec<(usize, &crate::plugin::Plugin)> = app.plugins.active().collect();
         let cap = if wide { 7 } else if med { 5 } else { 4 };
+        let prows: [&str; 11] = [
+            ".MMMMMMM.",
+            ".MSSSSSM.",
+            ".MSXXXSM.",
+            ".MSSSSSM.",
+            ".MMMMMMM.",
+            ".MvMvMvM.",
+            ".MMMMMMM.",
+            ".MMMMMMM.",
+            ".MMMMMMM.",
+            "..M...M..",
+            ".MMMMMMM.",
+        ];
         for (i, (pi, p)) in active.iter().take(cap).enumerate() {
-            let z = -5.0 + i as f32 * 1.55;
-            let centre: V3 = [-6.3, 0.75, z];
             let broken = p.problem.is_some() || app.plugins.start_errors.contains_key(pi);
-            let (lg, ls): (char, Style) = if broken {
-                ('✕', err)
+            let (lg, ls, word): (char, Style, &str) = if broken {
+                ('✕', err, "ERROR")
             } else if app.plugins.busy_plugin(*pi) {
-                ('◐', warn)
+                ('◐', warn, "BUSY")
             } else if app.plugins.running_plugin(*pi) {
-                ('●', ok)
+                ('●', ok, "RUNNING")
             } else {
-                ('○', dim)
+                ('○', dim, "STOPPED")
             };
-            grid.box3(&cam, centre, [1.1, 1.5, 1.1], ls);
-            draw_glyph(&mut grid, &cam, [-6.3, 1.62, z], lg, ls);
+            let (sw, shh, px) = sprite_pixels(&prows, |ch, c, row| match ch {
+                'M' => {
+                    if row == 0 || c == 1 || c == 7 {
+                        Some(('█', metal_st))
+                    } else {
+                        Some(('█', metal_dark))
+                    }
+                }
+                'S' => Some(('█', screen_st)),
+                'X' => {
+                    if c == 4 {
+                        Some((lg, ls))
+                    } else {
+                        None
+                    }
+                }
+                'v' => Some(('▬', dark_st)),
+                _ => None,
+            });
+            let z = -5.0 + i as f32 * 1.55;
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, [-6.3, 0.0, z], 2.2, 9, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax,
+                    y: ay - job.top_dy - 2,
+                    text: label_text(&format!("{} · {word}", p.name), 22),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
-                centre,
+                [-6.3, 0.75, z],
                 AgentTarget::ScenePlugin(*pi),
                 vw,
                 h,
@@ -2212,23 +2741,71 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     // Editor sheets along the right wall.
     {
         let cap = 6usize;
+        let erows: [&str; 10] = [
+            ".PPPPPP.",
+            "PPPPPPPP",
+            "PPPPPPPP",
+            "PLLLLLLP",
+            "PLLLLLLP",
+            "PLLLLLLX",
+            "PLLLLLLP",
+            "PLLLLLLP",
+            "PPPPPPPP",
+            "PPPPPPPP",
+        ];
         for (i, ed) in app.editors.iter().enumerate().take(cap) {
-            let z = -3.4 + i as f32 * 1.35;
-            let centre: V3 = [6.35, 0.8, z];
             let active_ed = i == app.active;
-            let (g, st) = if active_ed {
-                ('◆', accent)
-            } else if ed.doc.is_dirty() {
-                ('●', warn)
-            } else {
-                ('○', dim)
-            };
-            grid.box3(&cam, centre, [0.85, 1.6, 0.85], if active_ed { accent } else { fg });
-            draw_glyph(&mut grid, &cam, [5.9, 0.9, z], g, st);
+            let dirty = ed.doc.is_dirty();
+            let (sw, shh, px) = sprite_pixels(&erows, |ch, c, row| match ch {
+                'P' => {
+                    if active_ed && (c == 0 || c == 7 || row == 0 || row == 9) {
+                        Some(('█', accent))
+                    } else {
+                        Some(('█', paper_st))
+                    }
+                }
+                'L' => Some(('▬', line_st)),
+                'X' => {
+                    if dirty && !active_ed {
+                        Some(('●', warn))
+                    } else if active_ed {
+                        Some(('◆', accent))
+                    } else {
+                        Some(('○', dim))
+                    }
+                }
+                _ => None,
+            });
+            let z = -3.4 + i as f32 * 1.35;
+            let base_name = ed
+                .doc
+                .name()
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("editor")
+                .to_string();
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, [6.35, 0.0, z], 2.4, 9, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax,
+                    y: ay - job.top_dy - 2,
+                    text: label_text(
+                        &if dirty && !active_ed {
+                            format!("{base_name} *")
+                        } else {
+                            base_name.clone()
+                        },
+                        22,
+                    ),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
-                centre,
+                [6.35, 0.8, z],
                 AgentTarget::SceneEditor(i),
                 vw,
                 h,
@@ -2236,46 +2813,93 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         }
     }
 
-    // Config lever board on the right wall: toggle levers + valve.
+    // Config lever board on the right wall: backing panel, five
+    // toggle levers with micro-labels, the policy valve, and the two
+    // suite master switches.
     {
-        grid.box3(&cam, [6.85, 2.7, 1.2], [0.18, 3.6, 5.0], dim);
-        let levers: [(SceneControl, bool, Style); 5] = [
-            (SceneControl::ReadOnly, cfg.read_only, warn),
-            (SceneControl::SubAgents, cfg.sub_agents, accent),
-            (SceneControl::PluginTools, cfg.plugins, accent),
-            (SceneControl::GeneratedTools, cfg.generated_tools, fg),
-            (SceneControl::AutoContext, cfg.auto_context, fg),
+        if let Some(job) = backing_job(
+            &cam,
+            [
+                [6.85, 0.8, -1.4],
+                [6.85, 0.8, 3.8],
+                [6.85, 4.6, 3.8],
+                [6.85, 4.6, -1.4],
+            ],
+            board_st,
+            vw,
+            h,
+        ) {
+            jobs.push(job);
+        }
+        let trows: [&str; 6] = ["..T..", "..T..", "..X..", "..T..", "..X..", "....."];
+        let levers: [(SceneControl, bool, Style, &str); 5] = [
+            (SceneControl::ReadOnly, cfg.read_only, warn, "READONLY"),
+            (SceneControl::SubAgents, cfg.sub_agents, accent, "SUBAGENTS"),
+            (SceneControl::PluginTools, cfg.plugins, accent, "PLUGINS"),
+            (SceneControl::GeneratedTools, cfg.generated_tools, fg, "GENITEMS"),
+            (SceneControl::AutoContext, cfg.auto_context, fg, "AUTOCONTEXT"),
         ];
-        for (i, (c, on, on_st)) in levers.iter().enumerate() {
+        for (i, (c, on, on_st, tag)) in levers.iter().enumerate() {
+            let (sw, shh, px) = sprite_pixels(&trows, |ch, _c, row| match ch {
+                'T' => Some(('│', metal_st)),
+                'X' => {
+                    if row == 2 && *on {
+                        Some(('●', *on_st))
+                    } else if row == 4 && !*on {
+                        Some(('○', dim))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            });
             let z = -0.6 + i as f32 * 0.9;
-            let g = if *on {
-                if *c == SceneControl::ReadOnly { '⊘' } else { '●' }
-            } else {
-                '○'
-            };
-            draw_glyph(
-                &mut grid,
-                &cam,
-                [6.6, 3.7, z],
-                g,
-                if *on { *on_st } else { dim },
-            );
+            let feet: V3 = [6.6, 3.55, z];
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, feet, 1.15, 5, sw, shh, px, None, vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax + 6,
+                    y: ay - 3,
+                    text: label_text(tag, 14),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
-                [6.6, 3.7, z],
+                [6.6, 3.85, z],
                 AgentTarget::SceneToggle(*c),
                 vw,
                 h,
             );
         }
+        // Command-policy valve: a spoked wheel whose centre glyph is
+        // the current policy.
         let (pg, pst) = match cfg.commands {
             crate::config::CommandPolicy::Deny => ('✕', err),
             crate::config::CommandPolicy::Ask => ('?', warn),
             crate::config::CommandPolicy::RiskAssessed => ('◐', warn),
             crate::config::CommandPolicy::Allow => ('●', ok),
         };
-        draw_glyph(&mut grid, &cam, [6.6, 2.3, 1.2], pg, pst);
+        let vrows: [&str; 5] = [".XXXXX.", "XX...XX", "X..C..X", "XX...XX", ".XXXXX."];
+        let (sw, shh, px) = sprite_pixels(&vrows, |ch, _c, _r| match ch {
+            'X' => Some(('▓', pst)),
+            'C' => Some((pg, bold(pst))),
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [6.6, 2.0, 1.2], 1.15, 5, sw, shh, px, None, vw, h)
+        {
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax + 6,
+                y: ay - 2,
+                text: label_text("POLICY", 14),
+            });
+            jobs.push(job);
+        }
         push_reg(
             &mut reg,
             &cam,
@@ -2285,25 +2909,42 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
             h,
         );
         // Suite master switches along the board's lower edge.
-        for (i, (c, on)) in [
-            (SceneControl::AvantSuite, prefs.avant.enabled),
-            (SceneControl::Ludicrous, prefs.ludicrous.enabled),
+        for (i, (c, on, tag)) in [
+            (SceneControl::AvantSuite, prefs.avant.enabled, "AVANT"),
+            (SceneControl::Ludicrous, prefs.ludicrous.enabled, "LUDICROUS"),
         ]
         .iter()
         .enumerate()
         {
+            let (sw, shh, px) = sprite_pixels(&trows, |ch, _c, row| match ch {
+                'T' => Some(('│', metal_st)),
+                'X' => {
+                    if row == 2 && *on {
+                        Some(('●', accent))
+                    } else if row == 4 && !*on {
+                        Some(('○', dim))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            });
             let z = 0.4 + i as f32 * 1.6;
-            draw_glyph(
-                &mut grid,
-                &cam,
-                [6.6, 1.35, z],
-                if *on { '●' } else { '○' },
-                if *on { accent } else { dim },
-            );
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, [6.6, 0.95, z], 1.15, 5, sw, shh, px, None, vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax + 7,
+                    y: ay - 3,
+                    text: label_text(tag, 14),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
-                [6.6, 1.35, z],
+                [6.6, 1.25, z],
                 AgentTarget::SceneToggle(*c),
                 vw,
                 h,
@@ -2311,26 +2952,61 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         }
     }
 
-    // Terminal wells: liquid-filled basins on the right floor.
+    // Terminal wells: liquid-filled basins; the prompt glyph is
+    // bright when focused, a play mark while the shell runs.
     {
         let cap = 6usize;
+        let wrows: [&str; 6] = [
+            ".MMMMMMM.",
+            "MFFFFFFFM",
+            "MFFFFFFFM",
+            "MFFFXFFFM",
+            "MFFFFFFFM",
+            ".MMMMMMM.",
+        ];
         for (i, t) in app.terminals.iter().take(cap).enumerate() {
+            let (fill_rows, pg, pst) = if t.focused {
+                (4, '❯', accent)
+            } else if t.shell.is_some() {
+                (2, '▸', fg)
+            } else {
+                (1, '○', dim)
+            };
+            let (sw, shh, px) = sprite_pixels(&wrows, |ch, c, row| match ch {
+                'M' => {
+                    if c == 0 || c == 8 || row == 0 || row == 5 {
+                        Some(('█', metal_st))
+                    } else {
+                        Some(('█', metal_dark))
+                    }
+                }
+                'F' => {
+                    if (4 - row as i32) < fill_rows {
+                        Some(('█', pst))
+                    } else {
+                        None
+                    }
+                }
+                'X' => Some((pg, pst)),
+                _ => None,
+            });
             let x = 3.1 + (i % 3) as f32 * 1.35;
             let z = -2.8 + (i / 3) as f32 * 1.7;
-            let centre: V3 = [x, 0.3, z];
-            grid.box3(&cam, centre, [0.95, 0.6, 0.95], fg);
-            let (g, st) = if t.focused {
-                ('◆', accent)
-            } else if t.shell.is_some() {
-                ('▰', fg)
-            } else {
-                ('▱', dim)
-            };
-            draw_glyph(&mut grid, &cam, [x, 0.38, z + 0.5], g, st);
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, [x, 0.0, z], 1.15, 5, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax,
+                    y: ay - job.top_dy - 2,
+                    text: label_text(&t.title, 18),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
-                centre,
+                [x, 0.3, z],
                 AgentTarget::SceneTerminal(t.id),
                 vw,
                 h,
@@ -2338,7 +3014,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         }
     }
 
-    // Helper figures with satchels; extra cast as dim shadows.
+    // Helper figures with satchels; extra cast as dim marker dots.
     {
         let spots: [V3; 3] = [
             [-3.3, 0.0, -0.6],
@@ -2348,55 +3024,68 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         for (i, sub) in snap.subagents.iter().take(3).enumerate() {
             let base = spots[i];
             let sh = crate::avant::faces::agent_health(&sub.health);
-            let (head_g, head_st): (char, Style) = match sub.state {
-                ToolSnapState::Pending => ('○', dim),
-                ToolSnapState::Running => (if pulse { '◉' } else { '●' }, accent),
-                ToolSnapState::Done => ('●', ok),
-                ToolSnapState::Failed => ('✕', err),
+            let (torso_st, torso_dark, word): (Style, Style, &str) = match sub.state {
+                ToolSnapState::Pending => (dim, dim, "QUEUED"),
+                ToolSnapState::Running => (accent, accent, "RUNNING"),
+                ToolSnapState::Done => (ok, ok, "DONE"),
+                ToolSnapState::Failed => (err, err, "FAILED"),
             };
-            let (torso_st, sat): (Style, Option<(char, Style)>) = match sub.state {
-                ToolSnapState::Pending => (dim, Some(('▢', dim))),
-                ToolSnapState::Running => (accent, Some(('▣', accent))),
-                ToolSnapState::Done => (ok, Some(('✓', ok))),
-                ToolSnapState::Failed => (err, Some(('✗', err))),
+            let eye_ch = match sub.state {
+                ToolSnapState::Failed => '✕',
+                ToolSnapState::Pending => '▬',
+                _ => '█',
             };
-            draw_figure(&mut grid, &cam, base, head_g, head_st, torso_st, None, sat);
-            // Heart floating over the head, band-coloured.
-            let heart_ch = if sub.health.has_signal()
-                && sh.band != HealthBand::Failing
-            {
-                '♥'
-            } else {
-                '♡'
-            };
-            let heart_st = if sub.health.has_signal() {
-                health_band_style(sh.band, pal)
-            } else {
-                dim
-            };
-            draw_glyph(
-                &mut grid,
-                &cam,
-                [base[0], base[1] + 2.25, base[2]],
-                heart_ch,
-                heart_st,
+            let (sw, shh, px) = figure_sprite(
+                torso_st,
+                torso_dark,
+                eye_ch,
+                '▬',
+                None,
+                true,
+                skin_st,
+                hair_st,
+                dark_st,
+                pants_st,
             );
-            let state_word = match sub.state {
-                ToolSnapState::Pending => "queued",
-                ToolSnapState::Running => "running",
-                ToolSnapState::Done => "done",
-                ToolSnapState::Failed => "failed",
+            let (heart_ch, heart_st) = if sub.health.has_signal() {
+                (
+                    if sh.band != HealthBand::Failing {
+                        '♥'
+                    } else {
+                        '♡'
+                    },
+                    health_band_style(sh.band, pal),
+                )
+            } else {
+                ('♡', dim)
             };
+            if let Some((mut job, ax, ay)) =
+                sprite_job(&cam, base, 3.2, 10, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                job.px.push((0, job.top_dy + 2, heart_ch, heart_st));
+                labels.push(SpriteLabel {
+                    depth: job.depth,
+                    x: ax,
+                    y: ay - job.top_dy - 4,
+                    text: label_text(&format!("{} · {word}", sub.name), 22),
+                });
+                jobs.push(job);
+            }
             push_reg(
                 &mut reg,
                 &cam,
                 [base[0] - 0.58, base[1] + 0.9, base[2]],
                 AgentTarget::SceneInspect(format!(
-                    "{}: {state_word} · health {}% ({}){}",
+                    "{}: {} · health {}% ({}){}",
                     sub.name,
+                    word.to_ascii_lowercase(),
                     sh.score,
                     sh.label(),
-                    if sub.health.has_signal() { "" } else { " · no signal yet" }
+                    if sub.health.has_signal() {
+                        ""
+                    } else {
+                        " · no signal yet"
+                    }
                 )),
                 vw,
                 h,
@@ -2404,13 +3093,21 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         }
         let extra = snap.subagents.len().saturating_sub(3);
         for k in 0..extra.min(3) {
-            draw_glyph(
-                &mut grid,
+            let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('●', dim)));
+            if let Some((job, _, _)) = sprite_job(
                 &cam,
-                [-4.8 + k as f32 * 0.7, 0.35, -2.2],
-                '○',
-                dim,
-            );
+                [-4.8 + k as f32 * 0.7, 0.0, -2.2],
+                0.6,
+                3,
+                sw,
+                shh,
+                px,
+                None,
+                vw,
+                h,
+            ) {
+                jobs.push(job);
+            }
         }
     }
 
@@ -2432,16 +3129,49 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         } else {
             '▣'
         };
-        let spots: [V3; 3] = [
-            [-4.2, 0.35, 2.6],
-            [-2.9, 0.35, 3.1],
-            [-3.55, 1.05, 2.85],
+        let crows: [&str; 5] = [
+            ".CCCCCCC.",
+            "CcCCCCCcC",
+            "CCXXXXXCC",
+            "CcCCCCCcC",
+            ".CCCCCCC.",
         ];
-        for (i, c) in spots.iter().enumerate() {
-            grid.box3(&cam, *c, [1.1, 0.7, 1.1], crate_st);
-            if i == 0 {
-                draw_glyph(&mut grid, &cam, [c[0], c[1], c[2] + 0.56], face_g, crate_st);
+        let spots: [V3; 3] = [
+            [-4.2, 0.0, 2.6],
+            [-2.9, 0.0, 3.1],
+            [-3.55, 0.7, 2.85],
+        ];
+        let mut stack_top: Option<(i32, i32, i32, f32)> = None;
+        for (i, cpos) in spots.iter().enumerate() {
+            let front = i == 0;
+            let (sw, shh, px) = sprite_pixels(&crows, |ch, cc, _r| match ch {
+                'C' => Some(('█', wood)),
+                'c' => Some(('▬', wood_dark)),
+                'X' => {
+                    if front && cc == 4 {
+                        Some((face_g, crate_st))
+                    } else {
+                        Some(('█', wood))
+                    }
+                }
+                _ => None,
+            });
+            if let Some((job, ax, ay)) =
+                sprite_job(&cam, *cpos, 1.3, 5, sw, shh, px, Some(shadow_st), vw, h)
+            {
+                if i == 2 {
+                    stack_top = Some((ax, ay, job.top_dy, job.depth));
+                }
+                jobs.push(job);
             }
+        }
+        if let Some((ax, ay, top, depth)) = stack_top {
+            labels.push(SpriteLabel {
+                depth,
+                x: ax,
+                y: ay - top - 2,
+                text: label_text("TOOL CRATES", 18),
+            });
         }
         push_reg(
             &mut reg,
@@ -2459,31 +3189,79 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     {
         let cx = 1.9f32;
         let cz = 0.7f32;
-        draw_seg(&mut grid, &cam, [cx - 0.4, 1.5, cz], [cx + 0.4, 1.5, cz], fg);
-        draw_seg(&mut grid, &cam, [cx - 0.4, 1.5, cz], [cx, 0.85, cz], fg);
-        draw_seg(&mut grid, &cam, [cx + 0.4, 1.5, cz], [cx, 0.85, cz], fg);
-        draw_seg(&mut grid, &cam, [cx, 0.55, cz], [cx - 0.4, 0.0, cz], fg);
-        draw_seg(&mut grid, &cam, [cx, 0.55, cz], [cx + 0.4, 0.0, cz], fg);
-        draw_seg(&mut grid, &cam, [cx - 0.4, 0.0, cz], [cx + 0.4, 0.0, cz], fg);
         let f = lead_frac.unwrap_or(1.0).clamp(0.0, 1.0);
-        let (sg, ss) = if lead_frac.is_none() {
-            ('▱', dim)
+        let sand_col = if lead_frac.is_none() {
+            dim
         } else if f > 0.5 {
-            ('▰', ok)
+            ok
         } else if f > 0.2 {
-            ('◐', warn)
+            warn
         } else {
-            ('▱', err)
+            err
         };
-        draw_glyph(&mut grid, &cam, [cx, 0.7, cz], sg, ss);
+        let hrows: [&str; 10] = [
+            ".WWWWW.",
+            "W.....W",
+            "W.SSS.W",
+            "W..S..W",
+            "W..S..W",
+            "W..S..W",
+            "W..s..W",
+            "W.sss.W",
+            "W.sss.W",
+            ".WWWWW.",
+        ];
+        let (sw, shh, px) = sprite_pixels(&hrows, |ch, _c, row| match ch {
+            'W' => Some(('█', metal_st)),
+            'S' => {
+                // Top bulb empties from the neck upward as f drains.
+                let depth_from_neck = (4 - row as i32).max(0) as f64;
+                if lead_frac.is_some() && depth_from_neck < f * 3.0 + 0.5 {
+                    Some(('█', sand_col))
+                } else if lead_frac.is_none() && row == 2 {
+                    Some(('█', dim))
+                } else {
+                    None
+                }
+            }
+            's' => {
+                let rise = (row as i32 - 6).max(0) as f64;
+                if lead_frac.is_some() && rise < (1.0 - f) * 3.0 + 0.5 {
+                    Some(('█', sand_col))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [cx, 0.0, cz], 2.2, 8, sw, shh, px, Some(shadow_st), vw, h)
+        {
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax,
+                y: ay - job.top_dy - 2,
+                text: label_text(
+                    &match lead_frac {
+                        Some(fr) => format!(
+                            "DEADLINE {}%",
+                            (fr.clamp(0.0, 1.0) * 100.0).round() as u64
+                        ),
+                        None => "NO DEADLINE".to_string(),
+                    },
+                    18,
+                ),
+            });
+            jobs.push(job);
+        }
         push_reg(
             &mut reg,
             &cam,
             [cx, 0.85, cz],
             AgentTarget::SceneInspect(match lead_frac {
-                Some(f) => format!(
+                Some(fr) => format!(
                     "Hourglass: nearest task budget {}% left — sand drains as time runs out",
-                    (f.clamp(0.0, 1.0) * 100.0).round() as u64
+                    (fr.clamp(0.0, 1.0) * 100.0).round() as u64
                 ),
                 None => "Hourglass: no delegation deadline being tracked".into(),
             }),
@@ -2493,22 +3271,61 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     }
 
     // Context tank: glass tower whose fill level is the context
-    // window; model orb floats over it; cost coins stack beside.
+    // window; the model orb floats over it; cost coins stack beside.
     {
-        let centre: V3 = [4.6, 2.25, 2.3];
-        grid.box3(&cam, centre, [1.25, 4.5, 1.25], fg);
         let filled = scene_frac_cells(used, total, 9);
         let fill_st = scene_pressure(ratio, pal);
-        for k in 0..filled {
-            draw_glyph(
-                &mut grid,
-                &cam,
-                [4.6, 0.35 + k as f32 * 0.48, 2.95],
-                '▰',
-                fill_st,
-            );
+        let fill_rows = (filled as f32 * 11.0 / 9.0).round() as i32;
+        let trows: [&str; 13] = [
+            ".WWWWWWW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WFFFFFW.",
+            ".WWWWWWW.",
+        ];
+        let (sw, shh, px) = sprite_pixels(&trows, |ch, c, row| match ch {
+            'W' => {
+                if row == 0 || row == 12 {
+                    Some(('█', glass_dark))
+                } else if c == 1 {
+                    Some(('▌', glass_st))
+                } else if c == 7 {
+                    Some(('▐', glass_st))
+                } else {
+                    Some(('█', glass_dark))
+                }
+            }
+            'F' => {
+                let from_bottom = 11 - row as i32;
+                if from_bottom < fill_rows {
+                    Some(('█', fill_st))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        });
+        let mut orb_top: Option<(i32, i32, i32, f32)> = None;
+        let orows: [&str; 3] = [".O.", "OCO", ".O."];
+        let (ow, oh, opx) = sprite_pixels(&orows, |ch, _c, _r| match ch {
+            'O' => Some(('█', metal_st)),
+            'C' => Some(('◈', accent)),
+            _ => None,
+        });
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [4.6, 4.75, 2.3], 1.2, 4, ow, oh, opx, None, vw, h)
+        {
+            orb_top = Some((ax, ay, job.top_dy, job.depth));
+            jobs.push(job);
         }
-        draw_glyph(&mut grid, &cam, [4.6, 5.15, 2.3], '◈', accent);
         push_reg(
             &mut reg,
             &cam,
@@ -2517,6 +3334,27 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
             vw,
             h,
         );
+        if let Some((job, ax, ay)) =
+            sprite_job(&cam, [4.6, 0.0, 2.3], 4.5, 11, sw, shh, px, Some(shadow_st), vw, h)
+        {
+            let (lx, ly, ldepth) = match orb_top {
+                Some((ox, oy, ot, od)) => (ox, oy - ot - 2, od),
+                None => (ax, ay - job.top_dy - 2, job.depth),
+            };
+            labels.push(SpriteLabel {
+                depth: ldepth,
+                x: lx,
+                y: ly,
+                text: label_text(
+                    &format!(
+                        "CONTEXT {}%",
+                        (ratio.clamp(0.0, 1.0) * 100.0).round() as u64
+                    ),
+                    18,
+                ),
+            });
+            jobs.push(job);
+        }
         push_reg(
             &mut reg,
             &cam,
@@ -2534,69 +3372,97 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         );
         match a.usage {
             None => {
-                draw_glyph(&mut grid, &cam, [3.55, 0.2, 3.0], '○', dim);
+                let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('○', dim)));
+                if let Some((job, _, _)) = sprite_job(
+                    &cam,
+                    [3.55, 0.0, 3.0],
+                    0.6,
+                    3,
+                    sw,
+                    shh,
+                    px,
+                    None,
+                    vw,
+                    h,
+                ) {
+                    jobs.push(job);
+                }
             }
             Some((_, _, cost)) if cost == 0.0 => {
-                draw_glyph(&mut grid, &cam, [3.55, 0.2, 3.0], '●', ok);
+                let (sw, shh, px) = sprite_pixels(&["#"], |_, _, _| Some(('●', ok)));
+                if let Some((job, _, _)) = sprite_job(
+                    &cam,
+                    [3.55, 0.0, 3.0],
+                    0.6,
+                    3,
+                    sw,
+                    shh,
+                    px,
+                    None,
+                    vw,
+                    h,
+                ) {
+                    jobs.push(job);
+                }
             }
             Some((_, _, cost)) => {
                 let n = scene_log((cost * 100.0) as u64, 5);
                 for k in 0..n {
-                    draw_glyph(
-                        &mut grid,
+                    let (sw, shh, px) =
+                        sprite_pixels(&["#"], |_, _, _| Some(('●', warn)));
+                    if let Some((job, _, _)) = sprite_job(
                         &cam,
-                        [3.55, 0.18 + k as f32 * 0.22, 3.0],
-                        '●',
-                        warn,
-                    );
+                        [3.55, k as f32 * 0.22, 3.0],
+                        0.6,
+                        3,
+                        sw,
+                        shh,
+                        px,
+                        None,
+                        vw,
+                        h,
+                    ) {
+                        jobs.push(job);
+                    }
                 }
             }
         }
     }
 
-    // The lead figure, centre stage: posture, prop in hand,
-    // hearts overhead, sweat when the sand runs low.
+    // The lead figure, centre stage: face, posture, prop in hand,
+    // health hearts overhead, a speech bubble while it works, and
+    // sweat when the sand runs low. Its nameplate carries the
+    // current activity word — thinking, speaking, working.
     {
         let base: V3 = [0.0, 0.0, 1.6];
         let tool_running =
             matches!(snap.tool.as_ref().map(|t| t.state), Some(ToolSnapState::Running));
-        let (head_g, head_st): (char, Style) = if matches!(a.state, State::Failed(_)) {
-            ('✕', err_bold)
-        } else if sleeping {
-            ('☾', dim)
-        } else if failing {
-            ('◒', err)
-        } else if snap.awaiting_permission {
-            ('◎', warn)
-        } else {
-            match snap.system {
-                Some(SystemMood::Stalled) => ('✕', err_bold),
-                Some(SystemMood::Starting) | Some(SystemMood::Switching) => ('◐', warn),
-                Some(SystemMood::Busy) => ('●', fg),
-                Some(SystemMood::Waiting) => ('◌', dim),
-                None => {
-                    if tool_running {
-                        ('◉', accent)
-                    } else if snap.thought_streaming {
-                        ('◌', fg)
-                    } else if snap.message_streaming {
-                        ('●', fg)
-                    } else if snap.working {
-                        ('●', accent)
-                    } else {
-                        ('●', fg)
-                    }
-                }
-            }
-        };
-        let torso_st = if sleeping {
+        let (eye_ch, torso_st, word): (char, Style, &str) =
+            if matches!(a.state, State::Failed(_)) {
+                ('✕', err, "FAILED")
+            } else if sleeping {
+                ('▬', dim, "ASLEEP")
+            } else if failing {
+                ('◒', err, "STRUGGLING")
+            } else if snap.awaiting_permission {
+                ('◎', warn, "NEEDS YOU")
+            } else if tool_running {
+                ('█', accent, "WORKING")
+            } else if snap.thought_streaming {
+                ('█', fg, "THINKING")
+            } else if snap.message_streaming {
+                ('█', fg, "SPEAKING")
+            } else if snap.working {
+                ('█', accent, "WORKING")
+            } else if snap.system.is_some() {
+                ('█', fg, "BUSY")
+            } else {
+                ('█', fg, "IDLE")
+            };
+        let torso_dark = if sleeping {
             dim
-        } else if failing {
-            err
-        } else if tool_running {
-            accent
         } else {
-            fg
+            torso_st
         };
         let prop: Option<(char, Style)> = match &snap.tool {
             Some(t) => {
@@ -2626,31 +3492,110 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
                 }
             }
         };
-        draw_figure(&mut grid, &cam, base, head_g, head_st, torso_st, prop, None);
-        // Sweat drops when the nearest deadline runs low.
-        if let Some(f) = lead_frac {
-            let (n, st) = if f < 0.2 {
-                (2, err)
-            } else if f < 0.5 {
-                (1, warn)
-            } else {
-                (0, warn)
-            };
-            for k in 0..n {
-                draw_glyph(
-                    &mut grid,
-                    &cam,
-                    [0.45 + k as f32 * 0.22, 1.85, 1.6],
-                    '⋮',
-                    st,
-                );
-            }
-        }
-        // Health hearts overhead (band-tinted when signal exists).
-        if let Some((hx, hy, _)) = world_project(&cam, [0.0, 2.3, 1.6], vw, h) {
+        let mouth_ch = if sleeping { '▸' } else { '▬' };
+        let (sw, shh, px) = figure_sprite(
+            torso_st,
+            torso_dark,
+            eye_ch,
+            mouth_ch,
+            prop,
+            false,
+            skin_st,
+            hair_st,
+            dark_st,
+            pants_st,
+        );
+        // Life signs appended above the head: health hearts and,
+        // when the nearest deadline runs low, sweat drops.
+        if let Some((mut job, ax, ay)) =
+            sprite_job(&cam, base, 3.2, 11, sw, shh, px, Some(shadow_st), vw, h)
+        {
+            let top_dy = job.top_dy;
             for (i, ch) in health.glyphs().chars().enumerate() {
                 let st = if ch == '♥' { health_st } else { dim };
-                grid.set(hx - 1 + i as i32, hy, ch, st);
+                job.px.push(((i as i32) - 1, top_dy + 2, ch, st));
+            }
+            if sleeping {
+                let ph = ((tick * 1.5) as usize) % 2;
+                job.px.push((4, top_dy + 4 + ph as i32, 'z', dim));
+                job.px.push((6, top_dy + 6 - ph as i32, 'z', dim));
+            }
+            if let Some(f) = lead_frac {
+                let (n, st) = if f < 0.2 {
+                    (2, err)
+                } else if f < 0.5 {
+                    (1, warn)
+                } else {
+                    (0, warn)
+                };
+                for k in 0..n {
+                    job.px.push((5 + k, top_dy - 2 - k, '⋮', st));
+                }
+            }
+            labels.push(SpriteLabel {
+                depth: job.depth,
+                x: ax,
+                y: ay - top_dy - 4,
+                text: label_text(&format!("{} · {word}", a.name()), 26),
+            });
+            jobs.push(job);
+        }
+        // Speech bubble: pulsing dots while thinking, text lines
+        // while speaking, the tool glyph while a tool runs.
+        let bubble_kind: Option<u8> = if tool_running {
+            Some(2)
+        } else if snap.thought_streaming {
+            Some(0)
+        } else if snap.message_streaming {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(kind) = bubble_kind {
+            let dots = 1 + ((tick * 1.5) as usize) % 3;
+            let (brow_g, brow_st) = prop.unwrap_or(('•', accent));
+            let brows: [&str; 5] = [
+                ".BBBBBBB.",
+                "B.......B",
+                "B.XXXXXB.",
+                "B.......B",
+                "..BB.....",
+            ];
+            let bubble_st = Style::default().fg(mix(pal.fg, pal.bg, 0.25));
+            let (sw, shh, px) = sprite_pixels(&brows, |ch, c, _r| match ch {
+                'B' => Some(('▓', bubble_st)),
+                'X' => match kind {
+                    0 => {
+                        if c >= 2 && (c - 2) < dots {
+                            Some(('●', accent))
+                        } else {
+                            None
+                        }
+                    }
+                    1 => Some(('▬', fg)),
+                    _ => {
+                        if c == 4 {
+                            Some((brow_g, brow_st))
+                        } else {
+                            None
+                        }
+                    }
+                },
+                _ => None,
+            });
+            if let Some((job, _, _)) = sprite_job(
+                &cam,
+                [1.35, 3.15, 1.6],
+                1.5,
+                5,
+                sw,
+                shh,
+                px,
+                None,
+                vw,
+                h,
+            ) {
+                jobs.push(job);
             }
         }
         push_reg(
@@ -2674,7 +3619,7 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     }
 
     // Courier sprite: a gold envelope perpetually travelling the
-    // floor path from the post (back-left) to the lead.
+    // path from the post (back-left) to the lead, trail behind it.
     {
         let phase = ((tick * 0.12) % 1.0) as f32;
         let from: V3 = [-5.8, 0.3, -6.5];
@@ -2688,11 +3633,36 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
         };
         for back in [0.05f32, 0.1] {
             if phase > back {
-                draw_glyph(&mut grid, &cam, lerp(phase - back), '·', dim);
+                let (sw, shh, px) =
+                    sprite_pixels(&["#"], |_, _, _| Some(('·', dim)));
+                if let Some((job, _, _)) = sprite_job(
+                    &cam,
+                    lerp(phase - back),
+                    0.5,
+                    3,
+                    sw,
+                    shh,
+                    px,
+                    None,
+                    vw,
+                    h,
+                ) {
+                    jobs.push(job);
+                }
             }
         }
         let pos = lerp(phase);
-        draw_glyph(&mut grid, &cam, pos, '✉', gold);
+        let erows: [&str; 4] = [".EEEEE.", "EFEFEFE", "EEEEEEE", ".EEEEE."];
+        let (sw, shh, px) = sprite_pixels(&erows, |ch, _c, _r| match ch {
+            'E' => Some(('█', gold)),
+            'F' => Some(('▓', gold_dark)),
+            _ => None,
+        });
+        if let Some((job, _, _)) =
+            sprite_job(&cam, pos, 1.1, 4, sw, shh, px, None, vw, h)
+        {
+            jobs.push(job);
+        }
         if snap.subagents.iter().any(|s| s.state == ToolSnapState::Running) {
             push_reg(
                 &mut reg,
@@ -2704,6 +3674,33 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
                 vw,
                 h,
             );
+        }
+    }
+
+    // Paint back-to-front, then nameplates (near plates win).
+    jobs.sort_by(|x, y| {
+        y.depth
+            .partial_cmp(&x.depth)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for job in &jobs {
+        for (dx, dy, g, st) in &job.px {
+            grid.set(job.anchor.0 + dx, job.anchor.1 - dy, *g, *st);
+        }
+    }
+    labels.sort_by(|x, y| {
+        y.depth
+            .partial_cmp(&x.depth)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let label_st = Style::default()
+        .fg(pal.fg)
+        .bg(LABEL_BG)
+        .add_modifier(Modifier::BOLD);
+    for lab in &labels {
+        let half = (lab.text.chars().count() as i32) / 2;
+        for (i, ch) in lab.text.chars().enumerate() {
+            grid.set(lab.x - half + i as i32, lab.y, ch, label_st);
         }
     }
 
@@ -2801,7 +3798,6 @@ fn system_scene_rows(app: &App, w: usize, pal: &Palette) -> (Vec<Row>, Option<Ag
     }
     (rows, reticle)
 }
-
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
     // AV-81 Agent Face Theatre: sync the troupe from the transcript
@@ -3736,20 +4732,31 @@ mod tests {
                     .map(|(s, _)| UnicodeWidthStr::width(s.as_str()))
                     .sum();
                 assert!(width <= w, "row width {width} > {w}: {text:?}");
-                // Objectified, never textual: no letters or digits
-                // in the 3D world itself — only the detail strip
-                // (row 1) may carry words, one line, on demand.
-                assert!(
-                    ri == 1 || !text.chars().any(|c| c.is_alphanumeric()),
-                    "scene row carries text at width {w}: {text:?}"
-                );
+                // Objectified, never textual: letters/digits may
+                // appear only in nameplate spans (the LABEL_BG
+                // plate style) and the detail strip (row 1) — the
+                // 3D world itself is glyphs and fill.
+                if ri != 1 {
+                    let label_st = Style::default()
+                        .fg(app.theme.palette.fg)
+                        .bg(LABEL_BG)
+                        .add_modifier(Modifier::BOLD);
+                    for (span_text, span_st) in &row.spans {
+                        if span_text.chars().any(|c| c.is_alphanumeric()) {
+                            assert_eq!(
+                                *span_st, label_st,
+                                "non-label span carries text at width {w}: {span_text:?}"
+                            );
+                        }
+                    }
+                }
             }
         }
-        // Elaborate at width: frame + detail + 16-row 3D
-        // viewport + scanning base = 19 rows.
+        // Elaborate at width: frame + detail + 24-row 3D
+        // viewport + scanning base = 27 rows.
         assert!(
-            system_scene_rows(&app, 140, &app.theme.palette).0.len() >= 19,
-            "wide scene should have at least 19 physical rows"
+            system_scene_rows(&app, 140, &app.theme.palette).0.len() >= 27,
+            "wide scene should have at least 27 physical rows"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
