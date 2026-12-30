@@ -17,9 +17,9 @@
 //! running after termed exits so the next launch reuses it. Stop it with
 //! `POST /admin/shutdown` or `pkill -f onnx_server.py`.
 
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -362,7 +362,6 @@ fn log_tail_text() -> String {
         Ok(log) => log,
         Err(_) => return String::new(),
     };
-    use std::io::{Read, Seek, SeekFrom};
     let len = log.metadata().map(|m| m.len()).unwrap_or(0);
     if log.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).is_err() {
         return String::new();
@@ -635,11 +634,12 @@ fn loopback_host_port(endpoint: &str) -> Option<(String, u16)> {
 
 /// Parsed `/healthz` body. The server answers 503 while loading or after
 /// a failed load, so the body is parsed regardless of status.
-fn health(http: &ureq::Agent, endpoint: &str) -> Option<Value> {
+fn health_with_timeout(http: &ureq::Agent, endpoint: &str, timeout: Duration) -> Option<Value> {
     let response = http
         .get(format!("{endpoint}/healthz"))
         .config()
-        .timeout_per_call(Some(Duration::from_secs(2)))
+        .http_status_as_error(false)
+        .timeout_per_call(Some(timeout))
         .build()
         .call()
         .ok()?;
@@ -651,6 +651,10 @@ fn health(http: &ureq::Agent, endpoint: &str) -> Option<Value> {
         .read_to_string(&mut text)
         .ok()?;
     serde_json::from_str(&text).ok()
+}
+
+fn health(http: &ureq::Agent, endpoint: &str) -> Option<Value> {
+    health_with_timeout(http, endpoint, Duration::from_secs(2))
 }
 
 /// Health/status probe used by the agent's `local_inference` tool: reads the
@@ -876,11 +880,16 @@ fn shutdown(http: &ureq::Agent, endpoint: &str) {
 }
 
 /// Ask the running server which model it loaded.
-fn running_model(http: &ureq::Agent, endpoint: &str) -> Option<String> {
+fn running_model_with_timeout(
+    http: &ureq::Agent,
+    endpoint: &str,
+    timeout: Duration,
+) -> Option<String> {
     let response = http
         .get(format!("{endpoint}/models"))
         .config()
-        .timeout_per_call(Some(Duration::from_secs(5)))
+        .http_status_as_error(false)
+        .timeout_per_call(Some(timeout))
         .build()
         .call()
         .ok()?;
@@ -892,6 +901,267 @@ fn running_model(http: &ureq::Agent, endpoint: &str) -> Option<String> {
         .read_to_string(&mut text)
         .ok()?;
     advertised_model(&serde_json::from_str(&text).ok()?)
+}
+
+fn running_model(http: &ureq::Agent, endpoint: &str) -> Option<String> {
+    running_model_with_timeout(http, endpoint, Duration::from_secs(5))
+}
+
+const DIAGNOSTIC_HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+const DIAGNOSTIC_GLOBAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A read-only snapshot used by the in-app local-ONNX diagnostics view.
+/// It deliberately contains selected health fields rather than the whole
+/// response, so copying a report does not dump unrelated runtime metadata.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalOnnxDiagnostics {
+    pub endpoint: String,
+    pub requested_model: String,
+    pub health_status: String,
+    pub loaded_model: Option<String>,
+    pub server_error: Option<String>,
+    pub runtime: Option<String>,
+    pub log_path: PathBuf,
+    pub log_tail: String,
+    pub log_error: Option<String>,
+    pub findings: Vec<String>,
+}
+
+impl LocalOnnxDiagnostics {
+    /// Plain text for the Copy report action and for support requests.
+    pub fn report_text(&self) -> String {
+        let mut text = format!(
+            "Local ONNX diagnostics\nEndpoint: {}\nRequested model: {}\nLoaded model: {}\nHealth: {}\n",
+            self.endpoint,
+            self.requested_model,
+            self.loaded_model.as_deref().unwrap_or("unknown"),
+            self.health_status,
+        );
+        if let Some(error) = &self.server_error {
+            text.push_str(&format!("Server error: {error}\n"));
+        }
+        if let Some(runtime) = &self.runtime {
+            text.push_str(&format!("Runtime: {runtime}\n"));
+        }
+        text.push_str("Findings:\n");
+        for finding in &self.findings {
+            text.push_str(&format!("- {finding}\n"));
+        }
+        text.push_str(&format!("Log: {}\n", self.log_path.display()));
+        if let Some(error) = &self.log_error {
+            text.push_str(&format!("Log read error: {error}\n"));
+        }
+        if !self.log_tail.is_empty() {
+            text.push_str("Recent log:\n");
+            text.push_str(&self.log_tail);
+            text.push('\n');
+        }
+        text
+    }
+}
+
+/// Read only the end of a log file. The byte bound is important because a
+/// failed model download can make this file large; the line bound keeps the
+/// in-app report readable. If the read starts in the middle of a line, that
+/// partial line is discarded.
+fn read_log_tail(path: &Path, max_bytes: usize, max_lines: usize) -> Result<String, String> {
+    if max_bytes == 0 || max_lines == 0 {
+        return Ok(String::new());
+    }
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    let len = file
+        .metadata()
+        .map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?
+        .len();
+    if len == 0 {
+        return Ok(String::new());
+    }
+    let start = len.saturating_sub(max_bytes as u64);
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| format!("Cannot seek {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    let first = lines.len().saturating_sub(max_lines);
+    Ok(lines[first..].join("\n"))
+}
+
+fn runtime_summary(health: &Value) -> Option<String> {
+    let runtime = health.get("runtime")?.as_object()?;
+    let mut parts = Vec::new();
+    if let Some(providers) = runtime.get("providers").and_then(Value::as_array) {
+        let providers = providers
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
+        if !providers.is_empty() {
+            parts.push(format!("providers={providers}"));
+        }
+    }
+    for (key, label) in [
+        ("variant", "variant"),
+        ("weight_source", "weights"),
+        ("requests", "requests"),
+        ("generated_tokens", "generated tokens"),
+        ("tokens_per_second", "tokens/s"),
+    ] {
+        if let Some(value) = runtime.get(key).filter(|v| !v.is_null()) {
+            let value = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            parts.push(format!("{label}={value}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// Turn observed health/model/log facts into concise next steps. These are
+/// intentionally phrased as observations and checks, not a claimed root
+/// cause: a healthy server can still have a queued or failing generation.
+fn diagnostic_findings(
+    endpoint: &str,
+    requested_model: &str,
+    health: Option<&Value>,
+    loaded_model: Option<&str>,
+    log_tail: &str,
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    if embedding_only_model(requested_model) {
+        findings.push(
+            "The requested model looks embedding-only; choose a chat/instruct model in Settings → Model."
+                .to_string(),
+        );
+    }
+    match health {
+        None => findings.push(format!(
+            "No valid /healthz response at {endpoint}; check that the local server is running and the endpoint/port is correct."
+        )),
+        Some(info) if !is_our_health(info) => findings.push(
+            "The endpoint returned an unrecognized /healthz response; it may be another server or the wrong endpoint."
+                .to_string(),
+        ),
+        Some(info) => {
+            let status = info.get("status").and_then(Value::as_str).unwrap_or("unknown");
+            match status {
+                "loading" => findings.push(format!(
+                    "The server is still loading/downloading {requested_model}; wait for startup or inspect the recent log."
+                )),
+                "failed" => findings.push(format!(
+                    "The server reports failure{}: open the log for the exact traceback.",
+                    info.get("error")
+                        .and_then(Value::as_str)
+                        .map(|e| format!(": {e}"))
+                        .unwrap_or_default()
+                )),
+                "ok" => match loaded_model {
+                    Some(loaded) if loaded != requested_model => findings.push(format!(
+                        "Loaded model '{loaded}' does not match requested '{requested_model}'; choose the requested model or restart the local server."
+                    )),
+                    Some(_) => findings.push(
+                        "The server is healthy and the loaded model matches. If tokens remain silent, inspect generation errors in the recent log and try Stop/Retry."
+                            .to_string(),
+                    ),
+                    None => findings.push(
+                        "Health is ok but no loaded model was advertised; inspect /models and the server log.".to_string(),
+                    ),
+                },
+                other => findings.push(format!(
+                    "The health response has unrecognized status '{other}'; inspect the endpoint and server log."
+                )),
+            }
+        }
+    }
+    let log = log_tail.to_ascii_lowercase();
+    if log.contains("modulenotfounderror") || log.contains("no module named") {
+        findings.push("The recent log reports a missing Python package; run Setup Check or open the log.".to_string());
+    }
+    if log.contains("address already in use") {
+        findings.push("The recent log reports a port conflict; check the local endpoint/port.".to_string());
+    }
+    if log.contains("out of memory") || log.contains("oom") {
+        findings.push("The recent log reports memory pressure; try a smaller model or close memory-heavy apps.".to_string());
+    }
+    if log.contains("download") && (log.contains("failed") || log.contains("error")) {
+        findings.push("The recent log reports a model download failure; check the network/HF_ENDPOINT.".to_string());
+    }
+    findings.truncate(6);
+    findings
+}
+
+/// Collect a bounded, read-only diagnostic snapshot. This never starts,
+/// stops, or reconfigures the server. HTTP 503 responses remain readable so
+/// a loading/failed `/healthz` body is not mistaken for a dead endpoint.
+pub fn diagnose(
+    endpoint: &str,
+    requested_model: &str,
+    path: &Path,
+) -> LocalOnnxDiagnostics {
+    let http = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(DIAGNOSTIC_GLOBAL_TIMEOUT))
+        .build()
+        .new_agent();
+    diagnose_with(&http, endpoint, requested_model, path)
+}
+
+fn diagnose_with(
+    http: &ureq::Agent,
+    endpoint: &str,
+    requested_model: &str,
+    path: &Path,
+) -> LocalOnnxDiagnostics {
+    let requested_model = model_for(requested_model);
+    let health = health_with_timeout(http, endpoint, DIAGNOSTIC_HTTP_TIMEOUT);
+    let health_model = health.as_ref().and_then(|info| {
+        info.get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string)
+    });
+    let loaded_model = health_model
+        .or_else(|| running_model_with_timeout(http, endpoint, DIAGNOSTIC_HTTP_TIMEOUT));
+    let (log_tail, log_error) = match read_log_tail(path, 16 * 1024, 12) {
+        Ok(tail) => (tail, None),
+        Err(error) => (String::new(), Some(error)),
+    };
+    let recognized_health = health.as_ref().filter(|info| is_our_health(info));
+    let health_status = recognized_health
+        .and_then(|info| info.get("status").and_then(Value::as_str))
+        .unwrap_or_else(|| if health.is_some() { "unrecognized" } else { "unavailable" })
+        .to_string();
+    let server_error = recognized_health
+        .and_then(|info| info.get("error").and_then(Value::as_str))
+        .map(str::to_string);
+    let runtime = recognized_health.and_then(runtime_summary);
+    let findings = diagnostic_findings(
+        endpoint,
+        &requested_model,
+        health.as_ref(),
+        loaded_model.as_deref(),
+        &log_tail,
+    );
+    LocalOnnxDiagnostics {
+        endpoint: endpoint.to_string(),
+        requested_model,
+        health_status,
+        loaded_model,
+        server_error,
+        runtime,
+        log_path: path.to_path_buf(),
+        log_tail,
+        log_error,
+        findings,
+    }
 }
 
 /// Poll `/healthz` until the server is ready, failed, or the timeout
@@ -1739,5 +2009,144 @@ mod tests {
         })));
         assert!(!is_our_health(&serde_json::json!({"status": "ok"})));
         assert!(!is_our_health(&serde_json::json!({"hello": "there"})));
+    }
+
+    #[test]
+    fn diagnostic_log_tail_is_bounded_and_report_is_copyable() {
+        let path = std::env::temp_dir().join(format!(
+            "termed-onnx-diagnostics-log-{}.log",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "zero\none\ntwo\nthree\nfour\n").unwrap();
+        assert_eq!(
+            read_log_tail(&path, 1024, 2).unwrap(),
+            "three\nfour"
+        );
+        let bounded = read_log_tail(&path, 12, 2).unwrap();
+        assert!(bounded.ends_with("four"), "{bounded:?}");
+        assert!(bounded.lines().count() <= 2, "{bounded:?}");
+
+        let report = LocalOnnxDiagnostics {
+            endpoint: "http://127.0.0.1:8080/v1".into(),
+            requested_model: "example/chat".into(),
+            health_status: "failed".into(),
+            loaded_model: Some("example/other".into()),
+            server_error: Some("load failed".into()),
+            runtime: Some("providers=CPU, requests=0".into()),
+            log_path: path.clone(),
+            log_tail: "three\nfour".into(),
+            log_error: None,
+            findings: vec!["Check the recent log.".into()],
+        };
+        let text = report.report_text();
+        assert!(text.contains("Health: failed"));
+        assert!(text.contains("Server error: load failed"));
+        assert!(text.contains("Runtime: providers=CPU, requests=0"));
+        assert!(text.contains("- Check the recent log."));
+        assert!(text.contains("Recent log:\nthree\nfour"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn diagnostic_runtime_summary_selects_useful_fields() {
+        let health = serde_json::json!({
+            "runtime": {
+                "providers": ["CPU", "CUDA"],
+                "variant": "int8",
+                "weight_source": "cached",
+                "requests": 3,
+                "generated_tokens": 7,
+                "tokens_per_second": 1.5,
+                "prefix_cache": {"ignored": true}
+            }
+        });
+        let summary = runtime_summary(&health).unwrap();
+        assert!(summary.contains("providers=CPU,CUDA"));
+        assert!(summary.contains("variant=int8"));
+        assert!(summary.contains("weights=cached"));
+        assert!(summary.contains("requests=3"));
+        assert!(summary.contains("generated tokens=7"));
+        assert!(summary.contains("tokens/s=1.5"));
+        assert!(!summary.contains("prefix_cache"));
+    }
+
+    #[test]
+    fn diagnostic_findings_distinguish_loading_and_failure() {
+        let loading = serde_json::json!({
+            "status": "loading",
+            "version": SERVER_VERSION,
+            "model": "example/chat"
+        });
+        let findings = diagnostic_findings(
+            "http://127.0.0.1:8080/v1",
+            "example/chat",
+            Some(&loading),
+            Some("example/chat"),
+            "",
+        );
+        assert!(findings.iter().any(|finding| finding.contains("still loading")));
+
+        let failed = serde_json::json!({
+            "status": "failed",
+            "version": SERVER_VERSION,
+            "model": "example/chat",
+            "error": "download failed"
+        });
+        let findings = diagnostic_findings(
+            "http://127.0.0.1:8080/v1",
+            "example/chat",
+            Some(&failed),
+            Some("example/chat"),
+            "model download failed",
+        );
+        assert!(findings.iter().any(|finding| finding.contains("reports failure")));
+        assert!(findings.iter().any(|finding| finding.contains("download failure")));
+    }
+
+    #[test]
+    fn diagnostics_preserve_http_503_health_json() {
+        fn check(status: &str, body: serde_json::Value, expected_error: Option<&str>) {
+            let body = body.to_string();
+            let (port, _server) = mock_server(move |path| {
+                if path.ends_with("/healthz") {
+                    http_response("503 Service Unavailable", "application/json", &body)
+                } else {
+                    http_response("404 Not Found", "text/plain", "not found")
+                }
+            });
+            let endpoint = format!("http://127.0.0.1:{port}/v1");
+            let missing_log = std::env::temp_dir().join(format!(
+                "termed-onnx-diagnostics-missing-{}-{status}.log",
+                std::process::id()
+            ));
+            let report = diagnose(&endpoint, "example/chat", &missing_log);
+            assert_eq!(report.health_status, status, "{report:?}");
+            assert_eq!(report.loaded_model.as_deref(), Some("example/chat"));
+            assert_eq!(report.server_error.as_deref(), expected_error);
+            assert!(report.findings.iter().any(|finding| {
+                finding.contains(status) || finding.contains("still loading")
+            }), "{report:?}");
+        }
+
+        check(
+            "loading",
+            serde_json::json!({
+                "status": "loading",
+                "version": SERVER_VERSION,
+                "model": "example/chat"
+            }),
+            None,
+        );
+        check(
+            "failed",
+            serde_json::json!({
+                "status": "failed",
+                "version": SERVER_VERSION,
+                "model": "example/chat",
+                "error": "model failed to load"
+            }),
+            Some("model failed to load"),
+        );
     }
 }

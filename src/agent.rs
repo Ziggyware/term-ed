@@ -266,6 +266,16 @@ enum Pending {
     Other,
 }
 
+/// The local inference context reported by the built-in worker. `requested_model`
+/// is kept separate from `model`: failover can select a different local model
+/// than the configured remote provider model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalInferenceContext {
+    pub endpoint: String,
+    pub model: String,
+    pub requested_model: String,
+}
+
 pub struct Agent {
     pub available: Vec<AgentSpec>,
     pub options: AgentConfig,
@@ -278,6 +288,8 @@ pub struct Agent {
     /// (value, label) of models the agent offers, and the current one.
     pub models: Vec<(String, String)>,
     pub model: Option<String>,
+    /// Actual local endpoint/model and the model requested for that load.
+    pub local_inference: Option<LocalInferenceContext>,
     model_config_id: String,
     pub agent_title: String,
     /// Tokens used / context size / cost of the session.
@@ -344,6 +356,7 @@ impl Agent {
             entries: Vec::new(),
             models: Vec::new(),
             model: None,
+            local_inference: None,
             model_config_id: "model".into(),
             agent_title: String::new(),
             usage: None,
@@ -433,6 +446,7 @@ impl Agent {
             ),
         };
         self.options = options;
+        self.local_inference = None;
         self.skill_context = skill_context;
         self.available = available;
         self.spec = spec;
@@ -493,6 +507,7 @@ impl Agent {
         if self.running() {
             return;
         }
+        self.local_inference = None;
         let Some(spec) = self.spec.clone() else {
             self.state = State::NoAgent;
             return;
@@ -606,6 +621,7 @@ impl Agent {
         }
         self.queued = None;
         self.local_events.clear();
+        self.local_inference = None;
         self.session_id = None;
         self.sent_instructions = None;
         self.status_text = None;
@@ -673,6 +689,7 @@ impl Agent {
             self.stop();
         }
         self.entries.clear();
+        self.local_inference = None;
         self.usage = None;
         self.scroll = 0;
         self.reported.clear();
@@ -783,6 +800,7 @@ impl Agent {
             return;
         };
         self.model = Some(value.to_string());
+        self.local_inference = None;
         let id = self.model_config_id.clone();
         self.request(
             "session/set_config_option",
@@ -1528,6 +1546,27 @@ impl Agent {
                 let error = u.get("severity").and_then(Value::as_str) == Some("error");
                 self.entries.push(Entry::Notice { text: title, error });
             }
+            "session_info_update" => {
+                if let Some(value) = u.get("localInference") {
+                    if value.is_null() {
+                        self.local_inference = None;
+                    } else if let (Some(endpoint), Some(model)) = (
+                        value.get("endpoint").and_then(Value::as_str),
+                        value.get("model").and_then(Value::as_str),
+                    ) {
+                        let requested_model = value
+                            .get("requestedModel")
+                            .and_then(Value::as_str)
+                            .unwrap_or(model)
+                            .to_string();
+                        self.local_inference = Some(LocalInferenceContext {
+                            endpoint: endpoint.to_string(),
+                            model: model.to_string(),
+                            requested_model,
+                        });
+                    }
+                }
+            }
             "config_option_update" => {
                 self.read_models(&json!({ "configOptions": u.get("configOptions") }))
             }
@@ -1719,6 +1758,36 @@ mod tests {
         a.read_models(&json!({"configOptions":[{"id":"model","category":"model","type":"select",
             "currentValue":"mock/first-free","options":[{"value":"mock/first-free","name":"First free"}]}]}));
         assert_eq!(a.model_label().as_deref(), Some("First free"));
+    }
+
+    #[test]
+    fn local_inference_update_keeps_requested_and_loaded_models_distinct() {
+        let mut a = agent();
+        let mut events = Vec::new();
+        a.on_update(
+            &json!({
+                "sessionUpdate": "session_info_update",
+                "localInference": {
+                    "endpoint": "http://127.0.0.1:8081/v1",
+                    "model": "onnx-community/default",
+                    "requestedModel": "vendor/remote-model"
+                }
+            }),
+            &mut events,
+        );
+        let context = a.local_inference.clone().unwrap();
+        assert_eq!(context.endpoint, "http://127.0.0.1:8081/v1");
+        assert_eq!(context.model, "onnx-community/default");
+        assert_eq!(context.requested_model, "vendor/remote-model");
+
+        a.on_update(
+            &json!({
+                "sessionUpdate": "session_info_update",
+                "localInference": null
+            }),
+            &mut events,
+        );
+        assert!(a.local_inference.is_none());
     }
 
     #[test]

@@ -516,6 +516,9 @@ struct Worker {
     /// a custom provider failed over to it, or via the local_inference tool.
     /// While set, requests go to the machine, not the network.
     local: Option<crate::config::LocalInference>,
+    /// The model requested for the current local load, before failover or
+    /// server-side defaulting can replace it.
+    local_requested_model: String,
     /// Custom-provider model and model list to return to if local
     /// inference (entered by failover) fails.
     saved_custom: Option<(String, Vec<(String, String)>)>,
@@ -574,6 +577,7 @@ impl Worker {
             decisions,
             agui,
             local: None,
+            local_requested_model: String::new(),
             saved_custom: None,
             local_sticky: false,
             retrieval_cache: None,
@@ -605,6 +609,22 @@ impl Worker {
 
     fn update(&self, u: Value) {
         self.send(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin","update":u}}));
+    }
+
+    /// Send structured local inference context to the editor. This is an
+    /// internal built-in-worker extension; external ACP agents are unaffected.
+    fn notify_local_inference(&self) {
+        let context = self.local.as_ref().map(|local| {
+            json!({
+                "endpoint": local.endpoint,
+                "model": local.model,
+                "requestedModel": self.local_requested_model,
+            })
+        });
+        self.update(json!({
+            "sessionUpdate": "session_info_update",
+            "localInference": context,
+        }));
     }
 
     fn status(&self, text: &str) {
@@ -661,8 +681,10 @@ impl Worker {
                 // A new session starts on the configured provider again; the
                 // local server stays up and can still serve a failover.
                 self.local = None;
+                self.local_requested_model.clear();
                 self.saved_custom = None;
                 self.local_sticky = false;
+                self.notify_local_inference();
                 // With a custom chat provider the embedded server is still
                 // the embeddings backend: warm it in the background now so
                 // retrieval needs no manual Python process later. Local
@@ -679,6 +701,7 @@ impl Worker {
                         // to the local server now so /models reports the
                         // model it loaded.
                         let endpoint = crate::provider::local_endpoint(&self.options);
+                        self.local_requested_model = self.model.clone();
                         let cancel = self.cancel.clone();
                         let out = self.out.clone();
                         let waiting = move |elapsed: Duration| {
@@ -710,6 +733,7 @@ impl Worker {
                                     model: model.clone(),
                                 });
                                 self.model = model;
+                                self.notify_local_inference();
                                 let local = crate::config::AgentConfig {
                                     provider: "local".into(),
                                     local_endpoint: endpoint.clone(),
@@ -1195,6 +1219,8 @@ impl Worker {
         // still failing. The local server stays warm either way.
         if self.local.is_some() && !self.options.uses_local() && !self.local_sticky {
             self.local = None;
+            self.local_requested_model.clear();
+            self.notify_local_inference();
             if let Some((model, models)) = self.saved_custom.take() {
                 self.model = model;
                 self.models = models;
@@ -1270,6 +1296,8 @@ impl Worker {
                 Err(Step::Failed(msg, _)) if self.local.is_some() => {
                     if self.options.uses_local() {
                         self.local = None;
+                        self.local_requested_model.clear();
+                        self.notify_local_inference();
                         self.notice(
                             &format!(
                                 "Local ONNX inference failed ({msg}). termed manages the server itself; details are in the server log at {}.",
@@ -1284,6 +1312,8 @@ impl Worker {
                         true,
                     );
                     self.local = None;
+                    self.local_requested_model.clear();
+                    self.notify_local_inference();
                     local_failed = true;
                     if let Some((model, models)) = self.saved_custom.take() {
                         self.model = model;
@@ -1471,10 +1501,11 @@ impl Worker {
         // `vendor/model:free` string would be mistaken for a Hugging Face
         // repo), so the fallback loads the configured local model instead.
         let requested = if self.options.uses_local() {
-            self.model.as_str()
+            self.model.clone()
         } else {
-            ""
+            String::new()
         };
+        self.local_requested_model = requested.clone();
         let waiting = |elapsed: Duration| {
             self.notice(
                 &format!(
@@ -1487,7 +1518,7 @@ impl Worker {
         match crate::local_server::ensure_running(
             &self.http,
             &endpoint,
-            requested,
+            &requested,
             &self.options.embedding_model,
             &self.options.onnx,
             &self.options.python_command,
@@ -1517,6 +1548,7 @@ impl Worker {
                 }
                 self.model = model.clone();
                 self.local = Some(crate::config::LocalInference { endpoint, model });
+                self.notify_local_inference();
                 self.send(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
                     "update":{"sessionUpdate":"config_option_update","configOptions":self.config_options()}}}));
                 true
@@ -1573,6 +1605,7 @@ impl Worker {
     fn step(&mut self, finalize: bool) -> Result<bool, Step> {
         if self.options.uses_local() && self.local.is_none() {
             let endpoint = crate::provider::local_endpoint(&self.options);
+            self.local_requested_model = self.model.clone();
             let cancel = self.cancel.clone();
             let out = self.out.clone();
             self.status("Starting local ONNX server on this machine…");
@@ -1605,6 +1638,7 @@ impl Worker {
                 model: ensured.model.clone(),
             });
             self.model = ensured.model;
+            self.notify_local_inference();
         }
         if self.model.is_empty() {
             self.status("Discovering available models from provider…");
@@ -3701,6 +3735,7 @@ impl Worker {
             }
             "start" => {
                 let wait_requested = requested;
+                self.local_requested_model = wait_requested.clone();
                 let cancel = self.cancel.clone();
                 let waiting = |elapsed: Duration| {
                     self.notice(
@@ -3751,6 +3786,7 @@ impl Worker {
                         );
                         self.model = model.clone();
                         self.local = Some(crate::config::LocalInference { endpoint, model });
+                        self.notify_local_inference();
                         self.send(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
                             "update":{"sessionUpdate":"config_option_update","configOptions":self.config_options()}}}));
                         self.tool_end(id, true, vec![Self::text_block(&out)]);

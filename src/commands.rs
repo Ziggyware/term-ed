@@ -70,6 +70,7 @@ pub enum Command {
     AgentNewChat,
     AgentStop,
     AgentModel,
+    AgentDiagnostics,
     AgentPick,
     NewTerminal,
     FocusNextTerminal,
@@ -200,6 +201,7 @@ cmds! {
     ToggleWordWrap, "View: Toggle Word Wrap", "Alt+Z";
     AgentToggle, "Agent: Open AI Agent Panel", "Ctrl+K A";
     AgentModel, "Agent: Choose Model", "";
+    AgentDiagnostics, "Agent: Diagnose Local ONNX", "";
     AgentPick, "Agent: Choose Agent", "";
     NewTerminal, "Terminal: New Terminal", "Ctrl+Shift+`";
     FocusNextTerminal, "Terminal: Focus Next", "F6";
