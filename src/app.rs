@@ -81,6 +81,10 @@ pub enum PaletteMode {
     Backends,
     /// The unattended agent's findings, each awaiting approval.
     Review,
+    /// LSP result list: references, symbols, code actions, problems.
+    LspList,
+    /// Settings dropdown: selectable options for an enum-like field.
+    OptionPicker,
 }
 
 #[derive(Default)]
@@ -527,6 +531,8 @@ pub struct App {
     pub preferences: Preferences,
     pub skills: Vec<Skill>,
     pub management: Management,
+    pub lsp: crate::intellisense::IntelliSense,
+    pub closed_tabs: Vec<PathBuf>,
     /// Background analysis policy. Off by default; nothing it finds is ever
     /// applied without approval unless the user opts in to high confidence.
     pub autofix: crate::autofix::Policy,
@@ -647,6 +653,8 @@ impl App {
             skills: crate::skills::discover(&root, &preferences.disabled_skills),
             preferences,
             management: Management::default(),
+            lsp: crate::intellisense::IntelliSense::default(),
+            closed_tabs: Vec::new(),
             autofix,
             automation: Automation::default(),
             compact: false,
@@ -698,6 +706,7 @@ impl App {
         for f in files {
             app.open_file(&f);
         }
+        app.restore_session();
         if app.editors.is_empty() {
             app.focus = Focus::Explorer;
         }
@@ -815,6 +824,7 @@ impl App {
 
     /// Expire old notifications; returns true if anything changed.
     pub fn tick(&mut self) -> bool {
+        let lsp_changed = self.lsp_poll();
         self.update_search();
         let search_changed = self.pump_search();
         let before = self.toasts.len();
@@ -842,6 +852,7 @@ impl App {
         // Keep redrawing while terminals exist so the neon aurora and
         // creatures stay alive even when nothing else is happening.
         before != self.toasts.len()
+            || lsp_changed
             || search_changed
             || changed
             || !self.terminals.is_empty()
@@ -895,6 +906,7 @@ impl App {
         }
         self.focus = Focus::Editor;
         self.explorer.reveal(&path);
+        self.lsp_did_open(&path);
         self.plugins
             .broadcast("open", json!({ "path": path.to_string_lossy() }));
     }
@@ -915,6 +927,12 @@ impl App {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
             Event::Mouse(m) => self.on_mouse(m),
             Event::Paste(text) => self.on_paste(&text),
+            Event::FocusLost => {
+                if self.preferences.editor.autosave_on_focus_loss {
+                    self.save_all_dirty();
+                }
+                self.save_session();
+            }
             _ => {}
         }
     }
@@ -1150,7 +1168,11 @@ impl App {
                     Command::ToggleMinimap
                 }),
                 KeyCode::Char('w') => Some(Command::ToggleWhitespace),
-                KeyCode::Char('i') => Some(Command::ToggleIndentGuides),
+                KeyCode::Char('i') => Some(if ctrl {
+                    Command::Hover
+                } else {
+                    Command::ToggleIndentGuides
+                }),
                 KeyCode::Char('l') => Some(Command::ToggleLineNumbers),
                 KeyCode::Char('s') => Some(if ctrl {
                     Command::ShowKeybindings
@@ -1212,7 +1234,7 @@ impl App {
             // Ctrl+Alt+P is the plugin manager, so it has to be matched
             // before plain Ctrl+P opens quick open.
             (KeyCode::Char('p'), true, _, true) => Some(Command::Plugins),
-            (KeyCode::Char('p'), true, false, _) | (KeyCode::Char('o'), true, ..) => {
+            (KeyCode::Char('p'), true, false, _) | (KeyCode::Char('o'), true, false, _) => {
                 Some(Command::QuickOpen)
             }
             (KeyCode::Char(','), true, ..) => Some(Command::Settings),
@@ -1238,7 +1260,7 @@ impl App {
             (KeyCode::Char('g'), true, ..) => Some(Command::GotoLine),
             (KeyCode::F(3), _, true, _) => Some(Command::FindPrev),
             (KeyCode::F(3), ..) => Some(Command::FindNext),
-            (KeyCode::F(8), ..) => Some(Command::NextTheme),
+            (KeyCode::F(8), false, false, false) => Some(Command::NextTheme),
             // Code intelligence. F12/Shift+F12/Shift+F2 follow the convention
             // most editors use, so muscle memory carries over.
             (KeyCode::F(12), _, false, false) => Some(Command::GotoDefinition),
@@ -1246,6 +1268,15 @@ impl App {
             (KeyCode::F(2), true, _, _) => Some(Command::InspectSymbol),
             (KeyCode::F(2), ..) => Some(Command::RenameSymbol),
             (KeyCode::Char(' '), true, true, _) => Some(Command::ContextMenu),
+            (KeyCode::Char(' '), true, false, _) => Some(Command::Completion),
+            (KeyCode::Char('.'), true, ..) => Some(Command::CodeActions),
+            (KeyCode::Char('f'), false, true, true) => Some(Command::FormatDocument),
+            (KeyCode::Char('o'), true, true, _) => Some(Command::DocumentSymbols),
+            (KeyCode::Char('t'), true, true, _) => Some(Command::ReopenClosedTab),
+            (KeyCode::Char('t'), true, false, _) => Some(Command::WorkspaceSymbols),
+            (KeyCode::Char('m'), true, true, _) => Some(Command::Problems),
+            (KeyCode::F(8), _, true, true) => Some(Command::PrevDiagnostic),
+            (KeyCode::F(8), _, _, true) => Some(Command::NextDiagnostic),
             (KeyCode::F(6), _, true, _) => Some(Command::FocusPrevTerminal),
             (KeyCode::F(6), ..) => Some(Command::FocusNextTerminal),
             (KeyCode::Char('`'), true, ..) => Some(Command::NewTerminal),
@@ -1314,6 +1345,9 @@ impl App {
                     { image.key(code); }
                 }
             }
+            return;
+        }
+        if !ctrl && !alt && self.lsp_completion_key(code) {
             return;
         }
         let cmd = match (code, ctrl, shift, alt) {
@@ -1442,6 +1476,11 @@ impl App {
             _ => return,
         }
         e.scroll_into_view();
+        let typed = match code {
+            KeyCode::Char(c) if !ctrl && !alt => Some(c),
+            _ => None,
+        };
+        self.lsp_after_type(typed);
     }
 
     fn explorer_key(&mut self, code: KeyCode) {
@@ -1791,6 +1830,41 @@ impl App {
             CopySymbolPath => self.copy_symbol_path(),
             FindRelated => self.find_related(),
             ReviewCode => self.review_project(),
+            ReopenClosedTab => {
+                if let Some(path) = self.closed_tabs.pop() {
+                    self.open_file(&path);
+                } else {
+                    self.toast("No closed tab to reopen", ToastKind::Info);
+                }
+            }
+            SetupCheck => self.setup_check(),
+            ModelManager => self.model_manager(),
+            Completion => self.lsp_completion(true),
+            Hover => self.lsp_hover(),
+            SignatureHelp => self.lsp_signature_help(),
+            CodeActions => self.lsp_code_actions(),
+            FormatDocument => {
+                if !self.lsp_format(false) {
+                    self.toast("No language server formatter for this file", ToastKind::Info);
+                }
+            }
+            DocumentSymbols => self.lsp_document_symbols(),
+            WorkspaceSymbols => self.lsp_workspace_symbols(""),
+            Problems => self.lsp_problems(),
+            NextDiagnostic => self.lsp_next_diagnostic(true),
+            PrevDiagnostic => self.lsp_next_diagnostic(false),
+            GotoTypeDefinition => {
+                let word = self.symbol_under_caret().map(|w| w.text).unwrap_or_default();
+                if !self.lsp_navigate("textDocument/typeDefinition", &word) {
+                    self.goto_definition();
+                }
+            }
+            GotoImplementation => {
+                let word = self.symbol_under_caret().map(|w| w.text).unwrap_or_default();
+                if !self.lsp_navigate("textDocument/implementation", &word) {
+                    self.goto_definition();
+                }
+            }
         }
         if matches!(
             cmd,
@@ -1878,6 +1952,10 @@ impl App {
             CopySymbolPath => self.copy_symbol_path(),
             FindRelated => self.find_related(),
             ReviewCode => self.review_project(),
+            ReopenClosedTab | SetupCheck | ModelManager
+            | Completion | Hover | SignatureHelp | CodeActions | FormatDocument
+            | DocumentSymbols | WorkspaceSymbols | Problems | NextDiagnostic
+            | PrevDiagnostic | GotoTypeDefinition | GotoImplementation => self.run(cmd),
             _ => {}
         }
     }
@@ -2235,11 +2313,24 @@ impl App {
         self.focus = Focus::Palette;
     }
 
-    /// Jump to the first declaration of the word under the caret.
+    /// Jump to the definition: language server first, built-in fallback.
     fn goto_definition(&mut self) {
         let Some(word) = self.symbol_under_caret() else {
             self.toast("Put the cursor on a name first", ToastKind::Info);
             return;
+        };
+        if self.lsp_navigate("textDocument/definition", &word.text) {
+            return;
+        }
+        self.goto_definition_fallback(&word.text);
+    }
+
+    pub(crate) fn goto_definition_fallback(&mut self, word_text: &str) {
+        let word = crate::code_intel::Word {
+            text: word_text.to_string(),
+            start: 0,
+            end: word_text.chars().count(),
+            kind: crate::code_intel::SymbolKind::Variable,
         };
         let Some(e) = self.editor() else { return };
         let text = e.doc.rope.to_string();
@@ -2262,11 +2353,24 @@ impl App {
         self.focus = Focus::Editor;
     }
 
-    /// List every use of the word under the caret across the project.
+    /// List every use: language server first, built-in fallback.
     fn find_references(&mut self, definitions_only: bool) {
         let Some(word) = self.symbol_under_caret() else {
             self.toast("Put the cursor on a name first", ToastKind::Info);
             return;
+        };
+        if !definitions_only && self.lsp_navigate("textDocument/references", &word.text) {
+            return;
+        }
+        self.find_references_fallback(&word.text, definitions_only);
+    }
+
+    pub(crate) fn find_references_fallback(&mut self, word_text: &str, definitions_only: bool) {
+        let word = crate::code_intel::Word {
+            text: word_text.to_string(),
+            start: 0,
+            end: word_text.chars().count(),
+            kind: crate::code_intel::SymbolKind::Variable,
         };
         let overrides = self.buffer_overrides();
         let locations = match crate::code_intel::project_references(
@@ -2314,6 +2418,10 @@ impl App {
             ..Palette::default()
         });
         self.focus = Focus::Palette;
+    }
+
+    pub(crate) fn inspect_symbol_fallback(&mut self) {
+        self.inspect_symbol();
     }
 
     /// Explain what the symbol under the caret is and where it is used.
@@ -2379,6 +2487,9 @@ impl App {
         new_name: &str,
         _line: usize,
     ) -> anyhow::Result<()> {
+        if self.lsp_rename(new_name) {
+            return Ok(());
+        }
         let Some(e) = self.editor() else {
             anyhow::bail!("No buffer to rename in");
         };
@@ -2564,6 +2675,13 @@ impl App {
     }
 
     fn save_active(&mut self) {
+        if self.preferences.intellisense.format_on_save && self.lsp_format(true) {
+            return;
+        }
+        self.save_active_now();
+    }
+
+    pub(crate) fn save_active_now(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.path.is_none() {
             self.open_palette(PaletteMode::SaveAs);
@@ -2580,6 +2698,7 @@ impl App {
                 );
                 self.project_files = None;
                 if let Some(path) = saved {
+                    self.lsp_did_save(&path);
                     self.plugins
                         .broadcast("save", json!({ "path": path.to_string_lossy() }));
                 }
@@ -2629,6 +2748,13 @@ impl App {
             }
             PendingClose::Tab(i) => {
                 if i < self.editors.len() {
+                    if let Some(path) = self.editors[i].doc.path.clone() {
+                        self.lsp_did_close(&path);
+                        self.closed_tabs.push(path);
+                        if self.closed_tabs.len() > 20 {
+                            self.closed_tabs.remove(0);
+                        }
+                    }
                     self.editors.remove(i);
                     if self.active >= self.editors.len() {
                         self.active = self.editors.len().saturating_sub(1);
@@ -2829,6 +2955,33 @@ impl App {
                     .collect(),
                 Vec::new(),
             ),
+            PaletteMode::LspList => (Vec::new(), Vec::new()),
+            PaletteMode::OptionPicker => match &self.management.picker {
+                Some(picker) => {
+                    let mut items: Vec<String> = picker
+                        .options
+                        .iter()
+                        .enumerate()
+                        .map(|(i, o)| {
+                            if picker.multi {
+                                format!("{} {}", if picker.checked[i] { "[x]" } else { "[ ]" }, o.label)
+                            } else if o.value == picker.current {
+                                format!("✓ {}", o.label)
+                            } else {
+                                o.label.clone()
+                            }
+                        })
+                        .collect();
+                    let mut hints: Vec<String> =
+                        picker.options.iter().map(|o| o.description.clone()).collect();
+                    if picker.multi {
+                        items.push("✓ Done — apply selection".into());
+                        hints.push("Apply the checked options (none checked = automatic/all)".into());
+                    }
+                    (items, hints)
+                }
+                None => (Vec::new(), Vec::new()),
+            },
             PaletteMode::ContextMenu | PaletteMode::Locations | PaletteMode::Inspect => (
                 self.management.context_commands.iter().map(|c| {
                     crate::commands::COMMANDS
@@ -2964,6 +3117,12 @@ impl App {
     }
 
     fn palette_key(&mut self, code: KeyCode, ctrl: bool) {
+        if self.palette.as_ref().is_some_and(|p| p.mode == PaletteMode::Input)
+            && matches!(code, KeyCode::Up | KeyCode::Down)
+            && self.step_numeric_edit(code == KeyCode::Up)
+        {
+            return;
+        }
         let Some(p) = &mut self.palette else { return };
         let n = p.filtered.len();
         let mut moved = false;
@@ -2994,6 +3153,10 @@ impl App {
                 if p.mode == PaletteMode::Input {
                     self.palette = None;
                     self.cancel_setting_edit();
+                    return;
+                }
+                if p.mode == PaletteMode::OptionPicker {
+                    self.picker_cancel();
                     return;
                 }
                 if let Some(t) = p.restore_theme.take() {
@@ -3182,6 +3345,16 @@ impl App {
                 }
             }
             PaletteMode::Inspect => {}
+            PaletteMode::LspList => {
+                if let Some(s) = p.filtered.get(p.selected) {
+                    self.lsp_list_accept(s.index);
+                }
+            }
+            PaletteMode::OptionPicker => {
+                if let Some(s) = p.filtered.get(p.selected) {
+                    self.picker_accept(s.index);
+                }
+            }
             PaletteMode::Files => {
                 if let Some(f) = chosen {
                     let path = self.explorer.root.join(f);
@@ -4724,10 +4897,11 @@ impl App {
         let image_viewport = (u32::from(cw) * u32::from(l.text.width), u32::from(ch) * u32::from(l.text.height));
         match m.kind {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let wheel = self.preferences.editor.mouse_wheel_lines.max(1) as isize;
                 let d: isize = if m.kind == MouseEventKind::ScrollDown {
-                    3
+                    wheel
                 } else {
-                    -3
+                    -wheel
                 };
                 if self.palette.is_some() {
                     if let Some(p) = &mut self.palette {
@@ -5693,4 +5867,240 @@ fn git_branch(root: &Path) -> Option<String> {
         dir = d.parent();
     }
     None
+}
+
+impl App {
+    pub(crate) fn save_all_dirty(&mut self) {
+        let mut saved = Vec::new();
+        for e in &mut self.editors {
+            if e.doc.is_dirty() && e.doc.path.is_some() && e.doc.save().is_ok() {
+                if let Some(p) = &e.doc.path {
+                    saved.push(p.clone());
+                }
+            }
+        }
+        for path in saved {
+            self.lsp_did_save(&path);
+        }
+    }
+
+    fn session_path(&self) -> PathBuf {
+        crate::config::config_dir().join("session.json")
+    }
+
+    /// Crash-safe session save: write temp + rename.
+    pub(crate) fn save_session(&self) {
+        if !self.preferences.editor.restore_session {
+            return;
+        }
+        let files: Vec<Value> = self
+            .editors
+            .iter()
+            .filter_map(|e| {
+                let path = e.doc.path.as_ref()?;
+                let (line, col) = e.cursor();
+                Some(json!({
+                    "path": path.to_string_lossy(),
+                    "line": line,
+                    "col": col,
+                    "scroll": e.scroll_line,
+                }))
+            })
+            .collect();
+        let body = json!({
+            "root": self.explorer.root.to_string_lossy(),
+            "active": self.active,
+            "files": files,
+        });
+        let path = self.session_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, body.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    pub(crate) fn restore_session(&mut self) {
+        if !self.preferences.editor.restore_session || !self.editors.is_empty() {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(self.session_path()) else {
+            return;
+        };
+        let Ok(body) = serde_json::from_str::<Value>(&text) else {
+            return;
+        };
+        if body["root"].as_str() != Some(self.explorer.root.to_string_lossy().as_ref()) {
+            return;
+        }
+        let Some(files) = body["files"].as_array() else {
+            return;
+        };
+        for file in files.iter().take(32) {
+            let Some(path) = file["path"].as_str() else {
+                continue;
+            };
+            let path = PathBuf::from(path);
+            if !path.exists() {
+                continue;
+            }
+            self.open_file(&path);
+            if let Some(e) = self.editor_mut() {
+                let line = file["line"].as_u64().unwrap_or(0) as usize;
+                let col = file["col"].as_u64().unwrap_or(0) as usize;
+                let at = e.doc.idx(
+                    line.min(e.doc.len_lines().saturating_sub(1)),
+                    col,
+                );
+                e.sel = Selection::caret(at);
+                e.scroll_line = file["scroll"].as_u64().unwrap_or(0) as usize;
+            }
+        }
+        if let Some(active) = body["active"].as_u64() {
+            self.active = (active as usize).min(self.editors.len().saturating_sub(1));
+        }
+    }
+
+    /// First-run / setup diagnostics: what is missing and the exact fix.
+    pub(crate) fn setup_check(&mut self) {
+        let mut rows: Vec<(String, String)> = Vec::new();
+        let python = crate::plugin::which_program(if cfg!(windows) { "python" } else { "python3" });
+        rows.push((
+            format!(
+                "Python: {}",
+                python
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "NOT FOUND".into())
+            ),
+            if python.is_some() {
+                "Local inference server can start".into()
+            } else {
+                "Install Python 3.10+ and put it on PATH (Windows: winget install Python.Python.3.12)".into()
+            },
+        ));
+        let endpoint = crate::provider::local_endpoint(&self.preferences.agent);
+        let http: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(2)))
+            .build()
+            .into();
+        let health = crate::local_server::probe(&http, &endpoint);
+        rows.push((
+            format!(
+                "Local inference server ({endpoint}): {}",
+                if health.is_some() { "responding" } else { "not running" }
+            ),
+            match &health {
+                Some(body) => format!(
+                    "EP {}, variant {}, context {}",
+                    body["execution_provider"].as_str().unwrap_or("?"),
+                    body["precision"].as_str().unwrap_or("?"),
+                    body["context_length"].as_u64().unwrap_or(0),
+                ),
+                None => "Starts on first prompt; first run downloads the model (progress in agent panel)".into(),
+            },
+        ));
+        for language in ["rust", "typescript", "python", "go", "c", "csharp", "toml", "json", "yaml"] {
+            let server = crate::lsp::resolve_server(language, &self.preferences.intellisense);
+            rows.push((
+                format!(
+                    "Language server {language}: {}",
+                    server
+                        .as_ref()
+                        .map(|cmd| cmd.join(" "))
+                        .unwrap_or_else(|| "not installed (built-in fallback)".into())
+                ),
+                "Install commands in docs/intellisense.md; override in Settings".into(),
+            ));
+        }
+        self.open_info_list("Setup Check", rows);
+    }
+
+    /// Installed local models with sizes; Enter opens the folder row's
+    /// settings via the agent configuration.
+    pub(crate) fn model_manager(&mut self) {
+        let mut rows: Vec<(String, String)> = Vec::new();
+        let cache = crate::config::config_dir().join("models");
+        let mut entries: Vec<(String, u64)> = Vec::new();
+        if let Ok(read) = std::fs::read_dir(&cache) {
+            for entry in read.flatten() {
+                let size = dir_size(&entry.path(), 3);
+                entries.push((entry.file_name().to_string_lossy().into_owned(), size));
+            }
+        }
+        entries.sort();
+        if entries.is_empty() {
+            rows.push((
+                format!("No downloaded models in {}", cache.display()),
+                "Models download on first use; chat/embedding/draft/rerank are chosen in AI agent configuration".into(),
+            ));
+        }
+        for (name, size) in entries {
+            rows.push((
+                format!("{name} — {:.1} MiB", size as f64 / 1_048_576.0),
+                "Delete the folder to remove; switch models in AI agent configuration".into(),
+            ));
+        }
+        rows.push((
+            format!("Chat model: {}", self.preferences.agent.model),
+            "Empty = first model the local server loads".into(),
+        ));
+        rows.push((
+            format!("Embedding model: {}", self.preferences.agent.embedding_model),
+            "Empty = default BGE model".into(),
+        ));
+        self.open_info_list("Model Manager", rows);
+    }
+
+    fn open_info_list(&mut self, _title: &str, rows: Vec<(String, String)>) {
+        let (items, hints): (Vec<String>, Vec<String>) = rows.into_iter().unzip();
+        self.palette = Some(Palette {
+            mode: PaletteMode::LspList,
+            input: String::new(),
+            cursor: 0,
+            input_selected: false,
+            filtered: (0..items.len())
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
+                .collect(),
+            items,
+            hints,
+            ranked_query: None,
+            ranked_tail: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            restore_theme: None,
+            plugin_cmds: Vec::new(),
+        });
+        self.lsp.list_actions = vec![crate::intellisense::ListAction::None; 256];
+    }
+}
+
+fn dir_size(path: &Path, depth: usize) -> u64 {
+    if depth == 0 {
+        return 0;
+    }
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(_) => std::fs::read_dir(path)
+            .map(|read| read.flatten().map(|e| dir_size(&e.path(), depth - 1)).sum())
+            .unwrap_or(0),
+        Err(_) => 0,
+    }
+}
+
+/// Human error text: what happened, without raw debug/serde dumps.
+pub fn human_error(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}");
+    let first = text.lines().next().unwrap_or("Something went wrong");
+    if first.len() > 180 {
+        format!("{}…", &first[..first.char_indices().nth(180).map(|(i, _)| i).unwrap_or(first.len())])
+    } else {
+        first.to_string()
+    }
 }

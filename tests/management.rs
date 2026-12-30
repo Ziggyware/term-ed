@@ -50,8 +50,8 @@ fn settings_menu_saves_and_reloads_validated_values() {
     assert!(!a.settings.minimap);
     choose(&mut a, "AI agent configuration");
     choose(&mut a, "Backend:");
-    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Input);
-    type_value(&mut a, "builtin");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    choose(&mut a, "✓ builtin");
     choose(&mut a, "Model:");
     type_value(&mut a, "local/test-model");
     choose(&mut a, "API base URL:");
@@ -452,13 +452,15 @@ fn local_onnx_controls_and_overwatch_are_accessible() {
     assert_eq!(a.agent.options.backend, "builtin");
     // Runtime configuration is editable from the same menu.
     choose(&mut a, "ONNX precision / variant:");
-    type_value(&mut a, "q4");
+    choose(&mut a, "q4");
     assert_eq!(a.agent.options.onnx.precision, "q4");
     choose(&mut a, "ONNX intra-op threads:");
     type_value(&mut a, "3");
     assert_eq!(a.agent.options.onnx.intra_threads, 3);
     choose(&mut a, "ONNX execution providers:");
-    type_value(&mut a, "directml, cpu");
+    choose(&mut a, "[ ] directml");
+    choose(&mut a, "[ ] cpu");
+    choose(&mut a, "✓ Done");
     assert_eq!(
         a.agent.options.onnx.execution_providers,
         vec!["directml".to_string(), "cpu".to_string()]
@@ -882,7 +884,7 @@ fn provider_field_edit_normalizes_aliases_and_related_fields() {
     let mut a = app(&root);
     a.run(Command::AgentSettings);
     choose(&mut a, "Built-in provider:");
-    type_value(&mut a, "onnx");
+    choose(&mut a, "onnx — alias");
     assert_eq!(a.agent.options.provider, "local");
     assert!(a.agent.options.uses_local());
     // No remote model or credential follows the switch to local.
@@ -893,10 +895,11 @@ fn provider_field_edit_normalizes_aliases_and_related_fields() {
     assert!(settings.contains("\"provider\": \"local\""), "{settings}");
     assert!(!settings.contains("\"provider\": \"onnx\""), "{settings}");
 
-    // An unknown provider is rejected with the supported values named.
+    // The dropdown makes an unknown provider unrepresentable; Esc
+    // cancels without changing anything.
     choose(&mut a, "Built-in provider:");
-    type_value(&mut a, "definitely-not-a-provider");
-    assert!(a.toasts.iter().any(|t| t.text.contains("Unknown provider")));
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    key(&mut a, KeyCode::Esc);
     assert_eq!(a.agent.options.provider, "local");
 
     // Reloading the file resolves the canonical provider.
@@ -913,6 +916,9 @@ fn every_config_leaf_has_a_management_ui_field() {
     fn leaves(value: &serde_json::Value, prefix: &str, out: &mut Vec<String>) {
         match value {
             serde_json::Value::Object(map) => {
+                if map.is_empty() {
+                    out.push(prefix.to_string());
+                }
                 for (key, child) in map {
                     let path = if prefix.is_empty() {
                         key.clone()
@@ -1119,4 +1125,200 @@ fn sub_agent_extended_fields_apply_to_profile_only() {
     assert_eq!(saved.agent.onnx.inter_threads, 0);
     assert!(saved.agent.onnx.memory.mmap_weights);
     assert!(saved.editor.minimap);
+}
+
+#[test]
+fn backends_rows_description_and_action_agree() {
+    if common::isolate("backends_rows_description_and_action_agree") {
+        return;
+    }
+    use termed::management::BackendRowId;
+    let root = project("backends");
+    let mut a = app(&root);
+    let rows = a.backend_rows();
+    assert_eq!(rows.len(), 5);
+    for row in &rows {
+        assert!(!row.description.is_empty(), "{} has no description", row.label);
+    }
+    // Every row: rendered footer shows that row's own description, and
+    // Enter dispatches that row's action.
+    for (index, row) in rows.iter().enumerate() {
+        a.open_palette(PaletteMode::Backends);
+        {
+            let p = a.palette.as_ref().unwrap();
+            assert_eq!(p.items[index], row.label);
+            assert_eq!(p.hints[index], row.description);
+            a.palette.as_mut().unwrap().selected = index;
+        }
+        let mut t = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        t.draw(|f| termed::ui::draw(f, &mut a, true)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let screen: String = (0..30)
+            .map(|y| (0..110).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let probe: String = row.description.chars().take(40).collect();
+        assert!(
+            screen.contains(&probe),
+            "row {} description not rendered; screen:\n{screen}",
+            row.label
+        );
+        let autofix_before = a.preferences.autofix.enabled;
+        key(&mut a, KeyCode::Enter);
+        match row.id {
+            BackendRowId::Back => {
+                assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Settings)
+            }
+            BackendRowId::Jev => {
+                assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Input);
+                assert_eq!(a.management.edit.as_ref().unwrap().title, "Jev endpoint");
+                key(&mut a, KeyCode::Esc);
+            }
+            BackendRowId::Mcp => {
+                // Reload stays in the manager (reopened by accept-restore).
+                assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Backends)
+            }
+            BackendRowId::Embeddings => {
+                assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Input);
+                assert_eq!(a.management.edit.as_ref().unwrap().title, "Embedding model");
+                key(&mut a, KeyCode::Esc);
+            }
+            BackendRowId::Unattended => {
+                assert_ne!(a.preferences.autofix.enabled, autofix_before);
+                assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Backends);
+            }
+        }
+    }
+}
+
+#[test]
+fn dropdowns_select_enums_and_persist() {
+    if common::isolate("dropdowns_select_enums_and_persist") {
+        return;
+    }
+    let root = project("dropdowns");
+    let mut a = app(&root);
+    a.run(Command::Settings);
+    choose(&mut a, "AI agent configuration");
+    // Provider dropdown: no typing magic strings.
+    choose(&mut a, "Built-in provider:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    choose(&mut a, "custom — API endpoint");
+    // custom without endpoint is rejected by validate; picker returns.
+    assert_eq!(a.preferences.agent.provider, "local");
+    choose(&mut a, "Built-in provider:");
+    choose(&mut a, "auto — inherit");
+    assert_eq!(a.preferences.agent.provider, "auto");
+    // Commands dropdown.
+    choose(&mut a, "Command permissions:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    choose(&mut a, "risk_assessed");
+    assert_eq!(a.preferences.agent.commands, CommandPolicy::RiskAssessed);
+    // Precision dropdown.
+    choose(&mut a, "ONNX precision / variant:");
+    choose(&mut a, "q4f16");
+    assert_eq!(a.preferences.agent.onnx.precision, "q4f16");
+    // Multi-select execution providers: check cuda + cpu, then Done.
+    choose(&mut a, "ONNX execution providers:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    choose(&mut a, "[ ] cuda");
+    choose(&mut a, "[ ] cpu");
+    choose(&mut a, "✓ Done");
+    assert_eq!(
+        a.preferences.agent.onnx.execution_providers,
+        vec!["cuda".to_string(), "cpu".to_string()]
+    );
+    // Esc cancels a dropdown back to the settings list.
+    choose(&mut a, "ONNX graph optimization:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    key(&mut a, KeyCode::Esc);
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::AgentSettings);
+    assert_eq!(a.preferences.agent.onnx.graph_optimization, "all");
+    // Persisted JSON carries the selections.
+    let saved = Preferences::load(&root).unwrap();
+    assert_eq!(saved.agent.provider, "auto");
+    assert_eq!(saved.agent.onnx.precision, "q4f16");
+    // Global dropdowns: image protocol + rust check + tri-state wrap.
+    a.run(Command::Settings);
+    choose(&mut a, "Image protocol:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::OptionPicker);
+    choose(&mut a, "quadrant");
+    assert_eq!(a.preferences.editor.image_protocol, "quadrant");
+    choose(&mut a, "Rust: check command:");
+    choose(&mut a, "check");
+    assert_eq!(a.preferences.intellisense.rust_check, "check");
+    choose(&mut a, "Word wrap:");
+    choose(&mut a, "on");
+    assert_eq!(a.preferences.editor.word_wrap, Some(true));
+}
+
+#[test]
+fn every_field_hint_mentions_default_and_enums_are_dropdowns() {
+    use termed::management::{FieldKind, field_catalog, global_field_catalog};
+    for (label, path, kind, hint) in field_catalog()
+        .into_iter()
+        .chain(global_field_catalog())
+    {
+        assert!(
+            hint.contains("Default:"),
+            "{label} ({path}) hint lacks default: {hint}"
+        );
+        assert!(!hint.trim().is_empty(), "{label} empty hint");
+        let _ = kind;
+    }
+    // Every validate()-restricted string field must be a dropdown kind.
+    let constrained = [
+        "agent.backend",
+        "agent.provider",
+        "agent.commands",
+        "agent.onnx.precision",
+        "agent.onnx.graph_optimization",
+        "agent.onnx.embedding_pooling",
+        "agent.onnx.execution_providers",
+        "agent.toolkit_groups",
+        "editor.theme",
+        "editor.image_protocol",
+        "editor.word_wrap",
+        "editor.toolbar",
+        "editor.truecolor",
+        "intellisense.rust_check",
+    ];
+    let catalog: Vec<_> = field_catalog()
+        .into_iter()
+        .chain(global_field_catalog())
+        .collect();
+    for path in constrained {
+        let (_, _, kind, _) = catalog
+            .iter()
+            .find(|(_, p, _, _)| *p == path)
+            .unwrap_or_else(|| panic!("{path} not in catalog"));
+        assert!(
+            matches!(kind, FieldKind::Enum | FieldKind::MultiEnum),
+            "{path} is {kind:?}, must be a dropdown"
+        );
+    }
+}
+
+#[test]
+fn numeric_edit_steps_with_arrows_and_clamps() {
+    if common::isolate("numeric_edit_steps_with_arrows_and_clamps") {
+        return;
+    }
+    let root = project("numeric-step");
+    let mut a = app(&root);
+    a.run(Command::Settings);
+    choose(&mut a, "AI agent configuration");
+    choose(&mut a, "Local temperature:");
+    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::Input);
+    let before: f64 = a.palette.as_ref().unwrap().input.parse().unwrap();
+    key(&mut a, KeyCode::Up);
+    let after: f64 = a.palette.as_ref().unwrap().input.parse().unwrap();
+    assert!((after - before - 0.1).abs() < 1e-9, "{before} -> {after}");
+    for _ in 0..40 {
+        key(&mut a, KeyCode::Up);
+    }
+    let clamped: f64 = a.palette.as_ref().unwrap().input.parse().unwrap();
+    assert_eq!(clamped, 2.0, "clamped to range max");
+    key(&mut a, KeyCode::Enter);
+    assert_eq!(a.preferences.agent.onnx.temperature, 2.0);
 }

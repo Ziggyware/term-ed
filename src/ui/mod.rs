@@ -228,6 +228,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
         {
             cursor = Some(c);
         }
+        overlay::render_intellisense(buf, editor, app, &pal);
     }
     if compact && app.show_sidebar {
         let w = body.width.saturating_sub(6).clamp(20.min(body.width), 40);
@@ -1201,6 +1202,15 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
             };
             segs.push(Seg::new(lang, SegTone::Setting, 8).click(Command::SelectLanguage));
         }
+    }
+    let (errors, warnings) = app.lsp.error_warning_counts();
+    if errors + warnings > 0 {
+        segs.push(
+            Seg::new(format!("✖ {errors} ⚠ {warnings}"), SegTone::Alert, 9)
+                .click(Command::Problems),
+        );
+    } else if !app.lsp.status.is_empty() && !compact {
+        segs.push(Seg::new(app.lsp.status.clone(), SegTone::Setting, 2));
     }
     segs.push(
         Seg::new(format!("◐ {}", app.theme.name), SegTone::Setting, 2)

@@ -2,6 +2,10 @@
 
 Three features sharing one principle: cheap, checkable local analysis — never change code without user approval.
 
+> When a language server is installed, completion, hover, diagnostics,
+> navigation, rename and formatting come from it (LSP), with everything
+> below as the silent fallback. See [intellisense.md](intellisense.md).
+
 ## Context Menu (`Ctrl+Shift+Space`)
 
 Opens for the symbol under caret; type to filter, `Esc` to close.

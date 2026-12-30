@@ -886,6 +886,12 @@ pub struct EditorConfig {
     /// Force 24-bit color on/off; empty = detect from the terminal.
     /// `TERMED_TRUECOLOR` forces it on at runtime.
     pub truecolor: Option<bool>,
+    /// Restore open files/cursors from the last session at startup.
+    pub restore_session: bool,
+    /// Save dirty files when the terminal loses focus.
+    pub autosave_on_focus_loss: bool,
+    /// Lines scrolled per mouse-wheel notch.
+    pub mouse_wheel_lines: u16,
 }
 
 impl Default for EditorConfig {
@@ -904,6 +910,9 @@ impl Default for EditorConfig {
             nerd_font: false,
             mobile: false,
             truecolor: None,
+            restore_session: true,
+            autosave_on_focus_loss: false,
+            mouse_wheel_lines: 3,
         }
     }
 }
@@ -948,6 +957,74 @@ impl Default for AutofixConfig {
     }
 }
 
+/// LSP IntelliSense behaviour. Every value is editable in Settings;
+/// missing language servers fall back silently to the built-in
+/// regex code intelligence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntellisenseConfig {
+    pub enabled: bool,
+    /// Per-language server command overrides, e.g.
+    /// `{"rust": "rust-analyzer", "python": "pylsp"}`. Empty command
+    /// disables that language's server.
+    pub servers: std::collections::BTreeMap<String, String>,
+    pub completion_auto_trigger: bool,
+    /// Characters that open completion while typing.
+    pub completion_trigger_chars: String,
+    pub completion_max_items: usize,
+    pub completion_snippets: bool,
+    pub hover: bool,
+    pub diagnostics: bool,
+    pub diagnostics_underline: bool,
+    pub diagnostics_gutter: bool,
+    pub inlay_hints: bool,
+    pub semantic_tokens: bool,
+    pub signature_help: bool,
+    pub format_on_save: bool,
+    /// rust-analyzer: enable all Cargo features.
+    pub rust_all_features: bool,
+    /// rust-analyzer: explicit Cargo features (comma-separated in UI).
+    pub rust_features: Vec<String>,
+    /// rust-analyzer check command: `clippy`, `check` or `none`.
+    pub rust_check: String,
+    pub rust_proc_macro: bool,
+    pub rust_autoimport: bool,
+    pub rust_postfix: bool,
+    /// Built-in Cargo.toml dependency/version/feature completion.
+    pub cargo_completion: bool,
+    /// crates.io sparse-index cache lifetime in hours.
+    pub cargo_index_ttl_hours: u64,
+}
+
+impl Default for IntellisenseConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            servers: std::collections::BTreeMap::new(),
+            completion_auto_trigger: true,
+            completion_trigger_chars: ".:".into(),
+            completion_max_items: 100,
+            completion_snippets: true,
+            hover: true,
+            diagnostics: true,
+            diagnostics_underline: true,
+            diagnostics_gutter: true,
+            inlay_hints: true,
+            semantic_tokens: true,
+            signature_help: true,
+            format_on_save: false,
+            rust_all_features: false,
+            rust_features: Vec::new(),
+            rust_check: "clippy".into(),
+            rust_proc_macro: true,
+            rust_autoimport: true,
+            rust_postfix: true,
+            cargo_completion: true,
+            cargo_index_ttl_hours: 24,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -958,6 +1035,7 @@ pub struct Preferences {
     pub sub_agents: Vec<SubAgentConfig>,
     pub disabled_skills: Vec<String>,
     pub autofix: AutofixConfig,
+    pub intellisense: IntellisenseConfig,
     /// AG-UI streaming server port, started at launch when set.
     /// `--agui-port` / `TERMED_AGUI_PORT` override; empty = off.
     pub agui_port: Option<u16>,
@@ -989,6 +1067,7 @@ impl Default for Preferences {
             sub_agents: vec![worker, reviewer, tester, coordinator],
             disabled_skills: Vec::new(),
             autofix: AutofixConfig::default(),
+            intellisense: IntellisenseConfig::default(),
             agui_port: None,
         }
     }
@@ -1058,6 +1137,9 @@ impl Preferences {
         if !self.editor.theme.is_empty() && crate::theme::load(&self.editor.theme).is_none() {
             bail!("Unknown color theme");
         }
+        if !(1..=20).contains(&self.editor.mouse_wheel_lines) {
+            bail!("Editor mouse_wheel_lines must be between 1 and 20");
+        }
         if !(1.0..=4.0).contains(&self.editor.dpi_scale) {
             bail!("Editor dpi_scale must be between 1.0 and 4.0");
         }
@@ -1074,6 +1156,18 @@ impl Preferences {
             && crate::graphics::parse_cell_pixels(&self.editor.cell_pixels).is_none()
         {
             bail!("Editor cell_pixels must look like 10x20 (each side 1–128)");
+        }
+        if !(1..=1000).contains(&self.intellisense.completion_max_items) {
+            bail!("IntelliSense completion_max_items must be 1–1000");
+        }
+        if !matches!(
+            self.intellisense.rust_check.trim().to_ascii_lowercase().as_str(),
+            "clippy" | "check" | "none"
+        ) {
+            bail!("IntelliSense rust_check must be clippy, check or none");
+        }
+        if self.intellisense.cargo_index_ttl_hours > 24 * 365 {
+            bail!("IntelliSense cargo_index_ttl_hours is too large");
         }
         if self.autofix.max_file_bytes == 0 || self.autofix.max_proposals == 0 {
             bail!("Unattended-fix file-size and proposal budgets must be at least 1");

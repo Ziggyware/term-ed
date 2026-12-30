@@ -31,6 +31,54 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     let render_ws = app.settings.whitespace;
     let compact = app.compact;
     let wrap = app.word_wrap();
+    // IntelliSense overlays for the active file (cloned so the editor
+    // borrow below stays simple; diagnostics are small).
+    let intel_path = app.editor().and_then(|e| e.doc.path.clone());
+    // Only the visible window (plus slack for wrapped rows): a file with
+    // 10k diagnostics must not make every frame scan/clone all of them.
+    let (view_first, view_last) = app
+        .editor()
+        .map(|e| {
+            (
+                e.scroll_line.saturating_sub(2),
+                e.scroll_line + area.height as usize * 2 + 2,
+            )
+        })
+        .unwrap_or((0, usize::MAX));
+    let intel_diags: Vec<crate::lsp::Diagnostic> = intel_path
+        .as_ref()
+        .map(|p| {
+            app.lsp
+                .diagnostics_for(p)
+                .iter()
+                .filter(|d| d.end_line >= view_first && d.line <= view_last)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let intel_inlay: Vec<(usize, usize, String)> = intel_path
+        .as_ref()
+        .and_then(|p| app.lsp.inlay.get(p))
+        .map(|hints| {
+            hints
+                .iter()
+                .filter(|(line, _, _)| *line >= view_first && *line <= view_last)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let intel_semantic: Vec<crate::intellisense::SemanticToken> = intel_path
+        .as_ref()
+        .and_then(|p| app.lsp.semantic.get(p))
+        .map(|tokens| {
+            tokens
+                .iter()
+                .filter(|t| t.line >= view_first && t.line <= view_last)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let intel_cfg = app.preferences.intellisense.clone();
     let bg = pal.bg;
     let e = app.editors.get_mut(app.active)?;
 
@@ -212,6 +260,110 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         };
         let origin = seg.dstart + e.scroll_col;
         draw_line(buf, text, y, line_text, seg, origin, tab, &ctx);
+
+        // IntelliSense: semantic-token foregrounds layered over syntax,
+        // diagnostic underlines, gutter signs and inlay hints.
+        if intel_cfg.semantic_tokens {
+            for token in intel_semantic.iter().filter(|t| t.line == line) {
+                let color = match token.token_type {
+                    0 | 8 => pal.accent,        // namespace / interface-ish
+                    1..=7 => pal.warning,       // types
+                    12 | 13 => pal.success,     // function / method
+                    14 => pal.error,            // macro
+                    15 => pal.accent,           // keyword
+                    20 => pal.warning,          // number
+                    _ => continue,
+                };
+                for dc in token.col..token.col + token.len {
+                    let display = crate::editor::display_col(line_text, dc, tab);
+                    if display < origin {
+                        continue;
+                    }
+                    let x = text.x as usize + seg.indent + display - origin;
+                    if x < text.right() as usize
+                        && let Some(cell) = buf.cell_mut((x as u16, y))
+                    {
+                        cell.set_fg(color);
+                    }
+                }
+            }
+        }
+        if intel_cfg.diagnostics {
+            let worst = intel_diags
+                .iter()
+                .filter(|d| d.line <= line && line <= d.end_line)
+                .map(|d| d.severity)
+                .min();
+            if intel_cfg.diagnostics_gutter
+                && k == 0
+                && let Some(severity) = worst
+            {
+                let (sym, color) = match severity {
+                    1 => ("✖", pal.error),
+                    2 => ("⚠", pal.warning),
+                    _ => ("ℹ", pal.accent),
+                };
+                put(buf, marker_x, y, sym, Style::default().fg(color), gutter.right());
+            }
+            if intel_cfg.diagnostics_underline {
+                for diag in intel_diags
+                    .iter()
+                    .filter(|d| d.line <= line && line <= d.end_line)
+                {
+                    let color = match diag.severity {
+                        1 => pal.error,
+                        2 => pal.warning,
+                        _ => pal.accent,
+                    };
+                    let from = if diag.line == line { diag.col } else { 0 };
+                    let to = if diag.end_line == line {
+                        diag.end_col.max(from + 1)
+                    } else {
+                        line_text.chars().count()
+                    };
+                    for dc in from..to {
+                        let display = crate::editor::display_col(line_text, dc, tab);
+                        if display < origin {
+                            continue;
+                        }
+                        let x = text.x as usize + seg.indent + display - origin;
+                        if x < text.right() as usize
+                            && let Some(cell) = buf.cell_mut((x as u16, y))
+                        {
+                            cell.set_fg(color);
+                            cell.set_style(
+                                Style::default()
+                                    .fg(color)
+                                    .add_modifier(Modifier::UNDERLINED),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if intel_cfg.inlay_hints && last {
+            let hints: Vec<&str> = intel_inlay
+                .iter()
+                .filter(|(l, _, _)| *l == line)
+                .map(|(_, _, label)| label.as_str())
+                .collect();
+            if !hints.is_empty() {
+                let eol = crate::editor::display_col(line_text, line_text.chars().count(), tab);
+                if eol >= origin {
+                    let x = text.x as usize + seg.indent + eol - origin + 2;
+                    if x < text.right() as usize {
+                        put(
+                            buf,
+                            x as u16,
+                            y,
+                            &hints.join(" "),
+                            Style::default().fg(pal.popup_dim).bg(line_bg),
+                            text.right(),
+                        );
+                    }
+                }
+            }
+        }
 
         // Box selection past the end of a short line (virtual space), and the
         // column of carets for a zero-width box.

@@ -89,6 +89,22 @@ pub enum Command {
     // Semantic search and unattended maintenance.
     FindRelated,
     ReviewCode,
+    // LSP IntelliSense.
+    Completion,
+    Hover,
+    SignatureHelp,
+    CodeActions,
+    FormatDocument,
+    DocumentSymbols,
+    WorkspaceSymbols,
+    Problems,
+    NextDiagnostic,
+    PrevDiagnostic,
+    GotoTypeDefinition,
+    GotoImplementation,
+    ReopenClosedTab,
+    SetupCheck,
+    ModelManager,
 }
 
 pub struct CommandInfo {
@@ -179,6 +195,21 @@ cmds! {
     CopySymbolPath, "Edit: Copy File:Line of Symbol", "";
     FindRelated, "Search: Find Related Code", "Ctrl+Alt+F";
     ReviewCode, "Agent: Review the Project for Obvious Bugs", "";
+    Completion, "IntelliSense: Trigger Completion", "Ctrl+Space";
+    Hover, "IntelliSense: Show Hover", "Ctrl+K Ctrl+I";
+    SignatureHelp, "IntelliSense: Signature Help", "";
+    CodeActions, "IntelliSense: Quick Fix / Code Actions", "Ctrl+.";
+    FormatDocument, "IntelliSense: Format Document", "Shift+Alt+F";
+    DocumentSymbols, "IntelliSense: Document Symbols", "Ctrl+Shift+O";
+    WorkspaceSymbols, "IntelliSense: Workspace Symbols", "Ctrl+T";
+    Problems, "IntelliSense: Problems", "Ctrl+Shift+M";
+    NextDiagnostic, "IntelliSense: Next Problem", "Alt+F8";
+    PrevDiagnostic, "IntelliSense: Previous Problem", "Shift+Alt+F8";
+    GotoTypeDefinition, "Go: Go to Type Definition", "";
+    GotoImplementation, "Go: Go to Implementation", "";
+    ReopenClosedTab, "File: Reopen Closed Tab", "Ctrl+Shift+T";
+    SetupCheck, "Help: Setup Check (Python, Models, Servers)", "";
+    ModelManager, "AI: Model Manager", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

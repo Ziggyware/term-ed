@@ -46,6 +46,16 @@ Full runtime reference: [local-inference.md](local-inference.md).
 
 ## Everything is configurable in the app
 
+Enum-like settings (provider, backend, command policy, ONNX precision /
+graph optimization / embedding pooling, execution providers and toolkit
+groups as checklists, theme, image protocol, Rust check command,
+tri-state editor options) open a **dropdown** — arrows + Enter, Esc to
+go back, type to filter; the current value is marked and each option
+explains itself. Every other row's description states what it does, its
+**default**, and for numbers the valid range (↑↓ steps the value in the
+edit popup, clamped to the range). Lists show an example; optional
+values say what empty means.
+
 Every persisted configuration value is viewable and editable inside
 termed — no settings-JSON, CLI or environment edit is required:
 

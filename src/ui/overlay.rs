@@ -108,6 +108,8 @@ pub fn render_palette(
             | PaletteMode::PluginCommands
             | PaletteMode::ConfirmRemoveSkill
             | PaletteMode::ConfirmRemoveSubAgent
+            | PaletteMode::LspList
+            | PaletteMode::OptionPicker
     );
     let footer_h = if managed { 3 } else { 0 };
     // Phones: edge-to-edge sheet just under the title bar.
@@ -166,6 +168,13 @@ pub fn render_palette(
         PaletteMode::Inspect => "Symbol Inspection",
         PaletteMode::Backends => "Backends & Services",
         PaletteMode::Review => "Unattended Review · nothing applied",
+        PaletteMode::LspList => "IntelliSense",
+        PaletteMode::OptionPicker => app
+            .management
+            .picker
+            .as_ref()
+            .map(|p| p.title.as_str())
+            .unwrap_or("Choose"),
     };
     panel(buf, r, pal.accent, pal.popup_bg, Some(title));
 
@@ -187,6 +196,8 @@ pub fn render_palette(
         PaletteMode::Inspect => ("?", "Enter to close"),
         PaletteMode::Backends => ("⚙", "Enter to change · Esc to close"),
         PaletteMode::Review => ("!", "Enter to open · every change needs approval"),
+        PaletteMode::LspList => ("✦", "Filter · Enter to select · Esc to close"),
+        PaletteMode::OptionPicker => ("▾", "↑↓ choose · Enter select · Esc back"),
         _ => ("⚙", "Filter options · ↑↓ · Enter to select · Esc to close"),
     };
     let iy = r.y + 1;
@@ -989,5 +1000,141 @@ pub fn render_toasts(buf: &mut Buffer, area: Rect, app: &App, top: bool) {
             fgbg(pal.popup_fg, pal.popup_bg),
             r.right() - 1,
         );
+    }
+}
+
+/// Completion / hover / signature popups anchored near the caret.
+pub fn render_intellisense(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::Palette) {
+    let Some(editor) = app.editor() else { return };
+    let (line, col) = editor.cursor();
+    let text_area = app.layout.text;
+    if text_area.width < 10 || text_area.height < 4 {
+        return;
+    }
+    // Caret screen position, approximately (visual row via editor).
+    let (row, x) = editor.visual_x(line, col);
+    let caret_y = text_area.y + (row.saturating_sub(editor.scroll_line)) as u16;
+    let caret_x = text_area.x + x.saturating_sub(editor.scroll_col) as u16;
+    if let Some(state) = &app.lsp.completion {
+        let rows = state.filtered.len().min(10) as u16;
+        if rows == 0 {
+            return;
+        }
+        let w = 56u16.min(area.width.saturating_sub(2));
+        let detail_h = if state
+            .filtered
+            .get(state.selected)
+            .and_then(|&i| state.items.get(i))
+            .is_some_and(|item| !item.detail.is_empty() || !item.documentation.is_empty())
+        {
+            3
+        } else {
+            0
+        };
+        let h = rows + detail_h + 2;
+        let px = caret_x.min(area.right().saturating_sub(w + 1));
+        let py = if caret_y + 1 + h < area.bottom() {
+            caret_y + 1
+        } else {
+            caret_y.saturating_sub(h)
+        };
+        let rect = Rect::new(px, py, w, h.min(area.height));
+        panel(buf, rect, pal.accent, pal.popup_bg, Some("Completion"));
+        let start = state
+            .selected
+            .saturating_sub((rows as usize).saturating_sub(1));
+        for (row, &index) in state
+            .filtered
+            .iter()
+            .skip(start)
+            .take(rows as usize)
+            .enumerate()
+        {
+            let item = &state.items[index];
+            let y = rect.y + 1 + row as u16;
+            let selected = start + row == state.selected;
+            let bg = if selected { pal.popup_selected } else { pal.popup_bg };
+            fill(buf, Rect::new(rect.x + 1, y, rect.width - 2, 1), bg);
+            let kind = crate::lsp::completion_kind_label(item.kind);
+            let label = format!("{}  {}", item.label, kind);
+            put(
+                buf,
+                rect.x + 2,
+                y,
+                &label,
+                fgbg(pal.popup_fg, bg),
+                rect.right() - 1,
+            );
+            if !item.detail.is_empty() {
+                let detail = ellipsize(&item.detail, 24);
+                let dx = rect.right().saturating_sub(width(&detail) + 2);
+                put(buf, dx, y, &detail, fgbg(pal.popup_dim, bg), rect.right() - 1);
+            }
+        }
+        if detail_h > 0
+            && let Some(&index) = state.filtered.get(state.selected)
+            && let Some(item) = state.items.get(index)
+        {
+            let y = rect.y + 1 + rows;
+            let text = if item.documentation.is_empty() {
+                item.detail.clone()
+            } else {
+                format!("{} — {}", item.detail, item.documentation)
+            };
+            for (i, wrapped) in wrap_text(&text, (rect.width - 4) as usize)
+                .into_iter()
+                .take(detail_h as usize)
+                .enumerate()
+            {
+                put(
+                    buf,
+                    rect.x + 2,
+                    y + i as u16,
+                    &wrapped,
+                    fgbg(pal.popup_dim, pal.popup_bg),
+                    rect.right() - 1,
+                );
+            }
+        }
+        return;
+    }
+    if let Some(signature) = &app.lsp.signature {
+        let w = (width(signature) + 4).min(area.width.saturating_sub(2)).max(12);
+        let rect = Rect::new(
+            caret_x.min(area.right().saturating_sub(w + 1)),
+            caret_y.saturating_sub(1).max(area.y),
+            w,
+            1,
+        );
+        fill(buf, rect, pal.popup_bg);
+        put(buf, rect.x + 1, rect.y, signature, fgbg(pal.popup_fg, pal.popup_bg), rect.right() - 1);
+        return;
+    }
+    if let Some(hover) = &app.lsp.hover {
+        let lines = wrap_text(&hover.text, 64);
+        let h = (lines.len().min(12) + 2) as u16;
+        let w = 68u16.min(area.width.saturating_sub(2));
+        let py = if caret_y + 1 + h < area.bottom() {
+            caret_y + 1
+        } else {
+            caret_y.saturating_sub(h)
+        };
+        let rect = Rect::new(
+            caret_x.min(area.right().saturating_sub(w + 1)),
+            py,
+            w,
+            h.min(area.height),
+        );
+        panel(buf, rect, pal.accent, pal.popup_bg, Some("Hover"));
+        for (i, wrapped) in lines.into_iter().take(12).enumerate() {
+            put(
+                buf,
+                rect.x + 2,
+                rect.y + 1 + i as u16,
+                &wrapped,
+                fgbg(pal.popup_fg, pal.popup_bg),
+                rect.right() - 1,
+            );
+        }
     }
 }

@@ -23,6 +23,26 @@ pub struct Management {
     /// The latest unattended-agent review, kept so accepting a row can apply
     /// the exact proposal it was generated from.
     pub review: crate::autofix::Report,
+    /// Open settings dropdown, if any.
+    pub picker: Option<PickerState>,
+}
+
+/// One Backends & Services row. Label, value, description and action id
+/// live in a single struct so the rendered description and the dispatched
+/// action can never drift apart by position.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BackendRowId {
+    Back,
+    Jev,
+    Mcp,
+    Embeddings,
+    Unattended,
+}
+
+pub struct BackendRow {
+    pub id: BackendRowId,
+    pub label: String,
+    pub description: String,
 }
 
 #[derive(Clone)]
@@ -278,6 +298,31 @@ pub(crate) enum GlobalField {
     AutofixMaxFileBytes,
     AutofixMaxProposals,
     AguiPort,
+    IntelEnabled,
+    IntelServers,
+    IntelCompletionAuto,
+    IntelTriggerChars,
+    IntelMaxItems,
+    IntelSnippets,
+    IntelHover,
+    IntelDiagnostics,
+    IntelDiagUnderline,
+    IntelDiagGutter,
+    IntelInlayHints,
+    IntelSemanticTokens,
+    IntelSignatureHelp,
+    IntelFormatOnSave,
+    IntelRustAllFeatures,
+    IntelRustFeatures,
+    IntelRustCheck,
+    IntelRustProcMacro,
+    IntelRustAutoimport,
+    IntelRustPostfix,
+    IntelCargoCompletion,
+    IntelCargoTtl,
+    RestoreSession,
+    AutosaveFocusLoss,
+    MouseWheelLines,
 }
 
 const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
@@ -318,6 +363,31 @@ const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         "autofix.max_proposals",
     ),
     (GlobalField::AguiPort, "AG-UI server port", "agui_port"),
+    (GlobalField::IntelEnabled, "IntelliSense (LSP)", "intellisense.enabled"),
+    (GlobalField::IntelServers, "IntelliSense server commands", "intellisense.servers"),
+    (GlobalField::IntelCompletionAuto, "Completion: auto-trigger", "intellisense.completion_auto_trigger"),
+    (GlobalField::IntelTriggerChars, "Completion trigger characters", "intellisense.completion_trigger_chars"),
+    (GlobalField::IntelMaxItems, "Completion max items", "intellisense.completion_max_items"),
+    (GlobalField::IntelSnippets, "Completion snippets", "intellisense.completion_snippets"),
+    (GlobalField::IntelHover, "Hover documentation", "intellisense.hover"),
+    (GlobalField::IntelDiagnostics, "Diagnostics", "intellisense.diagnostics"),
+    (GlobalField::IntelDiagUnderline, "Diagnostics underline", "intellisense.diagnostics_underline"),
+    (GlobalField::IntelDiagGutter, "Diagnostics gutter signs", "intellisense.diagnostics_gutter"),
+    (GlobalField::IntelInlayHints, "Inlay hints", "intellisense.inlay_hints"),
+    (GlobalField::IntelSemanticTokens, "Semantic tokens", "intellisense.semantic_tokens"),
+    (GlobalField::IntelSignatureHelp, "Signature help", "intellisense.signature_help"),
+    (GlobalField::IntelFormatOnSave, "Format on save", "intellisense.format_on_save"),
+    (GlobalField::IntelRustAllFeatures, "Rust: all Cargo features", "intellisense.rust_all_features"),
+    (GlobalField::IntelRustFeatures, "Rust: Cargo features", "intellisense.rust_features"),
+    (GlobalField::IntelRustCheck, "Rust: check command", "intellisense.rust_check"),
+    (GlobalField::IntelRustProcMacro, "Rust: proc macros", "intellisense.rust_proc_macro"),
+    (GlobalField::IntelRustAutoimport, "Rust: completion auto-import", "intellisense.rust_autoimport"),
+    (GlobalField::IntelRustPostfix, "Rust: postfix completion", "intellisense.rust_postfix"),
+    (GlobalField::IntelCargoCompletion, "Cargo.toml completion", "intellisense.cargo_completion"),
+    (GlobalField::IntelCargoTtl, "Cargo index cache TTL (hours)", "intellisense.cargo_index_ttl_hours"),
+    (GlobalField::RestoreSession, "Restore last session", "editor.restore_session"),
+    (GlobalField::AutosaveFocusLoss, "Autosave on focus loss", "editor.autosave_on_focus_loss"),
+    (GlobalField::MouseWheelLines, "Mouse wheel lines", "editor.mouse_wheel_lines"),
 ];
 
 /// Settings-JSON leaf paths with no in-app editor, each with the reason.
@@ -382,6 +452,37 @@ fn global_value(field: GlobalField, prefs: &Preferences) -> String {
             .agui_port
             .map(|v| v.to_string())
             .unwrap_or_default(),
+        GlobalField::IntelEnabled => on(prefs.intellisense.enabled).into(),
+        GlobalField::IntelServers => prefs
+            .intellisense
+            .servers
+            .iter()
+            .map(|(lang, cmd)| format!("{lang}={cmd}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+        GlobalField::IntelCompletionAuto => on(prefs.intellisense.completion_auto_trigger).into(),
+        GlobalField::IntelTriggerChars => prefs.intellisense.completion_trigger_chars.clone(),
+        GlobalField::IntelMaxItems => prefs.intellisense.completion_max_items.to_string(),
+        GlobalField::IntelSnippets => on(prefs.intellisense.completion_snippets).into(),
+        GlobalField::IntelHover => on(prefs.intellisense.hover).into(),
+        GlobalField::IntelDiagnostics => on(prefs.intellisense.diagnostics).into(),
+        GlobalField::IntelDiagUnderline => on(prefs.intellisense.diagnostics_underline).into(),
+        GlobalField::IntelDiagGutter => on(prefs.intellisense.diagnostics_gutter).into(),
+        GlobalField::IntelInlayHints => on(prefs.intellisense.inlay_hints).into(),
+        GlobalField::IntelSemanticTokens => on(prefs.intellisense.semantic_tokens).into(),
+        GlobalField::IntelSignatureHelp => on(prefs.intellisense.signature_help).into(),
+        GlobalField::IntelFormatOnSave => on(prefs.intellisense.format_on_save).into(),
+        GlobalField::IntelRustAllFeatures => on(prefs.intellisense.rust_all_features).into(),
+        GlobalField::IntelRustFeatures => prefs.intellisense.rust_features.join(", "),
+        GlobalField::IntelRustCheck => prefs.intellisense.rust_check.clone(),
+        GlobalField::IntelRustProcMacro => on(prefs.intellisense.rust_proc_macro).into(),
+        GlobalField::IntelRustAutoimport => on(prefs.intellisense.rust_autoimport).into(),
+        GlobalField::IntelRustPostfix => on(prefs.intellisense.rust_postfix).into(),
+        GlobalField::IntelCargoCompletion => on(prefs.intellisense.cargo_completion).into(),
+        GlobalField::IntelCargoTtl => prefs.intellisense.cargo_index_ttl_hours.to_string(),
+        GlobalField::RestoreSession => on(prefs.editor.restore_session).into(),
+        GlobalField::AutosaveFocusLoss => on(prefs.editor.autosave_on_focus_loss).into(),
+        GlobalField::MouseWheelLines => prefs.editor.mouse_wheel_lines.to_string(),
     }
 }
 
@@ -428,11 +529,55 @@ fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::AguiPort => {
             "AG-UI streaming server port, started at launch; empty = off. --agui-port / TERMED_AGUI_PORT override; changes apply next launch"
         }
+        GlobalField::IntelEnabled => "Language-server completion, hover, diagnostics and navigation; missing servers fall back silently",
+        GlobalField::IntelServers => "Per-language overrides like rust=rust-analyzer; python=pylsp — empty command disables that language",
+        GlobalField::IntelCompletionAuto => "Open completion while typing trigger characters (Ctrl+Space always works)",
+        GlobalField::IntelTriggerChars => "Characters that open completion, e.g. .: for Rust paths and methods",
+        GlobalField::IntelMaxItems => "Completion popup item cap, 1–1000",
+        GlobalField::IntelSnippets => "Expand snippet completions with Tab through placeholders",
+        GlobalField::IntelHover => "Hover popup (Ctrl+K Ctrl+I or mouse dwell)",
+        GlobalField::IntelDiagnostics => "Language-server diagnostics in the editor and problems list",
+        GlobalField::IntelDiagUnderline => "Underline diagnostic ranges in the editor",
+        GlobalField::IntelDiagGutter => "Error/warning signs in the gutter",
+        GlobalField::IntelInlayHints => "Inline type/parameter hints from the language server",
+        GlobalField::IntelSemanticTokens => "Semantic highlighting layered over syntax highlighting",
+        GlobalField::IntelSignatureHelp => "Parameter hints while typing a call",
+        GlobalField::IntelFormatOnSave => "Run the language server formatter before saving",
+        GlobalField::IntelRustAllFeatures => "rust-analyzer cargo.allFeatures",
+        GlobalField::IntelRustFeatures => "Comma-separated Cargo features for rust-analyzer",
+        GlobalField::IntelRustCheck => "clippy, check or none (rust-analyzer check on save)",
+        GlobalField::IntelRustProcMacro => "rust-analyzer procMacro.enable",
+        GlobalField::IntelRustAutoimport => "rust-analyzer completion.autoimport.enable",
+        GlobalField::IntelRustPostfix => "rust-analyzer completion.postfix.enable",
+        GlobalField::IntelCargoCompletion => "Built-in dependency name/version/feature completion in Cargo.toml",
+        GlobalField::IntelCargoTtl => "crates.io sparse-index cache lifetime in hours; offline uses the local registry cache",
+        GlobalField::RestoreSession => "Reopen the files and cursors from the last session at startup",
+        GlobalField::AutosaveFocusLoss => "Save dirty files when the terminal window loses focus",
+        GlobalField::MouseWheelLines => "Lines scrolled per mouse-wheel notch, e.g. 3",
+    }
+}
+
+fn tri_state(value: Option<bool>) -> String {
+    match value {
+        None => String::new(),
+        Some(true) => "on".into(),
+        Some(false) => "off".into(),
+    }
+}
+
+fn parse_tri_state(input: &str) -> Option<bool> {
+    match input.trim() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
     }
 }
 
 fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) -> Result<()> {
     match field {
+        GlobalField::WordWrap => prefs.editor.word_wrap = parse_tri_state(input),
+        GlobalField::Toolbar => prefs.editor.toolbar = parse_tri_state(input),
+        GlobalField::Truecolor => prefs.editor.truecolor = parse_tri_state(input),
         GlobalField::DpiScale => {
             prefs.editor.dpi_scale = input
                 .parse()
@@ -469,6 +614,34 @@ fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) ->
                         .map_err(|_| anyhow::anyhow!("Enter a port number, or empty for off"))?,
                 )
             }
+        }
+        GlobalField::IntelServers => {
+            let mut servers = std::collections::BTreeMap::new();
+            for part in input.split(';') {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                let (lang, cmd) = part
+                    .split_once('=')
+                    .ok_or_else(|| anyhow::anyhow!("Use language=command pairs separated by ';'"))?;
+                servers.insert(lang.trim().to_ascii_lowercase(), cmd.trim().to_string());
+            }
+            prefs.intellisense.servers = servers;
+        }
+        GlobalField::IntelTriggerChars => prefs.intellisense.completion_trigger_chars = input.into(),
+        GlobalField::IntelMaxItems => {
+            prefs.intellisense.completion_max_items = input.parse().map_err(|_| anyhow::anyhow!("Enter a number"))?
+        }
+        GlobalField::IntelRustFeatures => prefs.intellisense.rust_features = csv(input),
+        GlobalField::IntelRustCheck => prefs.intellisense.rust_check = input.trim().to_ascii_lowercase(),
+        GlobalField::MouseWheelLines => {
+            prefs.editor.mouse_wheel_lines = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter wheel lines from 1 to 20"))?
+        }
+        GlobalField::IntelCargoTtl => {
+            prefs.intellisense.cargo_index_ttl_hours = input.parse().map_err(|_| anyhow::anyhow!("Enter a number"))?
         }
         _ => bail!("This setting is a toggle"),
     }
@@ -975,7 +1148,7 @@ impl App {
                     } else {
                         v
                     };
-                    row(format!("{label}: {display}"), global_hint(field).into());
+                    row(format!("{label}: {display}"), global_field_hint(field));
                 }
                 row(
                     "Open User Settings JSON".into(),
@@ -1005,7 +1178,7 @@ impl App {
                         "← Settings"
                     }
                     .into(),
-                    String::new(),
+                    "Back to the previous menu".into(),
                 );
                 if sub {
                     row(
@@ -1042,7 +1215,7 @@ impl App {
                     } else {
                         v
                     };
-                    row(format!("{label}: {display}"), hint(field).into());
+                    row(format!("{label}: {display}"), field_hint(field));
                 }
                 if sub {
                     row("Delete Sub-agent…".into(), "Requires confirmation".into());
@@ -1070,7 +1243,7 @@ impl App {
                 }
             }
             PaletteMode::SubAgents => {
-                row("← Settings".into(), String::new());
+                row("← Settings".into(), "Back to the main Settings menu".into());
                 row(
                     "New Sub-agent…".into(),
                     "Add an isolated built-in specialist".into(),
@@ -1084,7 +1257,7 @@ impl App {
             }
             PaletteMode::Skills => {
                 self.reload_skills();
-                row("← Settings".into(), String::new());
+                row("← Settings".into(), "Back to the main Settings menu".into());
                 row(
                     "New Skill…".into(),
                     "Create .termed/skills/<id>/SKILL.md and edit it".into(),
@@ -1101,7 +1274,7 @@ impl App {
                 }
             }
             PaletteMode::SkillActions => {
-                row("← Skills".into(), String::new());
+                row("← Skills".into(), "Back to the Skills menu".into());
                 if let Some(skill) = self
                     .management
                     .skill
@@ -1139,7 +1312,7 @@ impl App {
                 }
             }
             PaletteMode::PluginActions => {
-                row("← Plugins".into(), String::new());
+                row("← Plugins".into(), "Back to the Plugins menu".into());
                 if let Some(p) = self
                     .management
                     .plugin
@@ -1161,7 +1334,7 @@ impl App {
                 }
             }
             PaletteMode::PluginCommands => {
-                row("← Plugin".into(), String::new());
+                row("← Plugin".into(), "Back to this plugin's actions".into());
                 if let Some(p) = self
                     .management
                     .plugin
@@ -1177,9 +1350,8 @@ impl App {
                 row("Delete".into(), "This cannot be undone".into());
             }
             PaletteMode::Backends => {
-                row("← Settings".into(), String::new());
-                for (label, value, hint) in self.backend_rows() {
-                    row(format!("{label}: {value}"), hint);
+                for backend in self.backend_rows() {
+                    row(backend.label, backend.description);
                 }
             }
             PaletteMode::Input
@@ -1194,59 +1366,74 @@ impl App {
 
     /// One row per backend service: label, current state, and what the user can
     /// do about it. Status is read live so the panel never shows a stale claim.
-    fn backend_rows(&self) -> Vec<(String, String, String)> {
-        let mut rows = Vec::new();
+    pub fn backend_rows(&self) -> Vec<BackendRow> {
+        let mut rows = vec![BackendRow {
+            id: BackendRowId::Back,
+            label: "← Settings".into(),
+            description: "Back to the main Settings menu".into(),
+        }];
 
-        // Jev typed decisions: which backend is actually answering.
+        // Jev typed decisions: which backend is actually answering. The
+        // endpoint shown is the effective one: env override, then the
+        // persisted setting, then the built-in default.
         let jev_key = std::env::var("TERMED_JEV_API_KEY")
             .ok()
             .filter(|k| !k.trim().is_empty())
             .is_some();
-        let jev_url = std::env::var("TERMED_JEV_URL").unwrap_or_else(|_| "default".into());
-        rows.push((
-            "Jev decisions".into(),
-            if jev_key {
-                format!("TypeSafe cloud ({jev_url})")
-            } else {
-                "local heuristic (offline)".into()
-            },
-            "Enter to edit the endpoint; the API key is environment-only (TERMED_JEV_API_KEY)"
-                .into(),
-        ));
+        let jev_url = std::env::var("TERMED_JEV_URL")
+            .ok()
+            .filter(|u| !u.trim().is_empty())
+            .or_else(|| {
+                (!self.preferences.agent.jev_url.trim().is_empty())
+                    .then(|| self.preferences.agent.jev_url.clone())
+            })
+            .unwrap_or_else(|| "default endpoint".into());
+        rows.push(BackendRow {
+            id: BackendRowId::Jev,
+            label: format!(
+                "Jev decisions: {}",
+                if jev_key {
+                    format!("TypeSafe cloud ({jev_url})")
+                } else {
+                    format!("local heuristic (offline), endpoint {jev_url}")
+                }
+            ),
+            description: "Typed decision service for command risk and approvals. Enter to edit the endpoint URL; the API key is environment-only (TERMED_JEV_API_KEY) and TERMED_JEV_URL overrides the saved endpoint".into(),
+        });
 
         // MCP: how many tools are exposed and whether the bridge is running.
         let tools = crate::mcp::standard_mcp_tools().len();
-        rows.push((
-            "MCP tools".into(),
-            format!(
-                "{tools} exposed · bridge {}",
+        rows.push(BackendRow {
+            id: BackendRowId::Mcp,
+            label: format!(
+                "MCP tools: {tools} exposed · bridge {}",
                 if self.automation.bridge.is_some() {
                     "connected"
                 } else {
                     "idle"
                 }
             ),
-            "Reload plugins and the tool bridge".into(),
-        ));
+            description: "Model Context Protocol tools exposed to external agents. Enter to reload plugins and refresh the tool bridge".into(),
+        });
 
         // Embeddings: semantic search needs an encoder model.
         let model = if self.preferences.agent.embedding_model.trim().is_empty() {
-            crate::embeddings::DEFAULT_EMBEDDING_MODEL.to_string()
+            format!("{} (default)", crate::embeddings::DEFAULT_EMBEDDING_MODEL)
         } else {
             self.preferences.agent.embedding_model.clone()
         };
-        rows.push((
-            "Embeddings".into(),
-            model,
-            "Enter to change the model, or a directory containing model.onnx".into(),
-        ));
+        rows.push(BackendRow {
+            id: BackendRowId::Embeddings,
+            label: format!("Embeddings: {model}"),
+            description: "Encoder model for semantic search and agent context retrieval. Enter to change it: a Hugging Face repo id or a directory containing model.onnx; empty restores the default".into(),
+        });
 
         // Unattended agent: off unless the user turns it on.
-        rows.push((
-            "Unattended fixes".into(),
-            self.autofix.describe(),
-            "Toggle background analysis; changes always need approval by default".into(),
-        ));
+        rows.push(BackendRow {
+            id: BackendRowId::Unattended,
+            label: format!("Unattended fixes: {}", self.autofix.describe()),
+            description: "Background analysis that proposes fixes for obvious problems. Enter to toggle; proposals always need approval unless high-confidence apply is enabled in Settings".into(),
+        });
 
         rows
     }
@@ -1277,20 +1464,53 @@ impl App {
             self.open_palette(PaletteMode::Themes);
             return Ok(());
         }
+        if let Some(options) = global_options(field) {
+            let current = match field {
+                GlobalField::WordWrap => tri_state(self.preferences.editor.word_wrap),
+                GlobalField::Toolbar => tri_state(self.preferences.editor.toolbar),
+                GlobalField::Truecolor => tri_state(self.preferences.editor.truecolor),
+                _ => global_value(field, &self.preferences),
+            };
+            self.open_picker(PickerState {
+                title: label.into(),
+                checked: vec![false; options.len()],
+                options,
+                multi: false,
+                current,
+                target: EditTarget::Global(field),
+                return_mode: PaletteMode::Settings,
+            });
+            return Ok(());
+        }
         let toggle = matches!(
             field,
             GlobalField::Minimap
                 | GlobalField::Whitespace
                 | GlobalField::IndentGuides
                 | GlobalField::LineNumbers
-                | GlobalField::WordWrap
-                | GlobalField::Toolbar
                 | GlobalField::NerdFont
                 | GlobalField::Mobile
-                | GlobalField::Truecolor
                 | GlobalField::SearchIgnoreBinary
                 | GlobalField::AutofixEnabled
                 | GlobalField::AutofixApplyHighConfidence
+                | GlobalField::IntelEnabled
+                | GlobalField::IntelCompletionAuto
+                | GlobalField::IntelSnippets
+                | GlobalField::IntelHover
+                | GlobalField::IntelDiagnostics
+                | GlobalField::IntelDiagUnderline
+                | GlobalField::IntelDiagGutter
+                | GlobalField::IntelInlayHints
+                | GlobalField::IntelSemanticTokens
+                | GlobalField::IntelSignatureHelp
+                | GlobalField::IntelFormatOnSave
+                | GlobalField::IntelRustAllFeatures
+                | GlobalField::IntelRustProcMacro
+                | GlobalField::IntelRustAutoimport
+                | GlobalField::IntelRustPostfix
+                | GlobalField::IntelCargoCompletion
+                | GlobalField::RestoreSession
+                | GlobalField::AutosaveFocusLoss
         );
         if toggle {
             let mut prefs = self.preferences.clone();
@@ -1318,13 +1538,31 @@ impl App {
                     prefs.autofix.apply_high_confidence =
                         !prefs.autofix.apply_high_confidence
                 }
+                GlobalField::IntelEnabled => prefs.intellisense.enabled = !prefs.intellisense.enabled,
+                GlobalField::IntelCompletionAuto => prefs.intellisense.completion_auto_trigger = !prefs.intellisense.completion_auto_trigger,
+                GlobalField::IntelSnippets => prefs.intellisense.completion_snippets = !prefs.intellisense.completion_snippets,
+                GlobalField::IntelHover => prefs.intellisense.hover = !prefs.intellisense.hover,
+                GlobalField::IntelDiagnostics => prefs.intellisense.diagnostics = !prefs.intellisense.diagnostics,
+                GlobalField::IntelDiagUnderline => prefs.intellisense.diagnostics_underline = !prefs.intellisense.diagnostics_underline,
+                GlobalField::IntelDiagGutter => prefs.intellisense.diagnostics_gutter = !prefs.intellisense.diagnostics_gutter,
+                GlobalField::IntelInlayHints => prefs.intellisense.inlay_hints = !prefs.intellisense.inlay_hints,
+                GlobalField::IntelSemanticTokens => prefs.intellisense.semantic_tokens = !prefs.intellisense.semantic_tokens,
+                GlobalField::IntelSignatureHelp => prefs.intellisense.signature_help = !prefs.intellisense.signature_help,
+                GlobalField::IntelFormatOnSave => prefs.intellisense.format_on_save = !prefs.intellisense.format_on_save,
+                GlobalField::IntelRustAllFeatures => prefs.intellisense.rust_all_features = !prefs.intellisense.rust_all_features,
+                GlobalField::IntelRustProcMacro => prefs.intellisense.rust_proc_macro = !prefs.intellisense.rust_proc_macro,
+                GlobalField::IntelRustAutoimport => prefs.intellisense.rust_autoimport = !prefs.intellisense.rust_autoimport,
+                GlobalField::IntelRustPostfix => prefs.intellisense.rust_postfix = !prefs.intellisense.rust_postfix,
+                GlobalField::IntelCargoCompletion => prefs.intellisense.cargo_completion = !prefs.intellisense.cargo_completion,
+                GlobalField::RestoreSession => prefs.editor.restore_session = !prefs.editor.restore_session,
+                GlobalField::AutosaveFocusLoss => prefs.editor.autosave_on_focus_loss = !prefs.editor.autosave_on_focus_loss,
                 _ => unreachable!("toggle set checked above"),
             }
             self.save_preferences(prefs)?;
             self.open_palette(PaletteMode::Settings);
         } else {
             let value = global_value(field, &self.preferences);
-            self.edit_value(EditTarget::Global(field), label, global_hint(field), value);
+            self.edit_value(EditTarget::Global(field), label, &global_field_hint(field), value);
         }
         Ok(())
     }
@@ -1342,6 +1580,47 @@ impl App {
 
     fn select_field(&mut self, field: Field, label: &str, sub: bool) -> Result<()> {
         let id = self.management.sub_agent.clone().unwrap_or_default();
+        if let Some(options) = field_options(field, &self.agent.available) {
+            let config = if sub {
+                self.preferences
+                    .sub_agents
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| &p.agent)
+                    .unwrap_or(&self.preferences.agent)
+            } else {
+                &self.preferences.agent
+            };
+            let current = value(field, config);
+            let multi = matches!(field_kind(field), FieldKind::MultiEnum);
+            let checked = options
+                .iter()
+                .map(|o| {
+                    current
+                        .split(',')
+                        .map(str::trim)
+                        .any(|v| v == o.value)
+                })
+                .collect();
+            self.open_picker(PickerState {
+                title: label.into(),
+                options,
+                multi,
+                checked,
+                current,
+                target: if sub {
+                    EditTarget::Sub(id, field)
+                } else {
+                    EditTarget::Main(field)
+                },
+                return_mode: if sub {
+                    PaletteMode::SubAgentSettings
+                } else {
+                    PaletteMode::AgentSettings
+                },
+            });
+            return Ok(());
+        }
         // Toggle fields mutate and save immediately; the rest only open a
         // text editor, so they read the live config and never pay for a
         // full Preferences clone.
@@ -1353,7 +1632,6 @@ impl App {
                 | Field::GeneratedTools
                 | Field::Toolkit
                 | Field::AutoContext
-                | Field::Commands
                 | Field::OnnxPrefixCache
                 | Field::OnnxAdminHacks
                 | Field::OnnxSharedMemoryIpc
@@ -1464,7 +1742,7 @@ impl App {
                     EditTarget::Main(field)
                 },
                 label,
-                hint(field),
+                &field_hint(field),
                 value,
             );
         }
@@ -1501,7 +1779,7 @@ impl App {
         }
         let result = self.management_action(mode, index, input);
         if let Err(e) = result {
-            self.toast(format!("{e:#}"), ToastKind::Error);
+            self.toast(crate::app::human_error(&e), ToastKind::Error);
             self.open_palette(mode);
         }
         if let (Some(index), Some(p)) = (index, self.palette.as_mut()) {
@@ -1662,23 +1940,26 @@ impl App {
                     self.save_preferences(prefs)?; self.open_palette(PaletteMode::SubAgents);
                 } else { self.open_palette(PaletteMode::SubAgentSettings); }
             }
-            PaletteMode::Backends => match i {
-                0 => self.open_palette(PaletteMode::Settings),
-                1 => self.edit_value(
+            PaletteMode::Backends => match self.backend_rows().get(i).map(|r| r.id) {
+                Some(BackendRowId::Back) => self.open_palette(PaletteMode::Settings),
+                Some(BackendRowId::Jev) => self.edit_value(
                     EditTarget::Main(Field::JevUrl),
                     "Jev endpoint",
                     hint(Field::JevUrl),
                     self.preferences.agent.jev_url.clone(),
                 ),
-                2 => self.reload_plugins_and_report(),
-                3 => self.edit_value(
+                Some(BackendRowId::Mcp) => {
+                    self.reload_plugins_and_report();
+                    self.open_palette(PaletteMode::Backends);
+                }
+                Some(BackendRowId::Embeddings) => self.edit_value(
                     EditTarget::EmbeddingModel,
                     "Embedding model",
                     "Hugging Face repo id or local directory; used for semantic search",
                     self.preferences.agent.embedding_model.clone(),
                 ),
-                4 => self.toggle_automation()?,
-                _ => {}
+                Some(BackendRowId::Unattended) => self.toggle_automation()?,
+                None => {}
             },
             PaletteMode::Input => self.accept_edit(input)?,
             _ => {}
@@ -1804,6 +2085,15 @@ fn field_input<'a>(field: Field, trimmed: &'a str, raw: &'a str) -> &'a str {
 fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
     match field {
         Field::Backend => a.backend = input.into(),
+        Field::Commands => {
+            a.commands = match input.trim() {
+                "ask" => CommandPolicy::Ask,
+                "deny" => CommandPolicy::Deny,
+                "risk_assessed" => CommandPolicy::RiskAssessed,
+                "allow" => CommandPolicy::Allow,
+                other => bail!("Unknown command policy {other}"),
+            }
+        }
         Field::Provider => a.set_provider(input)?,
         Field::MaxDepth => {
             a.max_agent_depth = input
@@ -1964,4 +2254,433 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
         _ => bail!("This setting is a toggle"),
     }
     Ok(())
+}
+
+// ============================================================ dropdowns
+// Every settings field is classified by kind; enum-like fields open a
+// selectable dropdown instead of asking the user to type a magic string.
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FieldKind {
+    Bool,
+    Enum,
+    MultiEnum,
+    Number { min: f64, max: f64, step: f64, float: bool },
+    Text,
+    CsvList,
+    OptionText,
+    OptionNumber,
+}
+
+#[derive(Clone)]
+pub struct PickerOption {
+    pub value: String,
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Clone)]
+pub struct PickerState {
+    pub title: String,
+    pub options: Vec<PickerOption>,
+    pub multi: bool,
+    pub checked: Vec<bool>,
+    pub current: String,
+    pub(crate) target: EditTarget,
+    pub return_mode: PaletteMode,
+}
+
+fn opt(value: &str, label: &str, description: &str) -> PickerOption {
+    PickerOption {
+        value: value.into(),
+        label: label.into(),
+        description: description.into(),
+    }
+}
+
+/// Dropdown options for an agent field, or `None` for free-form fields.
+/// Every string `validate()` restricts to a fixed set is listed here.
+fn field_options(field: Field, available: &[crate::agent::AgentSpec]) -> Option<Vec<PickerOption>> {
+    Some(match field {
+        Field::Backend => {
+            let mut options = vec![
+                opt("builtin", "builtin — termed's own agent", "In-process agent; provider/model configured below (default)"),
+                opt("auto", "auto — first available agent", "Use the first detected external ACP agent, else built-in"),
+                opt("custom", "custom — ACP command below", "Run the Custom ACP command as the agent"),
+            ];
+            for spec in available.iter().filter(|s| !s.builtin) {
+                options.push(opt(
+                    &spec.name,
+                    &format!("{} — detected ACP agent", spec.name),
+                    if spec.free { "Detected on this machine; free, no account" } else { "Detected on this machine; may need sign-in" },
+                ));
+            }
+            options
+        }
+        Field::Provider => vec![
+            opt("local", "local — on-device ONNX (default)", "Built-in local inference server; no key, no network"),
+            opt("custom", "custom — API endpoint below", "OpenAI-compatible endpoint from API base URL + key env var"),
+            opt("auto", "auto — inherit / detect", "Sub-agents inherit the parent provider; main agent detects"),
+            opt("onnx", "onnx — alias of local", "Same as local (legacy spelling)"),
+        ],
+        Field::Commands => vec![
+            opt("ask", "ask — approve each command (default)", "Permission card before any shell command runs"),
+            opt("risk_assessed", "risk_assessed — auto-allow low risk", "Jev/heuristic risk score decides; risky commands still ask"),
+            opt("deny", "deny — no shell commands", "The agent cannot run commands at all"),
+            opt("allow", "allow — never ask", "Run everything the risk policy does not block"),
+        ],
+        Field::OnnxPrecision => vec![
+            opt("auto", "auto (default)", "Pick from the model files present"),
+            opt("q4", "q4", "4-bit quantized weights; smallest, fastest on CPU"),
+            opt("q4f16", "q4f16", "4-bit weights, fp16 activations; good GPU default"),
+            opt("int8", "int8", "8-bit integer quantization"),
+            opt("q8", "q8", "8-bit quantized (dynamic)"),
+            opt("fp16", "fp16", "Half precision; GPU"),
+            opt("fp32", "fp32", "Full precision; largest and slowest"),
+        ],
+        Field::OnnxGraphOptimization => vec![
+            opt("all", "all (default)", "Every ONNX Runtime graph optimization"),
+            opt("extended", "extended", "Extended optimizations, no layout transforms"),
+            opt("basic", "basic", "Basic constant folding only"),
+            opt("disabled", "disabled", "No graph optimization (debugging)"),
+        ],
+        Field::EmbeddingPooling => vec![
+            opt("auto", "auto (default)", "From the model config (mean for BGE-style models)"),
+            opt("mean", "mean", "Average token embeddings"),
+            opt("cls", "cls", "Use the [CLS] token embedding"),
+            opt("last", "last", "Use the last token embedding"),
+        ],
+        Field::OnnxProviders => [
+            ("cuda", "NVIDIA CUDA GPU"),
+            ("directml", "DirectML (Windows GPU)"),
+            ("coreml", "Apple CoreML"),
+            ("migraphx", "AMD MIGraphX"),
+            ("rocm", "AMD ROCm"),
+            ("openvino", "Intel OpenVINO"),
+            ("qnn", "Qualcomm QNN NPU"),
+            ("xnnpack", "XNNPACK CPU kernels"),
+            ("cpu", "Plain CPU"),
+        ]
+        .iter()
+        .map(|(v, d)| opt(v, v, d))
+        .collect(),
+        Field::ToolkitGroups => crate::toolkit::group_ids()
+            .iter()
+            .map(|g| opt(g, g, "Toolkit tool group; none checked = all groups"))
+            .collect(),
+        _ => return None,
+    })
+}
+
+fn global_options(field: GlobalField) -> Option<Vec<PickerOption>> {
+    Some(match field {
+        GlobalField::ImageProtocol => vec![
+            opt("", "auto — detect (default)", "Detect from the terminal"),
+            opt("kitty", "kitty", "Kitty graphics protocol"),
+            opt("iterm2", "iterm2", "iTerm2 inline images"),
+            opt("quadrant", "quadrant", "Quadrant block characters (2x2 per cell)"),
+            opt("half-block", "half-block", "Half-block characters"),
+            opt("none", "none", "No image rendering"),
+        ],
+        GlobalField::IntelRustCheck => vec![
+            opt("clippy", "clippy (default)", "rust-analyzer runs cargo clippy on save"),
+            opt("check", "check", "rust-analyzer runs cargo check on save"),
+            opt("none", "none", "No check command on save"),
+        ],
+        GlobalField::WordWrap | GlobalField::Toolbar | GlobalField::Truecolor => vec![
+            opt("", "automatic (default)", "Decide from layout/terminal detection"),
+            opt("on", "on", "Always on"),
+            opt("off", "off", "Always off"),
+        ],
+        _ => return None,
+    })
+}
+
+/// Hint shown in the footer / edit popup: the field's own description
+/// plus its default and, for numbers, the valid range. Guaranteed to
+/// mention the default so no setting is a bare magic value.
+pub(crate) fn field_hint(field: Field) -> String {
+    let default = value(field, &AgentConfig::default());
+    let default = if default.is_empty() { "(empty)".into() } else { default };
+    let range = match field_kind(field) {
+        FieldKind::Number { min, max, .. } => format!(" Range {min}–{max}; ↑↓ steps."),
+        FieldKind::CsvList => " Comma-separated list, e.g. one, two.".into(),
+        FieldKind::OptionText | FieldKind::OptionNumber => " Empty = automatic/none.".into(),
+        FieldKind::Enum | FieldKind::MultiEnum => " Enter opens a dropdown.".into(),
+        _ => String::new(),
+    };
+    format!("{} Default: {default}.{range}", hint(field))
+}
+
+pub(crate) fn global_field_hint(field: GlobalField) -> String {
+    let default = global_value(field, &Preferences::default());
+    let default = if default.is_empty() { "(empty)".into() } else { default };
+    let range = match global_kind(field) {
+        FieldKind::Number { min, max, .. } => format!(" Range {min}–{max}; ↑↓ steps."),
+        FieldKind::CsvList => " Comma-separated list, e.g. one, two.".into(),
+        FieldKind::OptionText | FieldKind::OptionNumber => " Empty = automatic/none.".into(),
+        FieldKind::Enum | FieldKind::MultiEnum => " Enter opens a dropdown.".into(),
+        _ => String::new(),
+    };
+    format!("{} Default: {default}.{range}", global_hint(field))
+}
+
+/// Every registered field with its kind and composed hint, for tests and
+/// documentation. (label, config path, kind, hint)
+pub fn field_catalog() -> Vec<(&'static str, &'static str, FieldKind, String)> {
+    FIELDS
+        .iter()
+        .map(|&(field, label, path)| (label, path, field_kind(field), field_hint(field)))
+        .collect()
+}
+
+pub fn global_field_catalog() -> Vec<(&'static str, &'static str, FieldKind, String)> {
+    GLOBAL_FIELDS
+        .iter()
+        .map(|&(field, label, path)| (label, path, global_kind(field), global_field_hint(field)))
+        .collect()
+}
+
+impl App {
+    fn open_picker(&mut self, picker: PickerState) {
+        let current = picker
+            .options
+            .iter()
+            .position(|o| o.value == picker.current)
+            .unwrap_or(0);
+        self.management.picker = Some(picker);
+        self.open_palette(PaletteMode::OptionPicker);
+        if let Some(p) = &mut self.palette {
+            p.selected = current;
+        }
+    }
+
+    /// Accept a dropdown row. Multi-select toggles in place; the final
+    /// "Done" row (index == options.len()) applies the checked set.
+    pub(crate) fn picker_accept(&mut self, index: usize) {
+        let Some(mut picker) = self.management.picker.clone() else {
+            return;
+        };
+        if picker.multi && index < picker.options.len() {
+            picker.checked[index] = !picker.checked[index];
+            self.management.picker = Some(picker);
+            self.open_palette(PaletteMode::OptionPicker);
+            if let Some(p) = &mut self.palette {
+                p.selected = index;
+            }
+            return;
+        }
+        let value = if picker.multi {
+            picker
+                .options
+                .iter()
+                .zip(&picker.checked)
+                .filter(|(_, checked)| **checked)
+                .map(|(o, _)| o.value.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            match picker.options.get(index) {
+                Some(option) => option.value.clone(),
+                None => return,
+            }
+        };
+        self.management.picker = None;
+        self.management.edit = Some(Edit {
+            title: picker.title.clone(),
+            hint: String::new(),
+            value: value.clone(),
+            secret: false,
+            target: picker.target.clone(),
+        });
+        if let Err(e) = self.accept_edit(value) {
+            self.toast(crate::app::human_error(&e), ToastKind::Error);
+            self.open_palette(picker.return_mode);
+        }
+    }
+
+    pub(crate) fn picker_cancel(&mut self) {
+        if let Some(picker) = self.management.picker.take() {
+            self.open_palette(picker.return_mode);
+        } else {
+            self.palette = None;
+        }
+    }
+
+    /// ↑↓ stepping for numeric edit popups; returns true when handled.
+    pub(crate) fn step_numeric_edit(&mut self, up: bool) -> bool {
+        let Some(edit) = &self.management.edit else {
+            return false;
+        };
+        let kind = match &edit.target {
+            EditTarget::Main(field) | EditTarget::Sub(_, field) => field_kind(*field),
+            EditTarget::Global(field) => global_kind(*field),
+            _ => return false,
+        };
+        let FieldKind::Number { min, max, step, float } = kind else {
+            return false;
+        };
+        let Some(p) = &mut self.palette else {
+            return false;
+        };
+        let current: f64 = p.input.trim().parse().unwrap_or(min);
+        let next = (current + if up { step } else { -step }).clamp(min, max);
+        p.input = if float {
+            let text = format!("{next:.4}");
+            text.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            format!("{}", next.round() as i64)
+        };
+        p.cursor = p.input.chars().count();
+        p.input_selected = false;
+        true
+    }
+}
+fn field_kind(field: Field) -> FieldKind {
+    match field {
+        Field::Backend => FieldKind::Enum,
+        Field::Command => FieldKind::Text,
+        Field::Provider => FieldKind::Enum,
+        Field::Model => FieldKind::Text,
+        Field::Endpoint => FieldKind::Text,
+        Field::LocalEndpoint => FieldKind::Text,
+        Field::ApiKeyEnv => FieldKind::Text,
+        Field::Instructions => FieldKind::Text,
+        Field::MaxSteps => FieldKind::Number { min: 1.0, max: 10000.0, step: 10.0, float: false },
+        Field::ReadOnly => FieldKind::Bool,
+        Field::Commands => FieldKind::Enum,
+        Field::AutoAllowThreshold => FieldKind::Number { min: 0.0, max: 1.0, step: 0.05, float: true },
+        Field::BlockThreshold => FieldKind::Number { min: 0.0, max: 1.0, step: 0.05, float: true },
+        Field::ShellCommand => FieldKind::Text,
+        Field::PythonCommand => FieldKind::Text,
+        Field::JevUrl => FieldKind::Text,
+        Field::Plugins => FieldKind::Bool,
+        Field::AllowedPlugins => FieldKind::CsvList,
+        Field::DeniedPlugins => FieldKind::CsvList,
+        Field::Skills => FieldKind::CsvList,
+        Field::SubAgents => FieldKind::Bool,
+        Field::MaxDelegations => FieldKind::Number { min: 1.0, max: 64.0, step: 1.0, float: false },
+        Field::Timeout => FieldKind::Number { min: 10.0, max: 1800.0, step: 10.0, float: false },
+        Field::MaxDepth => FieldKind::Number { min: 1.0, max: 3.0, step: 1.0, float: false },
+        Field::Concurrency => FieldKind::Number { min: 1.0, max: 32.0, step: 1.0, float: false },
+        Field::StallTimeout => FieldKind::Number { min: 15.0, max: 600.0, step: 5.0, float: false },
+        Field::GeneratedTools => FieldKind::Bool,
+        Field::Toolkit => FieldKind::Bool,
+        Field::ToolkitGroups => FieldKind::MultiEnum,
+        Field::OutputTokens => FieldKind::Number { min: 256.0, max: 16384.0, step: 256.0, float: false },
+        Field::AutoContext => FieldKind::Bool,
+        Field::EmbeddingModel => FieldKind::Text,
+        Field::OnnxProviders => FieldKind::MultiEnum,
+        Field::OnnxDeviceId => FieldKind::OptionNumber,
+        Field::OnnxPrecision => FieldKind::Enum,
+        Field::OnnxThreads => FieldKind::Number { min: 0.0, max: 256.0, step: 1.0, float: false },
+        Field::OnnxInterThreads => FieldKind::Number { min: 0.0, max: 256.0, step: 1.0, float: false },
+        Field::OnnxGraphOptimization => FieldKind::Enum,
+        Field::OnnxOptimizedCache => FieldKind::Bool,
+        Field::OnnxEpContextCache => FieldKind::Bool,
+        Field::OnnxAllowSpinning => FieldKind::Bool,
+        Field::OnnxSpinDuration => FieldKind::Number { min: 0.0, max: 100000.0, step: 100.0, float: false },
+        Field::OnnxThreadAffinity => FieldKind::Text,
+        Field::OnnxMemoryPattern => FieldKind::Bool,
+        Field::OnnxCpuArena => FieldKind::Bool,
+        Field::OnnxDenormalAsZero => FieldKind::Bool,
+        Field::OnnxPrepacking => FieldKind::Bool,
+        Field::OnnxDeterministic => FieldKind::Bool,
+        Field::OnnxProfiling => FieldKind::Text,
+        Field::OnnxWarmup => FieldKind::Bool,
+        Field::OnnxContext => FieldKind::Number { min: 0.0, max: 1048576.0, step: 1024.0, float: false },
+        Field::OnnxChunkedPrefill => FieldKind::Number { min: 0.0, max: 65536.0, step: 128.0, float: false },
+        Field::OnnxPrefixCache => FieldKind::Bool,
+        Field::OnnxPrefixCacheEntries => FieldKind::Number { min: 0.0, max: 1024.0, step: 1.0, float: false },
+        Field::OnnxPrefixCacheMb => FieldKind::Number { min: 0.0, max: 65536.0, step: 16.0, float: false },
+        Field::OnnxTemperature => FieldKind::Number { min: 0.0, max: 2.0, step: 0.1, float: true },
+        Field::OnnxTopP => FieldKind::Number { min: 0.0, max: 1.0, step: 0.05, float: true },
+        Field::OnnxTopK => FieldKind::Number { min: 0.0, max: 100000.0, step: 1.0, float: false },
+        Field::OnnxMinP => FieldKind::Number { min: 0.0, max: 1.0, step: 0.05, float: true },
+        Field::OnnxRepetitionPenalty => FieldKind::Number { min: 0.5, max: 2.0, step: 0.05, float: true },
+        Field::OnnxFrequencyPenalty => FieldKind::Number { min: -2.0, max: 2.0, step: 0.1, float: true },
+        Field::OnnxPresencePenalty => FieldKind::Number { min: -2.0, max: 2.0, step: 0.1, float: true },
+        Field::OnnxSeed => FieldKind::OptionNumber,
+        Field::OnnxDraftModel => FieldKind::Text,
+        Field::OnnxSpeculativeTokens => FieldKind::Number { min: 0.0, max: 32.0, step: 1.0, float: false },
+        Field::EmbeddingPooling => FieldKind::Enum,
+        Field::EmbeddingQueryPrefix => FieldKind::OptionText,
+        Field::EmbeddingPassagePrefix => FieldKind::OptionText,
+        Field::EmbeddingDimensions => FieldKind::Number { min: 0.0, max: 8192.0, step: 64.0, float: false },
+        Field::EmbeddingBatchTokens => FieldKind::Number { min: 128.0, max: 1048576.0, step: 1024.0, float: false },
+        Field::EmbeddingMaxLength => FieldKind::Number { min: 16.0, max: 8192.0, step: 64.0, float: false },
+        Field::RerankModel => FieldKind::Text,
+        Field::OnnxAdminHacks => FieldKind::Bool,
+        Field::OnnxLockWeights => FieldKind::Bool,
+        Field::OnnxLargePages => FieldKind::Bool,
+        Field::OnnxMmapWeights => FieldKind::Bool,
+        Field::OnnxSharedMemoryIpc => FieldKind::Bool,
+        Field::OnnxPCorePinning => FieldKind::Bool,
+        Field::OnnxPriorityBoost => FieldKind::Bool,
+        Field::OnnxTimerResolution => FieldKind::Number { min: 0.0, max: 15.0, step: 1.0, float: false },
+        Field::OnnxNumaAware => FieldKind::Bool,
+        Field::OnnxGpuPinnedMemory => FieldKind::Bool,
+        Field::OnnxPrefetch => FieldKind::Bool,
+        Field::OnnxProtectIndexAndCache => FieldKind::Bool,
+        Field::OnnxMaxLockedMb => FieldKind::Number { min: 0.0, max: 1048576.0, step: 256.0, float: false },
+        Field::RetrievalHybrid => FieldKind::Bool,
+        Field::RetrievalMmrLambda => FieldKind::Number { min: 0.0, max: 1.0, step: 0.05, float: true },
+        Field::RetrievalPersistIndex => FieldKind::Bool,
+        Field::RetrievalChunkBytes => FieldKind::Number { min: 128.0, max: 65536.0, step: 128.0, float: false },
+        Field::RetrievalChunkOverlapLines => FieldKind::Number { min: 0.0, max: 64.0, step: 1.0, float: false },
+        Field::RetrievalMinScore => FieldKind::Number { min: -1.0, max: 1.0, step: 0.05, float: true },
+        Field::RetrievalMaxHitsPerFile => FieldKind::Number { min: 0.0, max: 1000.0, step: 1.0, float: false },
+        Field::RetrievalAgentContext => FieldKind::Bool,
+        Field::RetrievalAgentContextBytes => FieldKind::Number { min: 0.0, max: 1048576.0, step: 1024.0, float: false },
+    }
+}
+fn global_kind(field: GlobalField) -> FieldKind {
+    match field {
+        GlobalField::Theme => FieldKind::Enum,
+        GlobalField::Minimap => FieldKind::Bool,
+        GlobalField::Whitespace => FieldKind::Bool,
+        GlobalField::IndentGuides => FieldKind::Bool,
+        GlobalField::LineNumbers => FieldKind::Bool,
+        GlobalField::WordWrap => FieldKind::Enum,
+        GlobalField::Toolbar => FieldKind::Enum,
+        GlobalField::NerdFont => FieldKind::Bool,
+        GlobalField::Mobile => FieldKind::Bool,
+        GlobalField::Truecolor => FieldKind::Enum,
+        GlobalField::DpiScale => FieldKind::Number { min: 1.0, max: 4.0, step: 0.25, float: true },
+        GlobalField::ImageProtocol => FieldKind::Enum,
+        GlobalField::CellPixels => FieldKind::Text,
+        GlobalField::SearchMaxResults => FieldKind::Number { min: 1.0, max: 100000.0, step: 100.0, float: false },
+        GlobalField::SearchIgnoreBinary => FieldKind::Bool,
+        GlobalField::DisabledSkills => FieldKind::CsvList,
+        GlobalField::AutofixEnabled => FieldKind::Bool,
+        GlobalField::AutofixApplyHighConfidence => FieldKind::Bool,
+        GlobalField::AutofixMaxFileBytes => FieldKind::Number { min: 1.0, max: 1073741824.0, step: 1024.0, float: false },
+        GlobalField::AutofixMaxProposals => FieldKind::Number { min: 1.0, max: 10000.0, step: 1.0, float: false },
+        GlobalField::AguiPort => FieldKind::OptionNumber,
+        GlobalField::IntelEnabled => FieldKind::Bool,
+        GlobalField::IntelServers => FieldKind::Text,
+        GlobalField::IntelCompletionAuto => FieldKind::Bool,
+        GlobalField::IntelTriggerChars => FieldKind::Text,
+        GlobalField::IntelMaxItems => FieldKind::Number { min: 1.0, max: 1000.0, step: 10.0, float: false },
+        GlobalField::IntelSnippets => FieldKind::Bool,
+        GlobalField::IntelHover => FieldKind::Bool,
+        GlobalField::IntelDiagnostics => FieldKind::Bool,
+        GlobalField::IntelDiagUnderline => FieldKind::Bool,
+        GlobalField::IntelDiagGutter => FieldKind::Bool,
+        GlobalField::IntelInlayHints => FieldKind::Bool,
+        GlobalField::IntelSemanticTokens => FieldKind::Bool,
+        GlobalField::IntelSignatureHelp => FieldKind::Bool,
+        GlobalField::IntelFormatOnSave => FieldKind::Bool,
+        GlobalField::IntelRustAllFeatures => FieldKind::Bool,
+        GlobalField::IntelRustFeatures => FieldKind::CsvList,
+        GlobalField::IntelRustCheck => FieldKind::Enum,
+        GlobalField::IntelRustProcMacro => FieldKind::Bool,
+        GlobalField::IntelRustAutoimport => FieldKind::Bool,
+        GlobalField::IntelRustPostfix => FieldKind::Bool,
+        GlobalField::IntelCargoCompletion => FieldKind::Bool,
+        GlobalField::IntelCargoTtl => FieldKind::Number { min: 0.0, max: 8760.0, step: 1.0, float: false },
+        GlobalField::RestoreSession => FieldKind::Bool,
+        GlobalField::AutosaveFocusLoss => FieldKind::Bool,
+        GlobalField::MouseWheelLines => FieldKind::Number { min: 1.0, max: 20.0, step: 1.0, float: false },
+    }
 }

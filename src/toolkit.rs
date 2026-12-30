@@ -175,6 +175,33 @@ fn specs() -> Vec<ToolSpec> {
         json!({"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["path"],"additionalProperties":false}),
     );
 
+    // Language-server IntelliSense (real diagnostics / navigation when a
+    // server is available; built-in fallback otherwise).
+    add(
+        "lsp_diagnostics",
+        "code",
+        false,
+        false,
+        "Real language-server diagnostics (errors/warnings) for a file, or all open files when path is omitted. Use after edits to verify. Empty with source 'none' means no server has reported yet.",
+        json!({"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}),
+    );
+    add(
+        "lsp_definition",
+        "code",
+        false,
+        false,
+        "Go to definition via the language server for the symbol at 1-based line/column in path. Falls back to built-in code intelligence when no server is available.",
+        json!({"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["path","line"],"additionalProperties":false}),
+    );
+    add(
+        "lsp_references",
+        "code",
+        false,
+        false,
+        "Find all references via the language server for the symbol at 1-based line/column in path. Falls back to built-in code intelligence when no server is available.",
+        json!({"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["path","line"],"additionalProperties":false}),
+    );
+
     // Git
     add(
         "git_status_summary",
@@ -778,6 +805,91 @@ pub fn call(app: &mut App, options: &AgentConfig, name: &str, args: &Value) -> T
                 }
             };
             Ok(json!({ "symbols": symbols }))
+        }
+        "lsp_diagnostics" => {
+            let filter = if s("path").is_empty() {
+                None
+            } else {
+                Some(workspace_path(&app.explorer.root, s("path"))?)
+            };
+            // Make sure a server is running for the file so diagnostics
+            // start flowing for the next call.
+            if let Some(path) = &filter {
+                app.lsp_did_open(path);
+            }
+            let mut out = Vec::new();
+            for (path, diags) in &app.lsp.diagnostics {
+                if filter.as_ref().is_some_and(|f| f != path) {
+                    continue;
+                }
+                for d in diags.iter().take(200) {
+                    out.push(json!({
+                        "path": search::relative(&app.explorer.root, path),
+                        "line": d.line + 1,
+                        "column": d.col + 1,
+                        "severity": match d.severity { 1 => "error", 2 => "warning", 3 => "info", _ => "hint" },
+                        "source": d.source,
+                        "message": d.message,
+                    }));
+                }
+            }
+            let source = if app.lsp.diagnostics.is_empty() {
+                "none"
+            } else {
+                "language-server"
+            };
+            Ok(json!({ "source": source, "diagnostics": out }))
+        }
+        "lsp_definition" | "lsp_references" => {
+            let path = workspace_path(&app.explorer.root, s("path"))?;
+            let line = args
+                .get("line")
+                .and_then(Value::as_u64)
+                .map(|n| (n as usize).saturating_sub(1))
+                .unwrap_or(0);
+            let col = args
+                .get("column")
+                .and_then(Value::as_u64)
+                .map(|n| (n as usize).saturating_sub(1))
+                .unwrap_or(0);
+            let method = if name == "lsp_definition" {
+                "textDocument/definition"
+            } else {
+                "textDocument/references"
+            };
+            match app.lsp_agent_navigate(&path, line, col, method) {
+                Some(locations) => Ok(json!({
+                    "source": "language-server",
+                    "locations": locations.iter().take(200).map(|l| json!({
+                        "path": crate::lsp::uri_to_path(&l.uri).map(|p| search::relative(&app.explorer.root, &p)).unwrap_or_else(|| l.uri.clone()),
+                        "line": l.line + 1,
+                        "column": l.col + 1,
+                    })).collect::<Vec<_>>(),
+                })),
+                None => {
+                    // Built-in fallback: word at position, project scan.
+                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                    let line_text = text.lines().nth(line).unwrap_or("");
+                    let word: String = line_text
+                        .chars()
+                        .skip(col)
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if word.is_empty() {
+                        return Err("No symbol at that position and no language server available".into());
+                    }
+                    let defs = crate::code_intel::definitions(&text, &word);
+                    Ok(json!({
+                        "source": "built-in",
+                        "symbol": word,
+                        "locations": defs.iter().take(200).map(|d| json!({
+                            "path": search::relative(&app.explorer.root, &path),
+                            "line": d.line + 1,
+                            "column": d.col + 1,
+                        })).collect::<Vec<_>>(),
+                    }))
+                }
+            }
         }
         "project_search" => {
             let query_str = s("query");
