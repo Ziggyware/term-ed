@@ -22,5 +22,3 @@ Leaves cannot gain delegation. Reusing a profile already in the current ancestry
 | `max_steps` | 2000 | 1–10000 model rounds |
 | `max_output_tokens` | 4096 | 256–16384 completion tokens |
 | `generated_tools` | true | Pure interpreted transformations only |
-| `toolkit` | true | The 100 extra host tools |
-| `toolkit_groups` | all | Empty means every group |

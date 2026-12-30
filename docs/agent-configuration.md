@@ -26,8 +26,6 @@
 | Concurrent tasks | 1–8 active tasks (default 4), including waiting coordinators |
 | Overwatch stall timeout | 15–600 seconds (default 150); child/approval/plugin waits exempt from idle detection |
 | Pure generated functions | Enable bounded task-scoped data transforms; no code execution |
-| Extended AI toolkit | Expose 100 host tools in 10 groups; write tools hidden from read-only agents |
-| Toolkit groups | Comma-separated: `workspace`, `text`, `buffers`, `edit`, `filesystem`, `search`, `git`, `ui`, `code`, `session`; empty = all |
 | Model output token budget | 256–16384 (default 4096), inherited restrictively |
 | ONNX execution providers | Preference order (cuda, directml, coreml, rocm, openvino, qnn, xnnpack, cpu); empty = auto chain with fallback |
 | ONNX precision / variant | `auto` (GPU q4f16, CPU int8), `q4`, `q4f16`, `int8`, `q8`, `fp16`, `fp32` |
@@ -47,8 +45,8 @@ Full runtime reference: [local-inference.md](local-inference.md).
 ## Everything is configurable in the app
 
 Enum-like settings (provider, backend, command policy, ONNX precision /
-graph optimization / embedding pooling, execution providers and toolkit
-groups as checklists, theme, image protocol, Rust check command,
+graph optimization / embedding pooling, execution providers as a
+checklist, theme, image protocol, Rust check command,
 tri-state editor options) open a **dropdown** — arrows + Enter, Esc to
 go back, type to filter; the current value is marked and each option
 explains itself. Every other row's description states what it does, its
@@ -116,8 +114,6 @@ model and embedding-model settings.
     "instructions": "Prefer small changes. Explain how to verify each change.",
     "sub_agents": true,
     "max_delegations": 3,
-    "toolkit": true,
-    "toolkit_groups": ["workspace", "text", "buffers", "search", "git"],
     "onnx": {
       "execution_providers": ["directml", "cpu"],
       "precision": "auto",

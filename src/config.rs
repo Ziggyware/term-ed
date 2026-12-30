@@ -90,12 +90,6 @@ pub struct AgentConfig {
     pub max_concurrent_tasks: usize,
     pub stall_timeout_secs: u64,
     pub generated_tools: bool,
-    /// Expose the extended host toolkit (workspace, text, buffer, edit,
-    /// filesystem, search, git, UI, code and session tools).
-    pub toolkit: bool,
-    /// Toolkit groups to expose; empty means every group. Sub-agents inherit
-    /// only groups their parent already has.
-    pub toolkit_groups: Vec<String>,
     pub max_output_tokens: usize,
     pub auto_context: bool,
     /// Encoder model for semantic search. Empty means the built-in default;
@@ -513,8 +507,6 @@ impl Default for AgentConfig {
             max_concurrent_tasks: 8,
             stall_timeout_secs: 150,
             generated_tools: true,
-            toolkit: true,
-            toolkit_groups: Vec::new(),
             max_output_tokens: 4096,
             auto_context: true,
             embedding_model: String::new(),
@@ -646,14 +638,6 @@ impl AgentConfig {
         }
         if self.instructions.len() > 16 * 1024 {
             bail!("Agent instructions must not exceed 16 KiB");
-        }
-        for group in &self.toolkit_groups {
-            if !crate::toolkit::group_ids().contains(&group.as_str()) {
-                bail!(
-                    "Unknown toolkit group \"{group}\"; choose from {}",
-                    crate::toolkit::group_ids().join(", ")
-                );
-            }
         }
         if !(1..=10_000).contains(&self.max_steps) {
             bail!("Max steps must be between 1 and 10000");
@@ -796,23 +780,6 @@ impl AgentConfig {
         child.task_timeout_secs = child.task_timeout_secs.min(parent.task_timeout_secs);
         child.sub_agents &= parent.sub_agents;
         child.generated_tools &= parent.generated_tools;
-        child.toolkit &= parent.toolkit;
-        // A parent that narrowed groups keeps the child inside the same set.
-        if !parent.toolkit_groups.is_empty() {
-            if child.toolkit_groups.is_empty() {
-                child.toolkit_groups.clone_from(&parent.toolkit_groups);
-            } else {
-                child.toolkit_groups = child
-                    .toolkit_groups
-                    .iter()
-                    .filter(|g| parent.toolkit_groups.iter().any(|p| p == *g))
-                    .cloned()
-                    .collect();
-            }
-            if child.toolkit_groups.is_empty() {
-                child.toolkit = false;
-            }
-        }
         child.max_agent_depth = child.max_agent_depth.min(parent.max_agent_depth);
         child.max_concurrent_tasks = child.max_concurrent_tasks.min(parent.max_concurrent_tasks);
         child.max_delegations = child.max_delegations.min(parent.max_delegations);
@@ -963,46 +930,6 @@ impl Default for AutofixConfig {
     }
 }
 
-/// Avant-garde suite policy (see `avant` module, AV-01..AV-20 in
-/// `docs/avant-garde.md`). The cores are pure and inert until a host
-/// calls them, so the suite ships enabled with sensible budgets;
-/// hosts consult this config before applying any avant-garde
-/// behaviour, and individual features can be turned off by id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AvantConfig {
-    /// Master switch for the whole suite.
-    pub enabled: bool,
-    /// Feature ids (`"AV-01"`..`"AV-20"`) turned off individually.
-    pub disabled: Vec<String>,
-    /// Futures entered in the AV-01 tournament when no AV-06 slider
-    /// posture overrides it. Bounded 1..=8.
-    pub speculation_branches: usize,
-    /// Idle seconds before an AV-05 dreaming pass may run.
-    pub dream_idle_secs: u64,
-    /// Honour battery/thermal limits for deferrable work (AV-16).
-    pub energy_guard: bool,
-}
-
-impl Default for AvantConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            disabled: Vec::new(),
-            speculation_branches: 3,
-            dream_idle_secs: 120,
-            energy_guard: true,
-        }
-    }
-}
-
-impl AvantConfig {
-    /// Whether feature `id` (e.g. `"AV-07"`) may act under this config.
-    pub fn allows(&self, id: &str) -> bool {
-        self.enabled && !self.disabled.iter().any(|d| d.as_str() == id)
-    }
-}
-
 /// LSP IntelliSense behaviour. Every value is editable in Settings;
 /// missing language servers fall back silently to the built-in
 /// regex code intelligence.
@@ -1081,7 +1008,6 @@ pub struct Preferences {
     pub sub_agents: Vec<SubAgentConfig>,
     pub disabled_skills: Vec<String>,
     pub autofix: AutofixConfig,
-    pub avant: AvantConfig,
     pub intellisense: IntellisenseConfig,
     /// AG-UI streaming server port, started at launch when set.
     /// `--agui-port` / `TERMED_AGUI_PORT` override; empty = off.
@@ -1114,7 +1040,6 @@ impl Default for Preferences {
             sub_agents: vec![worker, reviewer, tester, coordinator],
             disabled_skills: Vec::new(),
             autofix: AutofixConfig::default(),
-            avant: AvantConfig::default(),
             intellisense: IntellisenseConfig::default(),
             agui_port: None,
         }
@@ -1219,17 +1144,6 @@ impl Preferences {
         }
         if self.autofix.max_file_bytes == 0 || self.autofix.max_proposals == 0 {
             bail!("Unattended-fix file-size and proposal budgets must be at least 1");
-        }
-        if !(1..=8).contains(&self.avant.speculation_branches) {
-            bail!("Avant-garde speculation branches must be between 1 and 8");
-        }
-        if self.avant.dream_idle_secs > 86_400 {
-            bail!("Avant-garde dream idle threshold must be at most 86400 seconds");
-        }
-        for id in &self.avant.disabled {
-            if crate::avant::by_id(id).is_none() {
-                bail!("Unknown avant-garde feature id {id:?} (expected AV-01..AV-20)");
-            }
         }
         Ok(())
     }
@@ -1886,5 +1800,23 @@ mod command_policy_tests {
             ..Default::default()
         };
         assert_eq!(strict.restricted_by(&parent).commands, CommandPolicy::Deny);
+    }
+
+    #[test]
+    fn settings_with_removed_keys_still_load() {
+        // `agent.toolkit` / `agent.toolkit_groups` were removed (they never
+        // gated tool exposure); old settings files carrying them — in the
+        // main agent and in sub-agent profiles — must load unchanged.
+        let text = r#"{
+            "version": 5,
+            "agent": { "toolkit": false, "toolkit_groups": ["git"] },
+            "sub_agents": [{
+                "id": "worker", "name": "Worker",
+                "agent": { "toolkit": true, "toolkit_groups": [] }
+            }]
+        }"#;
+        let prefs: Preferences = serde_json::from_str(text).expect("removed keys are ignored");
+        assert_eq!(prefs.sub_agents.len(), 1);
+        prefs.validate().expect("legacy settings validate");
     }
 }

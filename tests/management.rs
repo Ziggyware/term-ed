@@ -1275,7 +1275,6 @@ fn every_field_hint_mentions_default_and_enums_are_dropdowns() {
         "agent.onnx.graph_optimization",
         "agent.onnx.embedding_pooling",
         "agent.onnx.execution_providers",
-        "agent.toolkit_groups",
         "editor.theme",
         "editor.image_protocol",
         "editor.word_wrap",
