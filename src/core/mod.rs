@@ -1,0 +1,18 @@
+//! Shared core: the one place both surfaces (TUI and desktop) get their
+//! commands, view state and input semantics from.
+//!
+//! Contract (see `docs/ultra-modern-editor.md`):
+//! - [`registry`] — every `Command` variant, once, with TUI + desktop
+//!   entries. Adding a variant without registering it fails to compile
+//!   (`command_id` is exhaustive) and fails the parity test.
+//! - [`session`] — plain-data snapshot of a frame both surfaces render.
+//! - [`input`] — abstract key/mouse translation into the exact
+//!   `App::handle_event` calls the TUI makes.
+//!
+//! A feature added in `App` + `commands.rs` + registry is reachable from
+//! both surfaces (palette at minimum) with only thin per-surface
+//! rendering left to write.
+
+pub mod input;
+pub mod registry;
+pub mod session;

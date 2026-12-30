@@ -96,6 +96,11 @@ struct Args {
     /// Start the AG-UI streaming server & visual editor on the specified port.
     #[arg(long, env = "TERMED_AGUI_PORT")]
     agui_port: Option<u16>,
+    /// Open the native desktop window instead of the terminal UI.
+    /// Same paths, settings, keybindings and commands; see
+    /// docs/ultra-modern-editor.md.
+    #[arg(long, alias = "gui", env = "TERMED_DESKTOP")]
+    desktop: bool,
     /// Internal authenticated MCP stdio relay for external ACP agents.
     #[arg(long, hide = true)]
     mcp_bridge: Option<String>,
@@ -285,6 +290,10 @@ fn main() -> Result<()> {
     if let Some(dpi) = dpi_scale {
         app.graphics.dpi_scale = dpi;
         app.preferences.editor.dpi_scale = dpi;
+    }
+
+    if args.desktop {
+        return termed::desktop::run(app);
     }
 
     let mut terminal = ratatui::init();

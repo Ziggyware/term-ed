@@ -1,0 +1,269 @@
+# Ultra-modern editor — shared core, two surfaces, feature ledger
+
+term-ed is one editor engine with two surfaces:
+
+- **TUI** (default): `termed [paths]` — the terminal UI, unchanged.
+- **Desktop**: `termed --desktop [paths]` (alias `--gui`, env
+  `TERMED_DESKTOP=1`) — a native window (eframe/egui, glow renderer),
+  same paths, settings, themes, keybindings and commands.
+
+Build: `cargo build --release` (desktop feature is on by default on
+Windows/macOS/Linux; the eframe dependency is target-gated so
+Android/Termux builds resolve it to nothing and keep the pure TUI).
+`cargo build --release --no-default-features` gives the TUI-only binary;
+`--desktop` there prints a rebuild message instead of opening a window.
+
+## Architecture — write a feature once, get both surfaces
+
+```
+                 ┌────────────────────────────────────────────┐
+                 │  App (src/app.rs) — the engine              │
+                 │  editors, explorer, palette, find/search,   │
+                 │  agent, LSP, plugins, terminals, dialogs    │
+                 └───────────────▲───────────────▲────────────┘
+        handle_event / run(Command)      │               │
+                 ┌───────────────┴───────────────┴────────────┐
+                 │  src/core/ — the shared contract            │
+                 │  registry.rs  every Command, both surfaces  │
+                 │  session.rs   plain-data frame snapshot     │
+                 │  input.rs     abstract key/mouse → App      │
+                 └───────▲───────────────────────▲────────────┘
+                         │                       │
+                 ┌───────┴────────┐      ┌───────┴─────────────┐
+                 │ TUI (src/ui/)  │      │ Desktop             │
+                 │ ratatui        │      │ (src/desktop/, egui)│
+                 └────────────────┘      └─────────────────────┘
+```
+
+- **`core::registry`** — built from `commands::COMMANDS` plus the 10
+  contextual commands the TUI keeps out of its menu (121 total). Every
+  entry carries a stable slug id, title, keybinding label, category and
+  both surfaces. `command_id` matches `Command` exhaustively: adding a
+  variant fails to compile until registered, and the parity test fails
+  until it has a title and TUI + desktop entries.
+- **`core::session`** — `snapshot(&App) -> SessionView`: tabs,
+  breadcrumbs, explorer rows, palette, find bar, agent transcript
+  (flattened), dialog, toasts, status (branch, Ln/Col, language,
+  encoding, EOL, indent, dirty, errors/warnings, theme, focus, agent
+  state), selection, cursor. `visible_lines` ensures syntax highlighting
+  for the viewport (bounded per frame, same cache as the TUI) and
+  returns styled spans. Plain data only — headlessly testable.
+- **`core::input`** — abstract `KeyInput`/`Modifiers` → the exact
+  crossterm `KeyEvent` the TUI feeds `App::handle_event`. Desktop text,
+  paste, copy/cut, chords, click-to-cursor and double-click-word all go
+  through here, so keybindings, Ctrl+K chords, palette routing, sticky
+  modifiers and focus rules exist exactly once, in `App`.
+- **Desktop surface** (`src/desktop/window.rs`) is rendering +
+  translation only: menu bar, activity bar, explorer/agent side panel,
+  tabs with dirty dots, breadcrumbs, find bar, custom-painted editor
+  (gutter, line numbers, theme colors, highlight spans, selection,
+  find matches, blinking caret, scrollbar, mouse click/drag/double-
+  click, wheel scroll), palette/dialog overlays, toasts, status bar.
+  It runs the same per-frame pumps as the TUI loop (`tick`,
+  `pump_agent`, `pump_plugins`, `pump_search`). Window close routes
+  through the same dirty-tab dialog as Ctrl+Q. The editor is painted
+  directly (not egui `TextEdit`) so editing semantics can never diverge
+  from the TUI.
+- **TUI** is untouched except additive hooks; it still renders `App`
+  directly and can migrate panel-by-panel onto `core::session`.
+
+### How to add a feature once (checklist for every run)
+
+1. Add the `Command` variant in `src/commands.rs` + a `COMMANDS` entry
+   (title + keys), or mark it contextual with a reason.
+2. Implement behavior in `App::run` / `App` (engine), never in a surface.
+3. Register it in `core::registry` (`ALL_COMMANDS`, `command_id`,
+   contextual table if needed) — compile + parity test enforce this.
+4. If it needs new visible state, add it to `core::session::SessionView`
+   once; render it thinly in `src/ui/` and `src/desktop/window.rs`.
+5. Input: reuse `core::input` translation; new gestures get an abstract
+   form there first, then per-surface producers.
+6. Update the ledger below: move the item to Delivered (or Partial with
+   exactly what is missing). Never claim a stub done.
+7. Tests: registry parity + targeted tests for the touched module.
+   (Cadence is Michael's call; 2026-12-30: no cargo test/check until he
+   says so, check in to main before `cargo build --release`.)
+
+## Parity matrix (foundation, 2026-12-30)
+
+| Capability | TUI | Desktop | Notes |
+|---|---|---|---|
+| All 121 commands reachable | menu/palette/keys | palette (Ctrl+Shift+P) + menu/activity/status | registry parity test |
+| Editing (type, undo, multi-cursor box, comment, move/dup lines…) | yes | yes — same `App` paths | custom-painted, no TextEdit |
+| Explorer tree | yes | yes, click toggle/open | read-only on both (backlog) |
+| Tabs + dirty indicators | yes | yes, click switch/close | single editor group both (backlog: splits) |
+| Breadcrumbs | partial | yes (path components) | symbol crumbs backlog |
+| Syntax highlight + themes | yes | yes, same cache + palette | live theme preview via palette both |
+| Find/replace bar | yes | yes, toggles + next/prev | same `FindState` |
+| Search in files | yes | opens via activity/menu; panel rendering **partial** (results surface is TUI-shaped) | backlog |
+| Command palette / quick open / all 27 palette modes | yes | yes, generic overlay, click or keys | settings/themes/models/plugins included |
+| Agent panel read/send/stop/new/model | yes | yes | theatre faces/paper-post/demoscene rendering TUI-only (backlog) |
+| Dialogs (dirty close etc.) | yes | yes, click or keys | same `Dialog` state |
+| Toasts | yes | yes | |
+| Status bar (branch, Ln/Col, encoding, theme, dirty, problems) | yes | yes | |
+| Terminal dock | yes | command reachable; dock rendering **partial** | backlog |
+| Image/archive preview | yes | command reachable; rendering **partial** | backlog |
+| Compact/phone mode, touch toolbar, sticky modifiers | yes | n/a (desktop) | must not regress |
+| Session restore, autosave, plugins, LSP | yes | yes (engine-level) | |
+| Mouse: click/drag select, double-click word, wheel | yes | yes | |
+| Minimap, whitespace, indent guides, wrap toggles | yes | commands run; desktop rendering **partial** (wrap/minimap/guides not painted yet) | backlog |
+
+## Foundation batch — delivered capabilities (counted honestly)
+
+Delivered in this batch: (1) `--desktop`/`--gui`/`TERMED_DESKTOP`
+parameter, (2) target-gated default-on `desktop` feature + stub message,
+(3) shared command registry with parity test, (4) shared session
+view-model, (5) shared input translation, (6) native window shell,
+(7) menu bar, (8) activity bar, (9) explorer panel click-to-open,
+(10) tabs + dirty dots + close, (11) breadcrumbs, (12) painted editor
+with line numbers, (13) syntax highlighting from the shared cache,
+(14) cursor/selection/find-match rendering, (15) mouse
+click/drag/double-click + wheel scroll + scrollbar, (16) full keyboard
+editing via TUI paths (Ctrl+S/P/Shift+P included), (17) find bar with
+toggles, (18) palette overlay for all modes, (19) dialog overlay,
+(20) agent panel read/send/stop/new/model, (21) status bar, (22) toasts,
+(23) close-window dirty guard, (24) this ledger.
+
+Partial (labelled, not done): search-results panel rendering, terminal
+dock rendering, image/archive preview rendering, minimap/wrap/indent-
+guide painting, agent theatre rendering, tab-expanded column math in
+painting (tabs expand for display; caret columns count chars), no
+horizontal scroll painting yet, no drag-tab/split, explorer read-only.
+
+Not visually verified: the native window cannot be screenshot-verified
+in the headless build VM; Windows verification is Michael's pull +
+`cargo build --release` + `.\target\release\termed.exe --desktop`.
+
+## Weak / partial existing features to tighten (audit 2026-12-30)
+
+- 42 of 111 menu commands have empty keybinding labels; no user
+  keybindings file; ShowKeybindings just aliases the palette.
+- `CloseTerminal`/`CloseTab` both claim Ctrl+W (focus-routed, confusing).
+- Goto type-definition/implementation silently fall back to definition
+  on LSP miss; FormatDocument is toast-only without an LSP formatter;
+  no format-selection; AgentModel toasts before first message.
+- ExtractBlock copies the block to a new buffer — not a parameterised
+  refactor. ToggleTerminalDock is bottom-only.
+- Single editor group: no splits, no code folding, no sticky scroll,
+  no bookmarks, no zen mode; multi-cursor is box carets +
+  select-next-occurrence only.
+- Explorer is read-only: no create/rename/delete/copy/drag, no git or
+  diagnostic decorations, no multi-select.
+- AV-01…80 cores mostly unwired (only AV-81/82/83 referenced outside
+  `src/avant/`); ludicrous L-01…20 output is report files in
+  `.termed/ludicrous/`, not inline affordances.
+- AI runtime: conversation-picker UI and AI change-review queue open.
+- LSP missing: call/type hierarchy, folding ranges, document highlight,
+  linked editing, on-type formatting, prepareRename, willRenameFiles,
+  watched-files, semantic-token delta/range, code lens, log/status panel.
+- Git is branch name + plugin status only: no SCM panel, diff, blame,
+  stash, branch switch. No DAP, test explorer, or task runner.
+- Plugins: 7-method API, no trust/capabilities, no view/decoration/
+  diagnostic/settings contributions.
+- Themes compiled-in only: no user theme files, VS Code theme import,
+  or font settings. A11y cores (AV-17/44/45) unwired: no reduced
+  motion, screen-reader surface, or scalable UI font.
+- Roadmap staleness: background search, terminal, session restore and
+  LSP items marked open are largely done; keymaps/tabsets still missing.
+
+## Backlog for the recurring 20-per-run schedule (≥60, grouped)
+
+Selection rule per run: carry-over partials first, then parity gaps,
+then weak-feature tightening, then editor essentials, then new ideas;
+mix domains, never 20 of one kind. ★ = do first.
+
+### Editor core
+1. ★ Split editor groups (vertical/horizontal, drag tab to split) — both surfaces.
+2. ★ Code folding (LSP foldingRange + indent fallback, fold gutter).
+3. Sticky scroll (enclosing scopes pinned).
+4. True multi-cursor (add caret, column edit, per-caret undo merge).
+5. Bookmarks with gutter markers + jump list.
+6. Zen / focus mode.
+7. Format selection + format on save/paste options.
+8. Linked editing ranges (rename tag pairs live).
+9. Document highlight (occurrences of symbol under caret).
+10. Bracket pair colorization + guide lines (desktop painting too).
+
+### Desktop UX
+11. ★ Search-results panel rendering on desktop.
+12. ★ Terminal dock rendering on desktop (reuse terminal state).
+13. Image/archive preview rendering on desktop.
+14. Minimap painting + click/drag on desktop; wrap + indent guides.
+15. Horizontal scroll + tab-stop-accurate column painting.
+16. Drag tabs to reorder/split; tab context menu; pinned tabs.
+17. Native file dialogs (open/save-as) + drag-and-drop files/folders.
+18. Window state persistence (size/pos/panels) + multi-window.
+19. Font settings (family/size/ligatures) + zoom (Ctrl+=/−/0).
+20. Command palette frecency + recent files section.
+
+### TUI parity
+21. Breadcrumbs in TUI status/title area.
+22. Migrate TUI panels onto `core::session` one by one.
+23. Agent theatre parity spec (what desktop gets of AV-81/82/83).
+24. Keybinding labels for the 42 unbound commands (real defaults).
+25. Resolve Ctrl+W double-claim with visible focus hint.
+
+### LSP / intellisense
+26. ★ prepareRename + willRenameFiles.
+27. Call hierarchy + type hierarchy panels.
+28. Code lens (references/tests/run) inline.
+29. Semantic tokens delta/range; inlay hints toggle per language.
+30. LSP log/status panel + restart server command.
+31. On-type formatting; signature help retrigger.
+32. Workspace symbol kinds filter; document symbol breadcrumbs.
+
+### AI / agent
+33. ★ AI change-review queue (accept/reject hunks, both surfaces).
+34. ★ Conversation picker UI (resume/branch/delete chats).
+35. Inline AI edit (selection → prompt → diff) with review.
+36. Ludicrous L-01…20 inline affordances instead of report files.
+37. Wire AV cores in batches of five with palette entries.
+38. Agent permission cards clickable on desktop + TUI parity check.
+39. Cost/latency HUD for agent runs (status bar segment).
+40. Context picker (files/symbols pinned into agent context).
+
+### Search / navigation
+41. ★ Frecency-ranked quick open + symbol search unified.
+42. Search history, saved searches, replace preview diff.
+43. Go-to-recent-edit / jump back-forward stack UI.
+44. File outline panel (symbols tree) both surfaces.
+45. Problems panel with grouping/filter/quick-fix.
+
+### Git
+46. ★ SCM panel v1: changed files, stage/unstage, commit box.
+47. Inline diff gutter + peek diff; blame annotations.
+48. Branch switcher + stash list in palette.
+49. Merge-conflict resolver UI (accept ours/theirs/both).
+50. Timeline (file history) panel.
+
+### Terminal / debug / tasks
+51. ★ Task runner (tasks.json-ish) with problem matchers.
+52. Test explorer (cargo test first) with run/debug gutter.
+53. DAP debug adapter client (breakpoints, step, variables).
+54. Terminal tabs/splits + shell integration (cwd, command marks).
+55. Output channels panel (LSP/tasks/plugins separated).
+
+### Accessibility
+56. ★ Reduced-motion setting honoured by both surfaces.
+57. Scalable UI font + high-contrast theme variant.
+58. Screen-reader announcements for toasts/diagnostics (desktop).
+59. Full keyboard-only paths audit (every mouse action has a key).
+
+### Performance
+60. ★ Frame/latency HUD (input→paint ms) behind a toggle.
+61. Highlight cache budget tuning + visible-lines deadline metrics.
+62. Explorer virtualization for huge trees; watcher-based refresh.
+63. Startup time budget + lazy plugin/agent init report.
+
+### Theming
+64. ★ User theme files (JSON) + VS Code theme import.
+65. Per-language token color overrides; icon theme packs.
+66. Theme editor palette (live tweak + save as user theme).
+
+### Plugins / trust
+67. ★ Workspace trust prompt + plugin capability declarations.
+68. Plugin contributions: views, decorations, diagnostics, settings.
+69. Plugin command registry entries with slug ids (registry-native).
+70. Keymaps file (user keybindings keyed on registry slug ids).
+71. Macro record/playback over registry commands.
+72. Settings UI generated from schema on desktop (parity with TUI).

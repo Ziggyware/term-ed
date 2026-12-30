@@ -1,0 +1,465 @@
+//! Shared command registry: the single table both surfaces render.
+//!
+//! The TUI palette reads `crate::commands::COMMANDS`; the desktop palette,
+//! menus and activity bar read this registry. The registry is built *from*
+//! `COMMANDS` plus the contextual commands the TUI deliberately keeps out
+//! of its menu, so a command added to `COMMANDS` appears on both surfaces
+//! with no per-surface work. `command_id` matches `Command` exhaustively:
+//! adding a variant fails to compile until it is registered here, and the
+//! parity test below fails until it has a title and both surfaces.
+
+use crate::commands::{COMMANDS, Command};
+
+/// A rendering surface. Features are written once against the core and
+/// rendered by each surface; a command is never surface-exclusive unless
+/// it is listed here with a single surface and a reason in the ledger
+/// (docs/ultra-modern-editor.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Tui,
+    Desktop,
+}
+
+pub const BOTH_SURFACES: &[Surface] = &[Surface::Tui, Surface::Desktop];
+
+/// One registered command with the metadata menus, palettes, keymap
+/// editors and macro recorders need.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandEntry {
+    pub cmd: Command,
+    /// Stable slug id, e.g. `save-all`. Never rename once shipped:
+    /// keymaps, macros and plugin manifests will key on it.
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Human keybinding label ("" when unbound by default).
+    pub keys: &'static str,
+    pub category: &'static str,
+    pub surfaces: &'static [Surface],
+    /// Contextual commands are real commands the TUI keeps out of its
+    /// menu (image zoom, agent stop, ...). They are still registered so
+    /// desktop menus, keymaps and macros can reach them.
+    pub contextual: bool,
+}
+
+impl CommandEntry {
+    pub fn on(&self, surface: Surface) -> bool {
+        self.surfaces.contains(&surface)
+    }
+}
+
+/// Every `Command` variant. Kept honest by `command_id`'s exhaustive
+/// match and the parity test.
+pub const ALL_COMMANDS: &[Command] = &[
+    Command::ImageZoomIn,
+    Command::ImageZoomOut,
+    Command::ImageFit,
+    Command::ImageActualSize,
+    Command::OpenArchiveFile,
+    Command::QuickOpen,
+    Command::CommandPalette,
+    Command::NewFile,
+    Command::Save,
+    Command::SaveAs,
+    Command::SaveAll,
+    Command::CloseTab,
+    Command::NextTab,
+    Command::PrevTab,
+    Command::Quit,
+    Command::Undo,
+    Command::Redo,
+    Command::Cut,
+    Command::Copy,
+    Command::Paste,
+    Command::SelectAll,
+    Command::SelectLine,
+    Command::SelectNextOccurrence,
+    Command::Find,
+    Command::Replace,
+    Command::FindInFiles,
+    Command::ReplaceInFiles,
+    Command::Plugins,
+    Command::Settings,
+    Command::AgentSettings,
+    Command::SubAgents,
+    Command::Skills,
+    Command::FindNext,
+    Command::FindPrev,
+    Command::GotoLine,
+    Command::GotoBracket,
+    Command::ToggleComment,
+    Command::Indent,
+    Command::Outdent,
+    Command::MoveLineUp,
+    Command::MoveLineDown,
+    Command::DuplicateLineDown,
+    Command::DuplicateLineUp,
+    Command::DeleteLine,
+    Command::InsertLineBelow,
+    Command::InsertLineAbove,
+    Command::ToggleSidebar,
+    Command::FocusExplorer,
+    Command::ToggleMinimap,
+    Command::ToggleWhitespace,
+    Command::ToggleIndentGuides,
+    Command::ToggleLineNumbers,
+    Command::SelectTheme,
+    Command::NextTheme,
+    Command::SelectLanguage,
+    Command::ConvertIndentToSpaces,
+    Command::ConvertIndentToTabs,
+    Command::ToggleLineEnding,
+    Command::RefreshExplorer,
+    Command::RevealInExplorer,
+    Command::ShowKeybindings,
+    Command::ToggleWordWrap,
+    Command::ToggleToolbar,
+    Command::ToggleSelectMode,
+    Command::AgentToggle,
+    Command::AgentNewChat,
+    Command::AgentStop,
+    Command::AgentModel,
+    Command::AgentDiagnostics,
+    Command::AgentPick,
+    Command::NewTerminal,
+    Command::FocusNextTerminal,
+    Command::FocusPrevTerminal,
+    Command::ToggleTerminalDock,
+    Command::CloseTerminal,
+    Command::ContextMenu,
+    Command::GotoDefinition,
+    Command::FindReferences,
+    Command::InspectSymbol,
+    Command::RenameSymbol,
+    Command::ExtractBlock,
+    Command::SortLines,
+    Command::DedupeLines,
+    Command::CopySymbolPath,
+    Command::FindRelated,
+    Command::ReviewCode,
+    Command::Completion,
+    Command::Hover,
+    Command::SignatureHelp,
+    Command::CodeActions,
+    Command::FormatDocument,
+    Command::DocumentSymbols,
+    Command::WorkspaceSymbols,
+    Command::Problems,
+    Command::NextDiagnostic,
+    Command::PrevDiagnostic,
+    Command::GotoTypeDefinition,
+    Command::GotoImplementation,
+    Command::ReopenClosedTab,
+    Command::SetupCheck,
+    Command::ModelManager,
+    Command::IntentCompiler,
+    Command::CounterfactualBranching,
+    Command::ProofCarryingEdits,
+    Command::SemanticTimeMachine,
+    Command::LivingSpecification,
+    Command::AdversarialTwin,
+    Command::CostLatencyOracle,
+    Command::MemoryPalace,
+    Command::SkillForge,
+    Command::WholeRepoRefactor,
+    Command::BugOracle,
+    Command::TestSynthesizer,
+    Command::DependencySurgeon,
+    Command::PerformanceProphet,
+    Command::NaturalLanguageDebugger,
+    Command::ArchitectureCartographer,
+    Command::GhostTelepathy,
+    Command::MeetingToCode,
+    Command::SelfHealingBuild,
+    Command::SovereigntyDashboard,
+];
+
+/// Stable slug id for a command. Exhaustive on purpose: a new variant
+/// must be registered here before anything compiles.
+pub fn command_id(cmd: Command) -> &'static str {
+    match cmd {
+        Command::ImageZoomIn => "image-zoom-in",
+        Command::ImageZoomOut => "image-zoom-out",
+        Command::ImageFit => "image-fit",
+        Command::ImageActualSize => "image-actual-size",
+        Command::OpenArchiveFile => "open-archive-file",
+        Command::QuickOpen => "quick-open",
+        Command::CommandPalette => "command-palette",
+        Command::NewFile => "new-file",
+        Command::Save => "save",
+        Command::SaveAs => "save-as",
+        Command::SaveAll => "save-all",
+        Command::CloseTab => "close-tab",
+        Command::NextTab => "next-tab",
+        Command::PrevTab => "prev-tab",
+        Command::Quit => "quit",
+        Command::Undo => "undo",
+        Command::Redo => "redo",
+        Command::Cut => "cut",
+        Command::Copy => "copy",
+        Command::Paste => "paste",
+        Command::SelectAll => "select-all",
+        Command::SelectLine => "select-line",
+        Command::SelectNextOccurrence => "select-next-occurrence",
+        Command::Find => "find",
+        Command::Replace => "replace",
+        Command::FindInFiles => "find-in-files",
+        Command::ReplaceInFiles => "replace-in-files",
+        Command::Plugins => "plugins",
+        Command::Settings => "settings",
+        Command::AgentSettings => "agent-settings",
+        Command::SubAgents => "sub-agents",
+        Command::Skills => "skills",
+        Command::FindNext => "find-next",
+        Command::FindPrev => "find-prev",
+        Command::GotoLine => "goto-line",
+        Command::GotoBracket => "goto-bracket",
+        Command::ToggleComment => "toggle-comment",
+        Command::Indent => "indent",
+        Command::Outdent => "outdent",
+        Command::MoveLineUp => "move-line-up",
+        Command::MoveLineDown => "move-line-down",
+        Command::DuplicateLineDown => "duplicate-line-down",
+        Command::DuplicateLineUp => "duplicate-line-up",
+        Command::DeleteLine => "delete-line",
+        Command::InsertLineBelow => "insert-line-below",
+        Command::InsertLineAbove => "insert-line-above",
+        Command::ToggleSidebar => "toggle-sidebar",
+        Command::FocusExplorer => "focus-explorer",
+        Command::ToggleMinimap => "toggle-minimap",
+        Command::ToggleWhitespace => "toggle-whitespace",
+        Command::ToggleIndentGuides => "toggle-indent-guides",
+        Command::ToggleLineNumbers => "toggle-line-numbers",
+        Command::SelectTheme => "select-theme",
+        Command::NextTheme => "next-theme",
+        Command::SelectLanguage => "select-language",
+        Command::ConvertIndentToSpaces => "convert-indent-to-spaces",
+        Command::ConvertIndentToTabs => "convert-indent-to-tabs",
+        Command::ToggleLineEnding => "toggle-line-ending",
+        Command::RefreshExplorer => "refresh-explorer",
+        Command::RevealInExplorer => "reveal-in-explorer",
+        Command::ShowKeybindings => "show-keybindings",
+        Command::ToggleWordWrap => "toggle-word-wrap",
+        Command::ToggleToolbar => "toggle-toolbar",
+        Command::ToggleSelectMode => "toggle-select-mode",
+        Command::AgentToggle => "agent-toggle",
+        Command::AgentNewChat => "agent-new-chat",
+        Command::AgentStop => "agent-stop",
+        Command::AgentModel => "agent-model",
+        Command::AgentDiagnostics => "agent-diagnostics",
+        Command::AgentPick => "agent-pick",
+        Command::NewTerminal => "new-terminal",
+        Command::FocusNextTerminal => "focus-next-terminal",
+        Command::FocusPrevTerminal => "focus-prev-terminal",
+        Command::ToggleTerminalDock => "toggle-terminal-dock",
+        Command::CloseTerminal => "close-terminal",
+        Command::ContextMenu => "context-menu",
+        Command::GotoDefinition => "goto-definition",
+        Command::FindReferences => "find-references",
+        Command::InspectSymbol => "inspect-symbol",
+        Command::RenameSymbol => "rename-symbol",
+        Command::ExtractBlock => "extract-block",
+        Command::SortLines => "sort-lines",
+        Command::DedupeLines => "dedupe-lines",
+        Command::CopySymbolPath => "copy-symbol-path",
+        Command::FindRelated => "find-related",
+        Command::ReviewCode => "review-code",
+        Command::Completion => "completion",
+        Command::Hover => "hover",
+        Command::SignatureHelp => "signature-help",
+        Command::CodeActions => "code-actions",
+        Command::FormatDocument => "format-document",
+        Command::DocumentSymbols => "document-symbols",
+        Command::WorkspaceSymbols => "workspace-symbols",
+        Command::Problems => "problems",
+        Command::NextDiagnostic => "next-diagnostic",
+        Command::PrevDiagnostic => "prev-diagnostic",
+        Command::GotoTypeDefinition => "goto-type-definition",
+        Command::GotoImplementation => "goto-implementation",
+        Command::ReopenClosedTab => "reopen-closed-tab",
+        Command::SetupCheck => "setup-check",
+        Command::ModelManager => "model-manager",
+        Command::IntentCompiler => "intent-compiler",
+        Command::CounterfactualBranching => "counterfactual-branching",
+        Command::ProofCarryingEdits => "proof-carrying-edits",
+        Command::SemanticTimeMachine => "semantic-time-machine",
+        Command::LivingSpecification => "living-specification",
+        Command::AdversarialTwin => "adversarial-twin",
+        Command::CostLatencyOracle => "cost-latency-oracle",
+        Command::MemoryPalace => "memory-palace",
+        Command::SkillForge => "skill-forge",
+        Command::WholeRepoRefactor => "whole-repo-refactor",
+        Command::BugOracle => "bug-oracle",
+        Command::TestSynthesizer => "test-synthesizer",
+        Command::DependencySurgeon => "dependency-surgeon",
+        Command::PerformanceProphet => "performance-prophet",
+        Command::NaturalLanguageDebugger => "natural-language-debugger",
+        Command::ArchitectureCartographer => "architecture-cartographer",
+        Command::GhostTelepathy => "ghost-telepathy",
+        Command::MeetingToCode => "meeting-to-code",
+        Command::SelfHealingBuild => "self-healing-build",
+        Command::SovereigntyDashboard => "sovereignty-dashboard",
+    }
+}
+
+/// Contextual commands: dispatched by `App::run` like any other command,
+/// surfaced in the TUI through toolbars/panels instead of the menu.
+/// Desktop renders them in menus/palette like everything else.
+const CONTEXTUAL: &[(Command, &str, &str)] = &[
+    (Command::ImageZoomIn, "Image: Zoom In", "+"),
+    (Command::ImageZoomOut, "Image: Zoom Out", "-"),
+    (Command::ImageFit, "Image: Fit to Window", ""),
+    (Command::ImageActualSize, "Image: Actual Size", ""),
+    (Command::OpenArchiveFile, "Explorer: Open Archive", ""),
+    (Command::ToggleToolbar, "View: Toggle Touch Toolbar", ""),
+    (
+        Command::ToggleSelectMode,
+        "Selection: Toggle Select Mode",
+        "",
+    ),
+    (Command::AgentNewChat, "Agent: New Chat", ""),
+    (Command::AgentStop, "Agent: Stop Current Task", ""),
+    (Command::ToggleTerminalDock, "Terminal: Toggle Dock", ""),
+];
+
+fn category_of(title: &str) -> &'static str {
+    // Titles are "Category: Name" by convention in COMMANDS; the
+    // category is derived, never duplicated, so the two cannot drift.
+    // Leak-free: only static prefixes are returned.
+    const CATEGORIES: &[&str] = &[
+        "File",
+        "Edit",
+        "View",
+        "Selection",
+        "Go",
+        "Refactor",
+        "Search",
+        "Explorer",
+        "Preferences",
+        "Help",
+        "Agent",
+        "Terminal",
+        "IntelliSense",
+        "Plugins",
+        "Skills",
+        "Image",
+        "AI",
+    ];
+    for cat in CATEGORIES {
+        if title.starts_with(cat) && title[cat.len()..].starts_with([':', ' ']) {
+            return cat;
+        }
+    }
+    "Editor"
+}
+
+/// The full registry: every command, both surfaces.
+pub fn registry() -> Vec<CommandEntry> {
+    let mut out: Vec<CommandEntry> = COMMANDS
+        .iter()
+        .map(|info| CommandEntry {
+            cmd: info.cmd,
+            id: command_id(info.cmd),
+            title: info.title,
+            keys: info.keys,
+            category: category_of(info.title),
+            surfaces: BOTH_SURFACES,
+            contextual: false,
+        })
+        .collect();
+    for (cmd, title, keys) in CONTEXTUAL {
+        out.push(CommandEntry {
+            cmd: *cmd,
+            id: command_id(*cmd),
+            title,
+            keys,
+            category: category_of(title),
+            surfaces: BOTH_SURFACES,
+            contextual: true,
+        });
+    }
+    out
+}
+
+pub fn entry(cmd: Command) -> Option<CommandEntry> {
+    registry().into_iter().find(|e| e.cmd == cmd)
+}
+
+pub fn by_id(id: &str) -> Option<CommandEntry> {
+    registry().into_iter().find(|e| e.id == id)
+}
+
+/// Subsequence search over id + title + category, best first. Both
+/// palettes share this ranking so muscle memory transfers.
+pub fn search(query: &str) -> Vec<CommandEntry> {
+    let q = query.trim().to_lowercase();
+    let mut scored: Vec<(i64, CommandEntry)> = registry()
+        .into_iter()
+        .filter_map(|e| {
+            if q.is_empty() {
+                return Some((0, e));
+            }
+            let hay = format!(
+                "{} {} {}",
+                e.id,
+                e.title.to_lowercase(),
+                e.category.to_lowercase()
+            );
+            subsequence_score(&hay, &q).map(|s| (s, e))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(b.1.title)));
+    scored.into_iter().map(|(_, e)| e).collect()
+}
+
+fn subsequence_score(hay: &str, needle: &str) -> Option<i64> {
+    let mut score: i64 = 0;
+    let mut chars = hay.chars();
+    let mut last_was_match = false;
+    for want in needle.chars() {
+        loop {
+            let c = chars.next()?;
+            if c == want {
+                score += if last_was_match { 3 } else { 1 };
+                last_was_match = true;
+                break;
+            }
+            last_was_match = false;
+            score -= 1;
+        }
+    }
+    Some(score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_command_is_registered_on_both_surfaces() {
+        let reg = registry();
+        assert_eq!(reg.len(), ALL_COMMANDS.len());
+        let mut ids = HashSet::new();
+        for cmd in ALL_COMMANDS {
+            let e = reg
+                .iter()
+                .find(|e| e.cmd == *cmd)
+                .unwrap_or_else(|| panic!("{cmd:?} missing from registry"));
+            assert!(!e.title.is_empty(), "{cmd:?} has no title");
+            assert!(e.on(Surface::Tui), "{cmd:?} missing on TUI");
+            assert!(e.on(Surface::Desktop), "{cmd:?} missing on desktop");
+            assert!(ids.insert(e.id), "duplicate command id {}", e.id);
+        }
+    }
+
+    #[test]
+    fn search_finds_commands_by_title_and_id() {
+        assert!(search("save all").iter().any(|e| e.cmd == Command::SaveAll));
+        assert!(
+            search("agent-stop")
+                .iter()
+                .any(|e| e.cmd == Command::AgentStop)
+        );
+        assert_eq!(search("").len(), ALL_COMMANDS.len());
+    }
+}
