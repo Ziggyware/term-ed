@@ -42,7 +42,6 @@ pub(crate) enum EditTarget {
     SubDescription(String),
     CreateSub,
     CreateSkill,
-    RouterKey,
     /// Rename the symbol under the caret (from the editor context menu).
     RenameSymbol { word: String, from: usize, to: usize, line: usize },
     JevKey,
@@ -77,6 +76,19 @@ enum Field {
     OutputTokens,
     Toolkit,
     ToolkitGroups,
+    OnnxProviders,
+    OnnxPrecision,
+    OnnxThreads,
+    OnnxContext,
+    OnnxPrefixCache,
+    OnnxTemperature,
+    OnnxTopP,
+    OnnxTopK,
+    OnnxMinP,
+    OnnxDraftModel,
+    EmbeddingPooling,
+    RetrievalHybrid,
+    RetrievalAgentContext,
 }
 
 const FIELDS: &[(Field, &str)] = &[
@@ -105,6 +117,19 @@ const FIELDS: &[(Field, &str)] = &[
     (Field::OutputTokens, "Model output token budget"),
     (Field::Toolkit, "Extended AI toolkit"),
     (Field::ToolkitGroups, "Toolkit groups"),
+    (Field::OnnxProviders, "ONNX execution providers"),
+    (Field::OnnxPrecision, "ONNX precision / variant"),
+    (Field::OnnxThreads, "ONNX intra-op threads"),
+    (Field::OnnxContext, "ONNX context length"),
+    (Field::OnnxPrefixCache, "ONNX prefix KV cache"),
+    (Field::OnnxTemperature, "Local temperature"),
+    (Field::OnnxTopP, "Local top-p"),
+    (Field::OnnxTopK, "Local top-k"),
+    (Field::OnnxMinP, "Local min-p"),
+    (Field::OnnxDraftModel, "ONNX draft model (speculative)"),
+    (Field::EmbeddingPooling, "Embedding pooling"),
+    (Field::RetrievalHybrid, "Hybrid retrieval (BM25 + vectors)"),
+    (Field::RetrievalAgentContext, "Retrieved context in prompts"),
 ];
 
 fn on(b: bool) -> &'static str {
@@ -164,6 +189,25 @@ fn value(field: Field, a: &AgentConfig) -> String {
         Field::OutputTokens => a.max_output_tokens.to_string(),
         Field::Toolkit => on(a.toolkit).into(),
         Field::ToolkitGroups => a.toolkit_groups.join(", "),
+        Field::OnnxProviders => {
+            if a.onnx.execution_providers.is_empty() {
+                "auto".into()
+            } else {
+                a.onnx.execution_providers.join(", ")
+            }
+        }
+        Field::OnnxPrecision => a.onnx.precision.clone(),
+        Field::OnnxThreads => a.onnx.intra_threads.to_string(),
+        Field::OnnxContext => a.onnx.context_length.to_string(),
+        Field::OnnxPrefixCache => on(a.onnx.prefix_cache).into(),
+        Field::OnnxTemperature => a.onnx.temperature.to_string(),
+        Field::OnnxTopP => a.onnx.top_p.to_string(),
+        Field::OnnxTopK => a.onnx.top_k.to_string(),
+        Field::OnnxMinP => a.onnx.min_p.to_string(),
+        Field::OnnxDraftModel => a.onnx.draft_model.clone(),
+        Field::EmbeddingPooling => a.onnx.embedding_pooling.clone(),
+        Field::RetrievalHybrid => on(a.retrieval.hybrid).into(),
+        Field::RetrievalAgentContext => on(a.retrieval.agent_context).into(),
     }
 }
 
@@ -179,10 +223,10 @@ fn hint(field: Field) -> &'static str {
             "Empty uses the provider default or discovers a custom server model. Set an exact ID to override."
         }
         Field::Endpoint => {
-            "Built-in only. Try https://kono-router.onrender.com or http://127.0.0.1:8080; a bare host gets /v1, other paths are used as written."
+            "Custom provider only: your own OpenAI-compatible server, e.g. http://127.0.0.1:11434; a bare host gets /v1, other paths are used as written."
         }
         Field::LocalEndpoint => {
-            "On-device ONNX server (provider local, and the fallback when the provider returns 503). Empty = http://127.0.0.1:8080/v1; loopback servers start automatically when Python has onnxruntime."
+            "On-device ONNX server (the default provider). Empty = http://127.0.0.1:8080/v1; loopback servers start automatically when Python has onnxruntime."
         }
         Field::ApiKeyEnv => {
             "Environment variable NAME only (e.g. OPENAI_API_KEY). Never paste a secret here"
@@ -221,7 +265,7 @@ fn hint(field: Field) -> &'static str {
             "Attach the open file and selection to prompts and descendant task briefs"
         }
         Field::Provider => {
-            "router (NoKey Router, default), kilo, custom (your own API base URL) or local (on-device ONNX, no key or network); auto keeps the first available backend; external ACP providers are set with Backend"
+            "local (on-device ONNX, default, no key or network) or custom (your own API base URL); auto inherits (sub-agents); external ACP providers are set with Backend"
         }
         Field::MaxDepth => {
             "1–3; root = 0, child = 1, grandchild = 2. Restrictions and deadline propagate at every level"
@@ -236,13 +280,44 @@ fn hint(field: Field) -> &'static str {
             "Validated, bounded JSON/text transformation functions only. No generated code, shell, filesystem/network I/O or eval"
         }
         Field::OutputTokens => {
-            "256–16384 requested completion tokens; router/OpenAI max_tokens; inherited workers cannot increase it"
+            "256–16384 requested completion tokens (max_tokens); inherited workers cannot increase it"
         }
         Field::Toolkit => {
             "100 workspace, text, buffer, edit, filesystem, search, git, UI, code and session tools; write tools never reach read-only agents"
         }
         Field::ToolkitGroups => {
             "Comma-separated groups (workspace, text, buffers, edit, filesystem, search, git, ui, code, session); empty = all. Narrower groups reduce prompt size"
+        }
+        Field::OnnxProviders => {
+            "Comma-separated preference order (cuda, directml, coreml, rocm, openvino, qnn, xnnpack, cpu); empty/auto = best available chain with fallback"
+        }
+        Field::OnnxPrecision => {
+            "Weight variant: auto (GPU q4f16/fp16, CPU int8), q4, q4f16, int8, q8, fp16 or fp32; only the chosen variant downloads"
+        }
+        Field::OnnxThreads => {
+            "Intra-op threads for ONNX sessions; 0 = physical core count"
+        }
+        Field::OnnxContext => {
+            "Prompt+output token budget for local inference; 0 = model maximum"
+        }
+        Field::OnnxPrefixCache => {
+            "Reuse KV cache for shared prompt prefixes across turns (system prompt + history)"
+        }
+        Field::OnnxTemperature => "Local sampling temperature, 0–2 (0 = greedy)",
+        Field::OnnxTopP => "Local nucleus sampling mass, 0–1",
+        Field::OnnxTopK => "Local top-k sampling cutoff; 0 = off",
+        Field::OnnxMinP => "Local min-p sampling floor relative to the top token, 0–1",
+        Field::OnnxDraftModel => {
+            "Optional small draft model repo/directory for speculative decoding; empty = off"
+        }
+        Field::EmbeddingPooling => {
+            "auto (per-model preset), mean, cls or last-token pooling for document embeddings"
+        }
+        Field::RetrievalHybrid => {
+            "Fuse BM25 lexical ranking with dense vectors (reciprocal rank fusion) for code search"
+        }
+        Field::RetrievalAgentContext => {
+            "Inject hybrid-retrieved workspace chunks into agent prompts automatically"
         }
     }
 }
@@ -446,23 +521,7 @@ impl App {
                 }
                 for &(field, label) in FIELDS.iter().skip(if sub { 2 } else { 0 }) {
                     let v = value(field, config);
-                    let display = if !sub && v.is_empty() && config.uses_router() {
-                        match field {
-                            Field::Endpoint => {
-                                format!("{} (default)", crate::provider::ROUTER_ENDPOINT)
-                            }
-                            Field::Model => format!("{} (default)", crate::provider::ROUTER_MODEL),
-                            _ => "(default / empty)".into(),
-                        }
-                    } else if !sub && v.is_empty() && config.uses_kono() {
-                        match field {
-                            Field::Endpoint => {
-                                format!("{} (default)", crate::provider::KONO_ENDPOINT)
-                            }
-                            Field::Model => format!("{} (default)", crate::provider::KONO_MODEL),
-                            _ => "(default / empty)".into(),
-                        }
-                    } else if !sub && v.is_empty() && config.uses_local() {
+                    let display = if !sub && v.is_empty() && config.uses_local() {
                         match field {
                             Field::LocalEndpoint => format!(
                                 "{} (default)",
@@ -484,44 +543,25 @@ impl App {
                 if sub {
                     row("Delete Sub-agent…".into(), "Requires confirmation".into());
                 } else {
-                    row("Use NoKey Router".into(), "Built-in · free:code · pinned HTTPS /v1 endpoint; preserves other permission settings".into());
-                    let status = if std::env::var(crate::credentials::ROUTER_ENV)
-                        .is_ok_and(|s| !s.trim().is_empty())
-                    {
-                        "ROUTER_API_KEY environment override present"
-                    } else if crate::credentials::path().exists() {
-                        "Saved locally; never shown or copied into workspace settings"
-                    } else {
-                        "Not saved; enter locally in a masked field to save and select the router"
-                    };
-                    row("Save Router API Key…".into(), status.into());
-                    row(
-                        "Remove Saved Router API Key".into(),
-                        "Does not unset an environment override".into(),
-                    );
-                    row("Show Agent Overwatch".into(),"Task tree, progress, deadlines, terminal results and blockers in the agent panel".into());
                     row(
                         if config.uses_local() {
-                            "Local ONNX inference: on this machine".into()
+                            "Local ONNX inference: on this machine (default)".into()
                         } else {
                             "Use Local ONNX Inference".into()
                         },
                         format!(
-                            "Built-in · on-device model via ONNX Runtime · {} · no key, no network; also used automatically when the provider returns 503",
+                            "Built-in · on-device model via ONNX Runtime · {} · no key, no network",
                             crate::provider::local_endpoint(config)
                         ),
                     );
+                    row("Show Agent Overwatch".into(),"Task tree, progress, deadlines, terminal results and blockers in the agent panel".into());
                     row(
-                        if config.uses_kono() {
-                            "Kono Router: active".into()
+                        "Remove Saved API Key".into(),
+                        if crate::credentials::saved_key_exists() {
+                            "A saved key file from an earlier version is on disk; local inference never reads it".into()
                         } else {
-                            "Use Kono Router".into()
+                            "No saved key file on disk".into()
                         },
-                        format!(
-                            "Built-in · {} · {} · fast free cloud router with no API key required",
-                            crate::provider::KONO_MODEL,
-                            crate::provider::KONO_ENDPOINT
-                        ),
                     );
                 }
             }
@@ -733,7 +773,7 @@ impl App {
             title: title.into(),
             hint: hint.into(),
             value,
-            secret: matches!(&target, EditTarget::RouterKey),
+            secret: false,
             target,
         });
         self.open_palette(PaletteMode::Input);
@@ -753,6 +793,9 @@ impl App {
                 | Field::Toolkit
                 | Field::AutoContext
                 | Field::Commands
+                | Field::OnnxPrefixCache
+                | Field::RetrievalHybrid
+                | Field::RetrievalAgentContext
         );
         if toggle {
             let mut prefs = self.preferences.clone();
@@ -773,6 +816,11 @@ impl App {
                 Field::GeneratedTools => config.generated_tools = !config.generated_tools,
                 Field::Toolkit => config.toolkit = !config.toolkit,
                 Field::AutoContext => config.auto_context = !config.auto_context,
+                Field::OnnxPrefixCache => config.onnx.prefix_cache = !config.onnx.prefix_cache,
+                Field::RetrievalHybrid => config.retrieval.hybrid = !config.retrieval.hybrid,
+                Field::RetrievalAgentContext => {
+                    config.retrieval.agent_context = !config.retrieval.agent_context
+                }
                 Field::Commands => {
                     config.commands = match config.commands {
                         CommandPolicy::Ask => CommandPolicy::Deny,
@@ -820,7 +868,7 @@ impl App {
         let mode = match self.management.edit.as_ref().map(|e| e.target.clone()) {
             Some(EditTarget::CreateSkill) => Some(PaletteMode::Skills),
             Some(EditTarget::CreateSub) => Some(PaletteMode::SubAgents),
-            Some(EditTarget::Main(_)) | Some(EditTarget::RouterKey) => Some(PaletteMode::AgentSettings),
+            Some(EditTarget::Main(_)) => Some(PaletteMode::AgentSettings),
             Some(EditTarget::RenameSymbol { .. }) => None,
             Some(EditTarget::JevKey) | Some(EditTarget::JevUrl) | Some(EditTarget::EmbeddingModel) => {
                 Some(PaletteMode::Backends)
@@ -899,34 +947,22 @@ impl App {
                     if let Some(&(field,label)) = FIELDS.get(field_index) { self.select_field(field,label,sub)?; }
                     else if sub { self.open_palette(PaletteMode::ConfirmRemoveSubAgent); }
                     else { match field_index - FIELDS.len() {
-                        0 => {let mut prefs=self.preferences.clone();prefs.agent.use_router();self.save_preferences(prefs)?;self.open_palette(mode);}
-                        1 => {
-                            if self.agent.is_working()||self.automation.busy(){bail!("Stop the AI turn before replacing credentials");}
-                            self.edit_value(EditTarget::RouterKey,"Save Router API Key (hidden)","Saves locally and selects the built-in router for all folders. ROUTER_API_KEY wins. Esc cancels.",String::new());
-                        }
-                        2 => {
-                            if self.agent.is_working()||self.automation.busy(){bail!("Stop the AI turn before removing credentials");}
-                            crate::credentials::Store::default().remove()?;
-                            self.toast("Saved router key removed; an exported ROUTER_API_KEY still overrides",ToastKind::Success);
-                            self.open_palette(mode);
-                        }
-                        3 => {
-                            let summary=serde_json::to_string_pretty(&self.automation.overwatch.snapshot(None))?;
-                            self.agent.entries.push(crate::agent::Entry::Notice{text:format!("Agent overwatch\n{summary}"),error:false});
-                            self.palette=None;self.show_agent=true;self.focus=crate::app::Focus::Agent;
-                        }
-                        4 => {
+                        0 => {
                             let mut prefs=self.preferences.clone();
                             prefs.agent.use_local();
                             self.save_preferences(prefs)?;
                             self.toast("Local ONNX inference selected; the server starts on the first prompt",ToastKind::Success);
                             self.open_palette(mode);
                         }
-                        5 => {
-                            let mut prefs=self.preferences.clone();
-                            prefs.agent.use_kono();
-                            self.save_preferences(prefs)?;
-                            self.toast("Kono Router selected (free:tools, no API key required)",ToastKind::Success);
+                        1 => {
+                            let summary=serde_json::to_string_pretty(&self.automation.overwatch.snapshot(None))?;
+                            self.agent.entries.push(crate::agent::Entry::Notice{text:format!("Agent overwatch\n{summary}"),error:false});
+                            self.palette=None;self.show_agent=true;self.focus=crate::app::Focus::Agent;
+                        }
+                        2 => {
+                            if self.agent.is_working()||self.automation.busy(){bail!("Stop the AI turn before removing credentials");}
+                            crate::credentials::remove_saved()?;
+                            self.toast("Saved API key removed",ToastKind::Success);
                             self.open_palette(mode);
                         }
                         _=>{}
@@ -1050,48 +1086,6 @@ impl App {
             .ok_or_else(|| anyhow::anyhow!("No setting selected"))?;
         let input = input.trim();
         let return_mode = match edit.target {
-            EditTarget::RouterKey => {
-                let mut prefs = self.preferences.clone();
-                if self.agent.is_working() || self.automation.busy() {
-                    bail!("Stop the AI turn before replacing credentials");
-                }
-                crate::credentials::Store::default().save(input)?;
-                // Saving a router credential is an explicit request to use it.
-                // Do not leave the editor silently connected to a different
-                // backend; preserve a router model the user already selected.
-                let already_router = prefs.agent.uses_router();
-                if !already_router || prefs.agent.backend != "builtin" {
-                    let model = prefs.agent.model.clone();
-                    prefs.agent.use_router();
-                    if already_router && !model.is_empty() {
-                        prefs.agent.model = model;
-                    }
-                }
-                // A launch-only override or legacy workspace selection is not
-                // yet user-wide, so persist even if the router is already active.
-                let selection = self.save_preferences(prefs);
-                // Drop the masked input even if preferences cannot be written:
-                // the credential was already saved, so reporting otherwise (or
-                // keeping it in the palette) would be misleading.
-                self.management.edit = None;
-                self.open_palette(PaletteMode::AgentSettings);
-                match selection {
-                    Err(e) => self.toast(
-                        format!("Router key saved locally, but user router settings could not be saved: {e:#}. Fix the settings, then choose Use NoKey Router."),
-                        ToastKind::Error,
-                    ),
-                    Ok(()) if std::env::var(crate::credentials::ROUTER_ENV)
-                        .is_ok_and(|key| !key.trim().is_empty()) => self.toast(
-                        "Router selected; the ROUTER_API_KEY environment override is still in use instead of the saved key",
-                        ToastKind::Info,
-                    ),
-                    Ok(()) => self.toast(
-                        "Router key saved privately and NoKey Router selected",
-                        ToastKind::Success,
-                    ),
-                }
-                return Ok(());
-            }
             EditTarget::JevKey => {
                 // Environment-only: the key never enters the settings file.
                 self.management.edit = None;
@@ -1252,28 +1246,18 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
         Field::Endpoint => {
             let endpoint = input.trim().trim_end_matches('/');
             if endpoint.is_empty() {
-                // Clearing the URL must not strand a configuration that is only
-                // custom because of that URL: `custom` without an endpoint
-                // fails validation and blocks every later menu save.
+                // Clearing the URL must not strand a configuration that is
+                // only custom because of that URL: `custom` without an
+                // endpoint fails validation and blocks every later save.
                 if a.provider == "custom" {
-                    a.use_router();
+                    a.use_local();
                 }
-            } else if !crate::provider::pinned_router(endpoint) {
-                if a.uses_router() {
-                    // Do not carry the NoKey credential or its default model
-                    // across when changing to a different server.
-                    if a.api_key_env == crate::credentials::ROUTER_ENV {
-                        a.api_key_env.clear();
-                    }
-                    if a.model == crate::provider::ROUTER_MODEL {
-                        a.model.clear();
-                    }
-                    a.provider = "custom".into();
-                } else if a.provider == "kilo" && endpoint != crate::builtin_agent::GATEWAY {
-                    a.provider = "custom".into();
-                    if a.model == crate::builtin_agent::DEFAULT_MODEL {
-                        a.model.clear();
-                    }
+            } else {
+                // Naming a server is choosing it: select the custom
+                // provider and drop any remote lane model id.
+                a.provider = "custom".into();
+                if AgentConfig::remote_model_id(&a.model) {
+                    a.model.clear();
                 }
             }
             a.endpoint = endpoint.into();
@@ -1285,6 +1269,46 @@ fn set_field(a: &mut AgentConfig, field: Field, input: &str) -> Result<()> {
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter a step budget from 1 to 10000"))?
         }
+        Field::OnnxProviders => {
+            a.onnx.execution_providers = if input.trim().eq_ignore_ascii_case("auto") {
+                Vec::new()
+            } else {
+                csv(input).iter().map(|p| p.to_ascii_lowercase()).collect()
+            };
+        }
+        Field::OnnxPrecision => a.onnx.precision = input.trim().to_ascii_lowercase(),
+        Field::OnnxThreads => {
+            a.onnx.intra_threads = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a thread count (0 = physical cores)"))?
+        }
+        Field::OnnxContext => {
+            a.onnx.context_length = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a context length (0 = model max)"))?
+        }
+        Field::OnnxTemperature => {
+            a.onnx.temperature = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a temperature from 0 to 2"))?
+        }
+        Field::OnnxTopP => {
+            a.onnx.top_p = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter top-p from 0 to 1"))?
+        }
+        Field::OnnxTopK => {
+            a.onnx.top_k = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter top-k (0 = off)"))?
+        }
+        Field::OnnxMinP => {
+            a.onnx.min_p = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter min-p from 0 to 1"))?
+        }
+        Field::OnnxDraftModel => a.onnx.draft_model = input.into(),
+        Field::EmbeddingPooling => a.onnx.embedding_pooling = input.trim().to_ascii_lowercase(),
         Field::ToolkitGroups => {
             for group in csv(input) {
                 if !crate::toolkit::group_ids().contains(&group.as_str()) {

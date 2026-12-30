@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mock free gateway: 503 on chat completions, healthy /models.
+"""Mock custom provider: 503 on chat completions, healthy /models.
 
 Enough of the OpenAI surface for the built-in agent to discover a model and
 then fail with HTTP 503, which is the case the local ONNX fallback covers.
@@ -29,7 +29,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "object": "list",
                 "data": [
-                    {"id": "unavailable/model:free", "object": "model"},
+                    {"id": "unavailable/model", "object": "model"},
                 ],
             })
         else:

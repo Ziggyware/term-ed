@@ -619,7 +619,7 @@ pub fn missing_message() -> String {
 }
 
 /// A guarded process that runs `text` through the detected shell in `cwd`:
-/// own process group (so cancellation reaps descendants) and router key stripped.
+/// own process group (so cancellation reaps descendants) and API keys stripped.
 pub fn build_shell_command(text: &str, cwd: &Path) -> Result<Command, String> {
     let shell = detect().ok_or_else(missing_message)?;
     let mut cmd = shell.command(text);

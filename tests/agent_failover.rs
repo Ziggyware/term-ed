@@ -1,5 +1,5 @@
-//! A rate-limited free model stays silent; termed switches to another free
-//! model and resends the prompt by itself.
+//! A rate-limited model on an external ACP agent stays silent; termed
+//! switches to another model and resends the prompt by itself.
 
 mod common;
 
@@ -12,8 +12,8 @@ use termed::app::App;
 use termed::commands::Command;
 
 #[test]
-fn stalled_free_model_fails_over_to_another_free_model() {
-    if common::isolate("stalled_free_model_fails_over_to_another_free_model") {
+fn stalled_model_fails_over_to_another_model() {
+    if common::isolate("stalled_model_fails_over_to_another_model") {
         return;
     }
     if std::process::Command::new("python3")
@@ -71,7 +71,7 @@ fn stalled_free_model_fails_over_to_another_free_model() {
     assert_eq!(
         app.agent.model.as_deref(),
         Some("mock/second-free"),
-        "skipped the paid model"
+        "skipped to the working model"
     );
     assert!(
         app.agent

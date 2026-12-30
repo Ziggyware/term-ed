@@ -18,7 +18,7 @@ Opens for the symbol under caret; type to filter, `Esc` to close.
 
 ## Semantic Search (`Ctrl+Alt+F`)
 
-Search: Find Related Code — indexes project with on-device ONNX encoder, ranks against selection/symbol. Finds code by what it does, not just name.
+Search: Find Related Code — hybrid retrieval over a persistent workspace index: BGE dense vectors (local ONNX encoder) fused with BM25 lexical ranking, MMR-diversified, optionally cross-encoder reranked. Finds code by what it does and by exact identifier. The same index injects retrieved context into agent prompts. See [local-inference.md](local-inference.md).
 
 ## Unattended Review
 
@@ -36,7 +36,7 @@ Agent: Review the Project for Obvious Bugs — analyzes project, lists findings.
 ## Tests
 
 cargo test --lib code_intel        # words, definitions, rename refusals
-cargo test --lib embeddings        # chunking, cosine, ranking, failure text
+cargo test --lib embeddings        # chunking, BM25/RRF/MMR ranking, quantization
 cargo test --lib autofix           # each finding, approval rules
 cargo test --lib a2a               # task lifecycle, capability negotiation
-python3 -m unittest discover -s local_inference/tests   # 29 server tests
+python3 -m unittest discover -s local_inference/tests   # server tests

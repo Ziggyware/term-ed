@@ -26,17 +26,9 @@ use termed::{highlight, theme, ui};
 struct Args {
     /// Files or a directory to open.
     paths: Vec<PathBuf>,
-    /// Use the authenticated NoKey Router with the saved local key.
+    /// Use on-device ONNX inference (the default; starts the local server,
+    /// no network or key). Kept as an explicit affirmation flag.
     #[arg(long)]
-    router: bool,
-    /// Save ROUTER_API_KEY locally (environment, hidden terminal input or stdin) and exit.
-    #[arg(long, conflicts_with = "router_logout")]
-    router_login: bool,
-    /// Remove the saved local router key and exit (does not unset the environment).
-    #[arg(long)]
-    router_logout: bool,
-    /// Use on-device ONNX inference (starts the local server; no network or key).
-    #[arg(long, conflicts_with = "router")]
     local: bool,
     /// Base URL of the local ONNX server (default http://127.0.0.1:8080/v1).
     #[arg(long, env = "TERMED_LOCAL_ENDPOINT")]
@@ -53,6 +45,20 @@ struct Args {
     /// Port for --local-serve (default 8080; 0 picks a free port).
     #[arg(long)]
     local_port: Option<u16>,
+    /// Embedding model for semantic search/retrieval: a Hugging Face repo
+    /// id or a directory. Empty uses the built-in default encoder.
+    #[arg(long, env = "TERMED_EMBEDDING_MODEL")]
+    local_embedding_model: Option<String>,
+    /// ONNX execution providers in preference order, comma-separated
+    /// (e.g. "directml,cpu" or "cuda,cpu"). Default: auto-detect chain.
+    #[arg(long, env = "TERMED_ONNX_PROVIDERS")]
+    onnx_providers: Option<String>,
+    /// ONNX weight variant policy: auto, q4, q4f16, int8, q8, fp16 or fp32.
+    #[arg(long, env = "TERMED_ONNX_PRECISION")]
+    onnx_precision: Option<String>,
+    /// ONNX intra-op threads (0 = physical core count).
+    #[arg(long, env = "TERMED_ONNX_THREADS")]
+    onnx_threads: Option<usize>,
     /// Color theme (see --list-themes).
     #[arg(
         short,
@@ -90,16 +96,41 @@ struct Args {
     mcp_bridge: Option<String>,
 }
 
+/// CLI overrides for the ONNX runtime configuration (settings JSON holds
+/// the full surface; these are the knobs worth a flag).
+fn apply_onnx_cli(args: &Args, onnx: &mut termed::config::OnnxConfig) {
+    if let Some(providers) = &args.onnx_providers {
+        onnx.execution_providers = providers
+            .split(',')
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect();
+    }
+    if let Some(precision) = &args.onnx_precision {
+        onnx.precision = precision.trim().to_ascii_lowercase();
+    }
+    if let Some(threads) = args.onnx_threads {
+        onnx.intra_threads = threads;
+    }
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(address) = &args.mcp_bridge {
         return termed::tool_bridge::run_stdio(address);
     }
+    // ONNX runtime configuration: settings defaults plus CLI overrides.
+    let mut onnx = termed::config::OnnxConfig::default();
+    apply_onnx_cli(&args, &mut onnx);
     if args.local_prefetch {
         return termed::local_server::prefetch(
             args.local_model
                 .as_deref()
                 .unwrap_or(termed::local_server::DEFAULT_MODEL),
+            args.local_embedding_model
+                .as_deref()
+                .unwrap_or(termed::embeddings::DEFAULT_EMBEDDING_MODEL),
+            &onnx,
         )
         .map_err(anyhow::Error::msg);
     }
@@ -121,23 +152,15 @@ fn main() -> Result<()> {
             args.local_model
                 .as_deref()
                 .unwrap_or(termed::local_server::DEFAULT_MODEL),
+            args.local_embedding_model
+                .as_deref()
+                .unwrap_or(termed::embeddings::DEFAULT_EMBEDDING_MODEL),
             port,
+            &onnx,
         )
         .map_err(anyhow::Error::msg);
     }
 
-    if args.router_login {
-        termed::credentials::import_from_terminal()?;
-        eprintln!(
-            "Router key saved in private user configuration. NoKey Router is the default; if you selected another provider, choose Use NoKey Router in AI settings or launch with --router."
-        );
-        return Ok(());
-    }
-    if args.router_logout {
-        termed::credentials::Store::default().remove()?;
-        eprintln!("Saved router key removed. An exported ROUTER_API_KEY still takes precedence.");
-        return Ok(());
-    }
     // `let _ =` on writes: piping into `head` must not panic on a closed pipe.
     if args.list_themes {
         let mut out = stdout().lock();
@@ -208,12 +231,6 @@ fn main() -> Result<()> {
         );
         let _ = app.preferences.save(&app.explorer.root);
     }
-    if args.router {
-        app.preferences.agent.use_router();
-        app.agent
-            .configure(app.preferences.agent.clone(), String::new())
-            .map_err(anyhow::Error::msg)?;
-    }
     if args.local {
         app.preferences.agent.use_local();
         app.agent
@@ -222,8 +239,15 @@ fn main() -> Result<()> {
     }
     if let Some(endpoint) = &args.local_endpoint {
         app.preferences.agent.local_endpoint = endpoint.clone();
-        app.preferences.agent.validate().map_err(anyhow::Error::msg)?;
     }
+    if let Some(model) = &args.local_embedding_model {
+        app.preferences.agent.embedding_model = model.clone();
+    }
+    apply_onnx_cli(&args, &mut app.preferences.agent.onnx);
+    app.preferences.agent.validate().map_err(anyhow::Error::msg)?;
+    app.agent
+        .configure(app.preferences.agent.clone(), String::new())
+        .map_err(anyhow::Error::msg)?;
 
     if let Some(port) = args.agui_port {
         let _ = termed::agui::spawn_agui_server(port, app.agent.agui.clone());

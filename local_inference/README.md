@@ -1,26 +1,36 @@
 # Local ONNX inference for termed
 
-`onnx_server.py` serves an OpenAI-compatible `/v1` API from a local ONNX
-model using [ONNX Runtime](https://onnxruntime.ai). It is the backend for
-termed's `local` provider; you can also run it by hand.
+`onnx_server.py` serves an OpenAI-compatible `/v1` API from local ONNX
+models using [ONNX Runtime](https://onnxruntime.ai): chat completions,
+document embeddings, and optional cross-encoder reranking. It is termed's
+default provider — termed starts it automatically, downloads the models on
+first use, and passes its `agent.onnx` runtime configuration as
+`--config-json`. You can also run it by hand.
 
 ## Setup
 
 ```sh
 pip install -r local_inference/requirements.txt
+# GPU: onnxruntime-gpu (CUDA) or onnxruntime-directml (Windows DirectML)
+# instead of the plain onnxruntime wheel.
 ```
 
 ## Run by hand
 
 ```sh
-python3 local_inference/onnx_server.py --model onnx-community/SmolLM2-135M-Instruct
-# or a local model directory containing model.onnx + tokenizer.json:
+python3 local_inference/onnx_server.py
+# defaults: chat onnx-community/Qwen2.5-Coder-0.5B-Instruct,
+# embeddings Xenova/bge-small-en-v1.5, http://127.0.0.1:8080/v1
 python3 local_inference/onnx_server.py --model /path/to/model-dir --port 8080
+python3 local_inference/onnx_server.py --prewarm --prewarm-embeddings
 ```
 
-Then point termed at it (Settings → AI agent configuration → **Built-in
-provider: `local`**, or launch with `termed --local`). The default endpoint
-is `http://127.0.0.1:8080/v1`.
+Runtime operation (execution-provider chain with fallback, threading,
+graph optimization + caches, precision/variant policy, chunked prefill,
+prefix KV cache, speculative decoding, sampling, embedding
+pooling/prefixes) is configured through `--config-json`; see
+[docs/local-inference.md](../docs/local-inference.md) for the full
+reference. `GET /healthz` reports the effective runtime.
 
 ## Choosing a model
 

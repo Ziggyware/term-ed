@@ -6,7 +6,7 @@ A terminal code editor that looks and feels like the Visual Studio C# editor, fo
 termed is a lightweight terminal-based code editor with a familiar VS C# look and feel, featuring:
 - Multiple language support with syntax highlighting and auto‑indentation.
 - Powerful find/replace, fuzzy file search, and ZIP‑as‑folder navigation.
-- Built‑in AI agent for natural‑language editing and commands.
+- Built‑in AI agent for natural‑language editing and commands, running on local ONNX inference by default (no API key, no network after the first model download).
 - Cross‑platform: works on desktop terminals and phones (e.g., Termux, Blink).
 
 ## Install

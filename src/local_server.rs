@@ -20,10 +20,42 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 /// Must match `__version__` in `local_inference/onnx_server.py`.
-pub const SERVER_VERSION: &str = "1.3.0";
+pub const SERVER_VERSION: &str = "2.0.0";
 const SERVER_SOURCE: &str = include_str!("../local_inference/onnx_server.py");
-/// Model downloaded on first use when none is configured.
-pub const DEFAULT_MODEL: &str = "onnx-community/SmolLM2-135M-Instruct";
+/// Model downloaded on first use when none is configured: a code-tuned
+/// 0.5B instruct model with native tool-call formatting. The precision
+/// policy picks the weight variant (int8 on CPU, q4f16 on GPU).
+pub const DEFAULT_MODEL: &str = "onnx-community/Qwen2.5-Coder-0.5B-Instruct";
+
+/// FNV-1a 64-bit hash, hex. The Python server computes the same hash over
+/// the exact `--config-json` string it was started with and reports it in
+/// `/healthz`, so a settings change restarts the server instead of silently
+/// running with stale runtime options.
+pub fn config_hash(config_json: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in config_json.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Serialize the runtime configuration exactly as the server receives it.
+pub fn config_json(onnx: &crate::config::OnnxConfig) -> String {
+    serde_json::to_string(onnx).unwrap_or_else(|_| "{}".into())
+}
+
+/// The embedding model to load alongside chat: the configured one, or the
+/// built-in default encoder. Embeddings are always on — document retrieval
+/// is a core path, not an opt-in extra.
+pub fn embedding_model_for(configured: &str) -> String {
+    let configured = configured.trim();
+    if configured.is_empty() {
+        crate::embeddings::DEFAULT_EMBEDDING_MODEL.into()
+    } else {
+        configured.into()
+    }
+}
 /// First run downloads the model from the network; allow generous time.
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -248,21 +280,15 @@ fn wait_ready<F: Fn() -> bool, P: Fn(Duration)>(
 }
 
 /// The model to load: the chat model the worker is using, unless it is the
-/// placeholder id or a remote provider's model. Remote model ids (free-tier
-/// aliases and router-forward ids) mean nothing on this machine: an
-/// `owner/name` string that is not a Hugging Face repo id would be mistaken
-/// for one and fail the first-run fetch with a confusing error, so they all
-/// fall back to the default local model.
+/// placeholder id or a remote lane alias. Remote lane ids mean nothing on
+/// this machine: an `owner/name` string that is not a Hugging Face repo id
+/// would be mistaken for one and fail the first-run fetch with a confusing
+/// error, so they all fall back to the default local model.
 pub fn model_for(model: &str) -> String {
     let model = model.trim();
     if model.is_empty()
         || model == crate::provider::LOCAL_MODEL
-        || model == crate::provider::ROUTER_MODEL
-        || model == crate::provider::KONO_MODEL
-        || model == crate::builtin_agent::DEFAULT_MODEL
-        || model.ends_with(":free")
-        || model.starts_with("free:")
-        || model == "openrouter/free"
+        || crate::config::AgentConfig::remote_model_id(model)
     {
         DEFAULT_MODEL.into()
     } else {
@@ -280,11 +306,16 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     http: &ureq::Agent,
     endpoint: &str,
     model: &str,
+    embedding_model: &str,
+    onnx: &crate::config::OnnxConfig,
     cancelled: F,
     progress: P,
 ) -> Result<String, String> {
     let trimmed = model.trim();
-    let model = model_for(trimmed);
+    let mut model = model_for(trimmed);
+    let embedding_model = embedding_model_for(embedding_model);
+    let runtime_config = config_json(onnx);
+    let runtime_hash = config_hash(&runtime_config);
     let explicit_model = !trimmed.is_empty() && trimmed != DEFAULT_MODEL && model == trimmed;
     let is_loopback = loopback_host_port(endpoint).is_some();
     if is_loopback {
@@ -298,7 +329,15 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
                 .get("model")
                 .and_then(Value::as_str)
                 .is_some_and(|loaded| loaded != model);
-        if same_version && !wrong_model {
+        // A server started with different runtime options (execution
+        // providers, precision, threads, caches…) or a different embedding
+        // model must restart: silently keeping the old configuration would
+        // make settings changes appear to do nothing.
+        let stale_runtime = is_loopback
+            && (info.get("config_hash").and_then(Value::as_str) != Some(runtime_hash.as_str())
+                || info.get("embedding_model").and_then(Value::as_str)
+                    != Some(embedding_model.as_str()));
+        if same_version && !wrong_model && !stale_runtime {
             if info.get("status").and_then(Value::as_str) == Some("ok") {
                 return Ok(running_model(http, endpoint).unwrap_or(model));
             }
@@ -317,6 +356,15 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
                 // for it instead of spawning a second server.
                 return wait_ready(http, endpoint, &model, None, cancelled, progress);
             }
+        }
+        // Restarting only to apply new runtime options must not swap the
+        // model out from under the user: when no explicit model was
+        // requested, keep whatever the running server had loaded.
+        if !explicit_model
+            && let Some(loaded) = info.get("model").and_then(Value::as_str)
+            && !loaded.is_empty()
+        {
+            model = loaded.to_string();
         }
         // A server from an older termed version, with a different model, or
         // wedged in "failed" state: ask it to stop, then start a fresh one.
@@ -344,6 +392,10 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
         .arg(&script)
         .arg("--model")
         .arg(&model)
+        .arg("--embedding-model")
+        .arg(&embedding_model)
+        .arg("--config-json")
+        .arg(&runtime_config)
         .arg("--host")
         .arg(&host)
         .arg("--port")
@@ -368,18 +420,27 @@ pub fn ensure_running<F: Fn() -> bool, P: Fn(Duration)>(
     wait_ready(http, endpoint, &model, Some(child), cancelled, progress)
 }
 
-/// Download (or verify) the model without starting the server, so a later
-/// 503 fallback does not wait on a cold download mid-outage. Needs only
+/// Download (or verify) the chat and embedding models without starting the
+/// server, so the first turn does not wait on a cold download. Needs only
 /// Python's stdlib: ONNX Runtime is not imported for this.
-pub fn prefetch(model: &str) -> Result<(), String> {
+pub fn prefetch(
+    model: &str,
+    embedding_model: &str,
+    onnx: &crate::config::OnnxConfig,
+) -> Result<(), String> {
     let script = materialize()?;
-    // The cache is shared by every endpoint, so only the model matters here.
-    eprintln!("Fetching {model} ...");
+    // The cache is shared by every endpoint, so only the models matter here.
+    eprintln!("Fetching {model} and {} ...", embedding_model_for(embedding_model));
     let status = Command::new(python())
         .arg(&script)
         .arg("--model")
         .arg(model_for(model))
+        .arg("--embedding-model")
+        .arg(embedding_model_for(embedding_model))
+        .arg("--config-json")
+        .arg(config_json(onnx))
         .arg("--prewarm")
+        .arg("--prewarm-embeddings")
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -398,7 +459,13 @@ pub fn prefetch(model: &str) -> Result<(), String> {
 
 /// Run the embedded server in the foreground (the `--local-serve` entry
 /// point), using this Python and the user's model cache.
-pub fn serve_foreground(endpoint: &str, model: &str, port: u16) -> Result<(), String> {
+pub fn serve_foreground(
+    endpoint: &str,
+    model: &str,
+    embedding_model: &str,
+    port: u16,
+    onnx: &crate::config::OnnxConfig,
+) -> Result<(), String> {
     let script = materialize()?;
     let host = loopback_host_port(endpoint)
         .map(|(host, _)| host)
@@ -407,6 +474,10 @@ pub fn serve_foreground(endpoint: &str, model: &str, port: u16) -> Result<(), St
         .arg(&script)
         .arg("--model")
         .arg(model)
+        .arg("--embedding-model")
+        .arg(embedding_model_for(embedding_model))
+        .arg("--config-json")
+        .arg(config_json(onnx))
         .arg("--host")
         .arg(host)
         .arg("--port")
@@ -456,12 +527,22 @@ mod tests {
     }
 
     #[test]
-    fn placeholder_and_router_models_use_the_default_onnx_model() {
+    fn placeholder_and_lane_models_use_the_default_onnx_model() {
         assert_eq!(model_for(""), DEFAULT_MODEL);
         assert_eq!(model_for(crate::provider::LOCAL_MODEL), DEFAULT_MODEL);
-        assert_eq!(model_for(crate::provider::ROUTER_MODEL), DEFAULT_MODEL);
+        assert_eq!(model_for("free:code"), DEFAULT_MODEL);
         assert_eq!(model_for("my-model"), "my-model");
         assert_eq!(model_for("/models/qwen"), "/models/qwen");
+    }
+
+    #[test]
+    fn config_hash_is_fnv1a_and_stable() {
+        // FNV-1a 64 of the empty string is the offset basis.
+        assert_eq!(config_hash(""), "cbf29ce484222325");
+        assert_eq!(config_hash("{}"), config_hash("{}"));
+        assert_ne!(config_hash("{}"), config_hash("{ }"));
+        let json = config_json(&crate::config::OnnxConfig::default());
+        assert!(json.contains("\"precision\":\"auto\""));
     }
 
     #[test]
@@ -473,17 +554,14 @@ mod tests {
             "free:code",
             "free:smart",
             "free:tools",
-            "kilo-auto/free",
-            "openrouter/free",
+            "vendor-auto/free",
+            "gateway/free",
             "some-nested/model:free",
         ] {
             assert_eq!(model_for(remote), DEFAULT_MODEL, "{remote}");
         }
         // Local directory paths and real repo ids pass through untouched.
         assert_eq!(model_for("~/models/qwen"), "~/models/qwen");
-        assert_eq!(
-            model_for("onnx-community/SmolLM2-135M-Instruct"),
-            "onnx-community/SmolLM2-135M-Instruct"
-        );
+        assert_eq!(model_for(DEFAULT_MODEL), DEFAULT_MODEL);
     }
 }

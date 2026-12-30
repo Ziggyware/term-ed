@@ -58,15 +58,16 @@ pub struct AgentConfig {
     pub command: String,
     /// Empty strings preserve the environment / provider default.
     pub model: String,
-    /// The built-in provider: `router` (default), `kilo`, `custom` or `local`
-    /// (on-device ONNX inference). Legacy `onnx` aliases are normalized to
-    /// `local` at load and before saving; deliberate `auto` (first available
-    /// backend) and other retained values are left untouched. Never contains a key.
+    /// The built-in provider: `local` (default, on-device ONNX inference)
+    /// or `custom` (the user's own OpenAI-compatible endpoint). `onnx` is
+    /// an alias for `local`; `auto` means inherit (sub-agent profiles) and
+    /// resolves to the parent's provider, or local for the primary agent.
+    /// Never contains a key.
     pub provider: String,
+    /// Base URL for the `custom` provider. Ignored by local inference.
     pub endpoint: String,
     /// Base URL of the local ONNX inference server. Empty uses the loopback
-    /// default (`http://127.0.0.1:8080/v1`); also the automatic fallback
-    /// target when the remote provider returns HTTP 503.
+    /// default (`http://127.0.0.1:8080/v1`).
     pub local_endpoint: String,
     pub api_key_env: String,
     pub instructions: String,
@@ -100,6 +101,259 @@ pub struct AgentConfig {
     /// Encoder model for semantic search. Empty means the built-in default;
     /// a Hugging Face repo id or a local directory both work.
     pub embedding_model: String,
+    /// ONNX Runtime operation: execution providers, threading, graph
+    /// optimization, precision/variant selection, caches and sampling.
+    pub onnx: OnnxConfig,
+    /// Document embeddings index and hybrid retrieval behaviour.
+    pub retrieval: RetrievalConfig,
+}
+
+/// How the local ONNX Runtime sessions are built and run. Every field maps
+/// to a real runtime knob in the embedded server; defaults are the
+/// research-grade fast path (best available execution provider, all graph
+/// optimizations, optimized-graph + EP-context caches, prefix KV cache).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnnxConfig {
+    /// Execution providers in preference order, e.g. `["cuda", "cpu"]` or
+    /// `["directml", "cpu"]`. Empty = auto chain (CUDA, DirectML, CoreML,
+    /// ROCm/MIGraphX, OpenVINO, QNN, XNNPACK, CPU — whichever the installed
+    /// ONNX Runtime actually provides, with per-provider fallback).
+    pub execution_providers: Vec<String>,
+    /// GPU/NPU device index for providers that take one. Empty = provider default.
+    pub device_id: Option<i32>,
+    /// Intra-op threads. 0 = physical core count (SMT siblings mostly waste
+    /// power in decode); the editor and embedding session share the machine.
+    pub intra_threads: usize,
+    /// Inter-op threads for parallel graph execution. 0 = runtime default.
+    pub inter_threads: usize,
+    /// `all` | `extended` | `basic` | `disabled` graph optimization level.
+    pub graph_optimization: String,
+    /// Weight variant policy: `auto` picks by execution provider (GPU:
+    /// q4f16/fp16, CPU: int8/q8), or pin `q4` | `q4f16` | `int8` | `q8` |
+    /// `fp16` | `fp32`. Only the chosen variant is downloaded.
+    pub precision: String,
+    /// Cache the optimized graph on disk so later loads skip optimization.
+    pub optimized_cache: bool,
+    /// Cache compiled execution-provider context (DirectML/OpenVINO/QNN…)
+    /// on disk so later loads skip kernel compilation.
+    pub ep_context_cache: bool,
+    /// Let intra/inter-op thread pools spin briefly for work (lower latency,
+    /// more idle CPU). `spin_duration_us` bounds the spin window when > 0.
+    pub allow_spinning: bool,
+    pub spin_duration_us: u64,
+    /// Intra-op thread affinities, e.g. `"1,2;3,4"`. Empty = runtime default.
+    pub thread_affinity: String,
+    /// Memory-pattern optimization (plan allocations from a warmup shape).
+    pub memory_pattern: bool,
+    /// CPU memory arena (BFC allocator) for activation buffers.
+    pub cpu_arena: bool,
+    /// Flush denormal floats to zero in CPU kernels.
+    pub denormal_as_zero: bool,
+    /// Prepack constant weights into kernel-friendly layouts at load.
+    pub prepacking: bool,
+    /// Deterministic compute (reproducible, usually slower).
+    pub deterministic: bool,
+    /// Profiling output path prefix. Empty = profiling off.
+    pub profiling: String,
+    /// Run a tiny warmup inference after load so lazy allocation and kernel
+    /// selection do not land on the first real token.
+    pub warmup: bool,
+    /// Prompt+output token budget enforced before generation. 0 = model max.
+    pub context_length: usize,
+    /// Prefill chunk size in tokens (bounds activation memory and keeps
+    /// time-to-first-token smooth on long prompts). 0 = single prefill.
+    pub chunked_prefill_tokens: usize,
+    /// Reuse KV cache for shared prompt prefixes across turns (the agent
+    /// system prompt + history), LRU-bounded by entries and megabytes.
+    pub prefix_cache: bool,
+    pub prefix_cache_entries: usize,
+    pub prefix_cache_mb: usize,
+    /// Sampling defaults for local generation.
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: usize,
+    pub min_p: f32,
+    pub repetition_penalty: f32,
+    pub frequency_penalty: f32,
+    pub presence_penalty: f32,
+    /// Fixed sampling seed for reproducible output. Empty = random.
+    pub seed: Option<u64>,
+    /// Optional draft model (repo id or local directory) for speculative
+    /// decoding: the draft proposes, the main model verifies exactly.
+    pub draft_model: String,
+    /// Tokens proposed per speculative step.
+    pub speculative_tokens: usize,
+    /// Embedding pooling: `auto` (per-model preset) | `mean` | `cls` | `last`.
+    pub embedding_pooling: String,
+    /// Instruction prefixes for asymmetric retrieval. Empty = per-model
+    /// preset; set to a single space to force no prefix.
+    pub embedding_query_prefix: Option<String>,
+    pub embedding_passage_prefix: Option<String>,
+    /// Matryoshka truncation: keep this many leading dimensions (then
+    /// renormalize). 0 = full width.
+    pub embedding_dimensions: usize,
+    /// Token budget per embedding batch (length-sorted to minimize padding).
+    pub embedding_batch_tokens: usize,
+    /// Encoder truncation length in tokens.
+    pub embedding_max_length: usize,
+    /// Optional cross-encoder model for reranking retrieval candidates.
+    /// Empty = no reranker (no extra download).
+    pub rerank_model: String,
+}
+
+impl Default for OnnxConfig {
+    fn default() -> Self {
+        Self {
+            execution_providers: Vec::new(),
+            device_id: None,
+            intra_threads: 0,
+            inter_threads: 0,
+            graph_optimization: "all".into(),
+            precision: "auto".into(),
+            optimized_cache: true,
+            ep_context_cache: true,
+            allow_spinning: true,
+            spin_duration_us: 0,
+            thread_affinity: String::new(),
+            memory_pattern: true,
+            cpu_arena: true,
+            denormal_as_zero: true,
+            prepacking: true,
+            deterministic: false,
+            profiling: String::new(),
+            warmup: true,
+            context_length: 8192,
+            chunked_prefill_tokens: 512,
+            prefix_cache: true,
+            prefix_cache_entries: 8,
+            prefix_cache_mb: 256,
+            temperature: 0.2,
+            top_p: 0.9,
+            top_k: 40,
+            min_p: 0.05,
+            repetition_penalty: 1.1,
+            frequency_penalty: 0.0,
+            presence_penalty: 0.0,
+            seed: None,
+            draft_model: String::new(),
+            speculative_tokens: 4,
+            embedding_pooling: "auto".into(),
+            embedding_query_prefix: None,
+            embedding_passage_prefix: None,
+            embedding_dimensions: 0,
+            embedding_batch_tokens: 8192,
+            embedding_max_length: 512,
+            rerank_model: String::new(),
+        }
+    }
+}
+
+impl OnnxConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !matches!(self.graph_optimization.as_str(), "all" | "extended" | "basic" | "disabled") {
+            bail!("ONNX graph_optimization must be all, extended, basic or disabled");
+        }
+        if !matches!(self.precision.as_str(), "auto" | "q4" | "q4f16" | "int8" | "q8" | "fp16" | "fp32") {
+            bail!("ONNX precision must be auto, q4, q4f16, int8, q8, fp16 or fp32");
+        }
+        if !matches!(self.embedding_pooling.as_str(), "auto" | "mean" | "cls" | "last") {
+            bail!("ONNX embedding_pooling must be auto, mean, cls or last");
+        }
+        if self.intra_threads > 256 || self.inter_threads > 256 {
+            bail!("ONNX thread counts must be at most 256 (0 = auto)");
+        }
+        if self.context_length != 0 && !(256..=1_048_576).contains(&self.context_length) {
+            bail!("ONNX context_length must be 0 (model max) or 256–1048576");
+        }
+        if self.chunked_prefill_tokens > 65_536 {
+            bail!("ONNX chunked_prefill_tokens must be at most 65536 (0 = off)");
+        }
+        if self.prefix_cache_entries > 1024 || self.prefix_cache_mb > 65_536 {
+            bail!("ONNX prefix cache bounds are too large");
+        }
+        if !(0.0..=2.0).contains(&self.temperature)
+            || !(0.0..=1.0).contains(&self.top_p)
+            || !(0.0..=1.0).contains(&self.min_p)
+            || !(0.5..=2.0).contains(&self.repetition_penalty)
+            || !(-2.0..=2.0).contains(&self.frequency_penalty)
+            || !(-2.0..=2.0).contains(&self.presence_penalty)
+        {
+            bail!("ONNX sampling values out of range (temperature 0–2, top_p/min_p 0–1, penalties bounded)");
+        }
+        if self.top_k > 100_000 || self.speculative_tokens > 32 {
+            bail!("ONNX top_k/speculative_tokens too large");
+        }
+        if self.embedding_dimensions > 8192
+            || !(128..=1_048_576).contains(&self.embedding_batch_tokens)
+            || !(16..=8192).contains(&self.embedding_max_length)
+        {
+            bail!("ONNX embedding dimensions/batch/max-length out of range");
+        }
+        for ep in &self.execution_providers {
+            if ep.trim().is_empty() || ep.len() > 64 {
+                bail!("ONNX execution provider names must be short and nonempty");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Document embeddings index + hybrid retrieval behaviour.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RetrievalConfig {
+    /// Fuse BM25 lexical ranking with dense vectors (reciprocal rank fusion).
+    /// Exact-identifier recall is where pure vector search fails on code.
+    pub hybrid: bool,
+    /// Maximal-marginal-relevance lambda: 1 = pure relevance, 0 = pure diversity.
+    pub mmr_lambda: f32,
+    /// Persist the index (content-hash keyed, int8-quantized vectors) in the
+    /// user config directory so re-indexing only embeds what changed.
+    pub persist_index: bool,
+    /// Chunk budget in bytes before a chunk is split at a line boundary.
+    pub chunk_bytes: usize,
+    /// Lines of overlap carried into the next chunk for context continuity.
+    pub chunk_overlap_lines: usize,
+    /// Minimum dense cosine score for a hit to count as related.
+    pub min_score: f32,
+    /// Cap hits per file so one file cannot flood the result list.
+    pub max_hits_per_file: usize,
+    /// Inject retrieved workspace context into agent prompts automatically.
+    pub agent_context: bool,
+    /// Byte budget for retrieved context injected per turn.
+    pub agent_context_bytes: usize,
+}
+
+impl Default for RetrievalConfig {
+    fn default() -> Self {
+        Self {
+            hybrid: true,
+            mmr_lambda: 0.7,
+            persist_index: true,
+            chunk_bytes: 1200,
+            chunk_overlap_lines: 2,
+            min_score: 0.25,
+            max_hits_per_file: 4,
+            agent_context: true,
+            agent_context_bytes: 12_288,
+        }
+    }
+}
+
+impl RetrievalConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !(0.0..=1.0).contains(&self.mmr_lambda) || !(-1.0..=1.0).contains(&self.min_score) {
+            bail!("Retrieval mmr_lambda must be 0–1 and min_score -1–1");
+        }
+        if !(128..=65_536).contains(&self.chunk_bytes) || self.chunk_overlap_lines > 64 {
+            bail!("Retrieval chunk_bytes must be 128–65536 and overlap at most 64 lines");
+        }
+        if self.max_hits_per_file > 1000 || self.agent_context_bytes > 1_048_576 {
+            bail!("Retrieval hit/context bounds are too large");
+        }
+        Ok(())
+    }
 }
 
 impl Default for AgentConfig {
@@ -108,7 +362,7 @@ impl Default for AgentConfig {
             backend: "builtin".into(),
             command: String::new(),
             model: String::new(),
-            provider: "router".into(),
+            provider: "local".into(),
             endpoint: String::new(),
             local_endpoint: String::new(),
             api_key_env: String::new(),
@@ -133,55 +387,27 @@ impl Default for AgentConfig {
             max_output_tokens: 4096,
             auto_context: true,
             embedding_model: String::new(),
+            onnx: OnnxConfig::default(),
+            retrieval: RetrievalConfig::default(),
         }
     }
 }
 
 impl AgentConfig {
-    /// A nonempty endpoint that is not the pinned router is an explicit custom
-    /// server, even when the provider was left at its `router` default. Without
-    /// this, a settings file that only sets the API base URL silently keeps
-    /// using the NoKey Router instead of the server the user chose.
-    pub fn custom_endpoint_selected(&self) -> bool {
-        !self.endpoint.trim().is_empty() && !crate::provider::pinned_router(&self.endpoint)
-    }
-
-    pub fn uses_router(&self) -> bool {
-        // A stale API base URL (or the pinned router URL) in settings must
-        // never pull on-device inference back onto the network.
-        !self.uses_local()
-            && (crate::provider::pinned_router(&self.endpoint)
-                || (self.provider == "router" && !self.custom_endpoint_selected()))
-    }
-
-    pub fn use_router(&mut self) {
-        self.backend = "builtin".into();
-        self.normalize_for_provider("router");
-    }
-
-    /// Kono Router (`https://kono-router.onrender.com/v1`): fast free cloud
-    /// routing with tool support and no API key required.
-    pub fn uses_kono(&self) -> bool {
-        !self.uses_local()
-            && (self.provider == "kono"
-                || (!self.endpoint.trim().is_empty()
-                    && crate::provider::custom_endpoint(&self.endpoint)
-                        == crate::provider::KONO_ENDPOINT))
-    }
-
-    pub fn use_kono(&mut self) {
-        self.backend = "builtin".into();
-        self.read_only = false;
-        if self.commands == CommandPolicy::Deny {
-            self.commands = CommandPolicy::Ask;
-        }
-        self.normalize_for_provider("kono");
-    }
-
     /// On-device ONNX inference: no key, no network. `onnx` is accepted as
-    /// an alias for `local` in settings files.
+    /// an alias for `local` in settings files. `auto` (inherit) also
+    /// resolves to local for the primary agent.
     pub fn uses_local(&self) -> bool {
+        // Explicit local only: "auto" is the inheritance/first-available
+        // marker and must not claim the local provider during backend
+        // selection (an external ACP agent may still win). The built-in
+        // worker normalizes a primary "auto" to local when it runs.
         matches!(self.provider.as_str(), "local" | "onnx")
+    }
+
+    /// The user's own OpenAI-compatible endpoint, explicitly selected.
+    pub fn uses_custom(&self) -> bool {
+        self.provider == "custom"
     }
 
     pub fn use_local(&mut self) {
@@ -189,84 +415,40 @@ impl AgentConfig {
         self.normalize_for_provider("local");
     }
 
-    /// The provider-independent fields that move with the provider: router
-    /// credentials and pinned-router URLs never follow a switch to another
-    /// server, and remote model ids never follow a switch to on-device
-    /// inference. The backend is untouched here on purpose; the dedicated
-    /// selectors (`use_router`, `use_local`) set it, while the settings menu
-    /// leaves the user's backend untouched.
+    /// A model id that only meant something to a remote free-tier gateway:
+    /// lane aliases (`free:…`, `…:free`, `…/free`). Such ids are not ONNX
+    /// repo ids and must never reach the local model loader.
+    pub fn remote_model_id(model: &str) -> bool {
+        let model = model.trim();
+        model.starts_with("free:")
+            || model.ends_with(":free")
+            || model.ends_with("/free")
+    }
+
+    /// Fields that move with the provider. Switching to local scrubs remote
+    /// lane model ids (the local server then loads its default model); the
+    /// custom endpoint and key variable are preserved but never used or
+    /// sent while local inference is selected.
     fn normalize_for_provider(&mut self, provider: &str) {
         match provider {
-            "router" => {
-                self.provider = "router".into();
-                self.endpoint = String::new();
-                self.api_key_env = String::new();
-                self.model = crate::provider::ROUTER_MODEL.into();
-            }
-            "kono" => {
-                self.provider = "kono".into();
-                self.endpoint = String::new();
-                if self.api_key_env == crate::credentials::ROUTER_ENV {
-                    self.api_key_env.clear();
-                }
-                self.model = crate::provider::KONO_MODEL.into();
-            }
             "local" => {
                 self.provider = "local".into();
-                self.endpoint = String::new();
-                if self.api_key_env == crate::credentials::ROUTER_ENV {
-                    self.api_key_env.clear();
-                }
-                // Remote model ids mean nothing on this machine, so fall back
-                // to the local server's default until the user names an ONNX model.
-                let remote = self.model == crate::provider::ROUTER_MODEL
-                    || self.model == crate::builtin_agent::DEFAULT_MODEL
-                    || self.model == crate::provider::KONO_MODEL
-                    || self.model.ends_with(":free")
-                    || self.model.starts_with("free:")
-                    || self.model == "openrouter/free";
-                if remote {
-                    self.model.clear();
-                }
-            }
-            "kilo" => {
-                // Kilo is a self-contained gateway: its gateway URL and
-                // default model are used, and a router credential or router
-                // model does not follow the switch. A custom URL stays so the
-                // existing validation can point at it.
-                self.provider = "kilo".into();
-                if self.api_key_env == crate::credentials::ROUTER_ENV {
-                    self.api_key_env.clear();
-                }
-                if self.model == crate::provider::ROUTER_MODEL {
+                if Self::remote_model_id(&self.model) {
                     self.model.clear();
                 }
             }
             "custom" => {
-                // Custom keeps the user's own endpoint; a router credential or
-                // the pinned router URL does not follow the switch.
                 self.provider = "custom".into();
-                if self.api_key_env == crate::credentials::ROUTER_ENV {
-                    self.api_key_env.clear();
-                }
-                if self.model == crate::provider::ROUTER_MODEL {
-                    self.model.clear();
-                }
-                if crate::provider::pinned_router(self.endpoint.trim()) {
-                    self.endpoint.clear();
-                }
             }
             _ => unreachable!("normalize_for_provider called with an unknown provider"),
         }
     }
 
-    /// The providers the built-in agent accepts. Deliberate legacy or
-    /// inheritance values (`auto`) are retained; every other value must be
-    /// one of these in the settings file.
-    pub const CANONICAL_PROVIDERS: [&str; 5] = ["router", "kono", "kilo", "custom", "local"];
+    /// The providers the built-in agent accepts, plus `auto` (inherit).
+    pub const CANONICAL_PROVIDERS: [&str; 2] = ["local", "custom"];
 
     /// Normalize a provider value to its canonical form: trimmed, lowercased,
-    /// with the legacy `onnx` alias mapped to `local`.
+    /// with the `onnx` alias mapped to `local`.
     pub fn canonical_provider(provider: &str) -> String {
         let value = provider.trim().to_ascii_lowercase();
         match value.as_str() {
@@ -275,13 +457,9 @@ impl AgentConfig {
         }
     }
 
-    /// Normalize and apply a provider selection. The related fields (model,
-    /// endpoint, key variable) move together with the provider, so a file can
-    /// never silently keep e.g. a router credential paired with a custom
-    /// endpoint or a remote model with on-device inference. The backend is
-    /// deliberately NOT changed here: external ACP backends are selected with
-    /// Backend, and `auto` keeps the first-available-backend meaning.
-    /// Deliberately retained `auto` keeps its fields untouched.
+    /// Normalize and apply a provider selection. The backend is deliberately
+    /// NOT changed here: external ACP backends are selected with Backend.
+    /// `auto` keeps its fields untouched (inheritance is resolved later).
     pub fn set_provider(&mut self, provider: &str) -> Result<()> {
         let provider = Self::canonical_provider(provider);
         match provider.as_str() {
@@ -289,12 +467,7 @@ impl AgentConfig {
                 self.provider = "auto".into();
                 Ok(())
             }
-            "router" | "kono" | "local" | "kilo" | "custom" => {
-                // Provider settings belong to the built-in agent. An external
-                // ACP backend ignores them entirely (it keeps its own model),
-                // and `auto` selects the first available backend, which the
-                // router/local fallbacks do too. Only the provider itself is
-                // normalized for external backends.
+            "local" | "custom" => {
                 if self.backend != "builtin" && self.backend != "auto" {
                     self.provider = provider;
                     return Ok(());
@@ -303,37 +476,20 @@ impl AgentConfig {
                 Ok(())
             }
             other => bail!(
-                "Unknown provider \"{other}\"; choose from {} or auto (first available backend)",
-                Self::CANONICAL_PROVIDERS.join(", ")
+                "Unknown provider \"{other}\"; choose local (on-device ONNX, default), custom (your own endpoint) or auto (inherit)"
             ),
         }
     }
 
     pub fn validate(&self) -> Result<()> {
-        if !matches!(
-            self.provider.as_str(),
-            "auto" | "router" | "kono" | "kilo" | "custom" | "local" | "onnx"
-        ) {
-            bail!("Provider must be router, kono, kilo, custom, local or auto");
+        if !matches!(self.provider.as_str(), "auto" | "local" | "onnx" | "custom") {
+            bail!("Provider must be local, custom or auto");
         }
         if self.provider == "custom" && self.endpoint.trim().is_empty() {
             bail!("Set an API base URL before choosing the custom provider");
         }
-        if self.provider == "kilo"
-            && !self.endpoint.is_empty()
-            && self.endpoint.trim_end_matches('/') != crate::builtin_agent::GATEWAY
-        {
-            bail!("Kilo uses its default gateway; choose auto/custom for another API base URL");
-        }
-        if self.uses_router()
-            && !self.api_key_env.is_empty()
-            && self.api_key_env != crate::credentials::ROUTER_ENV
-        {
-            bail!("Router credentials use ROUTER_API_KEY or the saved local key");
-        }
-        if self.api_key_env == crate::credentials::ROUTER_ENV && !self.uses_router() {
-            bail!("ROUTER_API_KEY cannot be sent to another provider");
-        }
+        self.onnx.validate()?;
+        self.retrieval.validate()?;
         if !(1..=3).contains(&self.max_agent_depth) {
             bail!("Agent depth must be 1–3 (root is depth 0)");
         }
@@ -465,6 +621,14 @@ impl AgentConfig {
         // from an `auto` provider or explicitly ask for on-device inference.
         if child.uses_local() && child.local_endpoint.is_empty() {
             child.local_endpoint.clone_from(&parent.local_endpoint);
+        }
+        // ONNX runtime operation is machine-level: every worker talks to the
+        // same local server, so the parent's runtime/retrieval configuration
+        // (and embedding model) governs the whole delegation tree.
+        child.onnx.clone_from(&parent.onnx);
+        child.retrieval.clone_from(&parent.retrieval);
+        if child.embedding_model.is_empty() {
+            child.embedding_model.clone_from(&parent.embedding_model);
         }
         // Do not accidentally forward a provider's credential to a different
         // explicitly configured specialist endpoint.
@@ -616,7 +780,7 @@ impl Default for Preferences {
             agent:AgentConfig{backend:"builtin".into(),provider:"auto".into(),read_only:false,commands:CommandPolicy::Deny,plugins:false,max_steps:18,sub_agents:true,
                 instructions:"Coordinate a focused investigation. When useful, delegate distinct evidence-based tasks to reviewer and tester, passing relevant findings, scope and acceptance criteria. Collect every result before finishing, verify claims, and report disagreements, blockers and checks not run. Do not edit files or execute commands.".into(),..Default::default()},..Default::default()};
         Self {
-            version: 4,
+            version: 5,
             editor: EditorConfig::default(),
             search: SearchConfig::default(),
             agent: AgentConfig::default(),
@@ -665,7 +829,7 @@ pub fn valid_id(id: &str) -> bool {
 
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.version, 1 | 2 | 3 | 4) {
+        if !matches!(self.version, 1 | 2 | 3 | 4 | 5) {
             bail!("Unsupported settings version {}", self.version);
         }
         self.agent.validate()?;
@@ -697,7 +861,7 @@ impl Preferences {
         let mut value = serde_json::to_value(Self::default())?;
         let mut selected_in_file = false;
         let mut legacy_schema = false;
-        let mut file_version = 4;
+        let mut file_version = 5;
         // Existing per-project preferences are a migration source only. Once
         // user settings exist, old workspace files cannot override or break
         // the preferences chosen for all folders.
@@ -719,9 +883,10 @@ impl Preferences {
             if !overlay.is_object() {
                 bail!("{} must contain a JSON object", path.display());
             }
-            // Version 1 and unversioned files used the anonymous gateway as
-            // the implicit built-in provider. Version 2 makes the router the
-            // default while keeping a deliberately chosen `auto` provider.
+            // Version 1 and unversioned files used an anonymous gateway as
+            // the implicit built-in provider. Version 5 makes on-device
+            // ONNX inference the default; earlier provider selections that
+            // no longer exist migrate to local below.
             legacy_schema = overlay
                 .get("version")
                 .is_none_or(|version| version.as_u64() == Some(1));
@@ -755,7 +920,7 @@ impl Preferences {
             prefs.agent.provider = "auto".into();
             environment_agent = true;
         }
-        if !matches!(prefs.version, 1 | 2 | 3 | 4) {
+        if !matches!(prefs.version, 1 | 2 | 3 | 4 | 5) {
             bail!("Unsupported settings version {}", prefs.version);
         }
         migrate_removed_backend(&mut prefs.agent, !environment_agent, legacy_schema);
@@ -769,8 +934,11 @@ impl Preferences {
         if file_version < 4 {
             refresh_builtin_sub_agents(&mut prefs);
         }
+        if file_version < 5 {
+            migrate_providers_v5(&mut prefs);
+        }
         canonicalize_providers(&mut prefs);
-        prefs.version = 4;
+        prefs.version = 5;
         prefs.validate()?;
         Ok(prefs)
     }
@@ -826,15 +994,16 @@ impl Preferences {
 }
 
 /// Older partial settings used an implicit custom endpoint and specialist
-/// provider inheritance. Preserve those meanings with the new router default.
+/// provider inheritance. An endpoint with no provider named means the user
+/// chose that server: preserve it as the custom provider.
 fn prepare_legacy_overlay(overlay: &mut Value) {
     if let Some(agent) = overlay.get_mut("agent").and_then(Value::as_object_mut) {
         let custom_endpoint = agent
             .get("endpoint")
             .and_then(Value::as_str)
-            .is_some_and(|url| !url.is_empty() && !crate::provider::pinned_router(url));
+            .is_some_and(|url| !url.is_empty());
         if custom_endpoint && !agent.contains_key("provider") {
-            agent.insert("provider".into(), Value::String("auto".into()));
+            agent.insert("provider".into(), Value::String("custom".into()));
         }
     }
     if let Some(profiles) = overlay.get_mut("sub_agents").and_then(Value::as_array_mut) {
@@ -873,16 +1042,11 @@ fn refresh_builtin_sub_agents(prefs: &mut Preferences) {
 fn canonicalize_providers(prefs: &mut Preferences) {
     fn clean_agent(agent: &mut AgentConfig) {
         agent.provider = AgentConfig::canonical_provider(&agent.provider);
-        if agent.uses_local() && matches!(agent.backend.as_str(), "builtin" | "auto") {
-            let remote = agent.model == crate::provider::ROUTER_MODEL
-                || agent.model == crate::builtin_agent::DEFAULT_MODEL
-                || agent.model == crate::provider::KONO_MODEL
-                || agent.model.ends_with(":free")
-                || agent.model.starts_with("free:")
-                || agent.model == "openrouter/free";
-            if remote {
-                agent.model.clear();
-            }
+        if agent.uses_local()
+            && matches!(agent.backend.as_str(), "builtin" | "auto")
+            && AgentConfig::remote_model_id(&agent.model)
+        {
+            agent.model.clear();
         }
     }
     clean_agent(&mut prefs.agent);
@@ -896,13 +1060,8 @@ fn canonicalize_providers(prefs: &mut Preferences) {
 fn migrate_removed_backend(agent: &mut AgentConfig, primary: bool, legacy_schema: bool) {
     let removed = agent.backend.trim().eq_ignore_ascii_case("opencode")
         || (agent.backend == "custom" && crate::agent::removed_opencode_command(&agent.command));
-    let implicit_provider = agent.provider == "auto"
-        && agent.endpoint.is_empty()
-        && (agent.api_key_env.is_empty() || agent.api_key_env == crate::credentials::ROUTER_ENV);
-    let legacy_auto = primary
-        && legacy_schema
-        && agent.backend == "auto"
-        && (agent.uses_router() || implicit_provider);
+    let implicit_provider = agent.provider == "auto" && agent.endpoint.is_empty();
+    let legacy_auto = primary && legacy_schema && agent.backend == "auto" && implicit_provider;
     if removed || legacy_auto {
         agent.backend = "builtin".into();
         if removed {
@@ -910,13 +1069,36 @@ fn migrate_removed_backend(agent: &mut AgentConfig, primary: bool, legacy_schema
         }
     }
     if primary && (legacy_schema || removed) && agent.backend == "builtin" && implicit_provider {
-        agent.provider = "router".into();
+        agent.provider = "local".into();
     }
     let model = agent.model.to_ascii_lowercase();
-    if (removed || legacy_auto || (primary && agent.uses_router()))
+    if (removed || legacy_auto || (primary && legacy_schema && implicit_provider))
         && (model.starts_with("opencode/") || model.ends_with("big-pickle"))
     {
         agent.model.clear();
+    }
+}
+
+/// Settings v5: on-device ONNX inference is the default and the old remote
+/// free-tier providers are gone. Any stored provider that no longer exists
+/// migrates to local; its endpoint, key variable and lane model id are
+/// cleared so nothing silently keeps calling a removed service. Explicit
+/// `custom` endpoints and `auto` inheritance are preserved.
+fn migrate_providers_v5(prefs: &mut Preferences) {
+    fn migrate(agent: &mut AgentConfig) {
+        agent.provider = AgentConfig::canonical_provider(&agent.provider);
+        if !matches!(agent.provider.as_str(), "local" | "custom" | "auto") {
+            agent.provider = "local".into();
+            agent.endpoint.clear();
+            agent.api_key_env.clear();
+            if AgentConfig::remote_model_id(&agent.model) {
+                agent.model.clear();
+            }
+        }
+    }
+    migrate(&mut prefs.agent);
+    for profile in &mut prefs.sub_agents {
+        migrate(&mut profile.agent);
     }
 }
 
@@ -974,65 +1156,120 @@ mod command_policy_tests {
         assert_eq!(AgentConfig::canonical_provider("onnx"), "local");
         assert_eq!(AgentConfig::canonical_provider(" ONNX "), "local");
         assert_eq!(AgentConfig::canonical_provider("local"), "local");
-        assert_eq!(AgentConfig::canonical_provider(" Router "), "router");
+        assert_eq!(AgentConfig::canonical_provider(" Custom "), "custom");
         assert_eq!(AgentConfig::canonical_provider("custom"), "custom");
     }
 
     #[test]
     fn set_provider_normalizes_the_related_fields() {
-        let mut router_first = AgentConfig {
-            endpoint: String::new(),
-            api_key_env: crate::credentials::ROUTER_ENV.into(),
-            model: crate::provider::ROUTER_MODEL.into(),
+        // Switching to local scrubs remote lane model ids; the custom
+        // endpoint/key variable are preserved but never used while local.
+        let mut lane_first = AgentConfig {
+            provider: "custom".into(),
+            endpoint: "https://one.example.com/v1".into(),
+            api_key_env: "EXAMPLE_API_KEY".into(),
+            model: "free:code".into(),
             ..Default::default()
         };
-        router_first.set_provider("local").unwrap();
-        assert_eq!(router_first.provider, "local");
-        assert_eq!(router_first.backend, "builtin");
-        assert!(router_first.endpoint.is_empty());
-        assert!(router_first.api_key_env.is_empty());
-        assert!(router_first.model.is_empty());
-        router_first.validate().unwrap();
+        lane_first.set_provider("local").unwrap();
+        assert_eq!(lane_first.provider, "local");
+        assert_eq!(lane_first.backend, "builtin");
+        assert_eq!(lane_first.endpoint, "https://one.example.com/v1");
+        assert!(lane_first.model.is_empty());
+        lane_first.validate().unwrap();
 
-        let mut custom = AgentConfig {
-            api_key_env: crate::credentials::ROUTER_ENV.into(),
-            model: crate::provider::ROUTER_MODEL.into(),
-            endpoint: crate::provider::ROUTER_ENDPOINT.into(),
-            ..Default::default()
-        };
-        custom.set_provider("custom").unwrap();
-        assert_eq!(custom.provider, "custom");
-        assert!(custom.api_key_env.is_empty());
-        assert!(custom.model.is_empty());
-        assert!(custom.endpoint.is_empty());
-
-        let mut kilo = AgentConfig {
-            api_key_env: crate::credentials::ROUTER_ENV.into(),
-            model: crate::provider::ROUTER_MODEL.into(),
-            ..Default::default()
-        };
-        kilo.set_provider("kilo").unwrap();
-        assert_eq!(kilo.provider, "kilo");
-        assert!(kilo.api_key_env.is_empty());
-        assert!(kilo.model.is_empty());
-
-        // A custom URL survives switching to kilo; the existing validation
-        // then does its job.
-        let mut kilo_with_url = kilo.clone();
-        kilo_with_url.endpoint = "https://one.example.com/v1".into();
-        kilo_with_url.set_provider("kilo").unwrap();
-        assert_eq!(kilo_with_url.endpoint, "https://one.example.com/v1");
-
+        // A real ONNX repo id survives switching to local.
         let mut local_again = AgentConfig {
-            model: "onnx-community/SmolLM2-135M-Instruct".into(),
+            model: "onnx-community/Qwen2.5-Coder-0.5B-Instruct".into(),
             ..Default::default()
         };
         local_again.use_local();
         local_again.set_provider("onnx").unwrap();
         assert_eq!(local_again.provider, "local");
-        assert_eq!(local_again.model, "onnx-community/SmolLM2-135M-Instruct");
+        assert_eq!(
+            local_again.model,
+            "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
+        );
 
         assert!(AgentConfig::default().set_provider("bogus").is_err());
+        assert!(AgentConfig::default().set_provider("legacy-remote").is_err());
+    }
+
+    #[test]
+    fn v5_migration_moves_removed_providers_to_local() {
+        let mut prefs = Preferences {
+            agent: AgentConfig {
+                provider: "legacy-remote".into(),
+                endpoint: "https://removed.example.com/v1".into(),
+                api_key_env: "REMOVED_API_KEY".into(),
+                model: "free:code".into(),
+                ..Default::default()
+            },
+            sub_agents: vec![
+                SubAgentConfig {
+                    id: "legacy-a".into(),
+                    agent: AgentConfig {
+                        provider: "legacy-gateway".into(),
+                        model: "vendor-auto/free".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                SubAgentConfig {
+                    id: "custom-a".into(),
+                    agent: AgentConfig {
+                        provider: "custom".into(),
+                        endpoint: "http://127.0.0.1:11434/v1".into(),
+                        model: "llama3.2".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                SubAgentConfig {
+                    id: "auto-a".into(),
+                    agent: AgentConfig {
+                        provider: "auto".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        migrate_providers_v5(&mut prefs);
+        assert_eq!(prefs.agent.provider, "local");
+        assert!(prefs.agent.endpoint.is_empty());
+        assert!(prefs.agent.api_key_env.is_empty());
+        assert!(prefs.agent.model.is_empty());
+        assert_eq!(prefs.sub_agents[0].agent.provider, "local");
+        assert!(prefs.sub_agents[0].agent.model.is_empty());
+        // Explicit custom and inherit selections are preserved.
+        assert_eq!(prefs.sub_agents[1].agent.provider, "custom");
+        assert_eq!(prefs.sub_agents[1].agent.model, "llama3.2");
+        assert_eq!(prefs.sub_agents[2].agent.provider, "auto");
+        prefs.validate().unwrap();
+    }
+
+    #[test]
+    fn onnx_and_retrieval_defaults_are_research_grade_and_valid() {
+        let agent = AgentConfig::default();
+        assert_eq!(agent.provider, "local");
+        assert_eq!(agent.onnx.precision, "auto");
+        assert!(agent.onnx.prefix_cache);
+        assert!(agent.retrieval.hybrid);
+        assert!(agent.retrieval.persist_index);
+        agent.validate().unwrap();
+        let mut bad = agent.clone();
+        bad.onnx.precision = "q3".into();
+        assert!(bad.validate().is_err());
+        let mut bad = agent.clone();
+        bad.onnx.temperature = 9.0;
+        assert!(bad.validate().is_err());
+        // Round-trip through settings JSON keeps the nested config.
+        let text = serde_json::to_string(&agent).unwrap();
+        let back: AgentConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.onnx, agent.onnx);
+        assert_eq!(back.retrieval, agent.retrieval);
     }
 
     #[test]
@@ -1122,49 +1359,10 @@ mod command_policy_tests {
     }
 
     #[test]
-    fn explicit_endpoint_overrides_the_default_router_provider() {
-        // Setting only the API base URL (the documented Kono/llama.cpp flow)
-        // must not be ignored or rejected because `provider` kept its default.
-        let kono = AgentConfig {
-            endpoint: "https://kono-router.onrender.com".into(),
-            ..Default::default()
-        };
-        assert_eq!(kono.provider, "router");
-        assert!(!kono.uses_router());
-        assert_eq!(
-            crate::provider::endpoint(&kono),
-            crate::provider::KONO_ENDPOINT
-        );
-        kono.validate().unwrap();
-
-        let lan = AgentConfig {
-            endpoint: "http://192.168.1.20:8080".into(),
-            ..Default::default()
-        };
-        assert!(!lan.uses_router());
-        assert_eq!(
-            crate::provider::endpoint(&lan),
-            "http://192.168.1.20:8080/v1"
-        );
-        lan.validate().unwrap();
-
-        // The pinned endpoint still selects the router regardless of provider.
-        let pinned = AgentConfig {
-            provider: "custom".into(),
-            endpoint: crate::provider::ROUTER_ORIGIN.into(),
-            ..Default::default()
-        };
-        assert!(pinned.uses_router());
-    }
-
-    #[test]
-    fn local_provider_validates_and_clears_router_defaults() {
-        let mut local = AgentConfig::default();
-        local.use_local();
+    fn local_is_default_and_custom_needs_an_endpoint() {
+        let local = AgentConfig::default();
         assert!(local.uses_local());
-        assert!(!local.uses_router());
-        assert_eq!(local.provider, "local");
-        assert_eq!(local.backend, "builtin");
+        assert!(!local.uses_custom());
         local.validate().unwrap();
         assert_eq!(
             crate::provider::endpoint(&local),
@@ -1179,13 +1377,23 @@ mod command_policy_tests {
         assert!(alias.uses_local());
         alias.validate().unwrap();
 
-        // The router key must never be paired with local inference.
-        let bad = AgentConfig {
-            provider: "local".into(),
-            api_key_env: crate::credentials::ROUTER_ENV.into(),
+        // Custom without an endpoint is rejected; with one it resolves.
+        let bare_custom = AgentConfig {
+            provider: "custom".into(),
             ..Default::default()
         };
-        assert!(bad.validate().is_err());
+        assert!(bare_custom.validate().is_err());
+        let lan = AgentConfig {
+            provider: "custom".into(),
+            endpoint: "http://192.168.1.20:8080".into(),
+            ..Default::default()
+        };
+        assert!(lan.uses_custom());
+        assert_eq!(
+            crate::provider::endpoint(&lan),
+            "http://192.168.1.20:8080/v1"
+        );
+        lan.validate().unwrap();
 
         // A malformed local endpoint is rejected.
         let bad_url = AgentConfig {

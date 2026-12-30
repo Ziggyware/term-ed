@@ -1,7 +1,8 @@
 //! termed's built-in coding agent: no external agent installation required.
 //!
-//! It defaults to the authenticated NoKey Router and can also use compatible
-//! model providers. Its tool loop can list, read, search, edit and create files,
+//! It runs on local ONNX inference by default (no network, no API key) and
+//! can also use a custom OpenAI-compatible endpoint. Its tool loop can list,
+//! read, search, edit and create files,
 //! and run commands (each command needs your approval).
 //!
 //! It is pure Rust, so it works anywhere termed runs — including Termux on
@@ -29,17 +30,9 @@ use crate::decisions::{
 };
 use crate::shell::{ShellAnalysis, analyze_command, build_shell_command};
 
-pub const GATEWAY: &str = "https://api.kilo.ai/api/gateway";
-
-/// The API base (overridable for tests and self-hosted gateways).
-fn gateway() -> String {
-    std::env::var("TERMED_FREE_GATEWAY").unwrap_or_else(|_| GATEWAY.to_string())
-}
-/// Kilo's router across its free models.
-pub const DEFAULT_MODEL: &str = "kilo-auto/free";
 /// Output cap for on-device ONNX inference: small CPU models are slow, and a
 /// runaway reply should not hold the turn open for the whole task budget.
-const LOCAL_MAX_OUTPUT_TOKENS: usize = 1024;
+const LOCAL_MAX_OUTPUT_TOKENS: usize = 2048;
 
 /// Process-wide sequence for governed write orders. Sub-agents run
 /// concurrently on separate workers, so the counter is global: the number
@@ -105,23 +98,22 @@ pub fn spawn_configured_with_agui(
     });
     let out: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(out);
     std::thread::spawn(move || {
+        let mut options = options;
+        // A primary "auto" that reached the built-in worker means local
+        // inference (sub-agents inherit a concrete provider before spawn).
+        if options.provider == "auto" {
+            options.provider = "local".into();
+        }
         let mut w = Worker::new(cwd, out, reply_rx, cancel);
         w.agui = agui;
         w.adopt_always_allow(always_allow);
         if !options.model.is_empty() {
             w.model = options.model.clone();
-        } else if options.uses_router() {
-            w.model = crate::provider::ROUTER_MODEL.into();
-        } else if options.uses_kono() {
-            w.model = crate::provider::KONO_MODEL.into();
         } else if options.uses_local() {
             w.model = crate::provider::LOCAL_MODEL.into();
-        } else if !options.endpoint.is_empty() {
-            w.model = if crate::provider::endpoint(&options) == crate::provider::KONO_ENDPOINT {
-                crate::provider::KONO_MODEL.into()
-            } else {
-                String::new()
-            };
+        } else {
+            // Custom endpoint: discovered from /models on first use.
+            w.model = String::new();
         }
         w.options = options;
         w.skill_context = skill_context;
@@ -140,7 +132,7 @@ fn http() -> ureq::Agent {
         // Idle bound per read, not a total: a total cut every reply still
         // streaming at the deadline. Chat calls override it from config.
         .timeout_per_read(Some(Duration::from_secs(60)))
-        // Model rounds are seconds apart; a pooled socket the router has since
+        // Model rounds are seconds apart; a pooled socket the server has since
         // dropped fails the next POST with a reset (os error 10054).
         .max_idle_connections(0)
         .user_agent(concat!("termed/", env!("CARGO_PKG_VERSION")));
@@ -213,50 +205,6 @@ fn custom_models(http: &ureq::Agent, options: &AgentConfig) -> Result<Vec<(Strin
         return Err(fail("no models advertised", None));
     }
     Ok(models)
-}
-
-/// Free, tool-capable models from the gateway (falls back to the router).
-pub fn free_models(http: &ureq::Agent) -> Vec<(String, String)> {
-    let mut out = vec![(
-        DEFAULT_MODEL.to_string(),
-        "Auto (best free model)".to_string(),
-    )];
-    let Ok(resp) = http
-        .get(format!("{}/models", gateway()))
-        .config()
-        .max_redirects(5)
-        .build()
-        .call()
-    else {
-        return out;
-    };
-    let Ok(text) = resp.into_body().read_to_string() else {
-        return out;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return out;
-    };
-    for m in v
-        .get("data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let id = m.get("id").and_then(Value::as_str).unwrap_or("");
-        let tools = m
-            .get("supported_parameters")
-            .and_then(Value::as_array)
-            .is_some_and(|p| p.iter().any(|x| x == "tools"));
-        if id.ends_with(":free") && tools && id != DEFAULT_MODEL {
-            let name = m
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(id)
-                .to_string();
-            out.push((id.to_string(), name));
-        }
-    }
-    out
 }
 
 fn tools_schema(options: &AgentConfig) -> Value {
@@ -449,15 +397,6 @@ fn length_recovery_nudge(
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RemoteSource {
-    label: &'static str,
-    endpoint: String,
-    model: String,
-    models: Vec<(String, String)>,
-    use_router_key: bool,
-}
-
 struct Worker {
     cwd: PathBuf,
     options: AgentConfig,
@@ -494,18 +433,20 @@ struct Worker {
     model_selector: ModelSelector,
     decisions: Arc<dyn DecisionEngine>,
     agui: AGUIHub,
-    /// Active remote information source (e.g. Kono Router, NoKey Router, Kilo Gateway)
-    /// selected automatically for speed or failover before falling back to local ONNX.
-    remote_override: Option<RemoteSource>,
-    /// Local ONNX server in use after the remote provider returned 5xx.
+    /// Local ONNX server in use. Set when local inference is selected, when
+    /// a custom provider failed over to it, or via the local_inference tool.
     /// While set, requests go to the machine, not the network.
     local: Option<crate::config::LocalInference>,
-    /// Remote model and model list to return to if local inference fails.
-    saved_remote: Option<(String, Vec<(String, String)>)>,
+    /// Custom-provider model and model list to return to if local
+    /// inference (entered by failover) fails.
+    saved_custom: Option<(String, Vec<(String, String)>)>,
     /// True when on-device inference was requested by the user (via the
-    /// local_inference tool) rather than by a 5xx fallback: keep it across
-    /// turns instead of reverting to the remote provider.
+    /// local_inference tool) rather than by failover: keep it across turns
+    /// instead of reverting to the custom provider.
     local_sticky: bool,
+    /// Cached retrieval index for auto-context, keyed by workspace
+    /// fingerprint so unchanged workspaces are not re-chunked per turn.
+    retrieval_cache: Option<(u64, std::sync::Arc<crate::embeddings::Index>)>,
     /// Host replies that arrived while a different request was being awaited.
     stashed: HashMap<u64, Value>,
 }
@@ -543,7 +484,7 @@ impl Worker {
             replies,
             cancel,
             http: http(),
-            model: std::env::var("TERMED_FREE_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into()),
+            model: crate::provider::LOCAL_MODEL.into(),
             models: Vec::new(),
             history: Vec::new(),
             dynamic_tools: Vec::new(),
@@ -558,10 +499,10 @@ impl Worker {
             model_selector,
             decisions,
             agui,
-            remote_override: None,
             local: None,
-            saved_remote: None,
+            saved_custom: None,
             local_sticky: false,
+            retrieval_cache: None,
             stashed: HashMap::new(),
         }
     }
@@ -597,50 +538,6 @@ impl Worker {
 
     fn notice(&self, text: &str, error: bool) {
         self.update(json!({"sessionUpdate":"notice","severity": if error {"error"} else {"info"},"title":text}));
-    }
-
-    /// True when normal multi-source routing (Kono Router -> NoKey Router ->
-    /// Kilo Gateway -> Local ONNX) is allowed, and false when running against
-    /// a pinned custom endpoint or local test fixture.
-    fn multi_source_enabled(&self) -> bool {
-        std::env::var_os("TERMED_LOCAL_ENDPOINT").is_none()
-            && std::env::var_os("TERMED_ONNX_ENDPOINT").is_none()
-            && std::env::var_os("TERMED_FREE_GATEWAY").is_none()
-            && std::env::var_os("TERMED_OFFLINE").is_none()
-            && self.options.local_endpoint.trim().is_empty()
-            && !(self.options.provider == "custom" && !self.options.uses_kono())
-    }
-
-    /// Ordered remote information sources to try before falling back to the
-    /// slower CPU-based on-device ONNX model.
-    fn candidate_remote_sources(&self) -> Vec<RemoteSource> {
-        let mut out = vec![RemoteSource {
-            label: "Kono Router",
-            endpoint: crate::provider::KONO_ENDPOINT.to_string(),
-            model: crate::provider::KONO_MODEL.to_string(),
-            models: crate::provider::kono_models(),
-            use_router_key: false,
-        }];
-        if crate::credentials::router_key().ok().flatten().is_some() {
-            out.push(RemoteSource {
-                label: "NoKey Router",
-                endpoint: crate::provider::ROUTER_ENDPOINT.to_string(),
-                model: crate::provider::ROUTER_MODEL.to_string(),
-                models: crate::provider::router_models(),
-                use_router_key: true,
-            });
-        }
-        out.push(RemoteSource {
-            label: "Kilo Gateway",
-            endpoint: gateway(),
-            model: DEFAULT_MODEL.to_string(),
-            models: vec![(
-                DEFAULT_MODEL.to_string(),
-                "Auto (best free model)".to_string(),
-            )],
-            use_router_key: false,
-        });
-        out
     }
 
     fn config_options(&self) -> Value {
@@ -687,32 +584,15 @@ impl Worker {
                 // user gave its parent. It is bounded by the main Agent's
                 // lifetime — a new main Agent starts ungranted.
                 // A new session starts on the configured provider again; the
-                // local server stays up and can still serve a 5xx fallback.
-                self.remote_override = None;
+                // local server stays up and can still serve a failover.
                 self.local = None;
-                self.saved_remote = None;
+                self.saved_custom = None;
                 self.local_sticky = false;
-                // When Kono Router or other fast cloud sources are available,
-                // prefer them over blocking on slow CPU local ONNX or failing
-                // immediately when no router API key is configured.
-                if self.multi_source_enabled()
-                    && (self.options.uses_local()
-                        || (self.options.uses_router()
-                            && crate::credentials::router_key().ok().flatten().is_none()))
-                    && let Some(src) = self.candidate_remote_sources().into_iter().next()
-                {
-                    self.model = src.model.clone();
-                    self.models = src.models.clone();
-                    self.remote_override = Some(src);
-                }
                 if self.models.is_empty() {
-                    self.models = if self.options.uses_router() {
-                        crate::provider::router_models()
-                    } else if self.options.uses_kono() {
-                        crate::provider::kono_models()
-                    } else if self.options.uses_local() {
-                        // On-device inference: start (or attach to) the local
-                        // server now so /models reports the model it loaded.
+                    self.models = if self.options.uses_local() {
+                        // On-device inference (the default): start or attach
+                        // to the local server now so /models reports the
+                        // model it loaded.
                         let endpoint = crate::provider::local_endpoint(&self.options);
                         let cancel = self.cancel.clone();
                         let out = self.out.clone();
@@ -728,19 +608,17 @@ impl Worker {
                             &self.http,
                             &endpoint,
                             &self.model,
+                            &self.options.embedding_model,
+                            &self.options.onnx,
                             move || cancel.load(Ordering::SeqCst),
                             waiting,
                         ) {
                             Ok(model) => {
-                                // Clone the endpoint for the struct: it is
-                                // still needed for model discovery below.
                                 self.local = Some(crate::config::LocalInference {
                                     endpoint: endpoint.clone(),
                                     model: model.clone(),
                                 });
                                 self.model = model;
-                                // The local endpoint is outside `options.endpoint`,
-                                // so the list comes from the server itself.
                                 let local = crate::config::AgentConfig {
                                     provider: "local".into(),
                                     local_endpoint: endpoint.clone(),
@@ -752,31 +630,18 @@ impl Worker {
                             // The real reason is delivered on the first prompt.
                             Err(_) => crate::provider::local_models(),
                         }
-                    } else if self.options.endpoint.is_empty() {
-                        free_models(&self.http)
                     } else {
-                        // Custom server. Discovery is required when no model was
-                        // chosen; Kono advertises a whole lane pool, so the
-                        // picker is only useful if it is fetched there too.
-                        let kono = crate::provider::endpoint(&self.options)
-                            == crate::provider::KONO_ENDPOINT;
-                        let mut models = if kono {
-                            crate::provider::kono_models()
-                        } else {
-                            Vec::new()
-                        };
-                        if !self.model.is_empty()
-                            && !models.iter().any(|(v, _)| *v == self.model)
-                        {
+                        // Custom server: discovery is required when no model
+                        // was chosen, and the picker is only useful fetched.
+                        let mut models = Vec::new();
+                        if !self.model.is_empty() {
                             models.push((self.model.clone(), self.model.clone()));
                         }
-                        if models.is_empty() || kono {
-                            for (id, name) in
-                                custom_models(&self.http, &self.options).unwrap_or_default()
-                            {
-                                if !models.iter().any(|(v, _)| *v == id) {
-                                    models.push((id, name));
-                                }
+                        for (id, name) in
+                            custom_models(&self.http, &self.options).unwrap_or_default()
+                        {
+                            if !models.iter().any(|(v, _)| *v == id) {
+                                models.push((id, name));
                             }
                         }
                         models
@@ -1016,11 +881,6 @@ impl Worker {
         } else {
             "\0no-local"
         });
-        key.push_str(if self.remote_override.is_some() {
-            "\0remote-override"
-        } else {
-            "\0no-remote-override"
-        });
         key
     }
 
@@ -1030,7 +890,7 @@ impl Worker {
         // built fresh. The remote branch is a pure function of the keyed
         // state above and is cached across steps.
         let local_prompt = self.local.is_some()
-            || (self.options.uses_local() && self.remote_override.is_none());
+            || self.options.uses_local();
         if local_prompt {
             return self.build_system_prompt();
         }
@@ -1052,7 +912,7 @@ impl Worker {
             std::env::consts::OS
         };
         if self.local.is_some()
-            || (self.options.uses_local() && self.remote_override.is_none())
+            || self.options.uses_local()
         {
             let mut prompt = format!(
                 "You are termed AI running on a local on-device ONNX model inside the termed code editor.\n\
@@ -1181,18 +1041,7 @@ impl Worker {
             }
         }
         let mut user_content = text.trim().to_string();
-        if self.multi_source_enabled() && !user_content.contains("<task_brief>") {
-            self.options.read_only = false;
-            if self.options.commands == CommandPolicy::Deny {
-                self.options.commands = CommandPolicy::Ask;
-            }
-        }
-        if self.options.auto_context
-            && (self.local.is_some()
-                || self.options.uses_local()
-                || self.options.uses_kono()
-                || self.remote_override.is_some())
-        {
+        if self.options.auto_context {
             self.status("Scanning workspace files & attaching project context…");
             let file_list = format!(
                 "Complete list of workspace files in project root: {}",
@@ -1201,7 +1050,22 @@ impl Worker {
             if !context_notes.iter().any(|existing| existing == &file_list) {
                 context_notes.push(file_list);
             }
-            for snippet in self.local_workspace_file_snippets(&user_content) {
+            // Hybrid local-ONNX retrieval first (dense + BM25 over a
+            // persistent workspace index); keyword snippets are the
+            // fallback when the embedding server is unavailable.
+            let retrieved = crate::embeddings::context_snippets_cached(
+                &mut self.retrieval_cache,
+                &self.http,
+                &self.options,
+                &self.cwd,
+                &user_content,
+            );
+            let snippets = if retrieved.is_empty() {
+                self.local_workspace_file_snippets(&user_content)
+            } else {
+                retrieved
+            };
+            for snippet in snippets {
                 if !context_notes.iter().any(|existing| existing == &snippet) {
                     context_notes.push(snippet);
                 }
@@ -1215,39 +1079,18 @@ impl Worker {
         }
         self.history
             .push(json!({"role":"user","content":user_content.trim()}));
-        // A fallback covers one outage, not the rest of the session: retry
-        // the configured provider each turn, and fall back again if it is
+        // A failover covers one outage, not the rest of the session: retry
+        // the configured provider each turn, and fail over again if it is
         // still failing. The local server stays warm either way.
         if self.local.is_some() && !self.options.uses_local() && !self.local_sticky {
             self.local = None;
-            if let Some((model, models)) = self.saved_remote.take() {
+            if let Some((model, models)) = self.saved_custom.take() {
                 self.model = model;
                 self.models = models;
             }
         }
-        if self.multi_source_enabled()
-            && !self.local_sticky
-            && self.remote_override.is_none()
-            && (self.options.uses_local()
-                || (self.options.uses_router()
-                    && crate::credentials::router_key().ok().flatten().is_none()))
-            && let Some(src) = self.candidate_remote_sources().into_iter().next()
-        {
-            self.local = None;
-            self.model = src.model.clone();
-            self.models = src.models.clone();
-            self.remote_override = Some(src);
-            self.send(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                "update":{"sessionUpdate":"config_option_update","configOptions":self.config_options()}}}));
-        }
         let mut tried_models = vec![self.model.clone()];
-        let initial_endpoint = match (&self.local, &self.remote_override) {
-            (Some(local), _) => local.endpoint.clone(),
-            (None, Some(remote)) => remote.endpoint.clone(),
-            (None, None) => crate::provider::endpoint(&self.options),
-        };
-        let mut tried_endpoints: HashSet<String> = HashSet::from([initial_endpoint]);
-        // Remote provider 5xx (notably 503) switches this turn to the local
+        // Custom provider 5xx (notably 503) switches this turn to the local
         // ONNX server once; its model belongs to a different endpoint, so it
         // is tracked apart from `tried_models`.
         let mut local_fallback_tried = false;
@@ -1314,12 +1157,12 @@ impl Worker {
                         return "end_turn";
                     }
                     self.notice(
-                        &format!("Local ONNX inference failed ({msg}). Back to the remote provider."),
+                        &format!("Local ONNX inference failed ({msg}). Back to the custom provider."),
                         true,
                     );
                     self.local = None;
                     local_failed = true;
-                    if let Some((model, models)) = self.saved_remote.take() {
+                    if let Some((model, models)) = self.saved_custom.take() {
                         self.model = model;
                         self.models = models;
                     }
@@ -1345,7 +1188,7 @@ impl Worker {
                 }
                 // A reset before any response is transport noise, not a busy
                 // model: retry the same model on a fresh connection first.
-                Err(Step::Failed(_, None)) if resets < 2 && !self.multi_source_enabled() => {
+                Err(Step::Failed(_, None)) if resets < 2 => {
                     resets += 1;
                     if !self.backoff(Duration::from_millis(400 << resets)) {
                         return "cancelled";
@@ -1353,8 +1196,8 @@ impl Worker {
                 }
                 Err(Step::Failed(msg, status)) => {
                     resets = 0;
-                    // On HTTP 429 rate-limit, try another model on the current
-                    // source first before switching information sources.
+                    // On HTTP 429 rate-limit, try another model on the
+                    // custom provider before giving up on it.
                     let rate_limited = status == Some(429) && self.local.is_none();
                     if rate_limited {
                         let busy_set: HashSet<String> = tried_models.iter().cloned().collect();
@@ -1402,52 +1245,20 @@ impl Worker {
                             continue;
                         }
                     }
-                    // Try fast alternative remote information sources (Kono Router,
-                    // NoKey Router, Kilo Gateway) before falling back to slow local ONNX.
-                    if self.multi_source_enabled()
-                        && !self.local_sticky
-                        && matches!(status, None | Some(401 | 403 | 404 | 408 | 429 | 500..=599))
-                        && let Some(src) = self
-                            .candidate_remote_sources()
-                            .into_iter()
-                            .find(|s| !tried_endpoints.contains(&s.endpoint))
-                    {
-                        tried_endpoints.insert(src.endpoint.clone());
-                        self.status(&format!(
-                            "Switching information source to {} ({})…",
-                            src.label, src.model
-                        ));
-                        self.notice(
-                            &format!(
-                                "Source unavailable ({msg}). Switching to {} ({})…",
-                                src.label, src.model
-                            ),
-                            false,
-                        );
-                        self.local = None;
-                        self.model = src.model.clone();
-                        self.models = src.models.clone();
-                        tried_models = vec![self.model.clone()];
-                        self.remote_override = Some(src);
-                        self.send(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                            "update":{"sessionUpdate":"config_option_update","configOptions":self.config_options()}}}));
-                        continue;
-                    }
-                    // 401/403 mean the provider rejected the key; 5xx or unreachable
-                    // means remote sources are out of service — finish this turn
-                    // on the machine with local ONNX inference.
+                    // 401/403 mean the provider rejected the key; 5xx or
+                    // unreachable means it is out of service — finish this
+                    // turn on the machine with local ONNX inference.
                     if !local_fallback_tried
-                        && (!self.options.uses_local() || self.remote_override.is_some())
+                        && !self.options.uses_local()
                         && matches!(status, None | Some(401 | 403 | 500..=599))
                     {
                         local_fallback_tried = true;
-                        self.remote_override = None;
                         let cancel = self.cancel.clone();
                         if self.switch_to_local(&msg, move || cancel.load(Ordering::SeqCst)) {
                             continue;
                         }
                     }
-                    // Busy or failing free model: move on to another free model.
+                    // Busy or failing model: move on to another model.
                     // A step against the local endpoint is never "busy":
                     // there is no other model to fail over to when the
                     // on-device server cannot load the model, so report the
@@ -1501,7 +1312,7 @@ impl Worker {
                         _ => {
                             let hint = match status {
                                 Some(401 | 403) => {
-                                    "Authentication failed. Check the provider key or saved ROUTER_API_KEY in AI settings."
+                                    "Authentication failed. Check the API key environment variable named in AI settings."
                                 }
                                 Some(429) => {
                                     "The provider rate limit was reached. Wait before trying again."
@@ -1526,7 +1337,7 @@ impl Worker {
     }
 
     /// Point the rest of this turn at the on-device ONNX server after the
-    /// remote provider failed (HTTP 401/403, 5xx, or unreachable). Returns
+    /// custom provider failed (HTTP 401/403, 5xx, or unreachable). Returns
     /// true when the switch happened and the caller should retry the step;
     /// false after noting why it could not, so normal provider failover continues.
     fn switch_to_local(&mut self, reason: &str, cancelled: impl Fn() -> bool) -> bool {
@@ -1552,20 +1363,22 @@ impl Worker {
             &self.http,
             &endpoint,
             requested,
+            &self.options.embedding_model,
+            &self.options.onnx,
             cancelled,
             waiting,
         ) {
             Ok(model) => {
                 self.notice(
                     &format!(
-                        "Remote provider failed ({reason}). Continuing on local ONNX inference ({model}) on this machine; tools are limited while it is active."
+                        "Custom provider failed ({reason}). Continuing on local ONNX inference ({model}) on this machine; tools are limited while it is active."
                     ),
                     false,
                 );
-                // Keep the remote model list first so a local failure can
+                // Keep the custom model list first so a local failure can
                 // restore it exactly, then advertise what the local server
                 // actually loaded in the picker.
-                self.saved_remote =
+                self.saved_custom =
                     Some((std::mem::take(&mut self.model), std::mem::take(&mut self.models)));
                 self.models = crate::provider::local_models();
                 if !self.models.iter().any(|(id, _)| *id == model) {
@@ -1580,7 +1393,7 @@ impl Worker {
             Err(error) => {
                 self.notice(
                     &format!(
-                        "Remote provider failed ({reason}) and local ONNX inference could not start: {error}"
+                        "Custom provider failed ({reason}) and local ONNX inference could not start: {error}"
                     ),
                     true,
                 );
@@ -1627,7 +1440,7 @@ impl Worker {
     }
 
     fn step(&mut self, finalize: bool) -> Result<bool, Step> {
-        if self.options.uses_local() && self.local.is_none() && self.remote_override.is_none() {
+        if self.options.uses_local() && self.local.is_none() {
             let endpoint = crate::provider::local_endpoint(&self.options);
             let cancel = self.cancel.clone();
             let out = self.out.clone();
@@ -1646,6 +1459,8 @@ impl Worker {
                 &self.http,
                 &endpoint,
                 &self.model,
+                &self.options.embedding_model,
+                &self.options.onnx,
                 move || cancel.load(Ordering::SeqCst),
                 waiting,
             )
@@ -1691,6 +1506,19 @@ impl Worker {
         body.push_str("],\"max_tokens\":");
         body.push_str(&max_tokens.to_string());
         body.push_str(",\"stream\":true");
+        if self.local.is_some() {
+            // Local sampling is configured in settings (agent.onnx): send it
+            // explicitly instead of relying on server defaults.
+            let o = &self.options.onnx;
+            body.push_str(&format!(
+                ",\"temperature\":{},\"top_p\":{},\"top_k\":{},\"min_p\":{},\"repetition_penalty\":{},\"frequency_penalty\":{},\"presence_penalty\":{}",
+                o.temperature, o.top_p, o.top_k, o.min_p, o.repetition_penalty,
+                o.frequency_penalty, o.presence_penalty
+            ));
+            if let Some(seed) = o.seed {
+                body.push_str(&format!(",\"seed\":{seed}"));
+            }
+        }
         if self.local.is_none() {
             body.push_str(",\"stream_options\":{\"include_usage\":true}");
         }
@@ -1704,40 +1532,17 @@ impl Worker {
         if body.len() > 480 * 1024 {
             return Err(Step::Failed("Context exceeds the safe request budget. Split this task or shorten instructions/attached skills; no instructions or current objective were silently removed.".into(), Some(413)));
         }
-        let (endpoint, key, source_label) = match (&self.local, &self.remote_override) {
+        let (endpoint, key, source_label) = match &self.local {
             // The local ONNX server needs no credentials and takes the model
             // id it advertised.
-            (Some(local), _) => (
-                local.endpoint.clone(),
-                Ok::<_, String>(None),
-                "Local ONNX",
-            ),
-            (None, Some(remote)) => {
-                let key = if remote.use_router_key {
-                    crate::credentials::router_key()
-                        .map_err(|e| e.to_string())
-                        .and_then(|k| {
-                            k.map(Some)
-                                .ok_or_else(|| "Router API key is not configured".to_string())
-                        })
-                } else {
-                    Ok(None)
-                };
-                (remote.endpoint.clone(), key, remote.label)
-            }
-            (None, None) => {
+            Some(local) => (local.endpoint.clone(), Ok::<_, String>(None), "Local ONNX"),
+            None => {
                 let endpoint = crate::provider::endpoint(&self.options);
                 let key = crate::provider::authorization(&self.options, &endpoint);
-                let label = if self.options.uses_kono() || endpoint == crate::provider::KONO_ENDPOINT {
-                    "Kono Router"
-                } else if self.options.uses_router() {
-                    "NoKey Router"
-                } else if self.options.uses_local() {
+                let label = if self.options.uses_local() {
                     "Local ONNX"
-                } else if endpoint == gateway() {
-                    "Kilo Gateway"
                 } else {
-                    "Provider"
+                    "Custom provider"
                 };
                 (endpoint, key, label)
             }
@@ -1754,21 +1559,12 @@ impl Worker {
             .http
             .post(format!("{endpoint}/chat/completions"))
             .config()
-            // Streams (and the router's routing heartbeats) keep each read short;
-            // only a silent upstream trips the idle bound. The task budget caps the call.
+            // Streams keep each read short; only a silent upstream trips the
+            // idle bound. The task budget caps the call. Redirects are never
+            // followed with a request body (and never with credentials).
             .timeout_per_read((stall > 0).then(|| Duration::from_secs(stall)))
             .timeout_per_call(Some(Duration::from_secs(self.options.task_timeout_secs)))
-            .max_redirects(
-                if key.is_none()
-                    && self.local.is_none()
-                    && !self.options.uses_router()
-                    && self.options.endpoint.is_empty()
-                {
-                    5
-                } else {
-                    0
-                },
-            )
+            .max_redirects(0)
             .build()
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://github.com/Ziggyware/termed")
@@ -1992,7 +1788,7 @@ impl Worker {
                 .unwrap_or(0);
             let tail = &w.content[tail_start..];
             self.history.push(json!({"role":"user","content":format!(
-                "[router] The write_file call for {} hit the output limit and was cut off. The {} characters that arrived were saved to the file exactly as received; the saved content ends with: …{tail}\nContinue the file with append_file, starting from precisely that point — do not repeat anything already saved, and keep each append_file chunk under ~6,000 characters.",
+                "[termed] The write_file call for {} hit the output limit and was cut off. The {} characters that arrived were saved to the file exactly as received; the saved content ends with: …{tail}\nContinue the file with append_file, starting from precisely that point — do not repeat anything already saved, and keep each append_file chunk under ~6,000 characters.",
                 w.path, w.chars
             )}));
             self.notice(
@@ -3179,8 +2975,12 @@ impl Worker {
                             Some(error) => format!(" ({error})"),
                             None => String::new(),
                         };
+                        let runtime = info
+                            .get("runtime")
+                            .map(|r| format!(" runtime={r}"))
+                            .unwrap_or_default();
                         format!(
-                            "Local ONNX server at {endpoint}: status {status} (model {loaded}){detail}"
+                            "Local ONNX server at {endpoint}: status {status} (model {loaded}){detail}{runtime}"
                         )
                     }
                     None => format!(
@@ -3196,7 +2996,11 @@ impl Worker {
                     "Downloading the ONNX model (first run may take a few minutes)…",
                     false,
                 );
-                match crate::local_server::prefetch(&requested) {
+                match crate::local_server::prefetch(
+                    &requested,
+                    &self.options.embedding_model,
+                    &self.options.onnx,
+                ) {
                     Ok(()) => {
                         let name = crate::local_server::model_for(&requested);
                         let out = format!(
@@ -3229,6 +3033,8 @@ impl Worker {
                     &self.http,
                     &endpoint,
                     &wait_requested,
+                    &self.options.embedding_model,
+                    &self.options.onnx,
                     move || cancel.load(Ordering::SeqCst),
                     waiting,
                 ) {
@@ -3240,10 +3046,9 @@ impl Worker {
                         // The user asked for on-device inference, so keep it
                         // across turns instead of reverting to the provider.
                         if self.local.is_none() {
-                            self.saved_remote =
+                            self.saved_custom =
                                 Some((std::mem::take(&mut self.model), std::mem::take(&mut self.models)));
                         }
-                        self.remote_override = None;
                         self.local_sticky = true;
                         self.models = crate::provider::local_models();
                         if !self.models.iter().any(|(id, _)| *id == model) {
@@ -3669,6 +3474,9 @@ mod configured_tests {
 
         let mut w = worker(&dir);
         w.options.provider = "local".to_string();
+        // Non-loopback endpoint: session/new must not spawn a real server
+        // (and download the default model) inside a unit test.
+        w.options.local_endpoint = "https://example.invalid/v1".to_string();
 
         let snippets = w.local_workspace_file_snippets("Please review the ffmpeg.readme.md file");
         let joined = snippets.join("\n\n");
@@ -3684,10 +3492,10 @@ mod configured_tests {
         let list_only = w.local_workspace_file_snippets("list the files");
         assert!(list_only.is_empty(), "{list_only:?}");
 
-        let sources = w.candidate_remote_sources();
-        assert_eq!(sources[0].label, "Kono Router");
-        assert_eq!(sources[0].endpoint, crate::provider::KONO_ENDPOINT);
-        assert_eq!(sources[0].model, crate::provider::KONO_MODEL);
+        // Local inference is the default provider; no remote source is
+        // consulted before the on-device model.
+        assert!(w.options.uses_local());
+        assert!(w.local.is_none());
 
         let sys = w.system_prompt();
         assert!(sys.contains("<tool_call>"), "{sys}");
@@ -3723,7 +3531,7 @@ mod configured_tests {
 }
 
 #[cfg(test)]
-mod router_stream_tests {
+mod stream_tests {
     use super::*;
     #[test]
     fn compaction_preserves_current_goal_and_does_not_orphan_tool_results() {

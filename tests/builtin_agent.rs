@@ -1,5 +1,6 @@
-//! The built-in agent end to end, against a local mock of the free gateway:
-//! streaming, a tool call that edits a file, and failover after HTTP 429.
+//! The built-in agent end to end, against a local mock custom provider:
+//! streaming, a tool call that edits a file, and model failover after
+//! HTTP 429.
 
 mod common;
 
@@ -19,7 +20,7 @@ fn builtin_agent_edits_files_and_fails_over_on_rate_limit() {
         return;
     }
     let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mock_free_gateway.py");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mock_custom_gateway.py");
     let Ok(mut server) = Command::new("python3")
         .arg(&fixture)
         .stdout(Stdio::piped())
@@ -34,11 +35,6 @@ fn builtin_agent_edits_files_and_fails_over_on_rate_limit() {
     // SAFETY: single test in this binary; no concurrent environment access.
     unsafe {
         std::env::set_var("TERMED_AGENT", "builtin");
-        std::env::set_var(
-            "TERMED_FREE_GATEWAY",
-            format!("http://127.0.0.1:{}", port.trim()),
-        );
-        std::env::remove_var("TERMED_FREE_MODEL");
     }
     let root = std::env::temp_dir().join(format!("termed-builtin-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -51,10 +47,12 @@ fn builtin_agent_edits_files_and_fails_over_on_rate_limit() {
         "Visual Studio Dark",
         false,
     );
-    // This fixture exercises the optional legacy free gateway, not the new
-    // default authenticated router.
+    // This fixture exercises the optional custom provider; local ONNX is
+    // the default and needs no endpoint at all.
     let mut options = app.preferences.agent.clone();
-    options.provider = "kilo".into();
+    options.provider = "custom".into();
+    options.endpoint = format!("http://127.0.0.1:{}/v1", port.trim());
+    options.model = String::new();
     app.preferences.agent = options.clone();
     app.agent.configure(options, String::new()).unwrap();
     assert_eq!(app.agent.name(), "termed AI");
@@ -104,8 +102,8 @@ fn builtin_agent_edits_files_and_fails_over_on_rate_limit() {
     ));
     assert_eq!(
         app.agent.model.as_deref(),
-        Some("test/good:free"),
-        "paid model never used"
+        Some("test/good"),
+        "failover landed on the working model"
     );
     app.agent.stop();
 }

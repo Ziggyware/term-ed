@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Router-shaped SSE: complete unindexed calls, nested tasks, runtime functions.
+"""Provider-shaped SSE: complete unindexed calls, nested tasks, runtime functions.
 Assertions are provider-side too, so malformed instructions/schema/history fail
 rather than succeeding via a permissive canned completion. No external network.
 """
@@ -89,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
             for name, _ in calls:
                 assert name in tools, (name, tools)
             delta = {"tool_calls": [{"id": f"{prefix}{n+i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}} for i, (name, args) in enumerate(calls)]} if calls else {"content": answer}
-            # Exact router layout: full unindexed tool_calls in one event, then
+            # Exact provider layout: full unindexed tool_calls in one event, then
             # a separate finish event and [DONE], including reasoning_content.
             chunks = [
                 {"choices": [{"delta": {"reasoning_content": "Checking task scope."}, "finish_reason": None}]},

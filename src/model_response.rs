@@ -1,8 +1,9 @@
 //! Bounded OpenAI-compatible response assembly for the built-in agent.
 //!
-//! NoKey Router forwards tool calls from multiple upstream providers. Some
-//! return complete, unindexed calls (and occasionally object arguments), while
-//! conventional streaming providers return indexed string fragments.
+//! Providers disagree on tool-call shapes. Some return complete, unindexed
+//! calls (and occasionally object arguments), local models emit textual
+//! `<tool_call>` blocks, and conventional streaming providers return indexed
+//! string fragments. All of them assemble here.
 
 use std::collections::HashSet;
 
@@ -493,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn router_complete_calls_and_indexed_fragments_are_kept_separate() {
+    fn complete_calls_and_indexed_fragments_are_kept_separate() {
         let mut calls = Vec::new();
         merge_tool_calls(
             &mut calls,

@@ -25,31 +25,57 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import onnx_server  # noqa: E402
 
 
+def write_wordlevel_tokenizer(model_dir, words, specials):
+    """Write a minimal tokenizer.json by hand (no trainers dependency, so
+    the tests run across tokenizers versions)."""
+    vocab = {}
+    for token in specials + words:
+        if token not in vocab:
+            vocab[token] = len(vocab)
+    added = [
+        {
+            "id": vocab[token],
+            "content": token,
+            "single_word": False,
+            "lstrip": False,
+            "rstrip": False,
+            "normalized": False,
+            "special": True,
+        }
+        for token in specials
+        if token != "[UNK]"
+    ]
+    data = {
+        "version": "1.0",
+        "truncation": None,
+        "padding": None,
+        "added_tokens": added,
+        "normalizer": None,
+        "pre_tokenizer": {"type": "Whitespace"},
+        "post_processor": None,
+        "decoder": None,
+        "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"},
+    }
+    with open(os.path.join(model_dir, "tokenizer.json"), "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    return vocab
+
+
 def build_tiny_model(model_dir: str) -> str:
     """Create model.onnx + tokenizer.json + configs in model_dir."""
     import numpy as np
     import onnx
     from onnx import TensorProto, helper, numpy_helper
-    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
     os.makedirs(model_dir, exist_ok=True)
-    tok = Tokenizer(models.BPE(unk_token="[UNK]"))
-    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-    tok.decoder = decoders.ByteLevel()
-    trainer = trainers.BpeTrainer(
-        vocab_size=64,
-        special_tokens=["[UNK]", "<|im_start|>", "<|im_end|>", "<|endoftext|>"],
+    words = ["hello", "world", "user", "assistant", "system"] + [
+        chr(c) for c in range(ord("a"), ord("z") + 1)
+    ]
+    vocab = write_wordlevel_tokenizer(
+        model_dir, words, ["[UNK]", "<|im_start|>", "<|im_end|>", "<|endoftext|>"]
     )
-    tok.train_from_iterator(
-        [
-            "<|im_start|>user\nhello world<|im_end|>\n<|im_start|>assistant\n",
-            "hello world hello",
-        ],
-        trainer,
-    )
-    tok.save(os.path.join(model_dir, "tokenizer.json"))
-    vocab_size = tok.get_vocab_size()
-    eos_id = tok.token_to_id("<|endoftext|>")
+    vocab_size = len(vocab)
+    eos_id = vocab["<|endoftext|>"]
     assert eos_id is not None
 
     rng = np.random.default_rng(0)
@@ -97,18 +123,14 @@ def build_tiny_embedder(model_dir: str) -> str:
     import numpy as np
     import onnx
     from onnx import TensorProto, helper, numpy_helper
-    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
     os.makedirs(model_dir, exist_ok=True)
-    tok = Tokenizer(models.BPE(unk_token="[UNK]"))
-    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-    tok.decoder = decoders.ByteLevel()
-    tok.train_from_iterator(
-        ["alpha beta gamma", "delta epsilon", "alpha alpha beta"],
-        trainers.BpeTrainer(vocab_size=48, special_tokens=["[UNK]", "[PAD]"]),
+    vocab_map = write_wordlevel_tokenizer(
+        model_dir,
+        ["alpha", "beta", "gamma", "delta", "epsilon"],
+        ["[UNK]", "[PAD]"],
     )
-    tok.save(os.path.join(model_dir, "tokenizer.json"))
-    vocab = tok.get_vocab_size()
+    vocab = len(vocab_map)
 
     rng = np.random.default_rng(1)
     dim = 6
@@ -719,7 +741,9 @@ class UnitTests(unittest.TestCase):
         ]
 
         class FakeEngine:
-            def generate_tokens(self, _prompt_ids, max_tokens, _temp, _top_p):
+            eos_ids = set()
+
+            def generate_tokens(self, _prompt_ids, max_tokens, _sampling, draft=None):
                 for i in range(min(max_tokens, len(pieces))):
                     yield i
 
@@ -734,8 +758,7 @@ class UnitTests(unittest.TestCase):
             state,
             [1, 2],
             50,
-            0.0,
-            1.0,
+            onnx_server.Sampling(temperature=0.0, top_p=1.0),
             [],
             on_token=streamed.append,
         )
@@ -786,7 +809,9 @@ class UnitTests(unittest.TestCase):
         ]
 
         class FakeEngine:
-            def generate_tokens(self, _prompt_ids, max_tokens, _temp, _top_p):
+            eos_ids = set()
+
+            def generate_tokens(self, _prompt_ids, max_tokens, _sampling, draft=None):
                 for i in range(min(max_tokens, len(pieces))):
                     yield i
 
@@ -797,7 +822,8 @@ class UnitTests(unittest.TestCase):
         state.engine = FakeEngine()
         handler = onnx_server.Handler.__new__(onnx_server.Handler)
         text, finish, count = handler._generate_text(
-            state, [1], 20, 0.0, 1.0, []
+            state, [1], 20,
+            onnx_server.Sampling(temperature=0.0, top_p=1.0), []
         )
         self.assertEqual(
             text,
@@ -805,6 +831,300 @@ class UnitTests(unittest.TestCase):
         )
         self.assertEqual(finish, "stop")
         self.assertEqual(count, 3)
+
+
+def build_tiny_kv_model(model_dir: str) -> str:
+    """Chat-shaped graph WITH a KV cache: Gather -> logits, and present.*
+    outputs that concatenate the past with this step's hidden states."""
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    os.makedirs(model_dir, exist_ok=True)
+    words = ["hello", "world", "user", "assistant", "system"] + [
+        chr(c) for c in range(ord("a"), ord("z") + 1)
+    ]
+    vocab = write_wordlevel_tokenizer(
+        model_dir, words, ["[UNK]", "<|im_start|>", "<|im_end|>", "<|endoftext|>"]
+    )
+    vocab_size = len(vocab)
+    rng = np.random.default_rng(7)
+    dim = 8
+    emb = rng.normal(size=(vocab_size, dim)).astype(np.float32)
+    weight = rng.normal(size=(dim, vocab_size)).astype(np.float32)
+    bias = rng.normal(size=(vocab_size,)).astype(np.float32)
+    graph = helper.make_graph(
+        [
+            helper.make_node("Gather", ["emb", "input_ids"], ["gathered"], axis=0),
+            helper.make_node("MatMul", ["gathered", "weight"], ["projected"]),
+            helper.make_node("Add", ["projected", "bias"], ["logits"]),
+            helper.make_node("Unsqueeze", ["gathered", "axis1"], ["hidden4"]),
+            helper.make_node(
+                "Concat", ["past_key_values.0.key", "hidden4"],
+                ["present.0.key"], axis=2,
+            ),
+            helper.make_node(
+                "Concat", ["past_key_values.0.value", "hidden4"],
+                ["present.0.value"], axis=2,
+            ),
+        ],
+        "tiny-kv",
+        [
+            helper.make_tensor_value_info("input_ids", TensorProto.INT64, [1, "seq"]),
+            helper.make_tensor_value_info(
+                "past_key_values.0.key", TensorProto.FLOAT, [1, 1, "past", dim]
+            ),
+            helper.make_tensor_value_info(
+                "past_key_values.0.value", TensorProto.FLOAT, [1, 1, "past", dim]
+            ),
+        ],
+        [
+            helper.make_tensor_value_info(
+                "logits", TensorProto.FLOAT, [1, "seq", vocab_size]
+            ),
+            helper.make_tensor_value_info(
+                "present.0.key", TensorProto.FLOAT, [1, 1, "total", dim]
+            ),
+            helper.make_tensor_value_info(
+                "present.0.value", TensorProto.FLOAT, [1, 1, "total", dim]
+            ),
+        ],
+        [
+            numpy_helper.from_array(emb, name="emb"),
+            numpy_helper.from_array(weight, name="weight"),
+            numpy_helper.from_array(bias, name="bias"),
+            numpy_helper.from_array(
+                np.asarray([1], dtype=np.int64), name="axis1"
+            ),
+        ],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    onnx.save(model, os.path.join(model_dir, "model.onnx"))
+    with open(os.path.join(model_dir, "config.json"), "w", encoding="utf-8") as fh:
+        json.dump({"eos_token_id": vocab["<|endoftext|>"]}, fh)
+    with open(os.path.join(model_dir, "tokenizer_config.json"), "w", encoding="utf-8") as fh:
+        json.dump(
+            {"chat_template": "<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n"},
+            fh,
+        )
+    return model_dir
+
+
+class RuntimeTests(unittest.TestCase):
+    def test_config_hash_matches_fnv1a(self):
+        self.assertEqual(onnx_server.config_hash(""), "cbf29ce484222325")
+        self.assertEqual(
+            onnx_server.config_hash("{}"), onnx_server.config_hash("{}")
+        )
+        cfg = onnx_server.RuntimeConfig.from_json(
+            '{"precision": "q4", "intra_threads": 3, "unknown_key": 1}'
+        )
+        self.assertEqual(cfg.precision, "q4")
+        self.assertEqual(cfg.intra_threads, 3)
+
+    def test_ep_chain_auto_and_configured(self):
+        available = ["CPUExecutionProvider", "DmlExecutionProvider",
+                     "AzureExecutionProvider"]
+        chain = onnx_server.ep_chain(onnx_server.RuntimeConfig(), available)
+        self.assertEqual(
+            chain, ["DmlExecutionProvider", "CPUExecutionProvider"]
+        )
+        cfg = onnx_server.RuntimeConfig(execution_providers=["cpu", "cuda"])
+        # CUDA is not in this build: filtered out, CPU remains.
+        self.assertEqual(
+            onnx_server.ep_chain(cfg, available), ["CPUExecutionProvider"]
+        )
+        cfg = onnx_server.RuntimeConfig(execution_providers=["directml"])
+        self.assertEqual(
+            onnx_server.ep_chain(cfg, available),
+            ["DmlExecutionProvider", "CPUExecutionProvider"],
+        )
+
+    def test_variant_policy_by_precision_and_gpu(self):
+        names = [
+            "onnx/model.onnx", "onnx/model_fp16.onnx",
+            "onnx/model_quantized.onnx", "onnx/model_q4f16.onnx",
+            "onnx/model_int8.onnx",
+        ]
+        self.assertEqual(
+            onnx_server._select_onnx_files(names, "auto", gpu=False),
+            {"onnx/model_int8.onnx"},
+        )
+        self.assertEqual(
+            onnx_server._select_onnx_files(names, "auto", gpu=True),
+            {"onnx/model_q4f16.onnx"},
+        )
+        self.assertEqual(
+            onnx_server._select_onnx_files(names, "fp32", gpu=True),
+            {"onnx/model.onnx"},
+        )
+
+    def test_sampling_top_k_min_p_and_seed(self):
+        import numpy as np
+
+        logits = np.array([5.0, 4.0, 0.0, -5.0], dtype=np.float32)
+        greedy = onnx_server.sampling_distribution(
+            np, logits, onnx_server.Sampling(temperature=0.0), []
+        )
+        self.assertEqual(greedy[0], 1.0)
+        top1 = onnx_server.sampling_distribution(
+            np, logits,
+            onnx_server.Sampling(temperature=1.0, top_k=1, top_p=1.0, min_p=0.0),
+            [],
+        )
+        self.assertEqual(top1[0], 1.0)
+        min_p = onnx_server.sampling_distribution(
+            np, logits,
+            onnx_server.Sampling(temperature=1.0, top_k=0, top_p=1.0, min_p=0.3),
+            [],
+        )
+        self.assertEqual(min_p[2], 0.0)
+        self.assertGreater(min_p[1], 0.0)
+        # Repetition penalty demotes a generated token.
+        penalized = onnx_server.sampling_distribution(
+            np, logits,
+            onnx_server.Sampling(
+                temperature=0.0, repetition_penalty=10.0
+            ),
+            [0],
+        )
+        self.assertEqual(penalized[1], 1.0)
+        # Same seed, same sequence.
+        sampling = onnx_server.Sampling(temperature=1.0, seed=42)
+        first = [
+            onnx_server.pick_token(
+                np, logits, sampling, [], np.random.default_rng(42)
+            )
+        ]
+        second = [
+            onnx_server.pick_token(
+                np, logits, sampling, [], np.random.default_rng(42)
+            )
+        ]
+        self.assertEqual(first, second)
+
+    def test_embedding_presets(self):
+        cfg = onnx_server.RuntimeConfig()
+        pooling, query, passage = onnx_server.embedding_preset(
+            "Xenova/bge-small-en-v1.5", cfg
+        )
+        self.assertEqual(pooling, "cls")
+        self.assertIn("searching relevant passages", query)
+        self.assertEqual(passage, "")
+        pooling, query, passage = onnx_server.embedding_preset(
+            "intfloat/e5-small-v2", cfg
+        )
+        self.assertEqual((pooling, query, passage), ("mean", "query: ", "passage: "))
+        # Explicit config wins over the preset.
+        cfg = onnx_server.RuntimeConfig(
+            embedding_pooling="mean", embedding_query_prefix=" "
+        )
+        pooling, query, _ = onnx_server.embedding_preset(
+            "Xenova/bge-small-en-v1.5", cfg
+        )
+        self.assertEqual((pooling, query), ("mean", ""))
+
+
+class KvEngineTests(unittest.TestCase):
+    """Prefix-cache reuse and speculative decoding on a KV-cache graph."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.model_dir = build_tiny_kv_model(os.path.join(cls.tmp.name, "kv"))
+        cls.config = onnx_server.RuntimeConfig(
+            temperature=0.0, repetition_penalty=1.0, warmup=False,
+            chunked_prefill_tokens=4,
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_prefix_cache_reuses_shared_prompt(self):
+        engine = onnx_server.OnnxEngine(
+            self.model_dir, self.config, self.tmp.name, "tiny-kv"
+        )
+        self.assertTrue(engine.has_cache)
+        prompt = engine.encode(
+            "<|im_start|>system hello world hello world hello world "
+            "hello world hello world hello world hello world hello "
+            "world hello world<|im_end|> user hello world"
+        )
+        sampling = onnx_server.Sampling(temperature=0.0, repetition_penalty=1.0)
+        first = list(engine.generate_tokens(prompt, 6, sampling))
+        second = list(engine.generate_tokens(prompt, 6, sampling))
+        self.assertEqual(first, second)
+        stats = engine.prefix_cache.stats()
+        self.assertGreaterEqual(stats["hits"], 1)
+        self.assertGreater(stats["tokens_saved"], 0)
+
+    def test_speculative_matches_greedy_and_accepts(self):
+        engine = onnx_server.OnnxEngine(
+            self.model_dir, self.config, self.tmp.name, "tiny-kv"
+        )
+        draft = onnx_server.OnnxEngine(
+            self.model_dir, self.config, self.tmp.name, "tiny-kv-draft"
+        )
+        prompt = engine.encode("<|im_start|>user hello world<|im_end|> assistant")
+        sampling = onnx_server.Sampling(temperature=0.0, repetition_penalty=1.0)
+        plain = list(engine.generate_tokens(prompt, 12, sampling))
+        spec = list(
+            engine.generate_tokens(prompt, 12, sampling, draft=draft)
+        )
+        self.assertEqual(plain, spec)
+        self.assertGreater(engine.stats["speculative_proposed"], 0)
+        # Draft == target, so every proposal is accepted.
+        self.assertEqual(
+            engine.stats["speculative_accepted"],
+            engine.stats["speculative_proposed"],
+        )
+
+
+class EmbeddingFormatTests(unittest.TestCase):
+    def test_dimensions_and_encoding_formats(self):
+        import base64 as b64
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = onnx_server.State("chat", "tiny-encoder")
+            state.embeddings = onnx_server.EmbeddingEngine(
+                build_tiny_embedder(os.path.join(tmp, "emb"))
+            )
+            saved = onnx_server.STATE
+            onnx_server.STATE = state
+            server, port = start_server(state)
+            try:
+                status, body = request(port, "POST", "/v1/embeddings", {
+                    "input": ["alpha beta", "gamma"],
+                    "dimensions": 3,
+                    "encoding_format": "base64",
+                    "input_type": "query",
+                })
+                self.assertEqual(status, 200, body)
+                data = json.loads(body)["data"]
+                self.assertEqual(len(b64.b64decode(data[0]["embedding"])), 12)
+                status, body = request(port, "POST", "/v1/embeddings", {
+                    "input": "alpha", "encoding_format": "int8",
+                })
+                self.assertEqual(status, 200, body)
+                vector = json.loads(body)["data"][0]["embedding"]
+                self.assertEqual(len(b64.b64decode(vector)), 6)
+                status, body = request(port, "POST", "/v1/embeddings", {
+                    "input": "alpha", "encoding_format": "binary",
+                })
+                self.assertEqual(status, 200, body)
+                vector = json.loads(body)["data"][0]["embedding"]
+                self.assertEqual(len(b64.b64decode(vector)), 1)
+                # Rerank without a configured model is a clear 503.
+                status, body = request(port, "POST", "/v1/rerank", {
+                    "query": "alpha", "documents": ["beta"],
+                })
+                self.assertEqual(status, 503, body)
+                self.assertIn("rerank_model", body)
+            finally:
+                server.shutdown()
+                server.server_close()
+                onnx_server.STATE = saved
 
 
 if __name__ == "__main__":

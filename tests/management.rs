@@ -435,48 +435,41 @@ fn skill_aliases_cannot_bypass_unsaved_instruction_protection() {
 }
 
 #[test]
-fn router_setup_masks_input_and_provider_and_overwatch_controls_are_accessible() {
-    if common::isolate(
-        "router_setup_masks_input_and_provider_and_overwatch_controls_are_accessible",
-    ) {
+fn local_onnx_controls_and_overwatch_are_accessible() {
+    if common::isolate("local_onnx_controls_and_overwatch_are_accessible") {
         return;
     }
-    let root = project("router-menu");
+    let root = project("local-menu");
     let mut a = app(&root);
     a.run(Command::AgentSettings);
-    choose(&mut a, "Use NoKey Router");
-    assert!(a.agent.options.uses_router());
-    assert_eq!(a.agent.options.model, "free:code");
+    // Local ONNX is the default provider; the row says so.
+    choose(&mut a, "Local ONNX inference");
+    assert!(a.agent.options.uses_local());
     assert_eq!(a.agent.options.backend, "builtin");
-    choose(&mut a, "Save Router API Key");
-    assert!(a.management.edit.as_ref().unwrap().secret);
-    let secret = "test-secret-never-render-this";
-    a.handle_event(Event::Paste(secret.into()));
-    for (w, h) in [(140, 42), (46, 30)] {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal
-            .draw(|f| termed::ui::draw(f, &mut a, true))
-            .unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect::<String>();
-        assert!(!rendered.contains(secret));
-        assert!(rendered.contains('•'));
-    }
-    key(&mut a, KeyCode::Esc);
-    assert_eq!(a.palette.as_ref().unwrap().mode, PaletteMode::AgentSettings);
-    let settings = std::fs::read_to_string(user_settings_path()).unwrap();
-    assert!(!settings.contains(secret));
-    assert!(!settings.contains("router_api_key"));
+    // Runtime configuration is editable from the same menu.
+    choose(&mut a, "ONNX precision / variant:");
+    type_value(&mut a, "q4");
+    assert_eq!(a.agent.options.onnx.precision, "q4");
+    choose(&mut a, "ONNX intra-op threads:");
+    type_value(&mut a, "3");
+    assert_eq!(a.agent.options.onnx.intra_threads, 3);
+    choose(&mut a, "ONNX execution providers:");
+    type_value(&mut a, "directml, cpu");
+    assert_eq!(
+        a.agent.options.onnx.execution_providers,
+        vec!["directml".to_string(), "cpu".to_string()]
+    );
+    choose(&mut a, "Hybrid retrieval");
+    assert!(!a.agent.options.retrieval.hybrid);
     choose(&mut a, "Maximum agent depth:");
     type_value(&mut a, "3");
     assert_eq!(a.agent.options.max_agent_depth, 3);
     choose(&mut a, "Pure generated functions:");
     assert!(!a.agent.options.generated_tools);
+    // Settings persist the nested runtime config; no credential material.
+    let settings = std::fs::read_to_string(user_settings_path()).unwrap();
+    assert!(settings.contains("\"precision\": \"q4\"") || settings.contains("\"precision\":\"q4\""), "{settings}");
+    assert!(!settings.contains("api_key\": \"") || settings.contains("api_key_env"), "{settings}");
     choose(&mut a, "Show Agent Overwatch");
     assert!(a.show_agent);
     assert!(a.agent.entries.iter().any(
@@ -485,167 +478,41 @@ fn router_setup_masks_input_and_provider_and_overwatch_controls_are_accessible()
 }
 
 #[test]
-fn saving_router_key_selects_builtin_and_reports_override_or_selection_failure() {
-    if common::isolate(
-        "saving_router_key_selects_builtin_and_reports_override_or_selection_failure",
-    ) {
+fn saved_key_file_from_earlier_version_can_be_removed() {
+    if common::isolate("saved_key_file_from_earlier_version_can_be_removed") {
         return;
     }
-    if let Some(root) = std::env::var_os("TERMED_ROUTER_SETUP_ROOT") {
-        let root = PathBuf::from(root);
-        let mut a = app(&root);
-        a.run(Command::AgentSettings);
-        choose(&mut a, "Step budget:");
-        type_value(&mut a, "7");
-        choose(&mut a, "Save Router API Key");
-        type_value(&mut a, "test-only-saved+key");
-        assert!(a.agent.options.uses_router());
-        assert_eq!(a.agent.options.backend, "builtin");
-        assert!(a.agent.options.model.is_empty()); // resolves to free:code
-        assert_eq!(a.agent.options.max_steps, 7);
-        let settings = std::fs::read_to_string(user_settings_path()).unwrap();
-        assert!(!settings.contains("test-only-saved+key"));
-        assert!(!settings.contains("router_api_key"));
-        let saved = termed::credentials::Store::default()
-            .load()
-            .unwrap()
-            .unwrap();
-        assert_eq!(saved.expose(), "test-only-saved+key");
-        let override_set = std::env::var_os("TERMED_ROUTER_SETUP_OVERRIDE").is_some();
-        let selected =
-            termed::provider::authorization(&a.agent.options, termed::provider::ROUTER_ENDPOINT)
-                .unwrap()
-                .unwrap();
-        assert_eq!(
-            selected.expose(),
-            if override_set {
-                "test-only-override+key"
-            } else {
-                "test-only-saved+key"
-            }
-        );
-        assert!(a.toasts.iter().any(|toast| if override_set {
-            toast.text.contains("environment override")
-        } else {
-            toast.text.contains("NoKey Router selected")
-        }));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(termed::credentials::path())
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o600
-            );
-        }
-
-        // Replacing a key must not reset a router model already chosen.
-        let mut prefs = a.preferences.clone();
-        prefs.agent.model = "free:fast".into();
-        a.save_preferences(prefs).unwrap();
-        a.run(Command::AgentSettings);
-        choose(&mut a, "Save Router API Key");
-        type_value(&mut a, "test-only-replacement+key");
-        assert_eq!(a.agent.options.model, "free:fast");
-        assert_eq!(app(&root).agent.options.model, "free:fast");
-
-        // --router is a launch-only override. Saving a key while it is active
-        // must also persist the selected router and model for the next launch.
-        let transient = root.join("transient");
-        std::fs::create_dir_all(&transient).unwrap();
-        let mut c = app(&transient);
-        c.preferences.agent.use_router();
-        c.preferences.agent.model = "free:smart".into();
-        c.agent
-            .configure(c.preferences.agent.clone(), String::new())
-            .unwrap();
-        assert!(!settings_path(&transient).exists());
-        c.run(Command::AgentSettings);
-        choose(&mut c, "Save Router API Key");
-        type_value(&mut c, "test-only-transient+key");
-        let reloaded = app(&transient);
-        assert!(reloaded.agent.options.uses_router());
-        assert_eq!(reloaded.agent.options.model, "free:smart");
-
-        // A broken settings file cannot be overwritten, but a successful key
-        // save must be reported honestly and the masked input cleared.
-        let broken = root.join("broken");
-        std::fs::create_dir_all(&broken).unwrap();
-        std::fs::write(user_settings_path(), "invalid JSON").unwrap();
-        let mut b = app(&broken);
-        assert!(b.management.load_error.is_some());
-        b.run(Command::AgentSettings);
-        choose(&mut b, "Save Router API Key");
-        type_value(&mut b, "test-only-broken-settings+key");
-        assert!(b.management.edit.is_none());
-        assert!(
-            b.toasts
-                .iter()
-                .any(|t| t.text.contains("key saved locally")
-                    && t.text.contains("could not be saved"))
-        );
-        assert_eq!(
-            std::fs::read_to_string(user_settings_path()).unwrap(),
-            "invalid JSON"
-        );
-        assert_eq!(
-            termed::credentials::Store::default()
-                .load()
-                .unwrap()
-                .unwrap()
-                .expose(),
-            "test-only-broken-settings+key"
-        );
-        return;
-    }
-
-    for environment_override in [false, true] {
-        let root = project(if environment_override {
-            "router-setup-env"
-        } else {
-            "router-setup-saved"
-        });
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "saving_router_key_selects_builtin_and_reports_override_or_selection_failure",
-            ])
-            .env("TERMED_ROUTER_SETUP_ROOT", &root)
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env_remove("ROUTER_API_KEY");
-        if environment_override {
-            command
-                .env("TERMED_ROUTER_SETUP_OVERRIDE", "1")
-                .env("ROUTER_API_KEY", "test-only-override+key");
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    let root = project("saved-key-removal");
+    let key_path = termed::credentials::path();
+    std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+    std::fs::write(&key_path, "{\"version\":1,\"saved\":\"x\"}").unwrap();
+    assert!(termed::credentials::saved_key_exists());
+    let mut a = app(&root);
+    // Local inference never reads the saved key file.
+    assert!(a.agent.options.uses_local());
+    a.run(Command::AgentSettings);
+    choose(&mut a, "Remove Saved API Key");
+    assert!(!key_path.exists());
+    assert!(a
+        .toasts
+        .iter()
+        .any(|toast| toast.text.contains("Saved API key removed")));
 }
 
 #[test]
-fn builtin_router_is_default_even_when_opencode_is_on_path_or_in_environment() {
-    if common::isolate("builtin_router_is_default_even_when_opencode_is_on_path_or_in_environment")
+fn builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment() {
+    if common::isolate("builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment")
     {
         return;
     }
-    if let Some(root) = std::env::var_os("TERMED_DEFAULT_ROUTER_CHILD") {
+    if let Some(root) = std::env::var_os("TERMED_DEFAULT_LOCAL_CHILD") {
         let root = PathBuf::from(root);
         let mut a = app(&root);
         assert_eq!(a.agent.options.backend, "builtin");
-        assert!(a.agent.options.uses_router());
+        assert!(a.agent.options.uses_local());
         assert_eq!(
             termed::provider::endpoint(&a.agent.options),
-            termed::provider::ROUTER_ENDPOINT
+            termed::provider::LOCAL_ENDPOINT
         );
         assert!(a.agent.spec.as_ref().unwrap().builtin);
         assert!(
@@ -659,17 +526,17 @@ fn builtin_router_is_default_even_when_opencode_is_on_path_or_in_environment() {
         assert!(
             items
                 .iter()
-                .any(|item| item.contains(termed::provider::ROUTER_ENDPOINT))
+                .any(|item| item.contains(termed::provider::LOCAL_ENDPOINT))
         );
         assert!(
             items
                 .iter()
-                .any(|item| item.contains(termed::provider::ROUTER_MODEL))
+                .any(|item| item.contains(termed::provider::LOCAL_MODEL))
         );
         assert!(!user_settings_path().exists());
         return;
     }
-    let root = project("router-default");
+    let root = project("local-default");
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("opencode"), "not an agent").unwrap();
@@ -680,9 +547,9 @@ fn builtin_router_is_default_even_when_opencode_is_on_path_or_in_environment() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "builtin_router_is_default_even_when_opencode_is_on_path_or_in_environment",
+            "builtin_local_onnx_is_default_even_when_opencode_is_on_path_or_in_environment",
         ])
-        .env("TERMED_DEFAULT_ROUTER_CHILD", &root)
+        .env("TERMED_DEFAULT_LOCAL_CHILD", &root)
         .env("TERMED_AGENT", "opencode acp")
         .env("PATH", std::env::join_paths(dirs).unwrap())
         .output()
@@ -706,10 +573,10 @@ fn legacy_opencode_settings_migrate_without_overwriting_workspace_files() {
     std::fs::write(settings_path(&root), old).unwrap();
     let mut a = app(&root);
     assert_eq!(a.agent.options.backend, "builtin");
-    assert!(a.agent.options.uses_router());
+    assert!(a.agent.options.uses_local());
     assert_eq!(
         termed::provider::endpoint(&a.agent.options),
-        termed::provider::ROUTER_ENDPOINT
+        termed::provider::LOCAL_ENDPOINT
     );
     assert!(a.agent.options.model.is_empty());
     assert!(a.agent.options.read_only);
@@ -726,7 +593,7 @@ fn legacy_opencode_settings_migrate_without_overwriting_workspace_files() {
     let other = project("legacy-next-folder");
     let b = app(&other);
     assert_eq!(b.agent.options.backend, "builtin");
-    assert!(b.agent.options.uses_router() && b.agent.options.read_only);
+    assert!(b.agent.options.uses_local() && b.agent.options.read_only);
     assert_eq!(b.agent.options.instructions, "Keep existing rules");
     assert!(!b.settings.minimap);
 }
@@ -748,7 +615,7 @@ fn legacy_auto_backend_and_custom_opencode_commands_migrate() {
         }).to_string()).unwrap();
         let a = app(&root);
         assert_eq!(a.agent.options.backend, "builtin");
-        assert!(a.agent.options.uses_router());
+        assert!(a.agent.options.uses_local());
         assert!(a.agent.options.command.is_empty());
         assert!(a.agent.options.model.is_empty());
         assert!(a.agent.spec.as_ref().unwrap().builtin);
@@ -767,7 +634,8 @@ fn partial_legacy_custom_provider_and_subagent_inheritance_are_preserved() {
       "sub_agents": [{"id": "reviewer", "name": "Reviewer", "agent": {"instructions": "Review only"}}]
     }"#).unwrap();
     let prefs = Preferences::load(&root).unwrap();
-    assert_eq!(prefs.agent.provider, "auto");
+    // An endpoint with no provider named is an explicit custom server.
+    assert_eq!(prefs.agent.provider, "custom");
     assert_eq!(prefs.agent.endpoint, "https://custom.invalid/v1");
     let worker = &prefs.sub_agents[0].agent;
     assert_eq!(worker.provider, "auto");
@@ -780,29 +648,43 @@ fn partial_legacy_custom_provider_and_subagent_inheritance_are_preserved() {
 }
 
 #[test]
-fn custom_endpoint_selection_does_not_forward_router_credentials() {
-    if common::isolate("custom_endpoint_selection_does_not_forward_router_credentials") {
+fn custom_endpoint_selection_keeps_named_key_env() {
+    if common::isolate("custom_endpoint_selection_keeps_named_key_env") {
         return;
     }
     let root = project("custom-endpoint");
     let mut a = app(&root);
     let mut prefs = a.preferences.clone();
-    prefs.agent.api_key_env = "ROUTER_API_KEY".into();
+    prefs.agent.api_key_env = "TERMED_TEST_CUSTOM_KEY".into();
     a.save_preferences(prefs).unwrap();
     a.run(Command::AgentSettings);
     choose(&mut a, "API base URL:");
     type_value(&mut a, "https://another-provider.invalid/v1");
+    // Naming a server selects the custom provider; the key variable the
+    // user named stays attached to it.
     assert_eq!(a.agent.options.provider, "custom");
-    assert!(a.agent.options.api_key_env.is_empty());
-    assert!(!a.agent.options.uses_router());
-    assert!(
-        termed::provider::authorization(&a.agent.options, "https://another-provider.invalid/v1")
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(a.agent.options.api_key_env, "TERMED_TEST_CUSTOM_KEY");
+    assert!(!a.agent.options.uses_local());
+    // A named-but-unset key variable is an honest error at request time,
+    // never a silent unauthenticated request.
+    let error = termed::provider::authorization(
+        &a.agent.options,
+        "https://another-provider.invalid/v1",
+    )
+    .unwrap_err();
+    assert!(error.contains("TERMED_TEST_CUSTOM_KEY"), "{error}");
     let b = app(&project("custom-next-folder"));
     assert_eq!(b.agent.options.provider, "custom");
-    assert!(b.agent.options.api_key_env.is_empty());
+    assert_eq!(b.agent.options.api_key_env, "TERMED_TEST_CUSTOM_KEY");
+    // Clearing the URL falls back to local instead of stranding custom.
+    let mut c = app(&root);
+    c.run(Command::AgentSettings);
+    choose(&mut c, "API base URL:");
+    for _ in 0..80 {
+        key(&mut c, KeyCode::Backspace);
+    }
+    key(&mut c, KeyCode::Enter);
+    assert!(c.agent.options.uses_local());
 }
 
 #[test]
@@ -867,9 +749,9 @@ fn relative_or_empty_xdg_config_home_cannot_make_settings_project_local() {
 }
 
 #[test]
-fn legacy_builtin_implicit_gateway_becomes_router_but_new_explicit_auto_is_preserved() {
+fn legacy_builtin_implicit_gateway_becomes_local_but_new_explicit_auto_is_preserved() {
     if common::isolate(
-        "legacy_builtin_implicit_gateway_becomes_router_but_new_explicit_auto_is_preserved",
+        "legacy_builtin_implicit_gateway_becomes_local_but_new_explicit_auto_is_preserved",
     ) {
         return;
     }
@@ -880,7 +762,7 @@ fn legacy_builtin_implicit_gateway_becomes_router_but_new_explicit_auto_is_prese
     std::fs::write(&path, old).unwrap();
     let mut prefs = Preferences::load(&root).unwrap();
     assert_eq!(prefs.version, Preferences::default().version);
-    assert!(prefs.agent.uses_router());
+    assert!(prefs.agent.uses_local());
     assert!(prefs.agent.model.is_empty());
     assert!(prefs.agent.read_only);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
@@ -896,7 +778,12 @@ fn legacy_builtin_implicit_gateway_becomes_router_but_new_explicit_auto_is_prese
     prefs.save(&root).unwrap();
     let selected = Preferences::load(&project("explicit-auto-other-folder")).unwrap();
     assert_eq!(selected.agent.provider, "auto");
-    assert!(!selected.agent.uses_router());
+    // Primary "auto" is preserved as a choice; the built-in worker
+    // resolves it to local ONNX inference when it runs.
+    assert_eq!(
+        termed::provider::endpoint(&selected.agent),
+        termed::provider::LOCAL_ENDPOINT
+    );
     assert!(selected.agent.read_only);
 }
 
@@ -982,13 +869,13 @@ fn provider_field_edit_normalizes_aliases_and_related_fields() {
     type_value(&mut a, "onnx");
     assert_eq!(a.agent.options.provider, "local");
     assert!(a.agent.options.uses_local());
-    // The router's default model and credential never follow the switch.
+    // No remote model or credential follows the switch to local.
     assert!(a.agent.options.model.is_empty());
     assert!(a.agent.options.api_key_env.is_empty());
     assert!(a.agent.options.endpoint.is_empty());
     let settings = std::fs::read_to_string(user_settings_path()).unwrap();
     assert!(settings.contains("\"provider\": \"local\""), "{settings}");
-    assert!(!settings.contains("onnx"), "{settings}");
+    assert!(!settings.contains("\"provider\": \"onnx\""), "{settings}");
 
     // An unknown provider is rejected with the supported values named.
     choose(&mut a, "Built-in provider:");

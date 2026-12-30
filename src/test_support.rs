@@ -26,9 +26,6 @@ pub fn isolate(test: &str) -> bool {
         .env("XDG_CACHE_HOME", config.join("cache"))
         .env("HOME", config.join("home"))
         .env_remove("TERMED_AGENT")
-        .env_remove("TERMED_FREE_GATEWAY")
-        .env_remove("TERMED_FREE_MODEL")
-        .env_remove("ROUTER_API_KEY")
         .env_remove("TERMED_JEV_API_KEY")
         .output()
         .expect("isolated test process starts");

@@ -9,7 +9,12 @@ pub fn configure(command: &mut Command) {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    command.env_remove(crate::credentials::ROUTER_ENV);
+    // Agent-run commands never inherit API keys from termed's environment.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().contains("API_KEY") {
+            command.env_remove(&name);
+        }
+    }
 }
 
 pub fn kill_group(child: &Child) {

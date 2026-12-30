@@ -9,8 +9,8 @@
 //!
 //! Requirement: `python3` with onnxruntime, tokenizers, onnx and numpy
 //! (`pip install -r local_inference/requirements.txt`). The test skips when
-//! they are missing, so it never fails on a machine without the optional
-//! local-inference dependencies.
+//! they are missing, so it never fails on a machine without the
+//! local-inference dependencies installed yet.
 
 mod common;
 
@@ -168,7 +168,14 @@ fn provider_503_falls_back_to_local_onnx_inference() {
     };
     let Some((server, server_port)) = spawn(
         &manifest().join("local_inference/onnx_server.py"),
-        &["--model", model.to_str().unwrap(), "--port", "0"],
+        &[
+            "--model",
+            model.to_str().unwrap(),
+            "--embedding-model",
+            model.to_str().unwrap(),
+            "--port",
+            "0",
+        ],
     ) else {
         kill(gateway);
         return;
@@ -194,7 +201,8 @@ fn provider_503_falls_back_to_local_onnx_inference() {
         backend: "builtin".into(),
         provider: "custom".into(),
         endpoint: format!("http://127.0.0.1:{gateway_port}"),
-        model: "unavailable/model:free".into(),
+        model: "unavailable/model".into(),
+        embedding_model: model.to_string_lossy().into_owned(),
         ..Default::default()
     };
     app.preferences.agent = options.clone();

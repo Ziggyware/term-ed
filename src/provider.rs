@@ -1,23 +1,7 @@
-//! Explicit provider selection and origin-bound router authentication.
+//! Provider selection: on-device ONNX inference by default, or the user's
+//! own OpenAI-compatible endpoint when explicitly selected.
 use crate::config::AgentConfig;
-use crate::credentials::{ROUTER_ENV, Secret};
-
-pub const ROUTER_ORIGIN: &str = "https://nokey-router.ziggyware.deno.net";
-pub const ROUTER_ENDPOINT: &str = "https://nokey-router.ziggyware.deno.net/v1";
-pub const ROUTER_MODEL: &str = "free:code";
-
-pub fn pinned_router(endpoint: &str) -> bool {
-    matches!(
-        endpoint.trim_end_matches('/'),
-        ROUTER_ORIGIN | ROUTER_ENDPOINT
-    )
-}
-
-pub const KONO_ORIGIN: &str = "https://kono-router.onrender.com";
-pub const KONO_ENDPOINT: &str = "https://kono-router.onrender.com/v1";
-/// Kono routes by lane capability; `free:auto` reaches models that answer in
-/// prose without calling tools, so the agent asks for the tool-capable lane.
-pub const KONO_MODEL: &str = "free:tools";
+use crate::credentials::Secret;
 
 /// Default base URL of the on-device ONNX inference server
 /// (`local_inference/onnx_server.py`). Loopback only: prompts never leave
@@ -28,21 +12,20 @@ pub const LOCAL_MODEL: &str = "local-onnx";
 /// Environment overrides for the local endpoint, in priority order.
 pub const LOCAL_ENDPOINT_ENVS: [&str; 2] = ["TERMED_LOCAL_ENDPOINT", "TERMED_ONNX_ENDPOINT"];
 
-/// Accept the root URLs users see in the Kono and OpenAI-compatible launch
-/// output. A bare origin (`https://host`, `http://host:port`, loopback included)
-/// gets the conventional `/v1`; any URL with a path is used verbatim, so a
+/// Accept the root URLs OpenAI-compatible servers print at launch. A bare
+/// origin (`https://host`, `http://host:port`, loopback included) gets the
+/// conventional `/v1`; any URL with a path is used verbatim, so a
 /// deliberately unversioned API or a proxy path keeps working.
 pub fn custom_endpoint(input: &str) -> String {
     let base = input.trim().trim_end_matches('/');
     let base = base.strip_suffix("/chat/completions").unwrap_or(base);
-    if base == KONO_ORIGIN {
-        return KONO_ENDPOINT.into();
-    }
     if let Some(authority) = base
         .strip_prefix("http://")
         .or_else(|| base.strip_prefix("https://"))
     {
-        let pathless = authority.split_once('/').is_none_or(|(_, path)| path.is_empty());
+        let pathless = authority
+            .split_once('/')
+            .is_none_or(|(_, path)| path.is_empty());
         let (host, port) = if let Some(rest) = authority.strip_prefix("[::1]") {
             ("[::1]", rest)
         } else {
@@ -51,7 +34,10 @@ pub fn custom_endpoint(input: &str) -> String {
         };
         if pathless
             && !host.is_empty()
-            && (port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
+            && (port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|p| p.parse::<u16>().is_ok()))
         {
             return format!("{base}/v1");
         }
@@ -76,35 +62,20 @@ pub fn local_endpoint(options: &AgentConfig) -> String {
     LOCAL_ENDPOINT.into()
 }
 
+/// The base URL requests go to. Local inference is the default; `auto`
+/// (inheritance, unresolved) also lands on the local server.
 pub fn endpoint(options: &AgentConfig) -> String {
-    if options.uses_router() {
-        ROUTER_ENDPOINT.into()
-    } else if options.uses_kono() {
-        KONO_ENDPOINT.into()
-    } else if options.uses_local() {
-        local_endpoint(options)
-    } else if options.endpoint.is_empty() {
-        std::env::var("TERMED_FREE_GATEWAY")
-            .unwrap_or_else(|_| crate::builtin_agent::GATEWAY.into())
-    } else {
+    if options.uses_custom() && !options.endpoint.trim().is_empty() {
         custom_endpoint(&options.endpoint)
+    } else {
+        local_endpoint(options)
     }
 }
 
-pub fn authorization(options: &AgentConfig, endpoint: &str) -> Result<Option<Secret>, String> {
-    // Local inference needs no key, and no credential (above all the router
-    // key) must ever be sent to it, even if settings still name one.
-    if options.uses_local() {
-        return Ok(None);
-    }
-    if options.uses_router() || options.api_key_env == ROUTER_ENV {
-        if endpoint != ROUTER_ENDPOINT {
-            return Err("Refusing to send ROUTER_API_KEY to any origin except the pinned HTTPS router /v1 endpoint".into());
-        }
-        return crate::credentials::router_key().map_err(|e|e.to_string())?
-            .map(Some).ok_or_else(||"Router API key is not configured. Use Settings → AI agent configuration → Save Router API Key, or run termed --router-login locally. ROUTER_API_KEY overrides the saved key.".into());
-    }
-    if options.api_key_env.is_empty() {
+pub fn authorization(options: &AgentConfig, _endpoint: &str) -> Result<Option<Secret>, String> {
+    // Local inference needs no key, and no credential must ever be sent to
+    // it, even if settings still name one from a custom configuration.
+    if !options.uses_custom() || options.api_key_env.is_empty() {
         return Ok(None);
     }
     let value = std::env::var(&options.api_key_env).map_err(|_| {
@@ -125,34 +96,6 @@ pub fn sanitize(message: &str, key: Option<&Secret>) -> String {
     crate::supervision::excerpt(&text, 2000)
 }
 
-pub fn router_models() -> Vec<(String, String)> {
-    [
-        ("free:code", "Router · Coding (default)"),
-        ("free:auto", "Router · Automatic"),
-        ("free:fast", "Router · Fast"),
-        ("free:smart", "Router · Smart"),
-        ("free:reasoning", "Router · Reasoning"),
-        ("openrouter/free", "Router · OpenRouter free"),
-    ]
-    .into_iter()
-    .map(|(id, name)| (id.into(), name.into()))
-    .collect()
-}
-
-pub fn kono_models() -> Vec<(String, String)> {
-    [
-        ("free:tools", "Kono · Tools & Coding (default)"),
-        ("free:code", "Kono · Coding"),
-        ("free:fast", "Kono · Fast"),
-        ("free:auto", "Kono · Automatic"),
-        ("free:smart", "Kono · Smart"),
-        ("free:reasoning", "Kono · Reasoning"),
-    ]
-    .into_iter()
-    .map(|(id, name)| (id.into(), name.into()))
-    .collect()
-}
-
 /// Models offered before the local server has advertised its own list.
 pub fn local_models() -> Vec<(String, String)> {
     vec![(LOCAL_MODEL.into(), "Local ONNX (this machine)".into())]
@@ -162,15 +105,16 @@ pub fn local_models() -> Vec<(String, String)> {
 mod tests {
     use super::*;
     #[test]
-    fn accepts_kono_and_llama_cpp_urls_without_relaxing_router_auth() {
+    fn accepts_bare_origins_and_strips_chat_completions() {
         for (input, expected) in [
-            (KONO_ORIGIN, KONO_ENDPOINT),
-            ("https://kono-router.onrender.com/v1", KONO_ENDPOINT),
             ("http://127.0.0.1:8080/", "http://127.0.0.1:8080/v1"),
             ("http://[::1]:8080", "http://[::1]:8080/v1"),
-            ("http://localhost:8080/v1/chat/completions", "http://localhost:8080/v1"),
-            // Other hosts are OpenAI-compatible roots too: a LAN llama.cpp or
-            // Ollama box and a bare HTTPS provider both need `/v1`.
+            (
+                "http://localhost:8080/v1/chat/completions",
+                "http://localhost:8080/v1",
+            ),
+            // A LAN llama.cpp or Ollama box and a bare HTTPS provider both
+            // need `/v1`; a path is used verbatim.
             ("http://192.168.1.20:8080", "http://192.168.1.20:8080/v1"),
             ("https://api.example.com", "https://api.example.com/v1"),
             ("https://example.com/proxy", "https://example.com/proxy"),
@@ -178,33 +122,17 @@ mod tests {
         ] {
             assert_eq!(custom_endpoint(input), expected);
         }
-        let options = AgentConfig { api_key_env: ROUTER_ENV.into(), ..Default::default() };
-        assert!(authorization(&options, KONO_ENDPOINT).is_err());
     }
 
     #[test]
-    fn router_auth_is_strictly_origin_bound() {
-        for url in [
-            "https://nokey-router.ziggyware.deno.net.evil/v1",
-            "http://nokey-router.ziggyware.deno.net/v1",
-            "https://evil/v1",
-            "https://nokey-router.ziggyware.deno.net/v1?next=evil",
-            "https://key@nokey-router.ziggyware.deno.net/v1",
-        ] {
-            assert!(!pinned_router(url));
-        }
-        assert!(pinned_router(ROUTER_ENDPOINT));
-        assert!(pinned_router(ROUTER_ORIGIN));
-        let c = AgentConfig {
-            api_key_env: ROUTER_ENV.into(),
-            ..Default::default()
-        };
-        assert!(
-            authorization(&c, "https://evil/v1")
-                .unwrap_err()
-                .contains("Refusing")
-        );
+    fn local_is_the_default_provider_and_endpoint() {
+        let options = AgentConfig::default();
+        assert_eq!(options.provider, "local");
+        assert!(options.uses_local());
+        assert_eq!(endpoint(&options), LOCAL_ENDPOINT);
+        assert!(local_models().iter().any(|(id, _)| id == LOCAL_MODEL));
     }
+
     #[test]
     fn local_endpoint_resolves_default_env_and_explicit_values() {
         // SAFETY: single test in this binary touching these variables.
@@ -218,7 +146,6 @@ mod tests {
         };
         assert_eq!(local_endpoint(&options), LOCAL_ENDPOINT);
         assert_eq!(endpoint(&options), LOCAL_ENDPOINT);
-        assert!(local_models().iter().any(|(id, _)| id == LOCAL_MODEL));
 
         let explicit = AgentConfig {
             provider: "local".into(),
@@ -240,29 +167,27 @@ mod tests {
     fn local_provider_never_sends_credentials() {
         let options = AgentConfig {
             provider: "local".into(),
-            api_key_env: ROUTER_ENV.into(),
+            api_key_env: "SOME_API_KEY".into(),
             ..Default::default()
         };
-        // Even with the router key named, local inference gets no header.
+        // Even with a key variable named, local inference gets no header.
         assert!(authorization(&options, LOCAL_ENDPOINT).unwrap().is_none());
-        // And a local selection must not be mistaken for the router.
-        assert!(!options.uses_router());
         assert!(options.uses_local());
+        assert!(!options.uses_custom());
     }
 
     #[test]
-    fn router_selection_has_sane_aliases_without_breaking_custom_endpoints() {
-        let mut c = AgentConfig::default();
-        c.use_router();
-        assert_eq!(endpoint(&c), ROUTER_ENDPOINT);
-        assert_eq!(c.model, ROUTER_MODEL);
-        assert_eq!(c.backend, "builtin");
-        assert!(router_models().iter().any(|(id, _)| id == "free:code"));
-        let c = AgentConfig {
+    fn custom_provider_uses_its_own_endpoint() {
+        let options = AgentConfig {
             provider: "custom".into(),
             endpoint: "http://example.invalid/v1/".into(),
             ..Default::default()
         };
-        assert_eq!(endpoint(&c), "http://example.invalid/v1");
+        assert_eq!(endpoint(&options), "http://example.invalid/v1");
+        assert!(
+            authorization(&options, "http://example.invalid/v1")
+                .unwrap()
+                .is_none()
+        );
     }
 }

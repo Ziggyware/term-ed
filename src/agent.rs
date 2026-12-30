@@ -395,9 +395,9 @@ impl Agent {
         options.validate().map_err(|e| e.to_string())?;
         let available = detect_agents();
         let spec = match options.backend.as_str() {
-            // Local ONNX inference and Kono are served by the built-in worker too,
-            // so a missing external agent never blocks them.
-            "auto" if options.uses_router() || options.uses_kono() || options.uses_local() => {
+            // Local ONNX inference (the default) is served by the built-in
+            // worker, so a missing external agent never blocks it.
+            "auto" if options.uses_local() => {
                 Some(builtin_spec())
             }
             "auto" => available.first().cloned(),
@@ -870,9 +870,9 @@ impl Agent {
     /// has produced nothing at all for `stall_after`,
     /// switch to another free model and resend, so it "just works".
     fn check_stall(&mut self) -> bool {
-        // Built-in requests already have transport bounds and provider failover;
+        // Built-in requests already have transport bounds and local failover;
         // overwatch owns their task/idle deadlines. Do not cancel a legitimate
-        // buffered router response using the external ACP's short stall heuristic.
+        // buffered model response using the external ACP's short stall heuristic.
         if self.spec.as_ref().is_some_and(|s| s.builtin) {
             return false;
         }

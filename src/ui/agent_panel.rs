@@ -877,8 +877,6 @@ fn build_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
             rows.push(Row::blank());
             let privacy = if a.options.uses_local() {
                 "On-device ONNX inference: prompts and project content stay on this machine; no key and no network."
-            } else if a.options.uses_router() {
-                "NoKey Router uses your configured router key. Prompts and project content are sent to the model provider; avoid sharing secrets."
             } else {
                 "Prompts and project content are sent to the configured model provider; avoid sharing secrets."
             };
@@ -1353,7 +1351,7 @@ mod tests {
         let segs = vec![
             ("• ".to_string(), Style::default()),
             (
-                "[https://nokey-router.ziggyware.deno.net/v1/chat/completions](https://nokey-router.ziggyware.deno.net/v1/chat/completions)".to_string(),
+                "[https://example.invalid/v1/chat/completions](https://example.invalid/v1/chat/completions)".to_string(),
                 Style::default(),
             ),
         ];

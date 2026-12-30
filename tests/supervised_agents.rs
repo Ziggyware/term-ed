@@ -29,9 +29,9 @@ fn project(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn router_shaped_stream_runs_generated_function_child_and_grandchild_with_correct_context() {
+fn provider_shaped_stream_runs_generated_function_child_and_grandchild_with_correct_context() {
     if common::isolate(
-        "router_shaped_stream_runs_generated_function_child_and_grandchild_with_correct_context",
+        "provider_shaped_stream_runs_generated_function_child_and_grandchild_with_correct_context",
     ) {
         return;
     }
@@ -60,7 +60,7 @@ fn router_shaped_stream_runs_generated_function_child_and_grandchild_with_correc
         backend: "builtin".into(),
         provider: "custom".into(),
         endpoint: format!("http://127.0.0.1:{}/v1", port.trim()),
-        model: "test/router-contract".into(),
+        model: "test/provider-contract".into(),
         instructions:
             "ROOT-RULE-MARKER: Preserve the root goal and never claim checks not actually run."
                 .into(),
@@ -140,56 +140,27 @@ fn router_shaped_stream_runs_generated_function_child_and_grandchild_with_correc
 }
 
 #[test]
-fn cli_key_setup_is_user_local_private_and_not_put_in_workspace_settings() {
-    if common::isolate("cli_key_setup_is_user_local_private_and_not_put_in_workspace_settings") {
+fn cli_exposes_local_onnx_flags_and_no_credential_login() {
+    if common::isolate("cli_exposes_local_onnx_flags_and_no_credential_login") {
         return;
     }
-    let root = project("credential-cli");
-    let config = root.join("config");
-    let key = "test-only-not-a-real-router-credential";
-    let mut child = Command::new(env!("CARGO_BIN_EXE_termed"))
-        .arg("--router-login")
-        .env("XDG_CONFIG_HOME", &config)
-        .env_remove("ROUTER_API_KEY")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(format!("{key}\n").as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output);
-    let logs = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!logs.contains(key));
-    let secret = config.join("termed/credentials.json");
-    let value: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&secret).unwrap()).unwrap();
-    assert_eq!(value["router_api_key"], key);
-    assert!(!root.join(".termed/settings.json").exists());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&secret).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
     let output = Command::new(env!("CARGO_BIN_EXE_termed"))
-        .arg("--router-logout")
-        .env("XDG_CONFIG_HOME", &config)
+        .arg("--help")
         .output()
         .unwrap();
-    assert!(output.status.success());
-    assert!(!secret.exists());
+    assert!(output.status.success(), "{output:?}");
+    let help = String::from_utf8_lossy(&output.stdout);
+    for flag in [
+        "--local",
+        "--local-embedding-model",
+        "--local-prefetch",
+        "--onnx-providers",
+        "--onnx-precision",
+        "--onnx-threads",
+    ] {
+        assert!(help.contains(flag), "missing {flag}: {help}");
+    }
+    assert!(!help.contains("login"), "no credential login flow: {help}");
 }
 
 #[test]
@@ -209,7 +180,7 @@ fn nested_inheritance_keeps_instructions_skills_provider_and_all_restrictions() 
         max_output_tokens: 2048,
         ..Default::default()
     };
-    root.use_router();
+    root.use_local();
     let coordinator = AgentConfig {
         instructions: "COORDINATOR role".into(),
         sub_agents: true,
@@ -228,7 +199,7 @@ fn nested_inheritance_keeps_instructions_skills_provider_and_all_restrictions() 
         vec!["ROOT scope", "COORDINATOR role"]
     );
     assert_eq!(leaf.skills, vec!["root-skill", "coord-skill"]);
-    assert!(leaf.read_only && leaf.uses_router());
+    assert!(leaf.read_only && leaf.uses_local());
     assert!(!leaf.plugins && !leaf.sub_agents);
     assert_eq!(leaf.commands, CommandPolicy::Deny);
     assert_eq!(leaf.max_steps, 10);
@@ -236,38 +207,38 @@ fn nested_inheritance_keeps_instructions_skills_provider_and_all_restrictions() 
     assert_eq!(leaf.max_output_tokens, 2048);
     let serialized = serde_json::to_value(&leaf).unwrap();
     assert!(serialized.get("inherited_instructions").is_none());
-    assert!(serialized.get("router_api_key").is_none());
+    assert!(serialized.get("api_key").is_none());
+    // An explicit custom child keeps its own endpoint and never inherits a
+    // credential variable from the local parent.
     let foreign = AgentConfig {
         provider: "custom".into(),
         endpoint: "https://different.invalid/v1".into(),
         ..Default::default()
     }
     .restricted_by(&root);
-    assert!(!foreign.uses_router());
+    assert!(foreign.uses_custom());
+    assert_eq!(foreign.endpoint, "https://different.invalid/v1");
     assert!(foreign.api_key_env.is_empty());
-    // A foreign endpoint turns the default router provider into a custom
-    // server instead of rejecting the whole settings file; the router
-    // credential is still never attached to it.
-    let foreign_router = AgentConfig {
-        provider: "router".into(),
-        endpoint: "https://different.invalid/v1".into(),
-        ..Default::default()
-    };
-    foreign_router.validate().unwrap();
-    assert!(!foreign_router.uses_router());
-    assert_eq!(
-        termed::provider::endpoint(&foreign_router),
-        "https://different.invalid/v1"
-    );
     assert!(
-        termed::provider::authorization(&foreign_router, "https://different.invalid/v1")
+        termed::provider::authorization(&foreign, "https://different.invalid/v1")
             .unwrap()
             .is_none()
     );
+    // Removed provider values are rejected, not silently reinterpreted
+    // (settings migration rewrites them to local on load instead).
     assert!(
         AgentConfig {
-            api_key_env: "ROUTER_API_KEY".into(),
+            provider: "removed-provider".into(),
             endpoint: "https://different.invalid/v1".into(),
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+    // Custom without an endpoint is invalid.
+    assert!(
+        AgentConfig {
+            provider: "custom".into(),
             ..Default::default()
         }
         .validate()
@@ -277,97 +248,54 @@ fn nested_inheritance_keeps_instructions_skills_provider_and_all_restrictions() 
 }
 
 #[test]
-fn saved_router_key_resolves_privately_env_overrides_and_file_tools_cannot_read_it() {
-    if common::isolate(
-        "saved_router_key_resolves_privately_env_overrides_and_file_tools_cannot_read_it",
-    ) {
+fn saved_key_file_is_private_and_unreadable_by_file_tools() {
+    if common::isolate("saved_key_file_is_private_and_unreadable_by_file_tools") {
         return;
     }
-    const KEY: &str = "test-only-persisted-router-key";
-    if std::env::var_os("TERMED_KEY_RESOLUTION_CHILD").is_some() {
-        let root = PathBuf::from(std::env::var_os("TERMED_TEST_PRIVATE_ROOT").unwrap());
-        let mut options = AgentConfig::default();
-        options.use_router();
-        let key = termed::provider::authorization(&options, termed::provider::ROUTER_ENDPOINT)
-            .unwrap()
-            .unwrap();
-        let expected = if std::env::var_os("ROUTER_API_KEY").is_some() {
-            "test-only-environment-override"
-        } else {
-            KEY
-        };
-        assert_eq!(key.expose(), expected);
-        assert!(!format!("{key:?}").contains(expected));
-        assert_eq!(
-            termed::credentials::Store::default()
-                .load()
-                .unwrap()
-                .unwrap()
-                .expose(),
-            KEY
-        );
-        assert!(termed::provider::authorization(&options, "https://other.invalid/v1").is_err());
-        let path = termed::credentials::path();
-        assert!(termed::config::workspace_path(&root, &path.to_string_lossy()).is_err());
-        assert!(termed::search::TextFile::read(&path).is_none());
-        let mut app = App::new(
-            root.clone(),
-            vec![path.clone()],
-            "Visual Studio Dark",
-            false,
-        );
+    // A saved key file from an earlier version: local inference never reads
+    // it, and file tools cannot open it while it exists.
+    let root = project("private-key-file");
+    let path = termed::credentials::path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{\"version\":1,\"saved\":\"test-only\"}").unwrap();
+    assert!(termed::credentials::saved_key_exists());
+    assert!(termed::credentials::is_private_path(&path));
+    assert!(termed::config::workspace_path(&root, &path.to_string_lossy()).is_err());
+    assert!(termed::search::TextFile::read(&path).is_none());
+    let mut app = App::new(
+        root.clone(),
+        vec![path.clone()],
+        "Visual Studio Dark",
+        false,
+    );
+    assert!(app.editors.is_empty());
+    assert!(app.agent.options.uses_local());
+    // No credential is ever attached to the local endpoint.
+    assert!(
+        termed::provider::authorization(
+            &app.agent.options,
+            termed::provider::LOCAL_ENDPOINT
+        )
+        .unwrap()
+        .is_none()
+    );
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.json");
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        assert!(termed::config::workspace_path(&root, "alias.json").is_err());
+        assert!(termed::search::TextFile::read(&alias).is_none());
+        app.open_file(&alias);
         assert!(app.editors.is_empty());
-        #[cfg(unix)]
-        {
-            let alias = root.join("alias.json");
-            std::os::unix::fs::symlink(&path, &alias).unwrap();
-            assert!(termed::config::workspace_path(&root, "alias.json").is_err());
-            assert!(termed::search::TextFile::read(&alias).is_none());
-            app.open_file(&alias);
-            assert!(app.editors.is_empty());
-            let hard = root.join("hard-alias.json");
-            std::fs::hard_link(&path, &hard).unwrap();
-            assert!(termed::credentials::is_private_path(&hard));
-            assert!(termed::search::TextFile::read(&hard).is_none());
-            std::fs::remove_file(hard).unwrap();
-            std::fs::remove_file(alias).unwrap();
-        }
-        return;
+        let hard = root.join("hard-alias.json");
+        std::fs::hard_link(&path, &hard).unwrap();
+        assert!(termed::credentials::is_private_path(&hard));
+        assert!(termed::search::TextFile::read(&hard).is_none());
+        std::fs::remove_file(hard).unwrap();
+        std::fs::remove_file(alias).unwrap();
     }
-    let root = project("resolve-key");
-    let config = root.join("config");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_termed"))
-        .arg("--router-login")
-        .env("XDG_CONFIG_HOME", &config)
-        .env("ROUTER_API_KEY", KEY)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    assert!(child.wait().unwrap().success());
-    for environment_override in [false, true] {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "saved_router_key_resolves_privately_env_overrides_and_file_tools_cannot_read_it",
-            ])
-            .env("TERMED_KEY_RESOLUTION_CHILD", "1")
-            .env("TERMED_TEST_PRIVATE_ROOT", &root)
-            .env("XDG_CONFIG_HOME", &config)
-            .env_remove("ROUTER_API_KEY");
-        if environment_override {
-            command.env("ROUTER_API_KEY", "test-only-environment-override");
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(!String::from_utf8_lossy(&output.stdout).contains(KEY));
-    }
+    termed::credentials::remove_saved().unwrap();
+    assert!(!path.exists());
 }
 
 #[test]

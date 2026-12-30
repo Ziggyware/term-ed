@@ -832,7 +832,7 @@ impl App {
         let path = search::absolute_path(path);
         if crate::credentials::is_private_path(&path) {
             self.toast(
-                "Credential files are private; manage the router key through masked AI settings",
+                "Credential files are private and unavailable to the editor and agent",
                 ToastKind::Error,
             );
             return;
@@ -1908,42 +1908,100 @@ impl App {
         for (p, t) in self.buffer_overrides() {
             overrides.entry(p).or_insert(t);
         }
-        let mut chunks: Vec<crate::embeddings::Chunk> = Vec::new();
+        let mut files_with_text: Vec<(PathBuf, String)> = Vec::new();
         let files = self.cached_project_files(4000).to_vec();
         let max = self.autofix.max_file_bytes as usize;
         for rel in &files {
             let path = self.explorer.root.join(rel);
+            if crate::credentials::is_private_path(&path) {
+                continue;
+            }
             if let Some(text) = overrides.get(&path) {
                 if text.len() <= max {
-                    chunks.extend(crate::embeddings::chunk_file(&path, text));
+                    files_with_text.push((path, text.clone()));
                 }
             } else if let Ok(text) = std::fs::read_to_string(&path)
                 && text.len() <= max
             {
-                chunks.extend(crate::embeddings::chunk_file(&path, &text));
+                files_with_text.push((path, text));
             }
         }
-        if chunks.is_empty() {
+        if files_with_text.is_empty() {
             self.toast("No files to search in this project", ToastKind::Info);
             return;
         }
-        // Bound the work: small models are fast, but a huge tree still costs.
-        chunks.truncate(1500);
-        let mut cache = std::collections::HashMap::new();
-        let index = match crate::embeddings::embed_chunks(&chunks, &mut cache) {
+        // Hybrid retrieval over the persistent workspace index: unchanged
+        // chunks reuse their stored vectors, so repeat searches embed only
+        // what changed. The local server (chat + embeddings) starts on
+        // demand if it is not already running.
+        let http = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(300)))
+            .build()
+            .new_agent();
+        let endpoint = crate::provider::local_endpoint(&self.preferences.agent);
+        let model =
+            crate::local_server::embedding_model_for(&self.preferences.agent.embedding_model);
+        let build = |http: &ureq::Agent| {
+            crate::embeddings::build_or_refresh(
+                http,
+                &endpoint,
+                &model,
+                &self.explorer.root,
+                &files_with_text,
+                &self.preferences.agent.retrieval,
+            )
+        };
+        let index = match build(&http) {
             Ok(index) => index,
+            Err(first) => {
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                match crate::local_server::ensure_running(
+                    &http,
+                    &endpoint,
+                    &self.preferences.agent.model,
+                    &self.preferences.agent.embedding_model,
+                    &self.preferences.agent.onnx,
+                    || cancel.load(std::sync::atomic::Ordering::SeqCst),
+                    |_| {},
+                ) {
+                    Ok(_) => match build(&http) {
+                        Ok(index) => index,
+                        Err(e) => {
+                            self.toast(e, ToastKind::Error);
+                            return;
+                        }
+                    },
+                    Err(_) => {
+                        self.toast(first, ToastKind::Error);
+                        return;
+                    }
+                }
+            }
+        };
+        let query_vector = match crate::embeddings::embed_texts(
+            &http,
+            &endpoint,
+            &model,
+            std::slice::from_ref(&seed),
+            "query",
+        ) {
+            Ok(mut vectors) if !vectors.is_empty() => vectors.remove(0),
+            Ok(_) => {
+                self.toast("Embedding server returned no vector", ToastKind::Error);
+                return;
+            }
             Err(e) => {
                 self.toast(e, ToastKind::Error);
                 return;
             }
         };
-        let hits = match crate::embeddings::search_text(&index, &seed, 40) {
-            Ok(hits) => hits,
-            Err(e) => {
-                self.toast(e, ToastKind::Error);
-                return;
-            }
-        };
+        let hits = crate::embeddings::maybe_rerank(
+            &http,
+            &endpoint,
+            &self.preferences.agent.onnx.rerank_model,
+            &seed,
+            index.search(&query_vector, &seed, 40),
+        );
         if hits.is_empty() {
             self.toast(
                 format!("Nothing semantically close to that ({} chunks indexed)", index.len()),

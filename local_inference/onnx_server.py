@@ -1,47 +1,66 @@
 #!/usr/bin/env python3
 """termed local ONNX inference server.
 
-Serves an OpenAI-compatible ``/v1`` API from a local ONNX model using ONNX
-Runtime, so termed's built-in agent can run inference on this machine with
-no network and no API key. This is the fallback used when the remote
-provider returns HTTP 503, and the backend for the ``local`` provider.
+Serves an OpenAI-compatible ``/v1`` API from local ONNX models using ONNX
+Runtime, so termed's built-in agent runs inference on this machine with no
+network and no API key. This is termed's default provider, and the failover
+target when a custom provider fails.
 
 Usage:
-    python3 onnx_server.py --model onnx-community/SmolLM2-135M-Instruct
+    python3 onnx_server.py --model onnx-community/Qwen2.5-Coder-0.5B-Instruct
     python3 onnx_server.py --model /path/to/model-dir   # local dir with model.onnx + tokenizer.json
 
 Endpoints:
-    GET  /healthz                  {"status": "ok"|"loading"|"failed", ...}
+    GET  /healthz                  {"status": "ok"|"loading"|"failed", ...runtime}
     GET  /v1/models                OpenAI model list
     POST /v1/chat/completions      OpenAI chat completions (streaming SSE supported)
+    POST /v1/embeddings            OpenAI embeddings (local encoder model)
+    POST /v1/rerank                cross-encoder reranking (when configured)
     POST /admin/shutdown           stop the server (loopback convenience for termed)
+
+Runtime operation is configured with ``--config-json`` (termed passes its
+``agent.onnx`` settings verbatim): execution-provider chain with fallback,
+threading/spinning/affinity, graph optimization + optimized-graph cache,
+EP context cache, weight-variant (precision) policy, chunked prefill,
+prefix KV-cache reuse across turns, speculative decoding with an optional
+draft model, modern sampling (top-k/min-p/penalties/seed), and embedding
+pooling/prefix/Matryoshka options. See docs/local-inference.md.
 
 The model is loaded in a background thread: /healthz reports "loading"
 until the model is ready, then "ok" (or "failed" with the error). Chat
-requests before the model is ready get HTTP 503, matching the remote
-provider's failure mode so clients handle both the same way.
+requests before the model is ready get HTTP 503.
 
-Tool calling is not supported by small on-device models: a ``tools`` field
-in the request is accepted and ignored, and the reply is plain text.
+Tool calling: small on-device models emit ``<tool_call>`` text, which the
+client parses; a ``tools`` field in the request is accepted and ignored.
 
-Requires: onnxruntime, tokenizers, numpy (see requirements.txt).
+Requires: onnxruntime, tokenizers, numpy (see requirements.txt). For
+DirectML on Windows install onnxruntime-directml instead; for CUDA use
+onnxruntime-gpu.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
+import math
 import os
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "1.3.0"
-DEFAULT_MODEL = "onnx-community/SmolLM2-135M-Instruct"
-MAX_BODY_BYTES = 2 * 1024 * 1024
+__version__ = "2.0.0"
+DEFAULT_MODEL = "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
+# Small retrieval-grade encoder for /v1/embeddings. ~34 MB quantised, CLS
+# pooling with a query instruction (see EMBEDDING_PRESETS).
+DEFAULT_EMBEDDING_MODEL = "Xenova/bge-small-en-v1.5"
+MAX_BODY_BYTES = 8 * 1024 * 1024
 MAX_OUTPUT_TOKENS = 8192
 USER_AGENT = f"termed-onnx-server/{__version__}"
 # Hub base URL. Override with HF_ENDPOINT (e.g. https://hf-mirror.com) when
@@ -61,6 +80,17 @@ class HubError(RuntimeError):
     """The model could not be fetched from the Hub after several attempts."""
 
 
+def load_tokenizer(path: str):
+    """Load tokenizer.json across tokenizers versions: 1.x splits loading
+    (Tokenizer) from use (CompiledTokenizer via .compile())."""
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(path)
+    if not hasattr(tokenizer, "encode") and hasattr(tokenizer, "compile"):
+        tokenizer = tokenizer.compile()
+    return tokenizer
+
+
 def log(msg: str) -> None:
     print(f"[onnx-server] {msg}", file=sys.stderr, flush=True)
 
@@ -69,6 +99,333 @@ def default_cache_dir() -> str:
     xdg = os.environ.get("XDG_CONFIG_HOME", "")
     base = xdg if os.path.isabs(xdg) else os.path.expanduser("~/.config")
     return os.path.join(base, "termed", "onnx-models")
+
+
+def config_hash(config_json: str) -> str:
+    """FNV-1a 64-bit over the exact config string; termed computes the same
+    hash and restarts the server when settings change."""
+    h = 0xCBF29CE484222325
+    for byte in config_json.encode("utf-8"):
+        h ^= byte
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+# --------------------------------------------------------------------------
+# Runtime configuration
+# --------------------------------------------------------------------------
+
+@dataclass
+class RuntimeConfig:
+    """Mirror of termed's `agent.onnx` settings (see src/config.rs)."""
+
+    execution_providers: list = field(default_factory=list)
+    device_id: int | None = None
+    intra_threads: int = 0
+    inter_threads: int = 0
+    graph_optimization: str = "all"
+    precision: str = "auto"
+    optimized_cache: bool = True
+    ep_context_cache: bool = True
+    allow_spinning: bool = True
+    spin_duration_us: int = 0
+    thread_affinity: str = ""
+    memory_pattern: bool = True
+    cpu_arena: bool = True
+    denormal_as_zero: bool = True
+    prepacking: bool = True
+    deterministic: bool = False
+    profiling: str = ""
+    warmup: bool = True
+    context_length: int = 8192
+    chunked_prefill_tokens: int = 512
+    prefix_cache: bool = True
+    prefix_cache_entries: int = 8
+    prefix_cache_mb: int = 256
+    temperature: float = 0.2
+    top_p: float = 0.9
+    top_k: int = 40
+    min_p: float = 0.05
+    repetition_penalty: float = 1.1
+    frequency_penalty: float = 0.0
+    presence_penalty: float = 0.0
+    seed: int | None = None
+    draft_model: str = ""
+    speculative_tokens: int = 4
+    embedding_pooling: str = "auto"
+    embedding_query_prefix: str | None = None
+    embedding_passage_prefix: str | None = None
+    embedding_dimensions: int = 0
+    embedding_batch_tokens: int = 8192
+    embedding_max_length: int = 512
+    rerank_model: str = ""
+
+    @classmethod
+    def from_json(cls, text: str) -> "RuntimeConfig":
+        cfg = cls()
+        if not text:
+            return cfg
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise RuntimeError(f"invalid --config-json: {exc}") from exc
+        if not isinstance(data, dict):
+            raise RuntimeError("--config-json must be a JSON object")
+        for key, value in data.items():
+            if hasattr(cfg, key):
+                setattr(cfg, key, value)
+        return cfg
+
+
+# Execution-provider name aliases -> ONNX Runtime provider names.
+EP_ALIASES = {
+    "cuda": "CUDAExecutionProvider",
+    "directml": "DmlExecutionProvider",
+    "dml": "DmlExecutionProvider",
+    "coreml": "CoreMLExecutionProvider",
+    "rocm": "ROCMExecutionProvider",
+    "migraphx": "MIGraphXExecutionProvider",
+    "openvino": "OpenVINOExecutionProvider",
+    "qnn": "QNNExecutionProvider",
+    "xnnpack": "XnnpackExecutionProvider",
+    "webgpu": "WebGpuExecutionProvider",
+    "azure": "AzureExecutionProvider",
+    "cpu": "CPUExecutionProvider",
+}
+# Auto chain: best accelerator first, CPU always last as the safety net.
+EP_AUTO_CHAIN = [
+    "CUDAExecutionProvider",
+    "DmlExecutionProvider",
+    "CoreMLExecutionProvider",
+    "MIGraphXExecutionProvider",
+    "ROCMExecutionProvider",
+    "OpenVINOExecutionProvider",
+    "QNNExecutionProvider",
+    "XnnpackExecutionProvider",
+    "CPUExecutionProvider",
+]
+GPU_EPS = {
+    "CUDAExecutionProvider",
+    "DmlExecutionProvider",
+    "CoreMLExecutionProvider",
+    "MIGraphXExecutionProvider",
+    "ROCMExecutionProvider",
+    "WebGpuExecutionProvider",
+}
+
+
+def ep_chain(config: RuntimeConfig, available: list[str]) -> list[str]:
+    """Ordered provider list to attempt: the configured preference order
+    (filtered to what this ONNX Runtime build actually has), or the auto
+    chain. CPU is always appended so a session can always be created."""
+    avail = set(available)
+    if config.execution_providers:
+        wanted = []
+        for name in config.execution_providers:
+            ep = EP_ALIASES.get(str(name).strip().lower(), str(name).strip())
+            if ep in avail and ep not in wanted:
+                wanted.append(ep)
+    else:
+        wanted = [ep for ep in EP_AUTO_CHAIN if ep in avail]
+    if "CPUExecutionProvider" in avail and "CPUExecutionProvider" not in wanted:
+        wanted.append("CPUExecutionProvider")
+    return wanted or ["CPUExecutionProvider"]
+
+
+def ep_options(ep: str, config: RuntimeConfig) -> dict:
+    """Provider options that matter for transformer inference per EP."""
+    device = config.device_id
+    if ep == "CUDAExecutionProvider":
+        opts = {
+            "arena_extend_strategy": "kNextPowerOfTwo",
+            "cudnn_conv_algo_search": "HEURISTIC",
+            "do_copy_in_default_stream": "1",
+        }
+        if device is not None:
+            opts["device_id"] = str(device)
+        return opts
+    if ep == "DmlExecutionProvider":
+        return {"device_id": str(device)} if device is not None else {}
+    if ep == "CoreMLExecutionProvider":
+        return {
+            "MLComputeUnits": "ALL",
+            "ModelFormat": "MLProgram",
+            "RequireStaticInputShapes": "0",
+            "EnableOnSubgraphs": "1",
+        }
+    if ep in ("ROCMExecutionProvider", "MIGraphXExecutionProvider"):
+        opts = {}
+        if device is not None:
+            opts["device_id"] = str(device)
+        if ep == "MIGraphXExecutionProvider":
+            opts["migraphx_fp16_enable"] = "1"
+        return opts
+    if ep == "OpenVINOExecutionProvider":
+        return {"device_type": "AUTO", "precision": "FP16"}
+    if ep == "XnnpackExecutionProvider":
+        threads = config.intra_threads or physical_cores()
+        return {"intra_op_num_threads": str(threads)}
+    return {}
+
+
+def physical_cores() -> int:
+    """Physical core count where detectable; SMT siblings mostly burn power
+    in single-token decode. Falls back to logical count."""
+    try:
+        affinity = len(os.sched_getaffinity(0))  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        affinity = 0
+    logical = os.cpu_count() or 1
+    if sys.platform.startswith("linux"):
+        try:
+            cores = set()
+            physical = core = None
+            with open("/proc/cpuinfo", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.startswith("physical id"):
+                        physical = line.split(":", 1)[1].strip()
+                    elif line.startswith("core id"):
+                        core = line.split(":", 1)[1].strip()
+                    elif not line.strip() and physical is not None and core is not None:
+                        cores.add((physical, core))
+                        physical = core = None
+            if cores:
+                return max(1, min(len(cores), affinity or logical))
+        except OSError:
+            pass
+    if affinity:
+        return affinity
+    # Unknown topology (Windows/macOS): half the logical count is the usual
+    # physical count under SMT; a wrong guess here only costs a little speed.
+    return max(1, logical // 2) if logical > 4 else logical
+
+
+def _optimized_cache_path(cache_dir: str, model_path: str, chain: list[str],
+                          config: RuntimeConfig) -> str:
+    try:
+        stamp = int(os.path.getmtime(model_path))
+        size = os.path.getsize(model_path)
+    except OSError:
+        stamp = size = 0
+    key = hashlib.sha256(
+        f"{model_path}|{stamp}|{size}|{','.join(chain)}|{config.precision}|"
+        f"{config.graph_optimization}".encode()
+    ).hexdigest()[:24]
+    return os.path.join(cache_dir, "optimized", f"{key}.onnx")
+
+
+def session_options(ort, config: RuntimeConfig, model_path: str,
+                    chain: list[str], cache_dir: str):
+    """Build SessionOptions with every runtime knob the config exposes."""
+    opts = ort.SessionOptions()
+    levels = {
+        "disabled": ort.GraphOptimizationLevel.ORT_DISABLE_ALL,
+        "basic": ort.GraphOptimizationLevel.ORT_ENABLE_BASIC,
+        "extended": ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+        "all": ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+    }
+    opts.graph_optimization_level = levels.get(
+        str(config.graph_optimization).lower(),
+        ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+    )
+    intra = config.intra_threads or physical_cores()
+    opts.intra_op_num_threads = max(1, intra)
+    if config.inter_threads:
+        opts.inter_op_num_threads = config.inter_threads
+        opts.execution_mode = ort.ExecutionMode.ORT_PARALLEL
+    else:
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    opts.enable_mem_pattern = bool(config.memory_pattern)
+    opts.enable_cpu_mem_arena = bool(config.cpu_arena)
+    if config.profiling:
+        opts.enable_profiling = True
+        opts.profile_file_prefix = config.profiling
+    if config.optimized_cache and config.graph_optimization != "disabled":
+        path = _optimized_cache_path(cache_dir, model_path, chain, config)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            opts.optimized_model_filepath = path
+        except OSError:
+            pass
+    entries = {
+        "session.intra_op.allow_spinning": "1" if config.allow_spinning else "0",
+        "session.inter_op.allow_spinning": "1" if config.allow_spinning else "0",
+        "session.set_denormal_as_zero": "1" if config.denormal_as_zero else "0",
+    }
+    if config.spin_duration_us:
+        entries["session.intra_op.spin_duration_us"] = str(config.spin_duration_us)
+        entries["session.inter_op.spin_duration_us"] = str(config.spin_duration_us)
+    if config.thread_affinity:
+        entries["session.intra_op_thread_affinity"] = config.thread_affinity
+    if not config.prepacking:
+        entries["session.disable_prepacking"] = "1"
+    if config.deterministic:
+        entries["session.use_deterministic_compute"] = "1"
+    if any(ep in GPU_EPS for ep in chain):
+        entries["session.use_device_allocator_for_initializers"] = "1"
+    if config.ep_context_cache and any(
+        ep != "CPUExecutionProvider" for ep in chain
+    ):
+        # Compiled-EP context (DirectML/OpenVINO/QNN/CoreML) cached next to
+        # the optimized graph so later loads skip kernel compilation.
+        ctx = _optimized_cache_path(cache_dir, model_path, chain, config) + ".ctx"
+        try:
+            os.makedirs(os.path.dirname(ctx), exist_ok=True)
+            entries["ep.context_enable"] = "1"
+            entries["ep.context_file_path"] = ctx
+            entries["ep.context_embed_mode"] = "0"
+        except OSError:
+            pass
+    for key, value in entries.items():
+        try:
+            opts.add_session_config_entry(key, value)
+        except Exception:  # noqa: BLE001 - older runtimes reject new keys
+            pass
+    return opts
+
+
+def create_session(ort, model_path: str, config: RuntimeConfig, cache_dir: str):
+    """Create a session on the best available EP chain, dropping providers
+    that fail (driver/op-coverage problems) until one works. Returns
+    (session, providers_actually_used)."""
+    available = list(ort.get_available_providers())
+    chain = ep_chain(config, available)
+    last_error: Exception | None = None
+    while chain:
+        providers = [
+            (ep, ep_options(ep, config)) if ep_options(ep, config) else ep
+            for ep in chain
+        ]
+        try:
+            opts = session_options(ort, config, model_path, chain, cache_dir)
+            session = ort.InferenceSession(
+                model_path, sess_options=opts, providers=providers
+            )
+            used = list(session.get_providers())
+            log(f"session ready on {used} ({os.path.basename(model_path)})")
+            return session, used
+        except Exception as exc:  # noqa: BLE001 - try the next provider down
+            last_error = exc
+            # A stale/corrupt optimized-graph cache must not brick loading:
+            # drop it and retry the same chain once.
+            optimized = _optimized_cache_path(cache_dir, model_path, chain, config)
+            if config.optimized_cache and os.path.isfile(optimized):
+                try:
+                    os.remove(optimized)
+                    opts = session_options(ort, config, model_path, chain, cache_dir)
+                    session = ort.InferenceSession(
+                        model_path, sess_options=opts, providers=providers
+                    )
+                    used = list(session.get_providers())
+                    log(f"session ready on {used} (optimized cache rebuilt)")
+                    return session, used
+                except Exception as retry_exc:  # noqa: BLE001
+                    last_error = retry_exc
+            if len(chain) == 1:
+                break
+            log(f"execution provider {chain[0]} failed ({exc}); falling back")
+            chain = chain[1:]
+    raise RuntimeError(f"could not create ONNX session for {model_path}: {last_error}")
 
 
 # --------------------------------------------------------------------------
@@ -91,14 +448,12 @@ def _open(req: urllib.request.Request, *, timeout: int, label: str,
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             if exc.code == 429 or exc.code >= 500:
-                # Rate-limited or a broken Hub: try again, like a drop.
                 last = exc
             else:
-                # A definitive answer — a bad model id or a deleted repo.
                 raise HubError(
                     f"{label} failed: the Hub answered HTTP {exc.code}. "
                     f"Check the model id (it must be a Hugging Face repo "
-                    f"id, e.g. onnx-community/SmolLM2-135M-Instruct), or pass "
+                    f"id, e.g. onnx-community/Qwen2.5-Coder-0.5B-Instruct), or pass "
                     f"--model with a local directory (see docs/local-inference.md)."
                 ) from exc
             if attempt + 1 == attempts:
@@ -141,23 +496,49 @@ def _download(url: str, dest: str) -> None:
     os.replace(tmp, dest)
 
 
-# Small encoder for /v1/embeddings. ~23 MB quantised, so it is cheap to fetch
-# and fast on a CPU; sentence-transformers/all-MiniLM-L6-v2 is the same model.
-DEFAULT_EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2"
-
-# Preferred single-file weight variants when a Hub repo publishes an entire
-# `onnx/` matrix (fp32, fp16, int8, q4, ...); fetching every variant would pull
-# gigabytes when `find_onnx_file` only ever loads one.
-_PREFERRED_ONNX = (
-    "onnx/model_quantized.onnx",
+# Weight-variant preference by precision policy. `auto` is resolved against
+# the execution-provider class first: GPUs run 4-bit block-quantized matmuls
+# natively (q4f16), CPUs are fastest with int8 dynamic quantization.
+_VARIANT_FILES = {
+    "q4": ("model_q4.onnx",),
+    "q4f16": ("model_q4f16.onnx", "model_q4.onnx"),
+    "int8": ("model_int8.onnx", "model_quantized.onnx"),
+    "q8": ("model_quantized.onnx", "model_int8.onnx"),
+    "fp16": ("model_fp16.onnx",),
+    "fp32": ("model.onnx",),
+}
+_VARIANT_FALLBACK = (
     "model_quantized.onnx",
-    "onnx/model_int8.onnx",
     "model_int8.onnx",
-    "onnx/model_q4.onnx",
+    "model_q4f16.onnx",
     "model_q4.onnx",
-    "onnx/model.onnx",
+    "model_fp16.onnx",
     "model.onnx",
 )
+
+
+def variant_candidates(precision: str, gpu: bool) -> tuple[str, ...]:
+    precision = (precision or "auto").lower()
+    if precision == "auto":
+        precision = "q4f16" if gpu else "int8"
+    head = _VARIANT_FILES.get(precision, ())
+    return head + tuple(name for name in _VARIANT_FALLBACK if name not in head)
+
+
+def gpu_available(config: RuntimeConfig) -> bool:
+    """Whether a GPU-class EP will plausibly serve this config. Used only to
+    pick the weight variant to download; session creation still falls back."""
+    if config.execution_providers:
+        names = [EP_ALIASES.get(str(p).strip().lower(), str(p).strip())
+                 for p in config.execution_providers]
+        return any(ep in GPU_EPS for ep in names)
+    try:
+        import onnxruntime as ort
+
+        return any(ep in GPU_EPS for ep in ort.get_available_providers())
+    except Exception:  # noqa: BLE001 - prewarm without the runtime installed
+        return False
+
 
 # `onnx-community` appends `-ONNX` to converted repos, and Hugging Face
 # answers HTTP 401 (not 404) when an unauthenticated client queries a repo
@@ -170,19 +551,29 @@ _REPO_FALLBACKS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _select_onnx_files(names: list[str]) -> set[str]:
+def _select_onnx_files(names: list[str], precision: str = "auto",
+                       gpu: bool = False) -> set[str]:
+    """Pick exactly one weight variant (plus its external-data sidecars) from
+    a repo listing, per the precision policy."""
     onnx_files = [n for n in names if n.endswith(".onnx")]
     if not onnx_files:
         return set()
-    name_set = set(onnx_files)
+    by_base: dict[str, str] = {}
+    for name in onnx_files:
+        by_base.setdefault(os.path.basename(name), name)
     chosen = next(
-        (cand for cand in _PREFERRED_ONNX if cand in name_set),
+        (by_base[cand] for cand in variant_candidates(precision, gpu)
+         if cand in by_base),
         sorted(onnx_files)[0],
     )
     selected = {chosen}
     for ext in (f"{chosen}.data", f"{chosen}_data"):
         if ext in names:
             selected.add(ext)
+    # Numbered external-data shards (model.onnx_data_1, ...) ride along.
+    for name in names:
+        if name.startswith(f"{chosen}_data") or name.startswith(f"{chosen}.data"):
+            selected.add(name)
     return selected
 
 
@@ -195,7 +586,7 @@ def _hf_repo_candidates(repo: str) -> list[str]:
     return candidates
 
 
-def _hf_wanted_files(repo: str) -> list[str]:
+def _hf_wanted_files(repo: str, config: RuntimeConfig) -> list[str]:
     api = f"{HUB}/api/models/{repo}"
     req = urllib.request.Request(api, headers={"User-Agent": USER_AGENT})
     with _open(req, timeout=LIST_TIMEOUT,
@@ -212,8 +603,12 @@ def _hf_wanted_files(repo: str) -> list[str]:
         "vocab.json",
         "merges.txt",
         "vocab.txt",
+        "chat_template.jinja",
+        "chat_template.json",
     }
-    onnx_wanted = _select_onnx_files(names)
+    onnx_wanted = _select_onnx_files(
+        names, config.precision, gpu_available(config)
+    )
     wanted = [
         n
         for n in names
@@ -222,11 +617,11 @@ def _hf_wanted_files(repo: str) -> list[str]:
     return sorted(set(wanted))
 
 
-def _resolve_hf_repo(repo: str) -> tuple[str, list[str]]:
+def _resolve_hf_repo(repo: str, config: RuntimeConfig) -> tuple[str, list[str]]:
     last_err: HubError | None = None
     for candidate in _hf_repo_candidates(repo):
         try:
-            return candidate, _hf_wanted_files(candidate)
+            return candidate, _hf_wanted_files(candidate, config)
         except HubError as exc:
             last_err = exc
             if "HTTP 401" not in str(exc) and "HTTP 404" not in str(exc):
@@ -241,6 +636,29 @@ def path_like(model: str) -> bool:
         model.startswith(("~", "/", "./", "../", ".." + os.sep))
         or (len(model) > 1 and model[1] == ":")  # Windows drive
     )
+
+
+def find_onnx_file(model_dir: str, precision: str = "auto",
+                   gpu: bool = False) -> str | None:
+    """Best weight variant already on disk, per the precision policy. The
+    same preference order drives downloads, so what was fetched is what
+    loads (previously fp32 silently won over the quantized download)."""
+    if not os.path.isdir(model_dir):
+        return None
+    found: dict[str, str] = {}
+    for root, _dirs, files in os.walk(model_dir):
+        depth = root[len(model_dir):].count(os.sep)
+        if depth > 2:
+            continue
+        for name in files:
+            if name.endswith(".onnx"):
+                found.setdefault(name, os.path.join(root, name))
+    if not found:
+        return None
+    for cand in variant_candidates(precision, gpu):
+        if cand in found:
+            return found[cand]
+    return sorted(found.values())[0]
 
 
 def _find_installed_local_model(cache_dir: str) -> str | None:
@@ -262,15 +680,16 @@ def _find_installed_local_model(cache_dir: str) -> str | None:
     return None
 
 
-def resolve_model_dir(model: str, cache_dir: str) -> str:
+def resolve_model_dir(model: str, cache_dir: str,
+                      config: RuntimeConfig | None = None) -> str:
     """Return a local directory containing the ONNX model + tokenizer."""
+    config = config or RuntimeConfig()
+    model = os.path.expanduser(model)
     if os.path.isdir(model):
         return model
     if os.path.isfile(model):
-        # A direct path to a .onnx file; tokenizer must sit alongside it.
         return os.path.dirname(os.path.abspath(model))
     if path_like(model):
-        # A typo must not be mistaken for a Hugging Face repo id.
         raise RuntimeError(
             f"model directory {model!r} does not exist; it needs model.onnx "
             "and tokenizer.json"
@@ -281,17 +700,17 @@ def resolve_model_dir(model: str, cache_dir: str) -> str:
         or not all(p.strip() for p in parts)
         or any(c.isspace() for c in model)
     ):
-        # Validate before any network access: a bare name or `a/b/c` is a
-        # typo, not a repository.
         raise RuntimeError(
             f"{model!r} is not a Hugging Face repo id (owner/name) or a local directory"
         )
     cache = os.path.join(cache_dir, model.replace("/", "--"))
-    if find_onnx_file(cache) and os.path.isfile(os.path.join(cache, "tokenizer.json")):
+    if find_onnx_file(cache, config.precision, gpu_available(config)) and os.path.isfile(
+        os.path.join(cache, "tokenizer.json")
+    ):
         return cache
     log(f"fetching model {model} into {cache}")
     try:
-        resolved_repo, wanted = _resolve_hf_repo(model)
+        resolved_repo, wanted = _resolve_hf_repo(model, config)
         if not any(n.endswith(".onnx") for n in wanted):
             raise RuntimeError(f"model {model!r} has no .onnx files")
         if "tokenizer.json" not in [os.path.basename(n) for n in wanted]:
@@ -310,36 +729,16 @@ def resolve_model_dir(model: str, cache_dir: str) -> str:
     return cache
 
 
-def prewarm(model: str, cache_dir: str) -> str:
-    """Download (or verify) a model without loading ONNX Runtime.
-
-    Lets a user fetch the model before an outage, on a machine that may not
-    have onnxruntime installed yet, so a later 503 fallback starts instantly.
-    """
-    model_dir = resolve_model_dir(model, cache_dir)
-    if not find_onnx_file(model_dir):
+def prewarm(model: str, cache_dir: str,
+            config: RuntimeConfig | None = None) -> str:
+    """Download (or verify) a model without loading ONNX Runtime."""
+    config = config or RuntimeConfig()
+    model_dir = resolve_model_dir(model, cache_dir, config)
+    if not find_onnx_file(model_dir, config.precision, gpu_available(config)):
         raise RuntimeError(f"no .onnx file in {model_dir}")
     if not os.path.isfile(os.path.join(model_dir, "tokenizer.json")):
         raise RuntimeError(f"no tokenizer.json in {model_dir}")
     return model_dir
-
-
-def find_onnx_file(model_dir: str) -> str | None:
-    for cand in (
-        "model.onnx",
-        os.path.join("onnx", "model.onnx"),
-        "model_quantized.onnx",
-        os.path.join("onnx", "model_quantized.onnx"),
-    ):
-        path = os.path.join(model_dir, cand)
-        if os.path.isfile(path):
-            return path
-    found: list[str] = []
-    for root, _dirs, files in os.walk(model_dir):
-        for name in files:
-            if name.endswith(".onnx"):
-                found.append(os.path.join(root, name))
-    return sorted(found)[0] if found else None
 
 
 # --------------------------------------------------------------------------
@@ -386,8 +785,6 @@ def _message_text(m: dict) -> str:
     return text
 
 
-# Stop strings that mark the end of an assistant turn or the start of a
-# hallucinated user/assistant continuation.
 DEFAULT_STOP_STRINGS = (
     "<|im_end|>",
     "<|im_start|>",
@@ -459,411 +856,993 @@ def render_chat(messages: list[dict], template: str | None) -> str:
 
 
 # --------------------------------------------------------------------------
-# ONNX engine
+# Sampling
 # --------------------------------------------------------------------------
 
-def _pair_kv_cache(past_names: list[str], outputs: list[str]) -> list[tuple[str, str]]:
-    """Pair each `past_key_values.*` input with its corresponding `present.*` output.
+@dataclass
+class Sampling:
+    temperature: float = 0.2
+    top_p: float = 0.9
+    top_k: int = 40
+    min_p: float = 0.05
+    repetition_penalty: float = 1.1
+    frequency_penalty: float = 0.0
+    presence_penalty: float = 0.0
+    seed: int | None = None
+    logit_bias: dict = field(default_factory=dict)
 
-    Standard ONNX exports (Hugging Face optimum, Olive, ONNX Runtime GenAI)
-    name the KV-cache inputs `past_key_values.<layer>.<key|value>` and the
-    updated cache outputs `present.<layer>.<key|value>` (or
-    `present_key_values.<layer>.<key|value>`). Matching only identical names
-    drops the cache after step 0 and breaks `GroupQueryAttention` on step 1.
+    @classmethod
+    def from_request(cls, config: RuntimeConfig, req: dict) -> "Sampling":
+        def num(key, default):
+            value = req.get(key, default)
+            return default if value is None else value
+
+        bias = {}
+        raw_bias = req.get("logit_bias")
+        if isinstance(raw_bias, dict):
+            for key, value in raw_bias.items():
+                try:
+                    bias[int(key)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        return cls(
+            temperature=float(num("temperature", config.temperature)),
+            top_p=float(num("top_p", config.top_p)),
+            top_k=int(num("top_k", config.top_k)),
+            min_p=float(num("min_p", config.min_p)),
+            repetition_penalty=float(
+                num("repetition_penalty", config.repetition_penalty)
+            ),
+            frequency_penalty=float(
+                num("frequency_penalty", config.frequency_penalty)
+            ),
+            presence_penalty=float(
+                num("presence_penalty", config.presence_penalty)
+            ),
+            seed=req.get("seed", config.seed),
+            logit_bias=bias,
+        )
+
+
+def sampling_distribution(np, logits, sampling: Sampling, generated: list[int]):
+    """Full next-token distribution after penalties and truncation filters.
+
+    Order follows current practice: repetition/frequency/presence penalties
+    and logit bias first, then temperature, then top-k, min-p and top-p
+    truncation, renormalized. Greedy (temperature <= 0) is a one-hot at the
+    penalized argmax, which also makes speculative decoding exact.
     """
-    if not past_names:
-        return []
-    out_set = set(outputs)
-    pairs: list[tuple[str, str]] = []
-    prefix_len = len("past_key_values")
-    for in_name in past_names:
-        tail = in_name[prefix_len:]
-        for cand in (in_name, "present" + tail, "present_key_values" + tail):
-            if cand in out_set:
-                pairs.append((in_name, cand))
-                break
-    if len(pairs) == len(past_names):
-        return pairs
-    if len(outputs) == 1 + len(past_names):
-        return list(zip(past_names, outputs[1:]))
-    return []
+    scores = np.asarray(logits, dtype=np.float64).copy()
+    if generated:
+        if sampling.repetition_penalty and sampling.repetition_penalty != 1.0:
+            window = generated[-64:]
+            for token in set(window):
+                if 0 <= token < scores.size:
+                    scores[token] = (
+                        scores[token] / sampling.repetition_penalty
+                        if scores[token] > 0
+                        else scores[token] * sampling.repetition_penalty
+                    )
+        if sampling.frequency_penalty or sampling.presence_penalty:
+            counts: dict[int, int] = {}
+            for token in generated:
+                counts[token] = counts.get(token, 0) + 1
+            for token, count in counts.items():
+                if 0 <= token < scores.size:
+                    scores[token] -= (
+                        sampling.frequency_penalty * count
+                        + sampling.presence_penalty
+                    )
+    for token, bias in sampling.logit_bias.items():
+        if 0 <= token < scores.size:
+            scores[token] += bias
+    if sampling.temperature <= 0:
+        probs = np.zeros_like(scores)
+        probs[int(np.argmax(scores))] = 1.0
+        return probs
+    scores = scores / sampling.temperature
+    scores -= scores.max()
+    probs = np.exp(scores)
+    probs /= probs.sum()
+    if sampling.top_k and 0 < sampling.top_k < probs.size:
+        threshold = np.partition(probs, probs.size - sampling.top_k)[
+            probs.size - sampling.top_k
+        ]
+        probs = np.where(probs >= threshold, probs, 0.0)
+    if sampling.min_p and sampling.min_p > 0:
+        probs = np.where(probs >= sampling.min_p * probs.max(), probs, 0.0)
+    if sampling.top_p and sampling.top_p < 1.0:
+        order = np.argsort(-probs)
+        cumulative = np.cumsum(probs[order])
+        keep = cumulative - probs[order] < sampling.top_p
+        mask = np.zeros_like(probs, dtype=bool)
+        mask[order[keep]] = True
+        probs = np.where(mask, probs, 0.0)
+    total = probs.sum()
+    if total <= 0:
+        probs = np.zeros_like(probs)
+        probs[int(np.argmax(scores))] = 1.0
+        return probs
+    return probs / total
+
+
+def pick_token(np, logits, sampling: Sampling, generated: list[int], rng) -> int:
+    probs = sampling_distribution(np, logits, sampling, generated)
+    if sampling.temperature <= 0:
+        return int(np.argmax(probs))
+    return int(rng.choice(probs.size, p=probs))
+
+
+# --------------------------------------------------------------------------
+# Chat engine
+# --------------------------------------------------------------------------
+
+def _pair_kv_cache(past_names: list[str], output_names: list[str]):
+    """Pair each ``past_key_values.*`` input with its ``present.*`` output.
+
+    Exporters disagree on naming (``present.0.key`` vs
+    ``present_key_values.0.key``); match on the layer/role suffix.
+    """
+    def suffix(name: str) -> str:
+        for prefix in ("past_key_values.", "present_key_values.", "present."):
+            if name.startswith(prefix):
+                return name[len(prefix):]
+        return name
+
+    by_suffix = {suffix(name): name for name in output_names}
+    pairs = []
+    for past in past_names:
+        present = by_suffix.get(suffix(past))
+        if present is None:
+            return []
+        pairs.append((past, present))
+    return pairs
+
+
+def slice_past(past: dict, length: int) -> dict:
+    """Copy of a KV cache truncated to `length` positions (seq dim is 2 in
+    the standard [batch, heads, seq, head_dim] layout)."""
+    out = {}
+    for name, tensor in past.items():
+        if getattr(tensor, "ndim", 0) >= 3 and tensor.shape[2] > length:
+            out[name] = tensor[:, :, :length, :].copy()
+        else:
+            out[name] = tensor.copy() if hasattr(tensor, "copy") else tensor
+    return out
+
+
+def past_bytes(past: dict) -> int:
+    return sum(int(getattr(t, "nbytes", 0)) for t in past.values())
+
+
+class PrefixCache:
+    """Radix-style KV reuse across turns: cached (token ids, KV) entries are
+    matched by longest common prefix and sliced to the shared length, so a
+    follow-up turn re-prefills only what changed. Byte-capped LRU."""
+
+    def __init__(self, max_entries: int, max_mb: int):
+        self.max_entries = max(0, max_entries)
+        self.max_bytes = max(0, max_mb) * 1024 * 1024
+        self.entries: OrderedDict[tuple, dict] = OrderedDict()
+        self.hits = 0
+        self.tokens_saved = 0
+
+    def lookup(self, ids: list[int]):
+        if not self.max_entries or not self.entries:
+            return None, 0
+        best_key, best_len = None, 0
+        for key in self.entries:
+            limit = min(len(key), len(ids) - 1)  # always prefill >= 1 token
+            length = 0
+            while length < limit and key[length] == ids[length]:
+                length += 1
+            if length > best_len:
+                best_key, best_len = key, length
+        if best_key is None or best_len < 16:
+            return None, 0
+        self.entries.move_to_end(best_key)
+        self.hits += 1
+        self.tokens_saved += best_len
+        return slice_past(self.entries[best_key], best_len), best_len
+
+    def store(self, ids: list[int], past: dict) -> None:
+        if not self.max_entries or not past or len(ids) < 16:
+            return
+        key = tuple(ids)
+        self.entries[key] = slice_past(past, len(ids))
+        self.entries.move_to_end(key)
+        while len(self.entries) > self.max_entries or (
+            self.max_bytes
+            and sum(past_bytes(p) for p in self.entries.values()) > self.max_bytes
+            and len(self.entries) > 1
+        ):
+            self.entries.popitem(last=False)
+
+    def stats(self) -> dict:
+        return {
+            "entries": len(self.entries),
+            "hits": self.hits,
+            "tokens_saved": self.tokens_saved,
+            "bytes": sum(past_bytes(p) for p in self.entries.values()),
+        }
 
 
 class OnnxEngine:
-    """Autoregressive generation over an ONNX Runtime session."""
+    """One chat model session: KV-cached decoding, chunked prefill, prefix
+    cache, optional speculative decoding via a draft engine."""
 
-    def __init__(self, model_dir: str):
+    def __init__(self, model_dir: str, config: RuntimeConfig | None = None,
+                 cache_dir: str | None = None, model_id: str = ""):
         import numpy as np
         import onnxruntime as ort
-        from tokenizers import Tokenizer
-
         self.np = np
-        onnx_path = find_onnx_file(model_dir)
-        if not onnx_path:
-            raise RuntimeError(f"no .onnx file found in {model_dir}")
-        tok_path = os.path.join(model_dir, "tokenizer.json")
-        if not os.path.isfile(tok_path):
-            raise RuntimeError(f"no tokenizer.json found in {model_dir}")
-        log(f"loading ONNX model {onnx_path}")
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = os.cpu_count() or 1
-        self.session = ort.InferenceSession(
-            onnx_path, sess_options=opts, providers=["CPUExecutionProvider"]
+        self.config = config or RuntimeConfig()
+        self.cache_dir = cache_dir or default_cache_dir()
+        self.model_id = model_id or model_dir
+        self.model_dir = model_dir
+        model_path = find_onnx_file(
+            model_dir, self.config.precision, gpu_available(self.config)
         )
-        self.tokenizer = Tokenizer.from_file(tok_path)
-        self.chat_template = self._chat_template(model_dir)
-        self.eos_ids = self._eos_ids(model_dir)
-        inputs = {i.name: i for i in self.session.get_inputs()}
-        self.input_ids_name = "input_ids" if "input_ids" in inputs else next(iter(inputs))
-        self.attention_name = "attention_mask" if "attention_mask" in inputs else None
-        self.position_name = "position_ids" if "position_ids" in inputs else None
-        self.cache_position_name = (
-            "cache_position" if "cache_position" in inputs else None
+        if model_path is None:
+            raise RuntimeError(f"no .onnx file in {model_dir}")
+        self.model_path = model_path
+        self.variant = os.path.basename(model_path)
+        self.session, self.providers = create_session(
+            ort, model_path, self.config, self.cache_dir
         )
-        self.past_names = [n for n in inputs if n.startswith("past_key_values")]
-        self.past_shapes = {
-            n: self._past_shape(inputs[n], model_dir) for n in self.past_names
+        tokenizer_path = os.path.join(model_dir, "tokenizer.json")
+        if not os.path.isfile(tokenizer_path):
+            # Variant subdirectories (onnx/) keep the tokenizer at the root;
+            # a direct .onnx path may keep it beside the weights.
+            alt = os.path.join(os.path.dirname(model_path), "tokenizer.json")
+            tokenizer_path = alt if os.path.isfile(alt) else tokenizer_path
+        if not os.path.isfile(tokenizer_path):
+            raise RuntimeError(f"no tokenizer.json in {model_dir}")
+        self.tokenizer = load_tokenizer(tokenizer_path)
+        self.input_names = [i.name for i in self.session.get_inputs()]
+        self.output_names = [o.name for o in self.session.get_outputs()]
+        past_names = [n for n in self.input_names if n.startswith("past")]
+        self.kv_pairs = _pair_kv_cache(past_names, self.output_names)
+        self.has_cache = bool(self.kv_pairs)
+        self.chat_template = self._load_chat_template(model_dir)
+        self.eos_ids = self._load_eos_ids(model_dir)
+        self.prefix_cache = PrefixCache(
+            self.config.prefix_cache_entries if self.config.prefix_cache else 0,
+            self.config.prefix_cache_mb,
+        )
+        self.stats = {
+            "requests": 0,
+            "prompt_tokens": 0,
+            "generated_tokens": 0,
+            "decode_seconds": 0.0,
+            "speculative_proposed": 0,
+            "speculative_accepted": 0,
         }
-        self.past_dtypes = {
-            n: self._past_dtype(inputs[n]) for n in self.past_names
-        }
-        outputs = [o.name for o in self.session.get_outputs()]
-        self.logits_name = outputs[0]
-        self.past_pairs = _pair_kv_cache(self.past_names, outputs)
-        self.past_output_names = [out_name for _in_name, out_name in self.past_pairs]
-        handled = {
-            self.input_ids_name,
-            self.attention_name,
-            self.position_name,
-            self.cache_position_name,
-            *self.past_names,
-        }
-        unknown = [n for n in inputs if n not in handled]
-        if unknown:
-            raise RuntimeError(
-                f"model needs unsupported ONNX inputs {unknown}; "
-                "this server supports input_ids, attention_mask, position_ids, "
-                "cache_position and past_key_values"
-            )
-        self.rng = np.random.default_rng()
-        log(f"model ready: {onnx_path} (past_key_values: {len(self.past_names)})")
+        if self.config.warmup:
+            self._warmup()
 
-    def _chat_template(self, model_dir: str) -> str | None:
-        template: str | None = None
-        jinja_path = os.path.join(model_dir, "chat_template.jinja")
-        if os.path.isfile(jinja_path):
-            try:
-                with open(jinja_path, encoding="utf-8") as fh:
-                    template = fh.read()
-            except OSError:
-                pass
-        if not template:
-            for name in ("chat_template.json", "tokenizer_config.json", "genai_config.json"):
-                path = os.path.join(model_dir, name)
+    # -- metadata -----------------------------------------------------------
+    def _load_chat_template(self, model_dir: str) -> str | None:
+        for name in ("chat_template.jinja", "chat_template.json"):
+            path = os.path.join(model_dir, name)
+            if os.path.isfile(path):
                 try:
                     with open(path, encoding="utf-8") as fh:
-                        data = json.load(fh)
-                    raw = data.get("chat_template")
-                    if isinstance(raw, str) and raw.strip():
-                        template = raw
-                        break
-                    if isinstance(raw, list):
-                        for item in raw:
-                            if isinstance(item, dict) and isinstance(item.get("template"), str):
-                                template = item["template"]
-                                break
-                        if template:
-                            break
+                        text = fh.read()
+                    if name.endswith(".json"):
+                        data = json.loads(text)
+                        if isinstance(data, dict):
+                            return data.get("chat_template") or text
+                    return text
                 except (OSError, ValueError):
-                    continue
-        if not template:
-            # Infer the template format from the tokenizer's special tokens
-            # when an Olive / AI Gallery export omits `tokenizer_config.json`.
-            for marker in ("<|im_start|>", "<|start_header_id|>", "<|user|>"):
-                if self.tokenizer.token_to_id(marker) is not None:
-                    template = marker
-                    break
-        if (
-            template
-            and "<|im_start|>" in template
-            and "<think>" not in template
-            and self.tokenizer.get_vocab_size() > 256
-            and self.tokenizer.token_to_id("<think>") is not None
-            and self.tokenizer.token_to_id("</think>") is not None
-        ):
-            template = f"{template}\n<think></think>"
-        return template
-
-    def _eos_ids(self, model_dir: str) -> list[int]:
-        ids: list[int] = []
-        for name in ("config.json", "generation_config.json", "genai_config.json"):
+                    pass
+        path = os.path.join(model_dir, "tokenizer_config.json")
+        if os.path.isfile(path):
             try:
-                with open(os.path.join(model_dir, name), encoding="utf-8") as fh:
+                with open(path, encoding="utf-8") as fh:
                     data = json.load(fh)
-                for candidate in (
-                    data.get("eos_token_id"),
-                    (data.get("model") or {}).get("eos_token_id")
-                    if isinstance(data.get("model"), dict)
-                    else None,
-                ):
-                    if isinstance(candidate, int):
-                        ids.append(candidate)
-                    elif isinstance(candidate, list):
-                        ids.extend(v for v in candidate if isinstance(v, int))
+                template = data.get("chat_template")
+                if isinstance(template, str):
+                    return template
             except (OSError, ValueError):
-                continue
-        if not ids:
-            eos = getattr(self.tokenizer, "eos_token_id", None)
-            if isinstance(eos, int):
-                ids.append(eos)
-        if not ids or self.tokenizer.get_vocab_size() > 256:
-            for tok in ("<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|end|>", "</s>"):
-                tid = self.tokenizer.token_to_id(tok)
-                if isinstance(tid, int):
-                    ids.append(tid)
-        return sorted(set(ids))
+                pass
+        return None
 
-    def _past_shape(self, node_arg, model_dir: str) -> tuple[int, int, int, int]:
-        shape = list(node_arg.shape or [])
-        kv_heads = head_dim = None
-        for name in ("config.json", "genai_config.json"):
+    def _load_eos_ids(self, model_dir: str) -> set[int]:
+        ids: set[int] = set()
+        for name in ("generation_config.json", "config.json",
+                     "special_tokens_map.json", "tokenizer_config.json"):
+            path = os.path.join(model_dir, name)
+            if not os.path.isfile(path):
+                continue
             try:
-                with open(os.path.join(model_dir, name), encoding="utf-8") as fh:
-                    cfg = json.load(fh)
-                if isinstance(cfg.get("model"), dict):
-                    cfg = cfg["model"].get("decoder") or cfg["model"]
-                attn_heads = cfg.get("num_attention_heads")
-                kv_heads = cfg.get("num_key_value_heads") or attn_heads
-                hidden = cfg.get("hidden_size")
-                head_dim = cfg.get("head_dim") or cfg.get("head_size")
-                if (
-                    not isinstance(head_dim, int)
-                    and attn_heads
-                    and hidden
-                    and hidden % attn_heads == 0
-                ):
-                    head_dim = hidden // attn_heads
-                if kv_heads and head_dim:
-                    break
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
             except (OSError, ValueError):
                 continue
+            raw = data.get("eos_token_id")
+            if isinstance(raw, int):
+                ids.add(raw)
+            elif isinstance(raw, list):
+                ids.update(i for i in raw if isinstance(i, int))
+            eos_token = data.get("eos_token")
+            if isinstance(eos_token, str):
+                token_id = self.tokenizer.token_to_id(eos_token)
+                if token_id is not None:
+                    ids.add(token_id)
+            elif isinstance(eos_token, dict):
+                token_id = self.tokenizer.token_to_id(eos_token.get("content", ""))
+                if token_id is not None:
+                    ids.add(token_id)
+        for token in ("<|im_end|>", "<|eot_id|>", "<|end|>", "<|endoftext|>",
+                      "</s>", "<eos>"):
+            token_id = self.tokenizer.token_to_id(token)
+            if token_id is not None:
+                ids.add(token_id)
+        return ids
 
-        def dim(index: int, fallback: int | None) -> int:
-            if index < len(shape) and isinstance(shape[index], int) and shape[index] >= 0:
-                return shape[index]
-            if fallback is not None:
-                return fallback
-            raise RuntimeError(
-                f"cannot determine shape of ONNX input {node_arg.name}; "
-                "provide config.json with num_attention_heads/hidden_size"
-            )
+    def _warmup(self) -> None:
+        try:
+            ids = self.encode("warmup")
+            if ids:
+                self.forward([], ids[:1], {}, 0)
+        except Exception as exc:  # noqa: BLE001 - warmup must never fail load
+            log(f"warmup skipped: {exc}")
 
-        return (dim(0, 1), dim(1, kv_heads), 0, dim(3, head_dim))
-
-    def _past_dtype(self, node_arg):
-        np = self.np
-        kind = getattr(node_arg, "type", "tensor(float)")
-        return {
-            "tensor(float16)": np.float16,
-            "tensor(float)": np.float32,
-            "tensor(double)": np.float64,
-            "tensor(int64)": np.int64,
-            "tensor(int32)": np.int32,
-            "tensor(int8)": np.int8,
-            "tensor(uint8)": np.uint8,
-        }.get(kind, np.float32)
-
+    # -- tokenizer ----------------------------------------------------------
     def encode(self, text: str) -> list[int]:
         return self.tokenizer.encode(text).ids
 
     def decode(self, ids: list[int]) -> str:
-        return self.tokenizer.decode(ids, skip_special_tokens=True)
+        return self.tokenizer.decode(ids, skip_special_tokens=False)
 
-    def _pick(
-        self,
-        logits,
-        temperature: float,
-        top_p: float,
-        seen_ids: list[int] | None = None,
-    ) -> int:
+    # -- forward ------------------------------------------------------------
+    def _empty_past(self) -> dict:
         np = self.np
-        last = logits[0, -1, :] if getattr(logits, "ndim", 3) == 3 else logits[0, :]
-        row = last.astype(np.float64).copy()
-        if seen_ids and row.shape[0] > 256:
-            penalty = 1.1
-            for tid in set(seen_ids[-64:]):
-                if 0 <= tid < row.shape[0]:
-                    row[tid] = row[tid] / penalty if row[tid] > 0 else row[tid] * penalty
-        if temperature <= 0:
-            return int(np.argmax(row))
-        row = row / max(temperature, 1e-6)
-        row = row - row.max()
-        probs = np.exp(row)
-        probs /= probs.sum()
-        if 0 < top_p < 1:
-            order = np.argsort(probs)[::-1]
-            cumulative = np.cumsum(probs[order])
-            keep = cumulative <= top_p
-            keep[0] = True
-            mask = np.zeros_like(probs, dtype=bool)
-            mask[order[keep]] = True
-            probs = np.where(mask, probs, 0.0)
-            probs /= probs.sum()
-        return int(self.rng.choice(len(probs), p=probs))
+        past = {}
+        shapes = {i.name: i.shape for i in self.session.get_inputs()}
+        types = {i.name: i.type for i in self.session.get_inputs()}
+        for past_name, _ in self.kv_pairs:
+            shape = []
+            for dim in shapes.get(past_name, [1, 1, 0, 1]):
+                shape.append(dim if isinstance(dim, int) and dim > 0 else 1)
+            if len(shape) >= 3:
+                shape[2] = 0
+            dtype = np.float16 if "float16" in str(types.get(past_name)) else np.float32
+            past[past_name] = np.zeros(shape, dtype=dtype)
+        return past
 
-    def generate_tokens(
-        self,
-        prompt_ids: list[int],
-        max_tokens: int,
-        temperature: float,
-        top_p: float,
-    ):
-        """Yield generated token ids one at a time."""
+    def forward(self, prefix_ids: list[int], chunk_ids: list[int], past: dict,
+                past_len: int, want_logits: bool = True):
+        """Run `chunk_ids` after `prefix_ids` (already in `past` when the
+        model has a KV cache). Returns (logits rows for chunk positions or
+        None, new past). Non-final prefill chunks skip the logits output so
+        the LM head does not run over the whole prompt."""
         np = self.np
-        ids = list(prompt_ids)
-        prompt_len = len(prompt_ids)
-        past: dict[str, object] = {}
-        past_len = 0
-        use_cache = bool(self.past_pairs)
-        for step in range(max_tokens):
-            if use_cache and step > 0:
-                step_ids = [ids[-1]]
-            else:
-                step_ids = ids
-            seq = len(step_ids)
-            feeds: dict[str, object] = {
-                self.input_ids_name: np.array([step_ids], dtype=np.int64)
-            }
-            total = past_len + seq
-            if self.attention_name:
-                feeds[self.attention_name] = np.ones((1, total), dtype=np.int64)
-            if self.position_name:
-                feeds[self.position_name] = np.arange(
-                    past_len, total, dtype=np.int64
-                ).reshape(1, -1)
-            if self.cache_position_name:
-                feeds[self.cache_position_name] = np.arange(
-                    past_len, total, dtype=np.int64
+        if self.has_cache:
+            step = chunk_ids
+            offset = past_len
+        else:
+            step = prefix_ids + chunk_ids
+            offset = len(prefix_ids)
+        feeds: dict = {}
+        ids = np.asarray([step], dtype=np.int64)
+        total = offset + len(chunk_ids) if self.has_cache else len(step)
+        for name in self.input_names:
+            if name == "input_ids":
+                feeds[name] = ids
+            elif name == "attention_mask":
+                feeds[name] = np.ones((1, total), dtype=np.int64)
+            elif name == "position_ids":
+                start = offset if self.has_cache else 0
+                feeds[name] = np.arange(
+                    start, start + len(step), dtype=np.int64
+                )[None, :]
+            elif name == "cache_position":
+                feeds[name] = np.arange(
+                    offset, offset + len(chunk_ids), dtype=np.int64
                 )
-            if use_cache:
-                for name in self.past_names:
-                    if name in past:
-                        feeds[name] = past[name]
-                    else:
-                        feeds[name] = np.zeros(
-                            (self.past_shapes[name][0], self.past_shapes[name][1], 0,
-                             self.past_shapes[name][3]),
-                            dtype=self.past_dtypes[name],
-                        )
-            outputs = self.session.run(
-                [self.logits_name, *self.past_output_names], feeds
+            elif name.startswith("past"):
+                feeds[name] = past.get(name)
+                if feeds[name] is None:
+                    feeds[name] = self._empty_past()[name]
+            elif name == "token_type_ids":
+                feeds[name] = np.zeros_like(ids)
+            elif name in ("num_logits_to_keep", "logits_to_keep"):
+                feeds[name] = np.asarray([1 if want_logits else 0], dtype=np.int64)
+            else:
+                raise RuntimeError(
+                    f"unsupported model input {name!r}; this exporter layout "
+                    "is not handled by the local server"
+                )
+        outputs_wanted = None
+        if self.has_cache and not want_logits:
+            outputs_wanted = [present for _, present in self.kv_pairs]
+        results = self.session.run(outputs_wanted, feeds)
+        by_name = dict(zip(outputs_wanted or self.output_names, results))
+        new_past = {
+            past_name: by_name[present]
+            for past_name, present in self.kv_pairs
+            if present in by_name
+        } or past
+        if not want_logits:
+            return None, new_past
+        logits = by_name.get("logits")
+        if logits is None:
+            logits = results[0]
+        rows = np.asarray(logits, dtype=np.float32)[0]
+        if not self.has_cache:
+            rows = rows[offset:offset + len(chunk_ids)]
+        return rows, new_past
+
+    def _truncate_prompt(self, prompt_ids: list[int], max_tokens: int) -> list[int]:
+        limit = self.config.context_length
+        if not limit or len(prompt_ids) + max_tokens <= limit:
+            return prompt_ids
+        keep = max(64, limit - max_tokens)
+        if len(prompt_ids) <= keep:
+            return prompt_ids
+        # Attention-sink truncation: keep the head (system prompt) and the
+        # most recent tail; drop the middle.
+        head = min(256, keep // 4)
+        log(f"prompt truncated {len(prompt_ids)} -> {keep} tokens "
+            f"(context_length={limit})")
+        return prompt_ids[:head] + prompt_ids[-(keep - head):]
+
+    def generate_tokens(self, prompt_ids: list[int], max_tokens: int,
+                        sampling: Sampling, draft: "OnnxEngine | None" = None):
+        np = self.np
+        rng = np.random.default_rng(sampling.seed)
+        ids = self._truncate_prompt(list(prompt_ids), max_tokens)
+        self.stats["requests"] += 1
+        self.stats["prompt_tokens"] += len(ids)
+        started = time.monotonic()
+        generated: list[int] = []
+
+        past: dict = {}
+        fed = 0
+        if self.has_cache and self.config.prefix_cache:
+            cached, reused = self.prefix_cache.lookup(ids)
+            if cached is not None:
+                past, fed = cached, reused
+        # Chunked prefill; only the last chunk needs logits.
+        chunk_size = self.config.chunked_prefill_tokens or len(ids)
+        pending = None
+        while fed < len(ids):
+            chunk = ids[fed:fed + chunk_size]
+            last = fed + len(chunk) >= len(ids)
+            rows, past = self.forward(
+                ids[:fed], chunk, past, fed, want_logits=last
             )
-            logits = outputs[0]
-            if use_cache:
-                past = {
-                    in_name: outputs[1 + i]
-                    for i, (in_name, _out_name) in enumerate(self.past_pairs)
-                }
-                past_len = total
-            token = self._pick(logits, temperature, top_p, ids[prompt_len:])
-            if token in self.eos_ids:
-                return
-            ids.append(token)
-            yield token
+            fed += len(chunk)
+            if last:
+                pending = rows[-1]
+        if pending is None:  # empty prompt guard
+            rows, past = self.forward([], [0], past, 0)
+            pending = rows[-1]
+            fed = 1
+            ids = [0]
+
+        use_draft = (
+            draft is not None
+            and self.config.speculative_tokens > 0
+            and draft.tokenizer.get_vocab_size() == self.tokenizer.get_vocab_size()
+        )
+        draft_state = None
+        if use_draft:
+            draft_state = draft._sync_state(ids)
+
+        try:
+            while len(generated) < max_tokens:
+                if use_draft and len(generated) + 1 < max_tokens:
+                    produced, pending, past, draft_state = self._speculative_round(
+                        draft, draft_state, ids, generated, pending, past,
+                        sampling, rng,
+                    )
+                    for token in produced:
+                        if len(generated) >= max_tokens:
+                            break
+                        generated.append(token)
+                        ids.append(token)
+                        yield token
+                        if token in self.eos_ids:
+                            return
+                    continue
+                token = pick_token(np, pending, sampling, generated, rng)
+                generated.append(token)
+                ids.append(token)
+                yield token
+                if token in self.eos_ids or len(generated) >= max_tokens:
+                    return
+                rows, past = self.forward(ids[:-1], [token], past, len(ids) - 1)
+                pending = rows[-1]
+        finally:
+            self.stats["generated_tokens"] += len(generated)
+            self.stats["decode_seconds"] += max(0.0, time.monotonic() - started)
+            if self.has_cache and self.config.prefix_cache:
+                # `past` covers ids up to the last fed token; store exactly
+                # that prefix so slicing math stays honest.
+                fed_ids = ids[:len(ids) - (1 if generated else 0)] \
+                    if not use_draft else ids[:len(ids) - 1]
+                if len(fed_ids) >= 16:
+                    self.prefix_cache.store(fed_ids, slice_past(past, len(fed_ids)))
+
+    def _sync_state(self, ids: list[int]):
+        """(past, pending_logits) for this engine over `ids`, for draft use."""
+        past: dict = {}
+        fed = 0
+        chunk_size = self.config.chunked_prefill_tokens or len(ids)
+        pending = None
+        while fed < len(ids):
+            chunk = ids[fed:fed + chunk_size]
+            last = fed + len(chunk) >= len(ids)
+            rows, past = self.forward(ids[:fed], chunk, past, fed, want_logits=last)
+            fed += len(chunk)
+            if last:
+                pending = rows[-1]
+        return past, pending
+
+    def _speculative_round(self, draft, draft_state, ids, generated, pending,
+                           past, sampling, rng):
+        """One draft-propose / target-verify round with exact rejection
+        sampling. Returns (produced tokens, pending, past, draft_state);
+        `ids`/`generated` are not mutated here."""
+        np = self.np
+        k = self.config.speculative_tokens
+        draft_past, draft_pending = draft_state
+        proposals: list[int] = []
+        draft_probs = []
+        draft_generated = list(generated)
+        for _ in range(k):
+            q = sampling_distribution(np, draft_pending, sampling, draft_generated)
+            token = int(np.argmax(q)) if sampling.temperature <= 0 else int(
+                rng.choice(q.size, p=q)
+            )
+            proposals.append(token)
+            draft_probs.append(q)
+            draft_generated.append(token)
+            rows, draft_past = draft.forward(
+                ids + proposals[:-1], [token], draft_past,
+                len(ids) + len(proposals) - 1,
+            )
+            draft_pending = rows[-1]
+        # Verify all proposals in one target forward.
+        rows, past = self.forward(ids, proposals, past, len(ids))
+        target_logits = [pending] + [rows[i] for i in range(k - 1)]
+        produced: list[int] = []
+        accepted = 0
+        for i, token in enumerate(proposals):
+            p = sampling_distribution(
+                np, target_logits[i], sampling, generated + produced
+            )
+            q = draft_probs[i]
+            ratio = 1.0 if q[token] <= 0 else min(1.0, p[token] / q[token])
+            if rng.random() < ratio:
+                produced.append(token)
+                accepted += 1
+                continue
+            residual = np.maximum(0.0, p - q)
+            total = residual.sum()
+            corrected = (
+                int(rng.choice(residual.size, p=residual / total))
+                if total > 0 else int(np.argmax(p))
+            )
+            produced.append(corrected)
+            break
+        else:
+            bonus_p = sampling_distribution(
+                np, rows[k - 1], sampling, generated + produced
+            )
+            bonus = int(np.argmax(bonus_p)) if sampling.temperature <= 0 else int(
+                rng.choice(bonus_p.size, p=bonus_p)
+            )
+            produced.append(bonus)
+        self.stats["speculative_proposed"] += k
+        self.stats["speculative_accepted"] += accepted
+        # Roll both caches back to the accepted prefix, then feed the final
+        # produced token so the invariant (past covers all ids, pending
+        # predicts next) holds again.
+        base = len(ids)
+        past = slice_past(past, base + accepted) if self.has_cache else past
+        draft_past = (
+            slice_past(draft_past, base + accepted) if draft.has_cache else draft_past
+        )
+        final = produced[-1]
+        rows, past = self.forward(
+            ids + produced[:-1], [final], past, base + len(produced) - 1
+        )
+        pending = rows[-1]
+        drows, draft_past = draft.forward(
+            ids + produced[:-1], [final], draft_past, base + len(produced) - 1
+        )
+        return produced, pending, past, (draft_past, drows[-1])
+
+    def runtime_info(self) -> dict:
+        decode = self.stats["decode_seconds"]
+        return {
+            "providers": self.providers,
+            "variant": self.variant,
+            "threads": self.config.intra_threads or physical_cores(),
+            "graph_optimization": self.config.graph_optimization,
+            "kv_cache": self.has_cache,
+            "prefix_cache": self.prefix_cache.stats(),
+            "requests": self.stats["requests"],
+            "prompt_tokens": self.stats["prompt_tokens"],
+            "generated_tokens": self.stats["generated_tokens"],
+            "tokens_per_second": (
+                round(self.stats["generated_tokens"] / decode, 2) if decode else None
+            ),
+            "speculative": {
+                "proposed": self.stats["speculative_proposed"],
+                "accepted": self.stats["speculative_accepted"],
+            },
+        }
 
 
 # --------------------------------------------------------------------------
-# HTTP server
+# Embeddings + reranking
 # --------------------------------------------------------------------------
+
+# Per-family pooling/prefix presets. Pooling the wrong way (mean over a
+# CLS-trained encoder) silently destroys retrieval quality, and BGE/E5/Nomic
+# models are trained with asymmetric query/passage instructions.
+EMBEDDING_PRESETS = (
+    # (model-id substring, pooling, query prefix, passage prefix)
+    ("bge-", "cls", "Represent this sentence for searching relevant passages: ", ""),
+    ("mxbai", "cls", "Represent this sentence for searching relevant passages: ", ""),
+    ("snowflake", "cls", "Represent this sentence for searching relevant passages: ", ""),
+    ("e5-", "mean", "query: ", "passage: "),
+    ("nomic", "mean", "search_query: ", "search_document: "),
+    ("granite-embedding", "cls", "", ""),
+    ("minilm", "mean", "", ""),
+    ("gte-", "cls", "", ""),
+)
+
+
+def embedding_preset(model_id: str, config: RuntimeConfig):
+    pooling, query_prefix, passage_prefix = "mean", "", ""
+    lowered = model_id.lower()
+    for needle, pool, qp, pp in EMBEDDING_PRESETS:
+        if needle in lowered:
+            pooling, query_prefix, passage_prefix = pool, qp, pp
+            break
+    if config.embedding_pooling and config.embedding_pooling != "auto":
+        pooling = config.embedding_pooling
+    if config.embedding_query_prefix is not None:
+        query_prefix = config.embedding_query_prefix.strip()
+        if config.embedding_query_prefix and not query_prefix:
+            query_prefix = ""
+        elif query_prefix and not query_prefix.endswith((" ", ":")):
+            query_prefix += " "
+    if config.embedding_passage_prefix is not None:
+        passage_prefix = config.embedding_passage_prefix.strip()
+        if passage_prefix and not passage_prefix.endswith((" ", ":")):
+            passage_prefix += " "
+    return pooling, query_prefix, passage_prefix
+
 
 class EmbeddingEngine:
-    """A separate, much smaller ONNX model for `POST /embeddings`.
+    """Encoder session: length-sorted token-budget batching, preset pooling,
+    Matryoshka truncation, L2-normalized output."""
 
-    Encoder models (MiniLM and friends) take `input_ids`/`attention_mask` and
-    return a hidden state; there is no KV cache and no chat template, so this
-    shares nothing with `OnnxEngine` except the ONNX Runtime call.
-    """
-
-    def __init__(self, model_dir: str):
+    def __init__(self, model_dir: str, config: RuntimeConfig | None = None,
+                 cache_dir: str | None = None, model_id: str = ""):
         import numpy as np
         import onnxruntime as ort
-        from tokenizers import Tokenizer
 
         self.np = np
-        onnx_path = find_onnx_file(model_dir)
-        if not onnx_path:
-            raise RuntimeError(f"no .onnx file found in {model_dir}")
-        tok_path = os.path.join(model_dir, "tokenizer.json")
-        if not os.path.isfile(tok_path):
-            raise RuntimeError(f"no tokenizer.json found in {model_dir}")
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = os.cpu_count() or 1
-        self.session = ort.InferenceSession(
-            onnx_path, sess_options=opts, providers=["CPUExecutionProvider"]
+        self.config = config or RuntimeConfig()
+        self.cache_dir = cache_dir or default_cache_dir()
+        self.model_id = model_id or model_dir
+        model_path = find_onnx_file(
+            model_dir, self.config.precision, gpu_available(self.config)
         )
-        self.tokenizer = Tokenizer.from_file(tok_path)
-        if self.tokenizer.padding is None:
-            # Batch inputs must be rectangular; pad to the longest in the batch.
-            self.tokenizer.enable_padding()
-        self.tokenizer.enable_truncation(max_length=512)
-        names = {i.name for i in self.session.get_inputs()}
-        self.input_name = "input_ids" if "input_ids" in names else "input_ids"
-        self.mask_name = "attention_mask" if "attention_mask" in names else None
-        self.type_ids_name = "token_type_ids" if "token_type_ids" in names else None
-        self.output_name = self.session.get_outputs()[0].name
-        log(f"embedding model ready: {onnx_path}")
+        if model_path is None:
+            raise RuntimeError(f"no .onnx file in {model_dir}")
+        self.variant = os.path.basename(model_path)
+        self.session, self.providers = create_session(
+            ort, model_path, self.config, self.cache_dir
+        )
+        tokenizer_path = os.path.join(model_dir, "tokenizer.json")
+        if not os.path.isfile(tokenizer_path):
+            raise RuntimeError(f"no tokenizer.json in {model_dir}")
+        self.tokenizer = load_tokenizer(tokenizer_path)
+        self.input_names = [i.name for i in self.session.get_inputs()]
+        self.pooling, self.query_prefix, self.passage_prefix = embedding_preset(
+            self.model_id, self.config
+        )
+        self.dimensions: int | None = None
+        if self.config.warmup:
+            try:
+                self.embed(["warmup"], kind="passage")
+            except Exception as exc:  # noqa: BLE001
+                log(f"embedding warmup skipped: {exc}")
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        """Mean-pool the token vectors, then L2-normalise."""
+    def _encode_batch(self, texts: list[str]):
         np = self.np
-        encodings = self.tokenizer.encode_batch(texts)
-        ids = np.array([e.ids for e in encodings], dtype=np.int64)
-        feeds = {self.input_name: ids}
-        if self.mask_name:
-            feeds[self.mask_name] = np.array(
-                [e.attention_mask for e in encodings], dtype=np.int64
+        max_len = self.config.embedding_max_length or 512
+        encodings = [self.tokenizer.encode(t) for t in texts]
+        rows = [enc.ids[:max_len] or [0] for enc in encodings]
+        width = max(len(r) for r in rows)
+        pad_id = self.tokenizer.token_to_id("[PAD]") or 0
+        input_ids = np.full((len(rows), width), pad_id, dtype=np.int64)
+        attention = np.zeros((len(rows), width), dtype=np.int64)
+        for i, row in enumerate(rows):
+            input_ids[i, :len(row)] = row
+            attention[i, :len(row)] = 1
+        feeds = {}
+        for name in self.input_names:
+            if name == "input_ids":
+                feeds[name] = input_ids
+            elif name == "attention_mask":
+                feeds[name] = attention
+            elif name == "token_type_ids":
+                feeds[name] = np.zeros_like(input_ids)
+            elif name == "position_ids":
+                feeds[name] = np.arange(width, dtype=np.int64)[None, :].repeat(
+                    len(rows), axis=0
+                )
+            else:
+                raise RuntimeError(f"unsupported embedding model input {name!r}")
+        outputs = self.session.run(None, feeds)
+        names = [o.name for o in self.session.get_outputs()]
+        hidden = None
+        for preferred in ("last_hidden_state", "sentence_embedding",
+                          "pooler_output", "embeddings"):
+            if preferred in names:
+                hidden = outputs[names.index(preferred)]
+                break
+        if hidden is None:
+            hidden = outputs[0]
+        hidden = np.asarray(hidden, dtype=np.float32)
+        if hidden.ndim == 2:
+            pooled = hidden
+        elif self.pooling == "cls":
+            pooled = hidden[:, 0, :]
+        elif self.pooling == "last":
+            lengths = attention.sum(axis=1).astype(int) - 1
+            pooled = hidden[np.arange(len(rows)), np.maximum(lengths, 0), :]
+        else:  # mean over real tokens
+            mask = attention[:, :, None].astype(np.float32)
+            pooled = (hidden * mask).sum(axis=1) / np.maximum(
+                mask.sum(axis=1), 1e-9
             )
-        if self.type_ids_name:
-            feeds[self.type_ids_name] = np.array(
-                [e.type_ids for e in encodings], dtype=np.int64
-            )
-        hidden = self.session.run([self.output_name], feeds)[0]
-        mask = np.array([e.attention_mask for e in encodings], dtype=np.float32)
-        mask = mask[..., None]                       # (batch, tokens, 1)
-        summed = (hidden * mask).sum(axis=1)
-        counts = np.clip(mask.sum(axis=1), 1e-9, None)
-        pooled = summed / counts
-        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
-        pooled = pooled / np.clip(norms, 1e-12, None)
-        return pooled.astype(np.float32).tolist()
+        return pooled
 
+    def embed(self, texts: list[str], kind: str = "passage",
+              dimensions: int = 0):
+        """Normalized embeddings as a float32 array [len(texts), dim]."""
+        np = self.np
+        prefix = self.query_prefix if kind == "query" else self.passage_prefix
+        prepared = [prefix + t if prefix else t for t in texts]
+        # Length-sorted batches under a token budget: padding waste is the
+        # dominant cost when chunk lengths vary.
+        order = sorted(range(len(prepared)), key=lambda i: len(prepared[i]))
+        budget = self.config.embedding_batch_tokens or 8192
+        results: list = [None] * len(prepared)
+        batch: list[int] = []
+        batch_max = 0
+        batches: list[list[int]] = []
+        for index in order:
+            length = max(1, len(prepared[index]) // 4)
+            if batch and max(batch_max, length) * (len(batch) + 1) > budget:
+                batches.append(batch)
+                batch, batch_max = [], 0
+            batch.append(index)
+            batch_max = max(batch_max, length)
+        if batch:
+            batches.append(batch)
+        for batch in batches:
+            pooled = self._encode_batch([prepared[i] for i in batch])
+            for row, index in enumerate(batch):
+                results[index] = pooled[row]
+        matrix = np.stack(results).astype(np.float32)
+        dims = dimensions or self.config.embedding_dimensions
+        if dims and 0 < dims < matrix.shape[1]:
+            # Matryoshka truncation: keep the leading dimensions, then
+            # renormalize so cosine geometry survives.
+            matrix = matrix[:, :dims]
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        matrix = matrix / np.maximum(norms, 1e-12)
+        self.dimensions = int(matrix.shape[1])
+        return matrix
+
+    def runtime_info(self) -> dict:
+        return {
+            "providers": self.providers,
+            "variant": self.variant,
+            "pooling": self.pooling,
+            "dimensions": self.dimensions,
+        }
+
+
+class RerankEngine:
+    """Cross-encoder scoring for /v1/rerank (query, document) pairs."""
+
+    def __init__(self, model_dir: str, config: RuntimeConfig,
+                 cache_dir: str, model_id: str = ""):
+        import numpy as np
+        import onnxruntime as ort
+
+        self.np = np
+        self.config = config
+        self.model_id = model_id or model_dir
+        model_path = find_onnx_file(
+            model_dir, config.precision, gpu_available(config)
+        )
+        if model_path is None:
+            raise RuntimeError(f"no .onnx file in {model_dir}")
+        self.session, self.providers = create_session(
+            ort, model_path, config, cache_dir
+        )
+        self.tokenizer = load_tokenizer(
+            os.path.join(model_dir, "tokenizer.json")
+        )
+        self.input_names = [i.name for i in self.session.get_inputs()]
+
+    def score(self, query: str, documents: list[str]) -> list[float]:
+        np = self.np
+        max_len = self.config.embedding_max_length or 512
+        scores: list[float] = []
+        for document in documents:
+            encoding = self.tokenizer.encode(query, document)
+            ids = encoding.ids[:max_len]
+            type_ids = (encoding.type_ids or [0] * len(ids))[:max_len]
+            feeds = {}
+            for name in self.input_names:
+                if name == "input_ids":
+                    feeds[name] = np.asarray([ids], dtype=np.int64)
+                elif name == "attention_mask":
+                    feeds[name] = np.ones((1, len(ids)), dtype=np.int64)
+                elif name == "token_type_ids":
+                    feeds[name] = np.asarray([type_ids], dtype=np.int64)
+                else:
+                    raise RuntimeError(f"unsupported rerank model input {name!r}")
+            logits = np.asarray(self.session.run(None, feeds)[0], dtype=np.float64)
+            flat = logits.reshape(-1)
+            if flat.size >= 2:
+                # Two-class head: P(relevant) from the positive logit.
+                value = float(flat[1] - flat[0])
+            else:
+                value = float(flat[0])
+            scores.append(1.0 / (1.0 + math.exp(-value)))
+        return scores
+
+
+# --------------------------------------------------------------------------
+# Server state + HTTP handler
+# --------------------------------------------------------------------------
 
 class State:
-    def __init__(self, model_id: str, embedding_id: str | None = None):
+    def __init__(self, model_id: str, embedding_id: str | None = None,
+                 config: RuntimeConfig | None = None, cfg_hash: str = ""):
         self.model_id = model_id
-        self.engine: OnnxEngine | None = None
-        self.error: str | None = None
-        self.lock = threading.Lock()
-        self.gen_lock = threading.Lock()
-        # Embeddings are optional and load independently: a chat model that
-        # works must not be taken down by a missing embedding model.
         self.embedding_id = embedding_id
+        self.config = config or RuntimeConfig()
+        self.config_hash = cfg_hash
+        self.engine: OnnxEngine | None = None
+        self.draft: OnnxEngine | None = None
+        self.draft_id = self.config.draft_model
+        self.draft_error: str | None = None
+        self.error: str | None = None
         self.embeddings: EmbeddingEngine | None = None
         self.embedding_error: str | None = None
-        self.embedding_loading = embedding_id is not None
+        self.rerank: RerankEngine | None = None
+        self.rerank_error: str | None = None
+        self.cache_dir = default_cache_dir()
+        # Generation is serialized: one KV cache, one request at a time.
+        self.gen_lock = threading.Lock()
+
+    @property
+    def status(self) -> str:
+        if self.engine is not None:
+            return "ok"
+        if self.error:
+            return "failed"
+        return "loading"
 
 
 STATE: State | None = None
-MAX_TOKENS = MAX_OUTPUT_TOKENS
 
 
-def error_body(message: str, code: str = "invalid_request_error") -> dict:
-    return {"error": {"message": message, "type": code, "code": code}}
+def load_model(state: State, model: str, cache_dir: str) -> None:
+    try:
+        model_dir = resolve_model_dir(model, cache_dir, state.config)
+        state.engine = OnnxEngine(model_dir, state.config, cache_dir, model)
+        log(f"model ready: {model}")
+    except Exception as exc:  # noqa: BLE001 - reported via /healthz
+        state.error = str(exc)
+        log(f"model failed to load: {exc}")
+
+
+def load_draft(state: State, cache_dir: str) -> None:
+    if not state.config.draft_model:
+        return
+    try:
+        draft_dir = resolve_model_dir(
+            state.config.draft_model, cache_dir, state.config
+        )
+        state.draft = OnnxEngine(
+            draft_dir, state.config, cache_dir, state.config.draft_model
+        )
+        log(f"draft model ready: {state.config.draft_model} (speculative decoding on)")
+    except Exception as exc:  # noqa: BLE001 - speculation is optional
+        state.draft_error = str(exc)
+        log(f"draft model failed to load (speculation off): {exc}")
+
+
+def load_embeddings(state: State, model: str, cache_dir: str) -> None:
+    try:
+        model_dir = resolve_model_dir(model, cache_dir, state.config)
+        state.embeddings = EmbeddingEngine(model_dir, state.config, cache_dir, model)
+        log(f"embedding model ready: {model}")
+    except Exception as exc:  # noqa: BLE001 - chat keeps working
+        state.embedding_error = str(exc)
+        log(f"embedding model failed to load: {exc}")
+
+
+def load_rerank(state: State, cache_dir: str) -> None:
+    if not state.config.rerank_model:
+        return
+    try:
+        model_dir = resolve_model_dir(
+            state.config.rerank_model, cache_dir, state.config
+        )
+        state.rerank = RerankEngine(
+            model_dir, state.config, cache_dir, state.config.rerank_model
+        )
+        log(f"rerank model ready: {state.config.rerank_model}")
+    except Exception as exc:  # noqa: BLE001 - rerank is optional
+        state.rerank_error = str(exc)
+        log(f"rerank model failed to load: {exc}")
+
+
+class IncrementalDecoder:
+    """Suffix-window decoding: decode only the last few tokens and diff, so
+    streaming stays O(n) instead of re-decoding the whole reply per token.
+    Holds back a trailing replacement char (split multi-byte sequence)."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.ids: list[int] = []
+        self.emitted = ""
+        self._window_text = ""
+        self._window_start = 0
+
+    def push(self, token: int) -> str:
+        self.ids.append(token)
+        start = max(0, len(self.ids) - 8)
+        text = self.engine.decode(self.ids[start:])
+        if start == self._window_start and text.startswith(self._window_text):
+            delta = text[len(self._window_text):]
+        else:
+            # Window moved or decode revised earlier text: fall back to a
+            # full decode diff against what was already emitted.
+            full = self.engine.decode(self.ids)
+            delta = full[len(self.emitted):] if full.startswith(self.emitted) else ""
+            text = self.engine.decode(self.ids[start:])
+        self._window_start = start
+        self._window_text = text
+        if delta.endswith("\ufffd"):
+            delta = delta[:-1]
+            self._window_text = text[:-1] if text.endswith("\ufffd") else text
+        self.emitted += delta
+        return delta
+
+    def finish(self) -> str:
+        full = self.engine.decode(self.ids)
+        delta = full[len(self.emitted):] if full.startswith(self.emitted) else ""
+        self.emitted = full
+        return delta
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = f"termed-onnx/{__version__}"
+    protocol_version = "HTTP/1.1"
 
+    def log_message(self, fmt, *args):  # noqa: A002 - stdlib signature
+        log(fmt % args)
+
+    # -- helpers ------------------------------------------------------------
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -872,406 +1851,454 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self):
+    def _error(self, status: int, message: str) -> None:
+        self._send_json(status, {"error": {"message": message, "type": "server_error"}})
+
+    def _read_json(self) -> dict | None:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > MAX_BODY_BYTES:
-            return None, (400 if length <= 0 else 413)
-        raw = self.rfile.read(length)
+            self._error(400, "request body missing or too large")
+            return None
         try:
-            return json.loads(raw.decode("utf-8")), None
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            return None, 400
+            self._error(400, "request body is not valid JSON")
+            return None
+        if not isinstance(data, dict):
+            self._error(400, "request body must be a JSON object")
+            return None
+        return data
 
-    def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
-        path = self.path.split("?", 1)[0].rstrip("/") or "/"
-        if path in ("/healthz", "/v1/healthz"):
-            state = STATE
-            assert state is not None
-            if state.engine is not None:
-                body = {
-                    "status": "ok",
-                    "model": state.model_id,
-                    "version": __version__,
-                }
-                # Embeddings are reported separately: chat works even when the
-                # encoder is missing, so `status` stays "ok".
-                if state.embedding_id:
-                    body["embeddings"] = (
-                        "ok" if state.embeddings is not None
-                        else ("failed" if state.embedding_error else "loading")
-                    )
-                    body["embedding_model"] = state.embedding_id
-                self._send_json(200, body)
-            elif state.error:
-                self._send_json(503, {
-                    "status": "failed",
-                    "model": state.model_id,
-                    "version": __version__,
-                    "error": state.error,
-                })
-            else:
-                self._send_json(503, {
-                    "status": "loading",
-                    "model": state.model_id,
-                    "version": __version__,
-                })
-            return
-        if path in ("/models", "/v1/models"):
-            state = STATE
-            assert state is not None
-            self._send_json(200, {
-                "object": "list",
-                "data": [{
-                    "id": state.model_id,
-                    "object": "model",
-                    "created": 0,
-                    "owned_by": "termed-local-onnx",
-                }],
-            })
-            return
-        self._send_json(404, error_body(f"unknown route: {path}", "not_found"))
+    # -- routes -------------------------------------------------------------
+    @property
+    def route(self) -> str:
+        return self.path.split("?", 1)[0].rstrip("/") or "/"
 
-    def _handle_embeddings(self) -> None:
-        """`POST /v1/embeddings` (OpenAI-compatible) for semantic search."""
-        payload, err = self._read_json()
-        if payload is None:
-            self._send_json(err or 400, error_body("invalid JSON body"))
-            return
+    def do_GET(self):  # noqa: N802 - stdlib name
         state = STATE
         assert state is not None
-        if state.embedding_id is None:
-            self._send_json(503, error_body(
-                "no embedding model configured; start the server with --embedding-model",
-                "embeddings_unavailable"))
-            return
-        if state.embeddings is None:
-            if state.embedding_error:
-                self._send_json(503, error_body(
-                    f"embedding model failed to load: {state.embedding_error}",
-                    "embeddings_unavailable"))
-            else:
-                self._send_json(503, error_body(
-                    "embedding model is still loading", "model_loading"))
-            return
-        raw = payload.get("input")
-        if isinstance(raw, str):
-            texts = [raw]
-        elif isinstance(raw, list) and all(isinstance(t, str) for t in raw):
-            texts = raw
+        if self.route in ("/healthz", "/health", "/v1/healthz"):
+            payload = {
+                "status": state.status,
+                "version": __version__,
+                "model": state.model_id,
+                "embedding_model": state.embedding_id,
+                "config_hash": state.config_hash,
+            }
+            if state.error:
+                payload["error"] = state.error
+            if state.embedding_id:
+                payload["embeddings"] = (
+                    "ok" if state.embeddings is not None
+                    else "failed" if state.embedding_error else "loading"
+                )
+                if state.embedding_error:
+                    payload["embedding_error"] = state.embedding_error
+            if state.engine is not None:
+                payload["runtime"] = state.engine.runtime_info()
+            if state.embeddings is not None:
+                payload["embedding_runtime"] = state.embeddings.runtime_info()
+            if state.config.draft_model:
+                payload["draft_model"] = state.config.draft_model
+                payload["speculative"] = (
+                    "ok" if state.draft is not None
+                    else "failed" if state.draft_error else "loading"
+                )
+            if state.config.rerank_model:
+                payload["rerank_model"] = state.config.rerank_model
+                payload["rerank"] = (
+                    "ok" if state.rerank is not None
+                    else "failed" if state.rerank_error else "loading"
+                )
+            self._send_json(200 if state.status == "ok" else 503, payload)
+        elif self.route in ("/v1/models", "/models"):
+            data = [{"id": state.model_id, "object": "model", "owned_by": "termed"}]
+            if state.embedding_id:
+                data.append({
+                    "id": state.embedding_id, "object": "model",
+                    "owned_by": "termed",
+                })
+            self._send_json(200, {"object": "list", "data": data})
         else:
-            self._send_json(400, error_body("input must be a string or list of strings"))
-            return
-        if not texts:
-            self._send_json(400, error_body("input must not be empty"))
-            return
-        if len(texts) > 256:
-            self._send_json(400, error_body("at most 256 inputs per request"))
-            return
-        try:
-            vectors = state.embeddings.embed(texts)
-        except Exception as exc:  # noqa: BLE001 - surfaced to the client
-            self._send_json(500, error_body(f"embedding failed: {exc}", "embedding_failed"))
-            return
-        self._send_json(200, {
-            "object": "list",
-            "model": state.embedding_id,
-            "data": [
-                {"object": "embedding", "index": i, "embedding": v}
-                for i, v in enumerate(vectors)
-            ],
-            "usage": {"prompt_tokens": sum(len(t.split()) for t in texts), "total_tokens": 0},
-        })
+            self._error(404, f"unknown path {self.route}")
 
-    def do_POST(self) -> None:  # noqa: N802 (stdlib naming)
-        path = self.path.split("?", 1)[0].rstrip("/") or "/"
-        if path in ("/admin/shutdown", "/v1/admin/shutdown"):
+    def do_POST(self):  # noqa: N802 - stdlib name
+        state = STATE
+        assert state is not None
+        if self.route in ("/admin/shutdown", "/v1/admin/shutdown"):
             self._send_json(200, {"status": "shutting_down"})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
-        if path in ("/embeddings", "/v1/embeddings"):
-            self._handle_embeddings()
-            return
-        if path not in ("/chat/completions", "/v1/chat/completions"):
-            self._send_json(404, error_body(f"unknown route: {path}", "not_found"))
-            return
-        payload, err = self._read_json()
-        if payload is None:
-            self._send_json(err or 400, error_body("invalid JSON body"))
-            return
-        state = STATE
-        assert state is not None
-        if state.engine is None:
-            if state.error:
-                self._send_json(503, error_body(
-                    f"local model failed to load: {state.error}", "model_unavailable"))
-            else:
-                self._send_json(503, error_body(
-                    "local model is still loading", "model_loading"))
-            return
-        messages = payload.get("messages")
-        if not isinstance(messages, list) or not messages or not all(
-            isinstance(m, dict) and "role" in m for m in messages
-        ):
-            self._send_json(400, error_body("messages must be a non-empty list"))
-            return
-        max_tokens = payload.get("max_tokens", payload.get("max_completion_tokens", 512))
-        try:
-            max_tokens = int(max_tokens)
-        except (TypeError, ValueError):
-            self._send_json(400, error_body("max_tokens must be an integer"))
-            return
-        max_tokens = max(1, min(max_tokens, MAX_TOKENS))
-        try:
-            temperature = float(payload.get("temperature", 0.2))
-        except (TypeError, ValueError):
-            self._send_json(400, error_body("temperature must be a number"))
-            return
-        try:
-            top_p = float(payload.get("top_p", 0.9))
-        except (TypeError, ValueError):
-            self._send_json(400, error_body("top_p must be a number"))
-            return
-        stop = payload.get("stop")
-        stop_strings = [stop] if isinstance(stop, str) else (
-            [s for s in stop if isinstance(s, str)] if isinstance(stop, list) else []
-        )
-        streaming = bool(payload.get("stream"))
-        prompt = render_chat(messages, state.engine.chat_template)
-        prompt_ids = state.engine.encode(prompt)
-        completion_id = f"chatcmpl-{int(time.time() * 1000)}"
-        created = int(time.time())
-        with state.gen_lock:
-            if streaming:
-                self._stream(state, completion_id, created, prompt_ids,
-                             max_tokens, temperature, top_p, stop_strings)
-            else:
-                self._complete(state, completion_id, created, prompt_ids,
-                               max_tokens, temperature, top_p, stop_strings)
+        if self.route in ("/v1/chat/completions", "/chat/completions"):
+            self._chat(state)
+        elif self.route in ("/v1/embeddings", "/embeddings"):
+            self._embeddings(state)
+        elif self.route in ("/v1/rerank", "/rerank"):
+            self._rerank(state)
+        else:
+            self._error(404, f"unknown path {self.route}")
 
-    def _generate_text(self, state, prompt_ids, max_tokens, temperature, top_p,
-                       stop_strings, on_token=None):
+    # -- chat ---------------------------------------------------------------
+    def _generate_text(self, state: State, prompt_ids: list[int],
+                       max_tokens: int, sampling: Sampling,
+                       extra_stops: list[str], on_token=None):
+        """Generate, strip think blocks, stop at hallucinated turns/tool
+        calls. Returns (text, finish_reason, generated_token_count)."""
         engine = state.engine
         assert engine is not None
-        active_stops = list(dict.fromkeys([
-            *(s for s in stop_strings if s),
-            *DEFAULT_STOP_STRINGS,
-        ]))
-        generated: list[int] = []
-        emitted = 0
+        stops = list(DEFAULT_STOP_STRINGS) + [s for s in extra_stops if s]
+        decoder = IncrementalDecoder(engine)
         text = ""
-        finished = "length"
+        emitted = 0
+        finish = "length"
+        count = 0
+        think_open = False
         for token in engine.generate_tokens(
-            prompt_ids, max_tokens, temperature, top_p
+            prompt_ids, max_tokens, sampling, draft=state.draft
         ):
-            generated.append(token)
-            new_text = engine.decode(generated)
-            if new_text.lstrip().startswith("<think>"):
-                if "</think>" not in new_text:
-                    if len(generated) >= max_tokens:
-                        break
-                    continue
-                new_text = new_text.split("</think>", 1)[1].lstrip("\r\n")
-            if "</tool_call>" in new_text:
-                cut = new_text.find("</tool_call>") + len("</tool_call>")
-                text = new_text[:cut]
-                if on_token is not None and len(text) > emitted:
+            count += 1
+            delta = decoder.push(token)
+            text += delta
+            if "<think>" in text and "</think>" not in text:
+                think_open = True
+            if think_open and "</think>" in text:
+                text = text.split("</think>", 1)[1].lstrip("\n")
+                think_open = False
+                emitted = 0
+            if think_open:
+                continue
+            cut = None
+            for stop in stops:
+                index = text.find(stop)
+                if index != -1 and (cut is None or index < cut):
+                    cut = index
+            tool_end = text.find("</tool_call>")
+            if tool_end != -1:
+                end = tool_end + len("</tool_call>")
+                if cut is None or end <= cut:
+                    text = text[:end]
+                    finish = "stop"
+                    if on_token and len(text) > emitted:
+                        on_token(text[emitted:])
+                    break
+            if cut is not None:
+                text = text[:cut]
+                finish = "stop"
+                if on_token and len(text) > emitted:
                     on_token(text[emitted:])
-                    emitted = len(text)
-                finished = "stop"
                 break
-            hit_indices = [
-                new_text.find(s) for s in active_stops if s in new_text
-            ]
-            if hit_indices:
-                cut = min(hit_indices)
-                text = new_text[:cut]
-                if on_token is not None and len(text) > emitted:
-                    on_token(text[emitted:])
-                    emitted = len(text)
-                finished = "stop"
+            # Hold back a tail that could still grow into a stop string.
+            safe = len(text)
+            for stop in stops:
+                for keep in range(1, min(len(stop), len(text)) + 1):
+                    if text.endswith(stop[:keep]):
+                        safe = min(safe, len(text) - keep)
+            if on_token and safe > emitted:
+                on_token(text[emitted:safe])
+                emitted = safe
+            if token in getattr(engine, "eos_ids", set()):
+                finish = "stop"
                 break
-            text = new_text
-            if on_token is not None:
-                hold = 0
-                for s in active_stops:
-                    max_k = min(len(s) - 1, len(text) - emitted)
-                    for k in range(max_k, 0, -1):
-                        if text.endswith(s[:k]):
-                            if k > hold:
-                                hold = k
-                            break
-                safe_end = len(text) - hold
-                if safe_end > emitted:
-                    on_token(text[emitted:safe_end])
-                    emitted = safe_end
-            if len(generated) >= max_tokens:
-                break
-        else:
-            finished = "stop"
-        if on_token is not None and len(text) > emitted:
+        if finish == "length" and not think_open:
+            tail = decoder.finish()
+            if tail:
+                text += tail
+        if think_open:
+            text = ""
+        if on_token and finish == "length" and len(text) > emitted:
             on_token(text[emitted:])
-        return text, finished, len(generated)
+        return text, finish, count
 
-    def _complete(self, state, completion_id, created, prompt_ids,
-                  max_tokens, temperature, top_p, stop_strings) -> None:
-        text, finish, n_tokens = self._generate_text(
-            state, prompt_ids, max_tokens, temperature, top_p, stop_strings
+    def _chat(self, state: State) -> None:
+        req = self._read_json()
+        if req is None:
+            return
+        if state.engine is None:
+            self._error(
+                503,
+                state.error
+                or "local model is still loading; retry shortly",
+            )
+            return
+        messages = req.get("messages")
+        if not isinstance(messages, list) or not messages:
+            self._error(400, "messages must be a non-empty array")
+            return
+        max_tokens = req.get("max_tokens") or req.get("max_completion_tokens") or 1024
+        try:
+            max_tokens = max(1, min(int(max_tokens), MAX_OUTPUT_TOKENS))
+        except (TypeError, ValueError):
+            self._error(400, "max_tokens must be an integer")
+            return
+        sampling = Sampling.from_request(state.config, req)
+        stop = req.get("stop") or []
+        if isinstance(stop, str):
+            stop = [stop]
+        prompt = render_chat(messages, state.engine.chat_template)
+        prompt_ids = state.engine.encode(prompt)
+        stream = bool(req.get("stream"))
+        include_usage = bool(
+            (req.get("stream_options") or {}).get("include_usage")
         )
-        self._send_json(200, {
-            "id": completion_id,
-            "object": "chat.completion",
-            "created": created,
-            "model": state.model_id,
-            "choices": [{
-                "index": 0,
-                "message": {"role": "assistant", "content": text},
-                "finish_reason": finish,
-            }],
-            "usage": {
-                "prompt_tokens": len(prompt_ids),
-                "completion_tokens": n_tokens,
-                "total_tokens": len(prompt_ids) + n_tokens,
-            },
-        })
+        with state.gen_lock:
+            if stream:
+                self._chat_stream(
+                    state, prompt_ids, max_tokens, sampling, stop, include_usage
+                )
+            else:
+                try:
+                    text, finish, count = self._generate_text(
+                        state, prompt_ids, max_tokens, sampling, stop
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._error(500, f"generation failed: {exc}")
+                    return
+                self._send_json(200, {
+                    "id": "chatcmpl-local",
+                    "object": "chat.completion",
+                    "model": state.model_id,
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": text},
+                        "finish_reason": finish,
+                    }],
+                    "usage": {
+                        "prompt_tokens": len(prompt_ids),
+                        "completion_tokens": count,
+                        "total_tokens": len(prompt_ids) + count,
+                    },
+                })
 
-    def _stream(self, state, completion_id, created, prompt_ids,
-                max_tokens, temperature, top_p, stop_strings) -> None:
+    def _chat_stream(self, state, prompt_ids, max_tokens, sampling, stop,
+                     include_usage) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "close")
         self.end_headers()
 
-        def send_chunk(delta: dict, finish=None) -> None:
-            chunk = {
-                "id": completion_id,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": state.model_id,
-                "choices": [{
-                    "index": 0,
-                    "delta": delta,
-                    "finish_reason": finish,
-                }],
-            }
+        def send(payload: dict) -> None:
             try:
-                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError) as exc:
                 raise ClientGone from exc
 
-        send_chunk({"role": "assistant", "content": ""})
+        def chunk(delta: dict, finish=None) -> dict:
+            return {
+                "id": "chatcmpl-local",
+                "object": "chat.completion.chunk",
+                "model": state.model_id,
+                "choices": [{
+                    "index": 0, "delta": delta, "finish_reason": finish,
+                }],
+            }
+
         try:
-            _text, finish, n_tokens = self._generate_text(
-                state, prompt_ids, max_tokens, temperature, top_p, stop_strings,
-                on_token=lambda d: send_chunk({"content": d}),
+            send(chunk({"role": "assistant"}))
+            text, finish, count = self._generate_text(
+                state, prompt_ids, max_tokens, sampling, stop,
+                on_token=lambda piece: send(chunk({"content": piece})),
             )
-        except ClientGone:
-            # A cancelled turn must not keep the CPU busy generating tokens
-            # nobody will read.
-            log("client disconnected; stopped generating")
-            return
-        send_chunk({}, finish=finish)
-        # OpenAI sends usage on the final chunk with no choices; without it
-        # clients that track token accounting show nothing for local turns.
-        usage = {
-            "id": completion_id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": state.model_id,
-            "choices": [],
-            "usage": {
-                "prompt_tokens": len(prompt_ids),
-                "completion_tokens": n_tokens,
-                "total_tokens": len(prompt_ids) + n_tokens,
-            },
-        }
-        try:
-            self.wfile.write(f"data: {json.dumps(usage)}\n\n".encode("utf-8"))
+            send(chunk({}, finish=finish))
+            if True:  # usage always reported; clients may ignore it
+                send({
+                    "id": "chatcmpl-local",
+                    "object": "chat.completion.chunk",
+                    "model": state.model_id,
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": len(prompt_ids),
+                        "completion_tokens": count,
+                        "total_tokens": len(prompt_ids) + count,
+                    },
+                })
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except ClientGone:
+            log("client disconnected mid-stream; generation stopped")
+        except Exception as exc:  # noqa: BLE001
+            log(f"streaming generation failed: {exc}")
+
+    # -- embeddings ---------------------------------------------------------
+    def _embeddings(self, state: State) -> None:
+        req = self._read_json()
+        if req is None:
+            return
+        if not state.embedding_id:
+            self._error(
+                503,
+                "no embedding model configured; start the server with "
+                "--embedding-model (termed does this automatically)",
+            )
+            return
+        if state.embeddings is None:
+            self._error(
+                503,
+                state.embedding_error
+                or "embedding model is still loading; retry shortly",
+            )
+            return
+        raw = req.get("input")
+        if isinstance(raw, str):
+            texts = [raw]
+        elif isinstance(raw, list) and raw and all(
+            isinstance(t, str) for t in raw
+        ):
+            texts = raw
+        else:
+            self._error(400, "input must be a string or array of strings")
+            return
+        kind = req.get("input_type") or req.get("kind") or "passage"
+        if kind not in ("query", "passage"):
+            self._error(400, "input_type must be 'query' or 'passage'")
+            return
+        dimensions = req.get("dimensions") or 0
+        try:
+            dimensions = int(dimensions)
+        except (TypeError, ValueError):
+            self._error(400, "dimensions must be an integer")
+            return
+        encoding = req.get("encoding_format") or "float"
+        if encoding not in ("float", "base64", "int8", "binary"):
+            self._error(400, "encoding_format must be float, base64, int8 or binary")
+            return
+        try:
+            matrix = state.embeddings.embed(texts, kind=kind, dimensions=dimensions)
+        except Exception as exc:  # noqa: BLE001
+            self._error(500, f"embedding failed: {exc}")
+            return
+        data = []
+        for index, vector in enumerate(matrix):
+            if encoding == "float":
+                value = [float(v) for v in vector]
+            elif encoding == "base64":
+                value = base64.b64encode(
+                    vector.astype("<f4").tobytes()
+                ).decode("ascii")
+            elif encoding == "int8":
+                quantized = (vector * 127.0).round().clip(-127, 127).astype("int8")
+                value = base64.b64encode(quantized.tobytes()).decode("ascii")
+            else:  # binary: sign bits, 32x smaller than float32
+                packed = state.embeddings.np.packbits(vector > 0)
+                value = base64.b64encode(packed.tobytes()).decode("ascii")
+            data.append({
+                "object": "embedding", "index": index, "embedding": value,
+            })
+        self._send_json(200, {
+            "object": "list",
+            "model": state.embedding_id,
+            "data": data,
+            "usage": {"prompt_tokens": 0, "total_tokens": 0},
+        })
+
+    # -- rerank -------------------------------------------------------------
+    def _rerank(self, state: State) -> None:
+        req = self._read_json()
+        if req is None:
+            return
+        if not state.config.rerank_model:
+            self._error(
+                503,
+                "no rerank model configured; set agent.onnx.rerank_model",
+            )
+            return
+        if state.rerank is None:
+            self._error(
+                503,
+                state.rerank_error or "rerank model is still loading",
+            )
+            return
+        query = req.get("query")
+        documents = req.get("documents")
+        if not isinstance(query, str) or not isinstance(documents, list) or not all(
+            isinstance(d, str) for d in documents
+        ):
+            self._error(400, "query (string) and documents (string array) required")
+            return
+        try:
+            scores = state.rerank.score(query, documents)
+        except Exception as exc:  # noqa: BLE001
+            self._error(500, f"rerank failed: {exc}")
+            return
+        ranked = sorted(
+            ({"index": i, "relevance_score": s} for i, s in enumerate(scores)),
+            key=lambda item: -item["relevance_score"],
+        )
+        top_n = req.get("top_n")
+        if isinstance(top_n, int) and top_n > 0:
+            ranked = ranked[:top_n]
+        self._send_json(200, {
+            "model": state.config.rerank_model,
+            "results": ranked,
+        })
 
 
-def load_model(state: State, model: str, cache_dir: str) -> None:
-    try:
-        model_dir = resolve_model_dir(model, cache_dir)
-        state.engine = OnnxEngine(model_dir)
-    except Exception as exc:  # noqa: BLE001 - reported via /healthz
-        state.error = str(exc)
-        log(f"model load failed: {exc}")
-
-
-def load_embeddings(state: State, model: str, cache_dir: str) -> None:
-    try:
-        model_dir = resolve_model_dir(model, cache_dir)
-        state.embeddings = EmbeddingEngine(model_dir)
-    except Exception as exc:  # noqa: BLE001 - reported via /healthz and /embeddings
-        state.embedding_error = str(exc)
-        log(f"embedding model load failed: {exc}")
-    finally:
-        state.embedding_loading = False
-
-
-def main() -> int:
-    global STATE, MAX_TOKENS
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default=DEFAULT_MODEL,
-                        help="Hugging Face repo id or local model directory")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="termed local ONNX inference server")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--embedding-model", default=DEFAULT_EMBEDDING_MODEL)
+    parser.add_argument("--config-json", default="")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--cache-dir", default=default_cache_dir(),
-                        help="where downloaded models are cached")
-    parser.add_argument("--max-tokens", type=int, default=MAX_OUTPUT_TOKENS,
-                        help="server-side cap for a single completion")
+    parser.add_argument("--cache-dir", default=default_cache_dir())
     parser.add_argument("--prewarm", action="store_true",
-                        help="download the model and exit (no ONNX Runtime needed)")
+                        help="download the chat model and exit")
     parser.add_argument("--prewarm-embeddings", action="store_true",
-                        help="with --prewarm, also fetch the default embedding model")
-    parser.add_argument("--embedding-model", default=None,
-                        help="encoder model for /v1/embeddings "
-                             "(e.g. Xenova/all-MiniLM-L6-v2); omitted = route disabled")
-    args = parser.parse_args()
-    MAX_TOKENS = max(1, min(args.max_tokens, MAX_OUTPUT_TOKENS))
-    if args.prewarm:
-        targets = [args.model]
-        # Prefetching the encoder is opt-in: it is only needed for semantic
-        # search, so a plain `--prewarm` should not pull two models.
-        if args.prewarm_embeddings:
-            targets.append(args.embedding_model or DEFAULT_EMBEDDING_MODEL)
-        for target in targets:
-            try:
-                model_dir = prewarm(target, args.cache_dir)
-            except RuntimeError as exc:
-                log(f"prewarm failed for {target}: {exc}")
-                return 1
-            log(f"model ready in {model_dir}")
-        return 0
-    STATE = State(args.model, args.embedding_model)
+                        help="download the embedding model and exit")
+    args = parser.parse_args(argv)
     try:
-        server = ThreadingHTTPServer((args.host, args.port), Handler)
-    except OSError as exc:
-        log(f"cannot listen on {args.host}:{args.port}: {exc}")
-        log("another server already uses that port; stop it or choose --port")
-        return 1
-    loader = threading.Thread(
-        target=load_model, args=(STATE, args.model, args.cache_dir), daemon=True
+        config = RuntimeConfig.from_json(args.config_json)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.prewarm or args.prewarm_embeddings:
+        try:
+            if args.prewarm:
+                print(prewarm(args.model, args.cache_dir, config))
+            if args.prewarm_embeddings and args.embedding_model:
+                print(prewarm(args.embedding_model, args.cache_dir, config))
+            if config.draft_model:
+                print(prewarm(config.draft_model, args.cache_dir, config))
+            if config.rerank_model:
+                print(prewarm(config.rerank_model, args.cache_dir, config))
+        except Exception as exc:  # noqa: BLE001
+            print(f"prewarm failed: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    global STATE
+    STATE = State(
+        args.model,
+        args.embedding_model or None,
+        config,
+        config_hash(args.config_json),
     )
-    loader.start()
+    STATE.cache_dir = args.cache_dir
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    # Bound port on stdout (matters when --port 0 picks a free one);
+    # termed redirects stdout to its log file, so this is harmless there.
+    print(server.server_address[1], flush=True)
+    log(f"listening on http://{args.host}:{server.server_address[1]} "
+        f"model={args.model} embedding={args.embedding_model}")
+    threading.Thread(
+        target=load_model, args=(STATE, args.model, args.cache_dir), daemon=True
+    ).start()
     if args.embedding_model:
         threading.Thread(
             target=load_embeddings,
             args=(STATE, args.embedding_model, args.cache_dir),
             daemon=True,
         ).start()
-    log(f"listening on http://{args.host}:{args.port}/v1 (model {args.model})")
+    threading.Thread(
+        target=load_draft, args=(STATE, args.cache_dir), daemon=True
+    ).start()
+    threading.Thread(
+        target=load_rerank, args=(STATE, args.cache_dir), daemon=True
+    ).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
-    finally:
-        server.server_close()
     return 0
 
 
