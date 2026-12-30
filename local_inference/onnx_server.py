@@ -78,7 +78,7 @@ except ImportError:  # imported from outside local_inference/: sibling module
         save_prefix_cache,
     )
 
-__version__ = "2.1.2"
+__version__ = "2.1.3"
 DEFAULT_MODEL = "onnx-community/Qwen2.5-Coder-0.5B-Instruct"
 # Small retrieval-grade encoder for /v1/embeddings. ~34 MB quantised, CLS
 # pooling with a query instruction (see EMBEDDING_PRESETS).
@@ -97,6 +97,12 @@ DOWNLOAD_TIMEOUT = 120
 
 class ClientGone(Exception):
     """The client closed the connection mid-stream (for example a cancelled turn)."""
+
+
+#: Seconds of upstream silence after which a streaming chat response
+#: sends an SSE comment keepalive, so the client's per-read stall
+#: timeout (minimum 15s) never aborts a live generation.
+SSE_KEEPALIVE_SECONDS = 5.0
 
 
 class HubError(RuntimeError):
@@ -2580,8 +2586,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError,
+                ConnectionAbortedError):
+            # A client that already went away (e.g. a health probe
+            # that timed out while generation held the GIL) must not
+            # turn a completed server-side response into a traceback.
+            # ConnectionAbortedError is WinError 10053 on Windows and
+            # a sibling of the other two, not a subclass.
+            log("client disconnected before a JSON response completed")
+            self.close_connection = True
 
     def _error(self, status: int, message: str) -> None:
         self._send_json(status, {"error": {"message": message, "type": "server_error"}})
@@ -2849,12 +2866,56 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
 
-        def send(payload: dict) -> None:
+        # Serialize writes: the keepalive thread and the generation
+        # loop both write to wfile, and interleaved partial chunks
+        # would corrupt the SSE framing.
+        send_lock = threading.Lock()
+        last_send = [time.monotonic()]
+
+        def send_text(text: str) -> None:
             try:
-                self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError) as exc:
+                with send_lock:
+                    self.wfile.write(text.encode())
+                    self.wfile.flush()
+                    last_send[0] = time.monotonic()
+            except (BrokenPipeError, ConnectionResetError,
+                    ConnectionAbortedError) as exc:
+                # ConnectionAbortedError is what a vanished client
+                # looks like on Windows (WinError 10053); it is a
+                # sibling of the other two, not a subclass, so it
+                # must be named explicitly.
                 raise ClientGone from exc
+
+        def send(payload: dict) -> None:
+            send_text(f"data: {json.dumps(payload)}\n\n")
+
+        send_done = threading.Event()
+
+        def keepalive() -> None:
+            # Prefill and <think> blocks can stay silent for minutes
+            # on CPU while the model is perfectly alive; SSE comments
+            # keep the client's per-read stall timeout from aborting
+            # a healthy generation. Clients skip ':' lines.
+            while not send_done.wait(SSE_KEEPALIVE_SECONDS):
+                if time.monotonic() - last_send[0] < SSE_KEEPALIVE_SECONDS:
+                    continue
+                try:
+                    with send_lock:
+                        # Re-check under the lock: send_done is set
+                        # just before the final [DONE] write, and a
+                        # comment landing after it would corrupt the
+                        # next response on a keep-alive connection.
+                        if send_done.is_set():
+                            return
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        last_send[0] = time.monotonic()
+                except (OSError, ValueError):
+                    return
+
+        threading.Thread(
+            target=keepalive, daemon=True, name="sse-keepalive"
+        ).start()
 
         def chunk(delta: dict, finish=None) -> dict:
             return {
@@ -2885,12 +2946,13 @@ class Handler(BaseHTTPRequestHandler):
                         "total_tokens": len(prompt_ids) + count,
                     },
                 })
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
+            send_done.set()
+            send_text("data: [DONE]\n\n")
         except ClientGone:
             log("client disconnected mid-stream; generation stopped")
         except Exception as exc:  # noqa: BLE001
             log(f"streaming generation failed: {exc}")
+            send_done.set()
             # Terminate the stream NOW with an SSE error + [DONE]. The
             # response has no Content-Length (chunked SSE on a keep-alive
             # connection), so just returning leaves the client waiting
@@ -2901,12 +2963,13 @@ class Handler(BaseHTTPRequestHandler):
                     "message": f"generation failed: {exc}",
                     "type": "server_error",
                 }})
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, ClientGone):
+                send_text("data: [DONE]\n\n")
+            except (BrokenPipeError, ConnectionResetError,
+                    ConnectionAbortedError, ClientGone):
                 pass
             self.close_connection = True
         finally:
+            send_done.set()
             state.end_generation()
 
     # -- embeddings / rerank (shared with shared memory) -------------------

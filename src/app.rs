@@ -737,7 +737,7 @@ impl App {
             scene_cursor: None,
             world_yaw: 0.0,
             world_pitch: 0.12,
-            world_dist: 15.0,
+            world_dist: 10.5,
             plugins: PluginHost::new(root.clone()),
             show_agent: false,
             toolbar_page: 0,
@@ -6341,7 +6341,7 @@ impl App {
     fn world_orbit(&mut self, dyaw: f32, dpitch: f32, zoom: f32) {
         self.world_yaw += dyaw;
         self.world_pitch = (self.world_pitch + dpitch).clamp(-0.45, 0.95);
-        self.world_dist = (self.world_dist * zoom).clamp(6.0, 30.0);
+        self.world_dist = (self.world_dist * zoom).clamp(5.0, 30.0);
         if let Some(t) = self.layout.scene_reticle.clone() {
             self.scene_describe_cursor(&t);
         }
