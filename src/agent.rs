@@ -344,6 +344,29 @@ pub struct Agent {
     pub faces: crate::avant::faces::Troupe,
 }
 
+/// One-line, ~40-byte trace of a tool call for history replay:
+/// enough for a resumed or external agent to know what ran and
+/// whether it worked, at a fraction of the result payload.
+fn tool_marker(t: &ToolCard) -> String {
+    let mark = match t.status {
+        ToolStatus::Done => "✓",
+        ToolStatus::Failed => "✗",
+        ToolStatus::Pending | ToolStatus::Running => "…",
+    };
+    let target = t
+        .locations
+        .first()
+        .map(|(p, _)| p.display().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| t.title.clone());
+    let mut chars: Vec<char> = target.chars().collect();
+    if chars.len() > 48 {
+        chars.drain(..chars.len() - 48);
+    }
+    let target: String = chars.into_iter().collect();
+    format!("[tool {} {} {}]", t.kind, target, mark)
+}
+
 impl Agent {
     pub fn new(cwd: PathBuf) -> Self {
         let available = detect_agents();
@@ -699,6 +722,33 @@ impl Agent {
                     } else {
                         text.clone()
                     };
+                    // Compact tool-outcome trace: a resumed/external
+                    // agent keeps awareness of what ran (and whether
+                    // it worked) for ~40 bytes per call instead of
+                    // the full payloads. Capped so long tool runs
+                    // stay one short line.
+                    let mut markers: Vec<String> = slice[idx + 1..]
+                        .iter()
+                        .take_while(|e| matches!(e, Entry::Tool(_)))
+                        .take(8)
+                        .map(|e| match e {
+                            Entry::Tool(t) => tool_marker(t),
+                            _ => String::new(),
+                        })
+                        .collect();
+                    let extra_tools = slice[idx + 1..]
+                        .iter()
+                        .take_while(|e| matches!(e, Entry::Tool(_)))
+                        .count()
+                        .saturating_sub(markers.len());
+                    if extra_tools > 0 {
+                        markers.push(format!("…+{extra_tools} more"));
+                    }
+                    let content = if markers.is_empty() {
+                        content
+                    } else {
+                        format!("{content}\n{}", markers.join(" "))
+                    };
                     out.push(json!({ "role": "assistant", "content": content }));
                 }
                 _ => {}
@@ -774,6 +824,10 @@ impl Agent {
                 self.sent_instructions = Some(instructions);
             }
             if self.session_id.is_none() && !prior_history.is_empty() {
+                // Cap the replay: an interrupted long session must not
+                // resend its entire past at full price every resume.
+                let prior_history =
+                    crate::ai::compact_messages(&prior_history, 192 * 1024, 0);
                 let mut transcript = String::new();
                 for m in &prior_history {
                     let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
@@ -1870,5 +1924,26 @@ mod tests {
         assert_eq!(slice_lines("a\nb\nc\n", Some(2), Some(1)), "b\n");
         assert_eq!(slice_lines("a\nb\nc", Some(2), None), "b\nc");
         assert_eq!(slice_lines("a\nb", None, None), "a\nb");
+    }
+
+    #[test]
+    fn tool_marker_is_one_short_line() {
+        let card = ToolCard {
+            id: "1".into(),
+            title: "Edit src/deep/path/to/file.rs".into(),
+            kind: "edit".into(),
+            status: ToolStatus::Done,
+            locations: vec![(
+                std::path::PathBuf::from("/home/user/proj/src/deep/path/to/file.rs"),
+                Some(3),
+            )],
+            diffs: vec![],
+            text: None,
+        };
+        let m = tool_marker(&card);
+        assert!(m.starts_with("[tool edit "), "{m}");
+        assert!(m.ends_with("✓]"), "{m}");
+        assert!(m.len() < 80, "{m} len {}", m.len());
+        assert!(!m.contains('\n'), "{m}");
     }
 }

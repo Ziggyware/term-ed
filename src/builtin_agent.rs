@@ -243,19 +243,25 @@ fn tools_schema(options: &AgentConfig) -> Value {
         f(
             "list_files",
             "List files in a directory of the project (recursive, respects .gitignore). Always use this instead of shell `ls` or `find`.",
-            json!({"path":{"type":"string","description":"Directory relative to the project root; default '.'"}}),
+            json!({"path":{"type":"string","description":"Directory relative to the project root; default '.'"},"extension":{"type":"string","description":"Optional file extension filter, e.g. 'rs' (no dot)"}}),
             &[],
         ),
         f(
             "read_file",
             "Read a text file from disk. Optionally a line range (1-based, inclusive). Always use this instead of shell `cat`/`head`/`tail`, and always read a file before calling edit_file.",
-            json!({"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}}),
+            json!({"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"outline":{"type":"boolean","description":"Return only declaration lines (symbol map) instead of file contents"}}),
             &["path"],
         ),
         f(
+            "read_files",
+            "Read several text files in one call (up to 8 paths), each under its own === path === header, sharing one 60k character budget. Prefer this over repeated read_file calls when you need whole small files for comparison or planning; use read_file with line ranges for large files.",
+            json!({"paths":{"type":"array","items":{"type":"string"}},"start_line":{"type":"integer"},"end_line":{"type":"integer"}}),
+            &["paths"],
+        ),
+        f(
             "search",
-            "Search file contents with a regular expression. Returns file:line: text. Always use this instead of shell `grep` or `rg`.",
-            json!({"pattern":{"type":"string"},"path":{"type":"string","description":"Directory to search; default '.'"}}),
+            "Search file contents with a regular expression. Returns file:line: text. Set count_only for per-file hit counts when scoping a large search. Always use this instead of shell `grep` or `rg`.",
+            json!({"pattern":{"type":"string"},"path":{"type":"string","description":"Directory to search; default '.'"},"count_only":{"type":"boolean","description":"Return per-file match counts instead of matching lines"}}),
             &["pattern"],
         ),
         f(
@@ -403,17 +409,155 @@ fn tools_schema(options: &AgentConfig) -> Value {
             || options.commands == CommandPolicy::Deny
                 && matches!(name, "run_command" | "run_code"))
     });
-    tools.extend(crate::tool_bridge::tools(options).into_iter().map(|t| {
+    let mut host_tools = crate::tool_bridge::tools(options);
+    host_tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools.extend(host_tools.into_iter().map(|t| {
         json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.input_schema}})
     }));
     json!(tools)
 }
 
-fn compact_history(history: &mut Vec<Value>, system_bytes: usize) {
-    const BUDGET: usize = 320 * 1024;
+/// History byte budget derived from the configured model limits:
+/// the configured context length (≈4 bytes/token, generous for
+/// code) caps the ceiling, and the output reserve is subtracted so
+/// prompt+reply fits the model's window. Floored so a tiny
+/// configured window still leaves a usable conversation.
+fn history_budget(options: &AgentConfig) -> usize {
+    let mut budget = 320 * 1024usize;
+    if options.onnx.context_length > 0 {
+        let by_context = options.onnx.context_length.saturating_mul(4);
+        budget = budget.min(by_context.max(48 * 1024));
+    }
+    if options.max_output_tokens > 0 {
+        let reserve = options.max_output_tokens.saturating_mul(4);
+        budget = budget.saturating_sub(reserve).max(48 * 1024);
+    }
+    budget
+}
+
+fn compact_history(history: &mut Vec<Value>, system_bytes: usize, options: &AgentConfig) {
     // Role-aware compaction protects the current goal and the latest
     // assistant/tool exchange, and removes older exchanges as complete units.
-    *history = crate::ai::compact_messages(history, BUDGET, system_bytes);
+    *history = crate::ai::compact_messages(history, history_budget(options), system_bytes);
+}
+
+/// Best-effort salvage of malformed tool-call arguments from small
+/// local models: unwrap a one-object array, strip code fences, and
+/// drop trailing commas. Returns the parsed object only when a
+/// repair produces valid JSON — semantics are never invented.
+fn repair_tool_args(raw: &str) -> Option<Value> {
+    fn try_parse(text: &str) -> Option<Value> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        match v {
+            Value::Array(items) if items.len() == 1 => {
+                let only = items.into_iter().next()?;
+                only.is_object().then_some(only)
+            }
+            other if other.is_object() => Some(other),
+            _ => None,
+        }
+    }
+    let trimmed = raw.trim();
+    if let Some(v) = try_parse(trimmed) {
+        return Some(v);
+    }
+    let unfenced = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .map(|r| r.strip_suffix("```").unwrap_or(r).trim())
+        .unwrap_or(trimmed);
+    if let Some(v) = try_parse(unfenced) {
+        return Some(v);
+    }
+    let chars: Vec<char> = unfenced.chars().collect();
+    let mut repaired = String::with_capacity(unfenced.len());
+    for (i, c) in chars.iter().enumerate() {
+        if *c == ',' {
+            let next = chars[i + 1..].iter().find(|ch| !ch.is_whitespace());
+            if matches!(next, Some('}') | Some(']')) {
+                continue;
+            }
+        }
+        repaired.push(*c);
+    }
+    try_parse(&repaired)
+}
+
+/// Compact symbol map of a source file: declaration lines only,
+/// so a large file can be navigated for a fraction of its cost.
+fn outline_lines(text: &str) -> String {
+    const PREFIXES: [&str; 16] = [
+        "pub fn ",
+        "pub async fn ",
+        "pub(crate) fn ",
+        "fn ",
+        "async fn ",
+        "struct ",
+        "pub struct ",
+        "enum ",
+        "pub enum ",
+        "trait ",
+        "impl ",
+        "class ",
+        "def ",
+        "func ",
+        "function ",
+        "const ",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let t = line.trim_start();
+        if PREFIXES.iter().any(|p| t.starts_with(p)) {
+            let shown: String = t.chars().take(120).collect();
+            out.push(format!("{}: {shown}", n + 1));
+            if out.len() >= 300 {
+                out.push("… (outline truncated; read a line range)".into());
+                break;
+            }
+        }
+    }
+    if out.is_empty() {
+        "(no declarations found)".to_string()
+    } else {
+        out.join("\n")
+    }
+}
+
+/// Replace the unique run of lines equal to `old` modulo trailing
+/// whitespace, preserving the file's line-ending style. Returns
+/// None when the run is absent or ambiguous, so callers fail closed.
+fn fuzzy_replace_once(text: &str, old: &str, new: &str, crlf: bool) -> Option<String> {
+    let old_lines: Vec<&str> = old.lines().collect();
+    if old_lines.is_empty() {
+        return None;
+    }
+    let file_lines: Vec<&str> = text.lines().collect();
+    let mut found: Option<usize> = None;
+    if file_lines.len() >= old_lines.len() {
+        for start in 0..=(file_lines.len() - old_lines.len()) {
+            let matches = old_lines
+                .iter()
+                .zip(&file_lines[start..start + old_lines.len()])
+                .all(|(o, f)| o.trim_end() == f.trim_end());
+            if matches {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(start);
+            }
+        }
+    }
+    let start = found?;
+    let eol = if crlf { "\r\n" } else { "\n" };
+    let mut out: Vec<&str> = Vec::with_capacity(file_lines.len() + new.lines().count());
+    out.extend_from_slice(&file_lines[..start]);
+    out.extend(new.lines());
+    out.extend_from_slice(&file_lines[start + old_lines.len()..]);
+    let mut joined = out.join(eol);
+    if text.ends_with('\n') {
+        joined.push_str(eol);
+    }
+    Some(joined)
 }
 
 
@@ -1049,6 +1193,17 @@ impl Worker {
         if self.options.generated_tools {
             schemas.extend(self.dynamic_tools.iter().cloned());
         }
+        schemas.sort_by(|a, b| {
+            let an = a
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let bn = b
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            an.cmp(bn)
+        });
         let schema = Arc::new(schemas);
         self.tools_schema_cache = Some((key, schema.clone()));
         schema
@@ -1724,7 +1879,7 @@ impl Worker {
             self.history.push(json!({"role":"user","content":"Your step budget is exhausted and tools are now unavailable. Using only the evidence already gathered above, give your final answer now. State explicitly what you could not inspect or verify."}));
         }
         let system = self.system_prompt();
-        compact_history(&mut self.history, system.len());
+        compact_history(&mut self.history, system.len(), &self.options);
         let schemas = self.cached_tools_schema();
         // On-device models are slow and do not need provider extensions;
         // keep the stream plain and the answer short enough to arrive.
@@ -2125,8 +2280,12 @@ impl Worker {
             if self.cancel.load(Ordering::SeqCst) {
                 return Err(Step::Cancelled);
             }
-            results[i] = Some(match serde_json::from_str::<Value>(arguments) {
-                Ok(args) if args.is_object() => {
+            let parsed = serde_json::from_str::<Value>(arguments)
+                .ok()
+                .filter(|v| v.is_object())
+                .or_else(|| repair_tool_args(arguments));
+            results[i] = Some(match parsed {
+                Some(args) => {
                     if concurrent && name == "delegate_task" {
                         pending.insert(self.host_send(id, name, &args), (i, id.clone(), name.clone()));
                         continue;
@@ -2386,9 +2545,15 @@ impl Worker {
             return "Error: commands are disabled by agent settings; inspect files directly instead.".into();
         }
         let r = match name {
-            "list_files" => self.list_files(id, &s("path")),
+            "list_files" => self.list_files(id, &s("path"), &s("extension")),
             "read_file" => self.read_file(id, &s("path"), a),
-            "search" => self.search(id, &s("pattern"), &s("path")),
+            "read_files" => self.read_files(id, a),
+            "search" => self.search(
+                id,
+                &s("pattern"),
+                &s("path"),
+                a.get("count_only").and_then(Value::as_bool).unwrap_or(false),
+            ),
             "edit_file" => self.edit_file(id, &s("path"), &s("old_text"), &s("new_text")),
             "write_file" => self.write_file(id, &s("path"), &s("content")),
             "append_file" => self.append_file(id, &s("path"), &s("content")),
@@ -2548,7 +2713,7 @@ impl Worker {
         Ok(text)
     }
 
-    fn list_files(&self, id: &str, path: &str) -> Result<String, String> {
+    fn list_files(&self, id: &str, path: &str, extension: &str) -> Result<String, String> {
         let dir = self.resolve_read(if path.is_empty() { "." } else { path })?;
         self.tool_start(
             id,
@@ -2562,9 +2727,12 @@ impl Worker {
             .build()
             .flatten()
         {
+            let ext_ok = extension.is_empty()
+                || e.path().extension().and_then(|x| x.to_str()) == Some(extension);
             if e.file_name() == ".git"
                 || !e.file_type().is_some_and(|t| t.is_file())
                 || crate::credentials::is_private_path(e.path())
+                || !ext_ok
             {
                 continue;
             }
@@ -2601,6 +2769,11 @@ impl Worker {
             );
         }
         let (_, text) = read_text(&p)?;
+        if a.get("outline").and_then(Value::as_bool).unwrap_or(false) {
+            let out = outline_lines(&text);
+            self.tool_end(id, true, vec![]);
+            return Ok(out);
+        }
         let start = a
             .get("start_line")
             .and_then(Value::as_u64)
@@ -2609,12 +2782,10 @@ impl Worker {
             .get("end_line")
             .and_then(Value::as_u64)
             .map(|n| n as usize);
-        // Stream the requested window straight into one pre-sized buffer
-        // instead of collecting a &str for every line in the file. The
-        // selection matches the old slice semantics: 1-based inclusive
-        // lines, clamped to the file, empty when end < start. Output is
-        // truncated at 60k below, so the buffer never needs to grow past
-        // that plus one line.
+        // Collect the requested window (the file is at most 2 MiB),
+        // then elide head+tail if it exceeds the 60k budget: the end
+        // of a file (exports, main, tests) matters as often as the
+        // start, and a head-only cut silently discards it.
         let start_idx = start.unwrap_or(1).saturating_sub(1);
         let take = end
             .map(|e| e.saturating_sub(start_idx))
@@ -2632,22 +2803,135 @@ impl Worker {
             }
         }
         if body.len() > 60_000 {
-            let mut end = 60_000;
-            while !body.is_char_boundary(end) {
-                end -= 1;
-            }
-            body.truncate(end);
-            body.push_str("\n… (truncated; read a line range)");
+            body = crate::ai::elide_middle(&body, 60_000);
+            body.push_str(
+                "\n(read_file with outline:true lists symbols; start_line/end_line select a window)",
+            );
         }
         self.tool_end(id, true, vec![]);
         Ok(body)
     }
 
-    fn search(&self, id: &str, pattern: &str, path: &str) -> Result<String, String> {
-        let re = regex::Regex::new(pattern).map_err(|e| format!("bad pattern: {e}"))?;
+    /// Batch read: several files in one tool call under one shared
+    /// character budget, so planning over related files costs one
+    /// round-trip instead of one per file. Per-file errors are
+    /// reported inline and never fail the batch.
+    fn read_files(&self, id: &str, a: &Value) -> Result<String, String> {
+        let paths: Vec<String> = a
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .take(8)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if paths.is_empty() {
+            return Err("read_files requires a non-empty paths array".into());
+        }
+        self.tool_start(
+            id,
+            &format!("Read {} files", paths.len()),
+            "read",
+            None,
+        );
+        let start = a
+            .get("start_line")
+            .and_then(Value::as_u64)
+            .map(|n| n.max(1) as usize);
+        let end = a.get("end_line").and_then(Value::as_u64).map(|n| n as usize);
+        let mut budget = 60_000usize;
+        let mut sections: Vec<String> = Vec::new();
+        let mut ok = 0usize;
+        for path in &paths {
+            let (section, is_error) = match self.resolve_read(path).and_then(|p| {
+                let meta = std::fs::metadata(&p)
+                    .map_err(|e| format!("cannot read {path}: {e}"))?;
+                if meta.is_dir() {
+                    return Err(format!("{path} is a directory; use list_files"));
+                }
+                if meta.len() > 2 * 1024 * 1024 {
+                    return Err(format!(
+                        "{path} exceeds 2 MiB; use read_file with a line range"
+                    ));
+                }
+                let (_, text) = read_text(&p)?;
+                let skip = start.unwrap_or(1).saturating_sub(1);
+                let take = end
+                    .map(|e| e.saturating_sub(skip))
+                    .unwrap_or(usize::MAX);
+                let body: String = text
+                    .lines()
+                    .skip(skip)
+                    .take(take)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok(format!("=== {} ===\n{body}", self.rel(&p)))
+            }) {
+                Ok(s) => {
+                    ok += 1;
+                    (s, false)
+                }
+                Err(e) => (format!("=== {path} ===\n[error: {e}]"), true),
+            };
+            if is_error {
+                sections.push(section);
+            } else if section.len() > budget {
+                if budget >= 256 {
+                    sections.push(crate::ai::elide_middle(&section, budget));
+                    budget = 0;
+                } else {
+                    sections.push(format!(
+                        "=== {path} ===\n[skipped: shared 60k read budget exhausted; use read_file with a line range]"
+                    ));
+                }
+            } else {
+                budget -= section.len();
+                sections.push(section);
+            }
+        }
+        self.tool_end(
+            id,
+            true,
+            vec![Self::text_block(&format!(
+                "{ok} of {} files read",
+                paths.len()
+            ))],
+        );
+        Ok(sections.join("\n\n"))
+    }
+
+    fn search(
+        &self,
+        id: &str,
+        pattern: &str,
+        path: &str,
+        count_only: bool,
+    ) -> Result<String, String> {
+        // Literal fast path: a pattern with no regex metacharacters is
+        // a plain substring search — no regex compilation, cheaper scans.
+        let literal = !pattern.chars().any(|c| {
+            matches!(
+                c,
+                '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}'
+                    | '|'
+            )
+        });
+        let re = if literal {
+            None
+        } else {
+            Some(regex::Regex::new(pattern).map_err(|e| format!("bad pattern: {e}"))?)
+        };
+        let hit = |line: &str| match &re {
+            Some(re) => re.is_match(line),
+            None => line.contains(pattern),
+        };
         let dir = self.resolve_read(if path.is_empty() { "." } else { path })?;
         self.tool_start(id, &format!("Search \"{pattern}\""), "search", None);
         let mut hits = Vec::new();
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         'files: for e in ignore::WalkBuilder::new(&dir).build().flatten() {
             if !e.file_type().is_some_and(|t| t.is_file())
                 || crate::credentials::is_private_path(e.path())
@@ -2660,15 +2944,43 @@ impl Worker {
             let Ok((_, text)) = read_text(e.path()) else {
                 continue;
             };
+            let rel = self.rel(e.path());
             for (n, line) in text.lines().enumerate() {
-                if re.is_match(line) {
-                    let l: String = line.trim().chars().take(200).collect();
-                    hits.push(format!("{}:{}: {l}", self.rel(e.path()), n + 1));
-                    if hits.len() >= 100 {
-                        break 'files;
+                if hit(line) {
+                    if count_only {
+                        *counts.entry(rel.clone()).or_insert(0) += 1;
+                    } else {
+                        let l: String = line.trim().chars().take(200).collect();
+                        hits.push(format!("{}:{}: {l}", rel, n + 1));
+                        if hits.len() >= 100 {
+                            break 'files;
+                        }
                     }
                 }
             }
+            if count_only && counts.len() >= 200 {
+                break;
+            }
+        }
+        if count_only {
+            let mut rows: Vec<(usize, String)> =
+                counts.into_iter().map(|(p, c)| (c, p)).collect();
+            rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            let total: usize = rows.iter().map(|(c, _)| *c).sum();
+            let files = rows.len();
+            self.tool_end(
+                id,
+                true,
+                vec![Self::text_block(&format!("{total} matches in {files} files"))],
+            );
+            if rows.is_empty() {
+                return Ok("No matches.".into());
+            }
+            return Ok(rows
+                .into_iter()
+                .map(|(c, p)| format!("{p}: {c}"))
+                .collect::<Vec<_>>()
+                .join("\n"));
         }
         self.tool_end(
             id,
@@ -3149,12 +3461,26 @@ impl Worker {
         } else {
             text.matches(old_n.as_str()).count()
         };
-        if count != 1 {
+        let updated = if count == 1 {
+            text.replacen(old_n.as_str(), &new_n, 1)
+        } else if count == 0 {
+            // Whitespace-tolerant fallback: models often reproduce
+            // indentation imperfectly. Accept only a unique line
+            // sequence equal modulo trailing whitespace; absent or
+            // ambiguous still fails closed with the same guidance.
+            match fuzzy_replace_once(&text, old, new, crlf) {
+                Some(u) => u,
+                None => {
+                    return Err(format!(
+                        "old_text matched 0 times in {rel}; it must match exactly once (copy it exactly from read_file and add more context)"
+                    ));
+                }
+            }
+        } else {
             return Err(format!(
                 "old_text matched {count} times in {rel}; it must match exactly once (copy it exactly from read_file and add more context)"
             ));
-        }
-        let updated = text.replacen(old_n.as_str(), &new_n, 1);
+        };
         std::fs::write(
             &p,
             crate::text_encoding::encode(encoding, &updated),
@@ -3494,13 +3820,23 @@ impl Worker {
         let take = |reader: Option<Box<dyn std::io::Read + Send>>| {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
-                let mut tail = Vec::new();
+                // Keep head and tail: early diagnostics (the first
+                // error line, a compiler's first failure) matter as
+                // much as the final summary a tail-only buffer keeps.
+                let mut head: Vec<u8> = Vec::new();
+                let mut tail: Vec<u8> = Vec::new();
+                let mut total = 0usize;
                 if let Some(mut reader) = reader {
                     let mut chunk = [0u8; 4096];
                     loop {
                         match reader.read(&mut chunk) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
+                                total += n;
+                                if head.len() < 2000 {
+                                    let want = (2000 - head.len()).min(n);
+                                    head.extend_from_slice(&chunk[..want]);
+                                }
                                 tail.extend_from_slice(&chunk[..n]);
                                 if tail.len() > 8000 {
                                     tail.drain(..tail.len() - 8000);
@@ -3509,7 +3845,18 @@ impl Worker {
                         }
                     }
                 }
-                let _ = tx.send(String::from_utf8_lossy(&tail).into_owned());
+                let text = if total > 8000 {
+                    let tail_start = tail.len().saturating_sub(6000);
+                    format!(
+                        "{}\n… [{} bytes omitted] …\n{}",
+                        String::from_utf8_lossy(&head),
+                        total.saturating_sub(8000),
+                        String::from_utf8_lossy(&tail[tail_start..])
+                    )
+                } else {
+                    String::from_utf8_lossy(&tail).into_owned()
+                };
+                let _ = tx.send(text);
             });
             rx
         };
@@ -3547,13 +3894,7 @@ impl Worker {
                 .recv_timeout(Duration::from_millis(500))
                 .unwrap_or_else(|_| "[stderr pipe still held open by an escaped process]".into()),
         );
-        if out.len() > 8000 {
-            let mut start = out.len() - 8000;
-            while !out.is_char_boundary(start) {
-                start += 1;
-            }
-            out = format!("…{}", &out[start..]);
-        }
+        let mut out = crate::ai::elide_middle(&out, 8000);
         let code_status = match status {
             Some(s) => format!("exit code {}", s.code().unwrap_or(-1)),
             None => "stopped (timeout or cancelled)".into(),
@@ -3672,13 +4013,23 @@ impl Worker {
         let take = |reader: Option<Box<dyn std::io::Read + Send>>| {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
-                let mut tail = Vec::new();
+                // Keep head and tail: early diagnostics (the first
+                // error line, a compiler's first failure) matter as
+                // much as the final summary a tail-only buffer keeps.
+                let mut head: Vec<u8> = Vec::new();
+                let mut tail: Vec<u8> = Vec::new();
+                let mut total = 0usize;
                 if let Some(mut reader) = reader {
                     let mut chunk = [0u8; 4096];
                     loop {
                         match reader.read(&mut chunk) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
+                                total += n;
+                                if head.len() < 2000 {
+                                    let want = (2000 - head.len()).min(n);
+                                    head.extend_from_slice(&chunk[..want]);
+                                }
                                 tail.extend_from_slice(&chunk[..n]);
                                 if tail.len() > 8000 {
                                     tail.drain(..tail.len() - 8000);
@@ -3687,7 +4038,18 @@ impl Worker {
                         }
                     }
                 }
-                let _ = tx.send(String::from_utf8_lossy(&tail).into_owned());
+                let text = if total > 8000 {
+                    let tail_start = tail.len().saturating_sub(6000);
+                    format!(
+                        "{}\n… [{} bytes omitted] …\n{}",
+                        String::from_utf8_lossy(&head),
+                        total.saturating_sub(8000),
+                        String::from_utf8_lossy(&tail[tail_start..])
+                    )
+                } else {
+                    String::from_utf8_lossy(&tail).into_owned()
+                };
+                let _ = tx.send(text);
             });
             rx
         };
@@ -3723,13 +4085,7 @@ impl Worker {
                 .recv_timeout(Duration::from_millis(500))
                 .unwrap_or_else(|_| "[stderr pipe still held open by an escaped process]".into()),
         );
-        if out.len() > 8000 {
-            let mut start = out.len() - 8000;
-            while !out.is_char_boundary(start) {
-                start += 1;
-            }
-            out = format!("…{}", &out[start..]);
-        }
+        let mut out = crate::ai::elide_middle(&out, 8000);
         // A WSL relay error means the shell was a launcher stub (bash.exe /
         // wsl.exe in the Windows system directory), not a real shell.
         if out.contains("CreateProcessCommon") {
@@ -4414,7 +4770,7 @@ mod stream_tests {
             json!({"role":"assistant","tool_calls":[{"id":"new"}]}),
             json!({"role":"tool","tool_call_id":"new","content":"fresh evidence"}),
         ];
-        compact_history(&mut history, 1000);
+        compact_history(&mut history, 1000, &AgentConfig::default());
         assert_eq!(history.len(), 3);
         assert!(
             history[0]["content"]
@@ -4661,5 +5017,63 @@ mod ai_tool_tests {
         assert_eq!(replay, applied);
         assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), "two");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repair_tool_args_salvages_common_malformations() {
+        // Trailing comma.
+        let v = repair_tool_args("{\"path\": \"a.rs\",}").unwrap();
+        assert_eq!(v["path"], "a.rs");
+        // Code fence.
+        let v = repair_tool_args("```json\n{\"a\": 1}\n```").unwrap();
+        assert_eq!(v["a"], 1);
+        // One-object array unwrap.
+        let v = repair_tool_args("[{\"a\": 2}]").unwrap();
+        assert_eq!(v["a"], 2);
+        // Valid input untouched.
+        let v = repair_tool_args("{\"a\": 3}").unwrap();
+        assert_eq!(v["a"], 3);
+        // Garbage stays rejected.
+        assert!(repair_tool_args("not json at all").is_none());
+        assert!(repair_tool_args("[1, 2]").is_none());
+    }
+
+    #[test]
+    fn fuzzy_replace_once_matches_unique_whitespace_variant() {
+        let text = "fn a() {\n    let x = 1;\n}\n";
+        let out = fuzzy_replace_once(text, "fn a() {\n    let x = 1;   \n}", "fn a() {\n    let x = 2;\n}", false)
+            .unwrap();
+        assert!(out.contains("let x = 2"), "{out}");
+        // Absent -> None (fail closed).
+        assert!(fuzzy_replace_once(text, "nope", "x", false).is_none());
+        // Ambiguous (two identical runs) -> None.
+        let dup = "one\none\n";
+        assert!(fuzzy_replace_once(dup, "one", "uno", false).is_none());
+        // CRLF preserved.
+        let crlf_text = "a\r\nb\r\n";
+        let out = fuzzy_replace_once(crlf_text, "b", "c", true).unwrap();
+        assert_eq!(out, "a\r\nc\r\n");
+    }
+
+    #[test]
+    fn outline_lists_declarations_only() {
+        let text = "fn main() {\n    let x = 1; // fn fake in comment is indented code, still starts trimmed fn? no: let\n}\nstruct Thing {\n    field: u8,\n}\n";
+        let out = outline_lines(text);
+        assert!(out.contains("1: fn main() {"), "{out}");
+        assert!(out.contains("4: struct Thing {"), "{out}");
+        assert!(!out.contains("let x"), "{out}");
+    }
+
+    #[test]
+    fn history_budget_respects_configured_context() {
+        let mut opts = AgentConfig::default();
+        // Default config: the historical 320 KiB ceiling (minus any
+        // default output reserve, floored well above zero).
+        let base = history_budget(&opts);
+        assert!(base >= 48 * 1024 && base <= 320 * 1024, "{base}");
+        opts.onnx.context_length = 8192;
+        let small = history_budget(&opts);
+        assert!(small < base, "{small} !< {base}");
+        assert!(small >= 48 * 1024, "{small}");
     }
 }

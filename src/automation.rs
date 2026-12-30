@@ -1520,7 +1520,7 @@ impl App {
             self.automation.overwatch.update(id, status, Some(&reason));
             let result = if status == TaskStatus::Completed {
                 Ok(
-                    json!({"task_id":id,"parent_id":task.brief.parent_id,"depth":task.brief.depth,"status":"completed","agent":task.name,"objective":task.brief.objective,"output":crate::supervision::excerpt(&output,24_000),"model":task.agent.model,"note":"Worker conclusions are claims, not verification. Check evidence and tool results; partial edits, if any, remain undoable."}),
+                    json!({"task_id":id,"parent_id":task.brief.parent_id,"depth":task.brief.depth,"status":"completed","agent":task.name,"objective":task.brief.objective,"output":crate::ai::elide_middle(&output,24_000),"model":task.agent.model,"note":"Worker conclusions are claims, not verification. Check evidence and tool results; partial edits, if any, remain undoable."}),
                 )
             } else {
                 Err(format!("Task #{id} {}: {reason}", task.name))
