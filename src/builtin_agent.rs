@@ -741,6 +741,14 @@ struct Worker {
     /// ModelResponse::salvage_write); reset when a turn starts and capped
     /// so a model that keeps overrunning cannot loop forever.
     salvage_count: u32,
+    /// Identical read-only tool calls (name + arguments) already executed
+    /// this turn, with their result. A flaky provider/router that keeps
+    /// interrupting streams can make the model re-issue the same
+    /// read_file/list_files forever; repeats are answered from here with
+    /// an explicit note instead of re-executing, and a hard repeat cap
+    /// ends the turn (see the tool loop in `step`). Cleared on any
+    /// non-read tool call (the workspace may have changed) and per turn.
+    recent_reads: HashMap<String, (u32, String)>,
     /// Shared "Always allow" grant for command execution. The handle is
     /// shared across the delegation tree (see adopt_always_allow): a grant
     /// given to one worker is honored by workers spawned afterwards,
@@ -809,6 +817,7 @@ impl Worker {
             next_tool_id: 0,
             used_tool_ids: HashSet::new(),
             salvage_count: 0,
+            recent_reads: HashMap::new(),
             always_allow_commands: Arc::new(AtomicBool::new(false)),
             policy,
             model_selector,
@@ -1547,7 +1556,16 @@ impl Worker {
         // Bounded length-stop recovery: one retry per step, reset on any
         // successful step (see the Step::Failed arm below).
         let mut length_retries = 0u32;
+        // Total custom-provider failures this turn (interrupted streams,
+        // resets, 429/5xx). Deliberately NOT reset by a successful step:
+        // a router alternating one good read step with one interrupted
+        // stream otherwise replenishes the failover budget and the
+        // circuit breaker forever, and the model re-issues the same
+        // read_file/list_files calls in an unbounded loop (max_steps is
+        // far too large to be the bound). Capped in the failure arm.
+        let mut provider_failures = 0u32;
         self.salvage_count = 0;
+        self.recent_reads.clear();
         loop {
             if self.cancel.load(Ordering::SeqCst) {
                 return "cancelled";
@@ -1656,14 +1674,32 @@ impl Worker {
                 }
                 // A reset before any response is transport noise, not a busy
                 // model: retry the same model on a fresh connection first.
-                Err(Step::Failed(_, None)) if resets < 2 => {
+                Err(Step::Failed(_, None)) if resets < 2 && provider_failures <= 8 => {
                     resets += 1;
+                    provider_failures += 1;
                     if !self.backoff(Duration::from_millis(400 << resets)) {
                         return "cancelled";
                     }
                 }
                 Err(Step::Failed(msg, status)) => {
                     resets = 0;
+                    // Hard per-turn bound on provider failures (see
+                    // provider_failures above): fail once, clearly, with
+                    // the real last error instead of looping through
+                    // models re-issuing the same tool calls.
+                    if self.local.is_none() && !self.options.uses_local() {
+                        provider_failures += 1;
+                        if provider_failures > 8 {
+                            self.notice(
+                                &format!(
+                                    "The custom provider ({}) interrupted or failed {provider_failures} times this turn; stopping instead of retrying the same tool calls. Last error: {msg}",
+                                    self.model
+                                ),
+                                true,
+                            );
+                            return "end_turn";
+                        }
+                    }
                     // On HTTP 429 rate-limit, try another model on the
                     // custom provider before giving up on it.
                     let rate_limited = status == Some(429) && self.local.is_none();
@@ -1700,7 +1736,7 @@ impl Worker {
                             self.status(&format!("Switching model to {}…", short(&n)));
                             self.notice(
                                 &format!(
-                                    "{} is busy ({msg}). Trying {}…",
+                                    "{} failed ({msg}). Trying {}…",
                                     short(&self.model),
                                     short(&n)
                                 ),
@@ -1765,7 +1801,7 @@ impl Worker {
                             self.status(&format!("Trying model {}…", short(&n)));
                             self.notice(
                                 &format!(
-                                    "{} is busy ({msg}). Trying {}…",
+                                    "{} failed ({msg}). Trying {}…",
                                     short(&self.model),
                                     short(&n)
                                 ),
@@ -2368,6 +2404,7 @@ impl Worker {
             .any(|t| t.name == "delegate_task");
         let mut results: Vec<Option<String>> = vec![None; calls.len()];
         let mut pending = HashMap::new();
+        let mut repeat_overflow: Option<String> = None;
         for (i, (id, name, arguments)) in calls.iter().enumerate() {
             if self.cancel.load(Ordering::SeqCst) {
                 return Err(Step::Cancelled);
@@ -2385,7 +2422,44 @@ impl Worker {
                         );
                         continue;
                     }
-                    self.run_tool(id, name, &args)
+                    // Identical read-only calls re-issued in a loop (the
+                    // classic symptom of a provider/router interrupting
+                    // streams so the model never trusts the result):
+                    // answer repeats from the first result with an
+                    // explicit note, and hard-stop the turn at the cap
+                    // instead of executing the same read forever.
+                    const READ_ONLY: [&str; 6] = [
+                        "read_file",
+                        "read_files",
+                        "list_files",
+                        "search",
+                        "read_editor",
+                        "outline",
+                    ];
+                    if READ_ONLY.contains(&name.as_str()) {
+                        let key = format!("{name}:{args}");
+                        if let Some((count, cached)) = self.recent_reads.get_mut(&key) {
+                            *count += 1;
+                            let count = *count;
+                            if count >= 5 {
+                                repeat_overflow = Some(format!(
+                                    "the model issued the identical {name} call {count} times this turn"
+                                ));
+                            }
+                            format!(
+                                "[termed] This exact {name} call already ran this turn (repeat #{count}); its result is unchanged and is repeated here. Do not call it again — use this result or take a different step.\n{cached}"
+                            )
+                        } else {
+                            let out = self.run_tool(id, name, &args);
+                            self.recent_reads.insert(key, (1, out.clone()));
+                            out
+                        }
+                    } else {
+                        // Any other tool may change the workspace; cached
+                        // reads are no longer trustworthy.
+                        self.recent_reads.clear();
+                        self.run_tool(id, name, &args)
+                    }
                 }
                 _ => format!(
                     "Error: {name} requires valid JSON object arguments; nothing was executed. Check the parameter schema for {name} and retry."
@@ -2399,6 +2473,16 @@ impl Worker {
             self.history.push(
                 json!({"role":"tool","tool_call_id":id,"content":result.unwrap_or_default()}),
             );
+        }
+        if let Some(reason) = repeat_overflow {
+            // 409 = not a busy/provider failure: the turn loop ends it
+            // with one clear notice instead of failing over and looping.
+            return Err(Step::Failed(
+                format!(
+                    "Stopped a repeated-tool-call loop: {reason}, with the same result each time. This usually means the provider/router kept interrupting streams so the model never moved past the read. Check the provider connection, then re-send the task."
+                ),
+                Some(409),
+            ));
         }
         if let Some(w) = salvaged_write {
             let tail_start = w
