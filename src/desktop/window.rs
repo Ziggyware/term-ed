@@ -616,7 +616,7 @@ impl DesktopApp {
                 Pos2::new(rect.left() + gutter_w - 8.0, rect.top()),
                 Pos2::new(rect.left() + gutter_w - 8.0, rect.bottom()),
             ],
-            Stroke::new(1.0, col(pal.border)),
+            Stroke::new(1.0_f32, col(pal.border)),
         );
 
         let tab_width = self.app.editor().map(|e| e.doc.tab_width).unwrap_or(4);
@@ -729,7 +729,7 @@ impl DesktopApp {
                     let y = rect.top() + (cl - self.scroll_top) as f32 * line_h;
                     painter.line_segment(
                         [Pos2::new(x, y + 2.0), Pos2::new(x, y + line_h - 2.0)],
-                        Stroke::new(2.0, col(pal.accent)),
+                        Stroke::new(2.0_f32, col(pal.accent)),
                     );
                 }
             }

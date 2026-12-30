@@ -140,7 +140,7 @@ pub struct LineView {
     pub is_cursor_line: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct SessionView {
     pub root_name: String,
     pub root: PathBuf,
