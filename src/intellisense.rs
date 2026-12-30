@@ -217,6 +217,16 @@ impl App {
         {
             return None;
         }
+        // Crash-capped server: do not respawn from any other path
+        // (new file open, completion, …) until the park expires.
+        if self
+            .lsp
+            .restarts
+            .get(language)
+            .is_some_and(|(count, at)| *count >= 4 && *at > Instant::now())
+        {
+            return None;
+        }
         let Some(command) = crate::lsp::resolve_server(language, &config) else {
             // Remember the miss: resolving scans PATH, and doing that on
             // every keystroke would drag typing to a halt.
@@ -455,12 +465,31 @@ impl App {
                         .get(&server)
                         .map(|(n, _)| n + 1)
                         .unwrap_or(1);
-                    let backoff = Duration::from_secs((1u64 << count.min(5)).min(30));
-                    self.lsp
-                        .restarts
-                        .insert(server.clone(), (count, Instant::now() + backoff));
-                    self.lsp.status =
-                        format!("{server} server crashed ({reason}); built-in fallback");
+                    // Cap restarts: a server that keeps crashing (e.g. a
+                    // broken pyright/pylsp install) must not respawn and
+                    // re-announce forever. Announce the first crash and
+                    // the final give-up only; stay silent in between.
+                    const MAX_CRASHES: u32 = 4;
+                    if count >= MAX_CRASHES {
+                        self.lsp.restarts.insert(
+                            server.clone(),
+                            (count, Instant::now() + Duration::from_secs(3600)),
+                        );
+                        self.lsp.unavailable.insert(server.clone(), Instant::now());
+                        self.lsp.status = format!(
+                            "{server} server crashed ({reason}); giving up after {count} crashes, built-in fallback"
+                        );
+                    } else {
+                        let backoff = Duration::from_secs((1u64 << count.min(5)).min(30));
+                        self.lsp
+                            .restarts
+                            .insert(server.clone(), (count, Instant::now() + backoff));
+                        if count == 1 {
+                            self.lsp.status = format!(
+                                "{server} server crashed ({reason}); built-in fallback"
+                            );
+                        }
+                    }
                     // Open docs must re-open on the restarted server.
                     self.lsp.open_docs.retain(|_, doc| doc.language != server);
                 }
@@ -502,7 +531,13 @@ impl App {
             .map(|(lang, _)| lang.clone())
             .collect();
         for language in due {
-            self.lsp.restarts.remove(&language);
+            // Keep the crash count (removing it reset the count every
+            // cycle, so backoff never grew and the cap never tripped);
+            // park the entry until the next crash sets a real backoff,
+            // or Ready clears it.
+            if let Some(entry) = self.lsp.restarts.get_mut(&language) {
+                entry.1 = Instant::now() + Duration::from_secs(3600);
+            }
             let paths: Vec<PathBuf> = self
                 .editors
                 .iter()
