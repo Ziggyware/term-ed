@@ -93,6 +93,10 @@ pub fn sanitize(message: &str, key: Option<&Secret>) -> String {
         Some(k) => message.replace(k.expose(), "[REDACTED]"),
         None => message.to_string(),
     };
+    // Provider errors can echo request excerpts or credentials.  Apply the
+    // runtime redaction pass in addition to exact-key replacement and keep
+    // the existing bounded error size.
+    let text = crate::ai::redact_text(&text, &[]).text;
     crate::supervision::excerpt(&text, 2000)
 }
 

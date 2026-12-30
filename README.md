@@ -47,7 +47,7 @@ cargo install --path .
 - **Extensive language support**: 192 languages, auto‑indent, smart block expansion.
 - **Rich media**: inline image previews, ZIP folders, ZIP image previews.
 - **Advanced search**: fuzzy match, regex, whole word, case‑sensitive.
-- **Plugins & AI**: custom commands, built‑in AI agent, host tool integration.
+- **Plugins & AI**: custom commands, built‑in AI agent, host tool integration, and a modern agentic runtime (see [the twenty-capability map](docs/ai-runtime.md)).
 - **Phone‑friendly layout**: adaptable to small terminals.
 
 ---

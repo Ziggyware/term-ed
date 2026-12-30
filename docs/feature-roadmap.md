@@ -10,3 +10,7 @@
 | 8 | User-configurable MCP connections | Bridge doesn't manage external servers | Add/remove stdio/remote MCP, env credentials, allowlists |
 | 9 | Debug-adapter support | Breakpoints for bugs static analysis misses | DAP launch configs, breakpoints, stack frames, locals |
 | 10 | Custom keymaps & session restore | Terminal/mobile need different shortcuts | Editable bindings, conflict detection, restore tabs/splits |
+
+The [agentic runtime map](ai-runtime.md) tracks twenty additional capabilities. The
+named-conversation storage/resume API is implemented there; a conversation-picker
+UI remains a separate roadmap item.

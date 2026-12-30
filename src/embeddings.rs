@@ -22,7 +22,7 @@
 //! content-hash invalidation and int8-quantized vectors: unchanged chunks
 //! are never re-embedded, and a warm start searches immediately.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::sync::{Mutex, OnceLock};
@@ -1691,6 +1691,35 @@ fn workspace_fingerprint(root: &Path) -> u64 {
     hash
 }
 
+/// Fuse independent query result lists by chunk identity.  The displayed
+/// dense score remains the best original similarity; the fused score is used
+/// only for ordering, so it is not misrepresented as a cosine percentage.
+fn fuse_query_hits(groups: Vec<Vec<Hit>>, limit: usize) -> Vec<Hit> {
+    let mut fused: BTreeMap<u64, (Hit, f64)> = BTreeMap::new();
+    for group in groups {
+        for (rank, hit) in group.into_iter().enumerate() {
+            let entry = fused
+                .entry(hit.chunk.hash)
+                .or_insert_with(|| (hit.clone(), 0.0));
+            entry.1 += 1.0 / (60.0 + rank as f64);
+            if hit.score > entry.0.score {
+                entry.0 = hit;
+            }
+        }
+    }
+    let mut ranked: Vec<(Hit, f64)> = fused.into_values().collect();
+    ranked.sort_by(|(a, sa), (b, sb)| {
+        sb.total_cmp(sa)
+            .then_with(|| a.chunk.path.cmp(&b.chunk.path))
+            .then_with(|| a.chunk.start_line.cmp(&b.chunk.start_line))
+    });
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(hit, _)| hit)
+        .collect()
+}
+
 /// Retrieved context snippets for an agent prompt, reusing a cached index
 /// while the workspace fingerprint is unchanged. Empty on any failure so
 /// callers can fall back to keyword snippets; never blocks a turn on error.
@@ -1734,14 +1763,34 @@ pub fn context_snippets_cached(
             built
         }
     };
-    let Ok(query_vectors) = embed_texts(http, &endpoint, &model, &[query.to_string()], "query")
+    let query_plan = crate::ai::QueryPlanner::plan(query).unwrap_or_else(|_| {
+        crate::ai::QueryPlan {
+            queries: vec![query.chars().take(8192).collect()],
+            hypothetical: None,
+        }
+    });
+    let mut query_texts = query_plan.queries;
+    // HyDE-style expansion: the hypothetical passage is a query hint, never
+    // a citation or evidence by itself. Include it as one additional bounded
+    // retrieval query so the planner's output is actually used.
+    if let Some(hypothetical) = query_plan.hypothetical
+        && !query_texts.contains(&hypothetical)
+    {
+        query_texts.push(hypothetical);
+    }
+    let Ok(query_vectors) = embed_texts(http, &endpoint, &model, &query_texts, "query")
     else {
         return Vec::new();
     };
-    let Some(query_vector) = query_vectors.into_iter().next() else {
-        return Vec::new();
+    let mut groups = Vec::new();
+    for (query_text, query_vector) in query_texts.iter().zip(query_vectors.iter()) {
+        groups.push(index.search(query_vector, query_text, 8));
+    }
+    let hits = if groups.len() == 1 {
+        groups.pop().unwrap_or_default()
+    } else {
+        fuse_query_hits(groups, 8)
     };
-    let hits = index.search(&query_vector, query, 8);
     let hits = maybe_rerank(http, &endpoint, &options.onnx.rerank_model, query, hits);
     let mut snippets = Vec::new();
     let mut budget = options.retrieval.agent_context_bytes;

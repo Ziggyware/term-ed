@@ -4,6 +4,7 @@ pub mod a2a;
 pub mod aep;
 pub mod agent;
 pub mod agui;
+pub mod ai;
 pub mod app;
 pub mod archive;
 pub mod autofix;
