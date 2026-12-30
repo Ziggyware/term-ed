@@ -53,7 +53,7 @@ pub enum ListAction {
 }
 
 enum Pending {
-    Completion { path: PathBuf, line: usize, prefix_start: usize, prefix: String },
+    Completion { path: PathBuf, line: usize, prefix_start: usize, prefix: String, manual: bool },
     Hover { line: usize, col: usize },
     Signature,
     Definition { word: String },
@@ -646,6 +646,7 @@ impl App {
                 line,
                 prefix_start,
                 prefix,
+                manual,
             },
         );
         let id = client.request_async(&tag, "textDocument/completion", params);
@@ -1238,12 +1239,30 @@ impl App {
                 line,
                 prefix_start,
                 prefix,
+                manual,
             } => {
-                let Ok(value) = result else { return };
+                let value = match result {
+                    Ok(value) => value,
+                    Err(err) => {
+                        if manual {
+                            self.toast(
+                                &format!("Completion failed: {err}"),
+                                ToastKind::Error,
+                            );
+                        }
+                        return;
+                    }
+                };
                 let max = self.lsp_config().completion_max_items;
                 let items = crate::lsp::parse_completion_items(&value, max);
                 if items.is_empty() {
                     self.lsp.completion = None;
+                    if manual {
+                        self.toast(
+                            "No completions at this position",
+                            ToastKind::Info,
+                        );
+                    }
                     return;
                 }
                 let mut state = CompletionState {

@@ -1271,7 +1271,11 @@ impl App {
             (KeyCode::F(2), true, _, _) => Some(Command::InspectSymbol),
             (KeyCode::F(2), ..) => Some(Command::RenameSymbol),
             (KeyCode::Char(' '), true, true, _) => Some(Command::ContextMenu),
-            (KeyCode::Char(' '), true, false, _) => Some(Command::Completion),
+            // Ctrl+Space arrives as Char(' ')+CONTROL under the kitty
+            // protocol but as a NUL byte (Char('\0'), modifiers vary) from
+            // Windows consoles without it — accept every encoding.
+            (KeyCode::Char(' '), true, false, _)
+            | (KeyCode::Char('\0'), ..) => Some(Command::Completion),
             (KeyCode::Char('.'), true, ..) => Some(Command::CodeActions),
             (KeyCode::Char('f'), false, true, true) => Some(Command::FormatDocument),
             (KeyCode::Char('o'), true, true, _) => Some(Command::DocumentSymbols),
