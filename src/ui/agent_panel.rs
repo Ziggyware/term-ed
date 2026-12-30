@@ -1231,13 +1231,52 @@ fn diagnostic_rows(app: &App, w: usize, panel_bg: Color) -> Vec<Row> {
     rows
 }
 
+/// AV-81 phone-width mini stage: the lead frame alone on one row
+/// (12..24 cols), so narrow/phone panels keep a living face.
+fn mini_stage_rows(
+    stage: &crate::avant::faces::Stage,
+    w: usize,
+    pal: &Palette,
+    tick: f64,
+    luxe: bool,
+) -> Vec<Row> {
+    let Some(frame) = stage.frames.first() else {
+        return Vec::new();
+    };
+    let face_part = if frame.prop.is_empty() {
+        format!("{} ", frame.face)
+    } else {
+        format!("{} {} ", frame.face, frame.prop)
+    };
+    let rest = ellipsize(
+        &format!("{} · {}", frame.name, frame.cue),
+        w.saturating_sub(10),
+    );
+    let spans = if luxe {
+        let mut spans = chrome_spans(&face_part, tick);
+        spans.extend(luxe_spans(&rest, tick, 0.0, 0.8));
+        spans
+    } else {
+        vec![
+            (face_part, bold(Style::default().fg(pal.accent))),
+            (rest, Style::default().fg(pal.fg)),
+        ]
+    };
+    vec![Row {
+        spans,
+        ..Default::default()
+    }]
+}
+
 fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     let pal = &app.theme.palette;
     // AV-81 Agent Face Theatre: sync the troupe from the transcript
     // snapshot before the immutable borrows below. The rows are
     // owned and join the transcript after the state banners.
+    // Sync at any width so troupe transitions (celebrations,
+    // worries) stay correct across resizes; only the rendering
+    // narrows — full stage ≥24 cols, phone-width mini stage ≥12.
     let (stage_rows, stage_has_entries) = if app.preferences.avant.allows("AV-81")
-        && w >= 24
         && !matches!(app.agent.state, State::NoAgent | State::Failed(_))
     {
         let snap = stage_snapshot(&app.agent);
@@ -1246,7 +1285,14 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         let tick = tick_secs();
         let stage = app.agent.faces.sync(&snap, tick);
         let luxe = app.preferences.avant.allows("AV-83");
-        (stage_rows(&stage, w, pal, tick, luxe), has_entries)
+        let rows = if w >= 24 {
+            stage_rows(&stage, w, pal, tick, luxe)
+        } else if w >= 12 {
+            mini_stage_rows(&stage, w, pal, tick, luxe)
+        } else {
+            Vec::new()
+        };
+        (rows, has_entries)
     } else {
         (Vec::new(), false)
     };
@@ -1322,10 +1368,54 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
         _ => {}
     }
 
+    let mut presentation_shown = !stage_rows.is_empty();
     if !stage_rows.is_empty() {
         rows.extend(stage_rows);
         if stage_has_entries {
             rows.push(Row::blank());
+        }
+    }
+
+    // AV-81 overwatch strip: live supervision counts under the
+    // stage, so queued/running/stalled workers stay visible even
+    // when they have no delegate card in the transcript. (Overwatch
+    // notices already flow through Entry::Notice → worried/alert
+    // faces; this strip makes the standing counts legible.)
+    if presentation_shown {
+        use crate::supervision::Status as TaskStatus;
+        let mut running = 0usize;
+        let mut queued = 0usize;
+        let mut waiting = 0usize;
+        let mut troubled = 0usize;
+        for r in &app.automation.overwatch.records {
+            match r.status {
+                TaskStatus::Running => running += 1,
+                TaskStatus::Queued => queued += 1,
+                TaskStatus::WaitingChild | TaskStatus::WaitingPermission => waiting += 1,
+                TaskStatus::Stalled | TaskStatus::Orphaned => troubled += 1,
+                _ => {}
+            }
+        }
+        if running + queued + waiting + troubled > 0 {
+            let mut parts: Vec<String> = vec![format!("{running} running")];
+            if queued > 0 {
+                parts.push(format!("{queued} queued"));
+            }
+            if waiting > 0 {
+                parts.push(format!("{waiting} waiting"));
+            }
+            if troubled > 0 {
+                parts.push(format!("{troubled} troubled"));
+            }
+            let st = if troubled > 0 {
+                Style::default().fg(pal.error)
+            } else {
+                Style::default().fg(pal.popup_dim)
+            };
+            rows.push(Row::text(
+                ellipsize(&format!("◎ overwatch · {}", parts.join(" · ")), w),
+                st,
+            ));
         }
     }
 
@@ -1363,6 +1453,11 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
             // AV-83: plasma route with a gold envelope in transit.
             let spans = if app.preferences.avant.allows("AV-83") {
                 let tick = tick_secs();
+                // Vectorball trail: a dotted wake fading behind the
+                // envelope over the cells it just crossed.
+                let env_x = route_text
+                    .chars()
+                    .position(|c| c == crate::avant::paper_post::ENVELOPE);
                 route_text
                     .chars()
                     .enumerate()
@@ -1371,6 +1466,19 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                             (
                                 c.to_string(),
                                 bold(Style::default().fg(Color::Rgb(255, 214, 64))),
+                            )
+                        } else if let Some(ex) = env_x
+                            && ex > x
+                            && ex - x <= 2
+                            && c == '─'
+                        {
+                            let (r, g, b) = crate::avant::demoscene::dim_rgb(
+                                crate::avant::demoscene::plasma_color(x as f64, 3.0, tick),
+                                0.45,
+                            );
+                            (
+                                crate::avant::demoscene::trail_glyph(ex - x).to_string(),
+                                Style::default().fg(Color::Rgb(r, g, b)),
                             )
                         } else {
                             let (r, g, b) = crate::avant::demoscene::dim_rgb(
@@ -1388,7 +1496,30 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
                 spans,
                 ..Default::default()
             });
+            presentation_shown = true;
         }
+    }
+
+    // AV-83 raster divider: a copper gradient rule closing the
+    // presentation stack (diamond-hearted) above the transcript.
+    if presentation_shown && w >= 16 && app.preferences.avant.allows("AV-83") {
+        let tick = tick_secs();
+        let mid = w / 2;
+        let spans: Vec<(String, Style)> = (0..w)
+            .map(|x| {
+                if x == mid {
+                    let (r, g, b) = crate::avant::demoscene::chrome_color(tick, x);
+                    ("◆".to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                } else {
+                    let (r, g, b) = crate::avant::demoscene::copper_color(tick, x, 0);
+                    ("─".to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                }
+            })
+            .collect();
+        rows.push(Row {
+            spans,
+            ..Default::default()
+        });
     }
 
     if a.entries.is_empty() && !matches!(a.state, State::Failed(_)) {

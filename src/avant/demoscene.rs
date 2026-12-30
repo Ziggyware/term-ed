@@ -77,7 +77,7 @@ pub fn gradient(stops: &[Rgb], t: f64) -> Rgb {
 /// along the row while a sine highlight band races through it —
 /// the classic demoscene chrome-text sheen.
 pub fn chrome_color(tick: f64, x: usize) -> Rgb {
-    let base = gradient(CHROME_STOPS, x as f64 * 0.011 + tick * 0.021);
+    let base = gradient(&CHROME_STOPS, x as f64 * 0.011 + tick * 0.021);
     let band = 0.45 + 0.55 * (0.5 + 0.5 * (x as f64 * 0.30 - tick * 2.4).sin());
     dim_rgb(base, band)
 }
@@ -87,7 +87,7 @@ pub fn chrome_color(tick: f64, x: usize) -> Rgb {
 /// dark bronze between bands, hue drifting along the row.
 pub fn copper_color(tick: f64, x: usize, y: usize) -> Rgb {
     let v = 0.5 + 0.5 * (y as f64 * 0.55 - tick * 1.7).sin();
-    let base = gradient(COPPER_STOPS, x as f64 * 0.004 + v * 0.55);
+    let base = gradient(&COPPER_STOPS, x as f64 * 0.004 + v * 0.55);
     dim_rgb(base, 0.30 + 0.70 * v.powf(1.5))
 }
 
@@ -103,7 +103,23 @@ pub fn plasma_value(x: f64, y: f64, tick: f64) -> f64 {
 
 /// Plasma colour at (`x`, `y`, `tick`) through the luxe ramp.
 pub fn plasma_color(x: f64, y: f64, tick: f64) -> Rgb {
-    gradient(PLASMA_STOPS, plasma_value(x, y, tick))
+    gradient(&PLASMA_STOPS, plasma_value(x, y, tick))
+}
+
+/// Vectorball bounce height in 0..1 at `tick` (|sin| arc): the
+/// travelling envelope's hop phase for hosts that bounce it.
+pub fn vectorball_height(tick: f64) -> f64 {
+    (tick * 2.2).sin().abs()
+}
+
+/// Trail glyph `back` cells behind the vectorball envelope,
+/// fading from dotted to blank.
+pub fn trail_glyph(back: usize) -> char {
+    match back {
+        0 | 1 => '·',
+        2 => '.',
+        _ => ' ',
+    }
 }
 
 fn splitmix(mut z: u64) -> u64 {
@@ -195,6 +211,22 @@ mod tests {
             .collect();
         assert!(sky.contains('✦'), "a starfield with no stars is just space");
         assert_eq!(sparkle_suffix(0, 1.0, 7), "");
+    }
+
+    #[test]
+    fn vectorball_bounces_with_a_fading_trail() {
+        for i in 0..50 {
+            let h = vectorball_height(i as f64 * 0.31);
+            assert!((0.0..=1.0).contains(&h), "{h}");
+        }
+        assert_ne!(vectorball_height(0.2), vectorball_height(1.1));
+        assert_eq!(trail_glyph(0), '·');
+        assert_eq!(trail_glyph(1), '·');
+        assert_eq!(trail_glyph(2), '.');
+        assert_eq!(trail_glyph(9), ' ');
+        // Raster profile: copper varies along a row at fixed tick.
+        let row: Vec<Rgb> = (0..16).map(|x| copper_color(1.0, x, 0)).collect();
+        assert!(row.windows(2).any(|w| w[0] != w[1]), "raster must shimmer");
     }
 
     #[test]
