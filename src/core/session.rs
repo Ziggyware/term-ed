@@ -318,7 +318,6 @@ fn palette_title(mode: PaletteMode) -> &'static str {
         PaletteMode::OpenEditors => "Open Editors",
         PaletteMode::AiMenu => "Invented AI Actions",
         PaletteMode::List => "List",
-        PaletteMode::List => "List",
     }
 }
 

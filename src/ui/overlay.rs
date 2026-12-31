@@ -187,7 +187,6 @@ pub fn render_palette(
         PaletteMode::Bookmarks => "Bookmarks · Enter jumps",
         PaletteMode::OpenEditors => "Open Editors · Enter switches",
         PaletteMode::AiMenu => "Invented AI Actions · Enter runs via agent",
-        PaletteMode::List => "List · Enter to open · Esc to close",
         PaletteMode::List => match list_kind {
             ListKind::Info => "Info · Enter selects",
             ListKind::Scm => "Source Control · Enter selects",
