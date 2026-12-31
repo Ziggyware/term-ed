@@ -1095,6 +1095,8 @@ pub struct EditorConfig {
     pub ai_menus: bool,
     /// Most invented AI entries shown per menu (1-24).
     pub ai_menu_cap: u16,
+    /// Pin enclosing scope lines at the top of the editor while scrolling.
+    pub sticky_scroll: bool,
 }
 
 impl Default for EditorConfig {
@@ -1118,6 +1120,7 @@ impl Default for EditorConfig {
             mouse_wheel_lines: 3,
             ai_menus: true,
             ai_menu_cap: 8,
+            sticky_scroll: true,
         }
     }
 }

@@ -31,6 +31,9 @@ pub struct DesktopApp {
     caret_rect: Rect,
     font_size: f32,
     wheel_accum: f32,
+    /// UE-232: cached egui texture for the active image preview, keyed
+    /// by (path, width, height); rebuilt only when the key changes.
+    image_tex: Option<(std::path::PathBuf, u32, u32, egui::TextureHandle)>,
 }
 
 pub fn run(app: App) -> anyhow::Result<()> {
@@ -58,6 +61,7 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 caret_rect: Rect::NOTHING,
                 font_size: 14.0,
                 wheel_accum: 0.0,
+                image_tex: None,
             }))
         }),
     )
@@ -1456,6 +1460,267 @@ impl DesktopApp {
         });
     }
 
+    /// UE-230: editor right-click menu — static edit actions plus the
+    /// invented AI entries for the caret context (UE-201..UE-220),
+    /// following the explorer/tab/search menu pattern. Entries are
+    /// generated inside the closure so menu-open is the only cost.
+    fn editor_context_menu(&mut self, resp: &egui::Response, pal: &Palette) {
+        resp.context_menu(|ui| {
+            for (label, cmd, hint) in [
+                ("Cut", Command::Cut, "Ctrl+X"),
+                ("Copy", Command::Copy, "Ctrl+C"),
+                ("Paste", Command::Paste, "Ctrl+V"),
+                ("Select All", Command::SelectAll, "Ctrl+A"),
+                ("Find", Command::Find, "Ctrl+F"),
+                ("Go to Definition", Command::GotoDefinition, "F12"),
+            ] {
+                if chip(ui, pal, label, false).on_hover_text(hint).clicked() {
+                    self.app.run(cmd);
+                    ui.close();
+                }
+            }
+            let invented = self
+                .app
+                .invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+            if !invented.is_empty() {
+                ui.separator();
+                for entry in &invented {
+                    if chip(ui, pal, &entry.title, false)
+                        .on_hover_text(entry.hint())
+                        .clicked()
+                    {
+                        let entry = entry.clone();
+                        self.app.run_invented_ai(&entry);
+                        ui.close();
+                    }
+                }
+            }
+        });
+    }
+
+    /// UE-232/233: paint an image/archive preview instead of editor
+    /// text. Returns true when a preview owned the surface.
+    fn paint_preview(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette, line_h: f32) -> bool {
+        let kind = match self.app.editor().and_then(|e| e.doc.preview.as_ref()) {
+            Some(crate::document::Preview::Image(_)) => 1,
+            Some(crate::document::Preview::Archive(_)) => 2,
+            _ => return false,
+        };
+        if kind == 1 {
+            self.paint_image_preview(ui, rect, pal);
+        } else {
+            self.paint_archive_preview(ui, rect, pal, line_h);
+        }
+        true
+    }
+
+    /// UE-232: actual image, fit-to-rect (aspect preserved, centred),
+    /// honouring the view's zoom/pan/actual-size state. The texture is
+    /// cached by (path, width, height) and downscaled to a 2048 cap.
+    fn paint_image_preview(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette) {
+        // Phase 1 (borrowed): metadata + a downscaled copy on cache miss.
+        let mut fresh: Option<egui::ColorImage> = None;
+        let meta = {
+            let Some(editor) = self.app.editor() else {
+                return;
+            };
+            let Some(crate::document::Preview::Image(view)) = &editor.doc.preview else {
+                return;
+            };
+            let (w, h) = view.dimensions();
+            let path = editor.doc.path.clone().unwrap_or_default();
+            let hit = matches!(&self.image_tex, Some((p, tw, th, _)) if *p == path && *tw == w && *th == h);
+            if !hit && w > 0 && h > 0 {
+                let cap = 2048u32;
+                let down = (w.max(h) as f32 / cap as f32).max(1.0);
+                let tw = ((w as f32 / down).round() as u32).clamp(1, cap);
+                let th = ((h as f32 / down).round() as u32).clamp(1, cap);
+                let raw = view.pixels.as_raw();
+                let mut bytes = Vec::with_capacity((tw * th * 4) as usize);
+                for y in 0..th {
+                    let sy = (u64::from(y) * u64::from(h) / u64::from(th)) as u32;
+                    for x in 0..tw {
+                        let sx = (u64::from(x) * u64::from(w) / u64::from(tw)) as u32;
+                        let i = ((sy * w + sx) * 4) as usize;
+                        match raw.get(i..i + 4) {
+                            Some(px) => bytes.extend_from_slice(px),
+                            None => bytes.extend_from_slice(&[0, 0, 0, 0]),
+                        }
+                    }
+                }
+                fresh = Some(egui::ColorImage::from_rgba_unmultiplied(
+                    [tw as usize, th as usize],
+                    &bytes,
+                ));
+            }
+            (
+                path,
+                editor.doc.name(),
+                view.format.clone(),
+                w,
+                h,
+                view.zoom,
+                view.actual_pixels,
+                view.pan_x,
+                view.pan_y,
+            )
+        };
+        let (path, name, format, w, h, zoom, actual, pan_x, pan_y) = meta;
+        if let Some(image) = fresh {
+            let handle = ui.ctx().load_texture(
+                format!("preview:{}", path.display()),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.image_tex = Some((path, w, h, handle));
+        }
+        let Some((_, _, _, handle)) = &self.image_tex else {
+            return;
+        };
+        let tex_id = handle.id();
+        let painter = ui.painter_at(rect);
+        let caption_h = 30.0;
+        let avail = Rect::from_min_max(
+            rect.min + Vec2::new(16.0, 16.0),
+            Pos2::new(rect.right() - 16.0, rect.bottom() - caption_h),
+        );
+        if avail.width() > 4.0 && avail.height() > 4.0 && w > 0 && h > 0 {
+            let fit = (avail.width() / w as f32).min(avail.height() / h as f32);
+            let scale = if actual {
+                1.0
+            } else {
+                fit * 2f32.powf(f32::from(zoom) / 2.0)
+            };
+            let size = Vec2::new(w as f32 * scale, h as f32 * scale);
+            let centre = avail.center() + Vec2::new(pan_x as f32, pan_y as f32);
+            let img_rect = Rect::from_center_size(centre, size);
+            painter.rect_filled(img_rect, 0.0, col(pal.sidebar_bg));
+            painter.image(
+                tex_id,
+                img_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            painter.rect_stroke(
+                img_rect,
+                0.0,
+                Stroke::new(1.0_f32, col(pal.border)),
+                egui::StrokeKind::Outside,
+            );
+            let pct = (scale * 100.0).round() as i64;
+            painter.text(
+                Pos2::new(rect.center().x, rect.bottom() - caption_h / 2.0),
+                Align2::CENTER_CENTER,
+                format!("{name} · {w}×{h} · {format} · {pct}% · +/− zoom · 0 fit · 1 actual size"),
+                FontId::proportional(12.5),
+                col(pal.sidebar_dim),
+            );
+        }
+    }
+
+    /// UE-233: archive entry list (name + size) instead of the raw
+    /// summary text; only the visible rows are painted and the wheel
+    /// scroll (scroll_top) walks the entry list.
+    fn paint_archive_preview(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette, line_h: f32) {
+        let painter = ui.painter_at(rect);
+        let header_h = line_h * 2.4;
+        let footer_h = line_h;
+        let visible = (((rect.height() - header_h - footer_h) / line_h) as usize).max(1);
+        let mut clamped_top = self.scroll_top;
+        {
+            let Some(editor) = self.app.editor() else {
+                return;
+            };
+            let Some(crate::document::Preview::Archive(index)) = &editor.doc.preview else {
+                return;
+            };
+            let entries = &index.entries;
+            let total: u64 = entries.iter().fold(0u64, |n, e| n.saturating_add(e.size));
+            painter.text(
+                Pos2::new(rect.left() + 16.0, rect.top() + 8.0),
+                Align2::LEFT_TOP,
+                editor.doc.name(),
+                FontId::proportional(16.0),
+                col(pal.accent),
+            );
+            painter.text(
+                Pos2::new(rect.left() + 16.0, rect.top() + 8.0 + line_h * 1.1),
+                Align2::LEFT_TOP,
+                format!(
+                    "{} entries · {} expanded · expand the ZIP in Explorer to open a member",
+                    entries.len(),
+                    crate::archive::byte_label(total)
+                ),
+                FontId::proportional(12.5),
+                col(pal.sidebar_dim),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left() + 16.0, rect.top() + header_h - 4.0),
+                    Pos2::new(rect.right() - 16.0, rect.top() + header_h - 4.0),
+                ],
+                Stroke::new(1.0_f32, col(pal.border)),
+            );
+            clamped_top = self.scroll_top.min(entries.len().saturating_sub(visible));
+            let name_clip = Rect::from_min_max(
+                Pos2::new(rect.left() + 16.0, rect.top() + header_h),
+                Pos2::new(rect.right() - 150.0, rect.bottom() - footer_h),
+            );
+            let name_painter = painter.with_clip_rect(name_clip);
+            for (i, entry) in entries.iter().skip(clamped_top).take(visible).enumerate() {
+                let y = rect.top() + header_h + i as f32 * line_h;
+                if i % 2 == 1 {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(rect.left() + 8.0, y),
+                            Vec2::new(rect.width() - 16.0, line_h),
+                        ),
+                        3.0,
+                        col(pal.line_highlight),
+                    );
+                }
+                let label = format!(
+                    "{}{}{}",
+                    entry.name,
+                    if entry.directory { "/" } else { "" },
+                    if entry.symlink { "  [link]" } else { "" }
+                );
+                name_painter.text(
+                    Pos2::new(rect.left() + 16.0, y + 1.0),
+                    Align2::LEFT_TOP,
+                    label,
+                    FontId::monospace(13.0),
+                    if entry.directory {
+                        col(pal.accent)
+                    } else {
+                        col(pal.fg)
+                    },
+                );
+                painter.text(
+                    Pos2::new(rect.right() - 16.0, y + 1.0),
+                    Align2::RIGHT_TOP,
+                    crate::archive::byte_label(entry.size),
+                    FontId::monospace(13.0),
+                    col(pal.sidebar_dim),
+                );
+            }
+            let shown_end = (clamped_top + visible).min(entries.len());
+            painter.text(
+                Pos2::new(rect.right() - 16.0, rect.bottom() - footer_h + 2.0),
+                Align2::RIGHT_TOP,
+                format!(
+                    "{}–{} of {}",
+                    clamped_top + usize::from(!entries.is_empty()),
+                    shown_end,
+                    entries.len()
+                ),
+                FontId::proportional(12.0),
+                col(pal.sidebar_dim),
+            );
+        }
+        self.scroll_top = clamped_top;
+    }
+
     fn editor_surface(&mut self, ui: &mut egui::Ui, view: &SessionView) {
         if view.tabs.is_empty() {
             self.editor_rect = ui.available_rect_before_wrap();
@@ -1477,6 +1742,9 @@ impl DesktopApp {
         self.editor_rect = rect;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, col(pal.bg));
+        // UE-230: editor right-click menu (attached before every early
+        // return so the popup persists across frames).
+        self.editor_context_menu(&resp, &pal);
 
         let rows = ((rect.height() / line_h) as usize).max(1);
         // Tab switch: restore that editor's scroll (palette/keyboard opens too).
@@ -1486,29 +1754,49 @@ impl DesktopApp {
             self.scroll_col = 0;
             self.last_cursor = view.cursor;
         }
+        // UE-232/233: image/archive previews paint instead of text.
+        if self.paint_preview(ui, rect, &pal, line_h) {
+            self.caret_rect = Rect::NOTHING;
+            return;
+        }
+        // UE-231: soft wrap paints visual rows; horizontal scroll is
+        // meaningless while wrapping, so it is ignored (not cleared).
+        let wrap = self.app.word_wrap();
+        let scroll_x_cols = if wrap { 0 } else { self.scroll_col };
+        // UE-238: sticky-scroll scope rows pinned above the body. Sync
+        // the editor's scroll first so the scope matches this frame.
+        if let Some(editor) = self.app.editors.get_mut(self.app.active) {
+            editor.scroll_line = self.scroll_top;
+        }
+        let sticky = self.app.sticky_scroll_lines();
+        let sticky_rows = sticky.len().min(8).min(rows.saturating_sub(2));
+        let sticky_h = sticky_rows as f32 * line_h;
+        let body_rows = (rows - sticky_rows).max(1);
         if view.cursor != self.last_cursor {
             self.last_cursor = view.cursor;
             if view.cursor.0 < self.scroll_top {
                 self.scroll_top = view.cursor.0;
-            } else if view.cursor.0 >= self.scroll_top + rows {
-                self.scroll_top = view.cursor.0 + 1 - rows;
+            } else if view.cursor.0 >= self.scroll_top + body_rows {
+                self.scroll_top = view.cursor.0 + 1 - body_rows;
             }
-            // Horizontal follow: keep the caret on screen.
-            let gutter = if view.line_numbers { 56.0 } else { 12.0 };
-            let visible_cols = ((rect.width() - gutter - 90.0) / char_w).max(10.0) as usize;
-            if view.cursor.1 < self.scroll_col {
-                self.scroll_col = view.cursor.1;
-            } else if view.cursor.1 >= self.scroll_col + visible_cols {
-                self.scroll_col = view.cursor.1 + 1 - visible_cols;
+            if !wrap {
+                // Horizontal follow: keep the caret on screen.
+                let gutter = if view.line_numbers { 56.0 } else { 12.0 };
+                let visible_cols = ((rect.width() - gutter - 90.0) / char_w).max(10.0) as usize;
+                if view.cursor.1 < self.scroll_col {
+                    self.scroll_col = view.cursor.1;
+                } else if view.cursor.1 >= self.scroll_col + visible_cols {
+                    self.scroll_col = view.cursor.1 + 1 - visible_cols;
+                }
             }
         }
         let max_top = view.line_count.saturating_sub(1);
         self.scroll_top = self.scroll_top.min(max_top);
         if let Some(editor) = self.app.editors.get_mut(self.app.active) {
             editor.scroll_line = self.scroll_top;
-            editor.view_height = rows;
+            editor.view_height = body_rows;
         }
-        let lines = session::visible_lines(&mut self.app, self.scroll_top, rows);
+        let lines = session::visible_lines(&mut self.app, self.scroll_top, body_rows);
         let digits = format!("{}", view.line_count.max(1)).len();
         let gutter_w = if view.line_numbers {
             digits as f32 * char_w + 20.0
@@ -1517,7 +1805,6 @@ impl DesktopApp {
         };
         let minimap_w = if view.minimap { 72.0 } else { 0.0 };
         let text_x = rect.left() + gutter_w;
-        let x_of = |char_col: usize| text_x + (char_col as f32 - self.scroll_col as f32) * char_w;
         painter.line_segment(
             [
                 Pos2::new(rect.left() + gutter_w - 8.0, rect.top()),
@@ -1543,8 +1830,48 @@ impl DesktopApp {
             }
             dc
         };
-        for (row_idx, line) in lines.iter().enumerate() {
-            let y = rect.top() + row_idx as f32 * line_h;
+        // UE-231: expand the visible lines into visual rows. Wrap off
+        // is one whole-line segment per line (end = MAX so every
+        // decoration range passes through unclipped, exactly as
+        // before); wrap on uses the shared wrap_line segments, each
+        // consuming one line_h below the sticky band (UE-238).
+        let width_cols = (((rect.right() - minimap_w - 10.0 - text_x) / char_w) as usize).max(4);
+        // (index into lines, segment, is first row of line, is last)
+        let mut visual: Vec<(usize, crate::editor::Seg, bool, bool)> = Vec::new();
+        for (line_idx, line) in lines.iter().enumerate() {
+            if visual.len() >= body_rows {
+                break;
+            }
+            let segs = if wrap {
+                crate::editor::wrap_line(&line.text, width_cols, tab_width)
+            } else {
+                vec![crate::editor::Seg {
+                    start: 0,
+                    end: usize::MAX,
+                    dstart: 0,
+                    indent: 0,
+                }]
+            };
+            let seg_count = segs.len();
+            for (k, seg) in segs.into_iter().enumerate() {
+                if visual.len() >= body_rows {
+                    break;
+                }
+                visual.push((line_idx, seg, k == 0, k + 1 == seg_count));
+            }
+        }
+        for (row_idx, &(line_idx, seg, first_seg, _last_seg)) in visual.iter().enumerate() {
+            let line = &lines[line_idx];
+            let seg_end = seg.end.min(line.text.chars().count());
+            let y = rect.top() + sticky_h + row_idx as f32 * line_h;
+            // Display column -> x on this visual row: continuation rows
+            // shift by their indent and drop the columns already shown.
+            let x_of = |dc: usize| {
+                text_x
+                    + (seg.indent as i64 + dc as i64 - seg.dstart as i64 - scroll_x_cols as i64)
+                        as f32
+                        * char_w
+            };
             if line.is_cursor_line && view.cursor_line_highlight {
                 painter.rect_filled(
                     Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), line_h)),
@@ -1560,16 +1887,21 @@ impl DesktopApp {
                     } else {
                         line.text.chars().count()
                     };
-                    let x0 = x_of(display_col(&line.text, from));
-                    let x1 = x_of(display_col(&line.text, to));
-                    painter.rect_filled(
-                        Rect::from_min_size(
-                            Pos2::new(x0, y),
-                            Vec2::new((x1 - x0).max(2.0), line_h),
-                        ),
-                        0.0,
-                        col(pal.selection),
-                    );
+                    // Clip to this visual row's segment (UE-231).
+                    let from = from.max(seg.start);
+                    let to = to.min(seg.end);
+                    if from <= to {
+                        let x0 = x_of(display_col(&line.text, from));
+                        let x1 = x_of(display_col(&line.text, to));
+                        painter.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(x0, y),
+                                Vec2::new((x1 - x0).max(2.0), line_h),
+                            ),
+                            0.0,
+                            col(pal.selection),
+                        );
+                    }
                 }
             }
             if view.find.visible {
@@ -1585,20 +1917,26 @@ impl DesktopApp {
                         } else {
                             col(pal.find_match)
                         };
-                        let x0 = x_of(display_col(&line.text, mc));
-                        let x1 = x_of(display_col(&line.text, ec));
-                        painter.rect_filled(
-                            Rect::from_min_size(
-                                Pos2::new(x0, y),
-                                Vec2::new((x1 - x0).max(char_w), line_h),
-                            ),
-                            0.0,
-                            bg,
-                        );
+                        // Clip to this visual row's segment (UE-231);
+                        // wrap-off keeps the original painting.
+                        let from = mc.max(seg.start);
+                        let to = ec.min(seg.end);
+                        if from <= to || !wrap {
+                            let x0 = x_of(display_col(&line.text, from));
+                            let x1 = x_of(display_col(&line.text, to));
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(x0, y),
+                                    Vec2::new((x1 - x0).max(char_w), line_h),
+                                ),
+                                0.0,
+                                bg,
+                            );
+                        }
                     }
                 }
             }
-            if line.bookmark {
+            if first_seg && line.bookmark {
                 painter.circle_filled(
                     Pos2::new(rect.left() + 6.0, y + line_h / 2.0),
                     3.5,
@@ -1607,7 +1945,7 @@ impl DesktopApp {
             }
             // UE-67: change markers vs the saved file, same colours and
             // meaning as the TUI gutter (added / modified / deleted-above).
-            if line.change > 0 {
+            if first_seg && line.change > 0 {
                 let color = match line.change {
                     1 => col(pal.diff_added),
                     2 => col(pal.diff_modified),
@@ -1635,7 +1973,7 @@ impl DesktopApp {
                 };
                 // UE-78: the diagnostics gutter/underline preferences gate
                 // desktop painting exactly as they gate the TUI.
-                if self.app.preferences.intellisense.diagnostics_gutter {
+                if first_seg && self.app.preferences.intellisense.diagnostics_gutter {
                     painter.text(
                         Pos2::new(rect.left() + gutter_w - 12.0, y + line_h / 2.0),
                         Align2::RIGHT_CENTER,
@@ -1652,8 +1990,13 @@ impl DesktopApp {
                     if !self.app.preferences.intellisense.diagnostics_underline {
                         break;
                     }
-                    let x0 = x_of(display_col(&line.text, *start));
-                    let x1 = x_of(display_col(&line.text, *end));
+                    let start = (*start).max(seg.start);
+                    let end = (*end).min(seg.end);
+                    if start >= end && wrap {
+                        continue;
+                    }
+                    let x0 = x_of(display_col(&line.text, start));
+                    let x1 = x_of(display_col(&line.text, end));
                     let c = if *sev == 1 {
                         Color32::from_rgb(240, 100, 100)
                     } else {
@@ -1679,7 +2022,7 @@ impl DesktopApp {
                 );
                 let mut g = unit;
                 while g < lead {
-                    let x = x_of(g);
+                    let x = text_x + (g as i64 - scroll_x_cols as i64) as f32 * char_w;
                     painter.line_segment(
                         [Pos2::new(x, y), Pos2::new(x, y + line_h)],
                         Stroke::new(1.0_f32, col(pal.indent_guide)),
@@ -1687,7 +2030,7 @@ impl DesktopApp {
                     g += unit;
                 }
             }
-            if view.line_numbers {
+            if first_seg && view.line_numbers {
                 painter.text(
                     Pos2::new(rect.left() + gutter_w - 14.0, y + 1.0),
                     Align2::RIGHT_TOP,
@@ -1707,10 +2050,11 @@ impl DesktopApp {
                     },
                 );
             }
-            // Expand tabs to tab stops for display.
+            // Expand tabs to tab stops for display (this segment only;
+            // tab stops stay relative to the whole line via dstart).
             let mut display = String::new();
-            let mut dc = 0usize;
-            for c in line.text.chars() {
+            let mut dc = seg.dstart;
+            for c in line.text.chars().skip(seg.start).take(seg_end - seg.start) {
                 if c == '\t' {
                     let n = tab_width.max(1) - (dc % tab_width.max(1));
                     display.extend(std::iter::repeat_n(' ', n));
@@ -1726,7 +2070,7 @@ impl DesktopApp {
             );
             let text_painter = painter.with_clip_rect(clip);
             text_painter.text(
-                Pos2::new(x_of(0), y + 1.0),
+                Pos2::new(x_of(seg.dstart), y + 1.0),
                 Align2::LEFT_TOP,
                 &display,
                 font.clone(),
@@ -1734,8 +2078,8 @@ impl DesktopApp {
             );
             let chars: Vec<char> = line.text.chars().collect();
             for span in &line.spans {
-                let start = span.start.min(chars.len());
-                let end = span.end.min(chars.len());
+                let start = span.start.max(seg.start).min(seg_end);
+                let end = span.end.min(seg_end).max(seg.start);
                 if start >= end {
                     continue;
                 }
@@ -1752,7 +2096,7 @@ impl DesktopApp {
             // parity with the TUI (session carries pair + per-line depths).
             if let Some(((l1, c1), (l2, c2))) = view.bracket_pair {
                 for (bl, bc) in [(l1, c1), (l2, c2)] {
-                    if bl == line.number {
+                    if bl == line.number && bc >= seg.start && bc < seg.end {
                         let x = x_of(display_col(&line.text, bc));
                         painter.rect_filled(
                             Rect::from_min_size(Pos2::new(x, y), Vec2::new(char_w, line_h)),
@@ -1762,7 +2106,11 @@ impl DesktopApp {
                     }
                 }
             }
-            for (bcol, depth) in &line.brackets {
+            for (bcol, depth) in line
+                .brackets
+                .iter()
+                .filter(|(bcol, _)| *bcol >= seg.start && *bcol < seg.end)
+            {
                 if let Some(ch) = line.text.chars().nth(*bcol) {
                     text_painter.text(
                         Pos2::new(x_of(display_col(&line.text, *bcol)), y + 1.0),
@@ -1774,7 +2122,13 @@ impl DesktopApp {
                 }
             }
             if self.app.settings.whitespace {
-                for (ci, c) in line.text.chars().enumerate() {
+                for (ci, c) in line
+                    .text
+                    .chars()
+                    .enumerate()
+                    .skip(seg.start)
+                    .take(seg_end - seg.start)
+                {
                     if c == ' ' || c == '\t' {
                         painter.circle_filled(
                             Pos2::new(
@@ -1789,18 +2143,78 @@ impl DesktopApp {
             }
         }
 
+        // UE-238: sticky-scroll rows pinned at the top of the editor
+        // rect (distinct background, line numbers; click jumps, below).
+        if sticky_rows > 0 {
+            let hover = resp.hover_pos();
+            for (i, (ln, text)) in sticky.iter().take(sticky_rows).enumerate() {
+                let y = rect.top() + i as f32 * line_h;
+                let row_rect = Rect::from_min_size(
+                    Pos2::new(rect.left(), y),
+                    Vec2::new(rect.width() - minimap_w, line_h),
+                );
+                let hovered = hover.is_some_and(|pos| row_rect.contains(pos));
+                painter.rect_filled(
+                    row_rect,
+                    0.0,
+                    if hovered {
+                        col(pal.line_highlight)
+                    } else {
+                        col(pal.popup_bg)
+                    },
+                );
+                if view.line_numbers {
+                    painter.text(
+                        Pos2::new(rect.left() + gutter_w - 14.0, y + 1.0),
+                        Align2::RIGHT_TOP,
+                        format!("{}", ln + 1),
+                        font.clone(),
+                        col(pal.gutter_fg),
+                    );
+                }
+                let clip = Rect::from_min_max(
+                    Pos2::new(text_x, y),
+                    Pos2::new(rect.right() - minimap_w, y + line_h),
+                );
+                painter.with_clip_rect(clip).text(
+                    Pos2::new(text_x, y + 1.0),
+                    Align2::LEFT_TOP,
+                    text.replace('\t', &" ".repeat(tab_width.max(1))),
+                    font.clone(),
+                    col(pal.fg),
+                );
+            }
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left(), rect.top() + sticky_h),
+                    Pos2::new(rect.right() - minimap_w, rect.top() + sticky_h),
+                ],
+                Stroke::new(1.0_f32, col(pal.border)),
+            );
+        }
+
         // Caret (blinking unless reduced motion), editor focus only.
+        // UE-231: the caret paints on the visual row whose segment
+        // contains its column (last segment also owns end-of-line).
         self.caret_rect = Rect::NOTHING;
         if view.focus == Focus::Editor && view.palette.is_none() && view.dialog.is_none() {
             let (cl, cc) = view.cursor;
-            if cl >= self.scroll_top && cl < self.scroll_top + rows {
+            let caret_row = visual
+                .iter()
+                .enumerate()
+                .find(|(_, v)| lines[v.0].number == cl && cc >= v.1.start && (cc < v.1.end || v.3));
+            if let Some((row_idx, vrow)) = caret_row {
                 let line_text = self
                     .app
                     .editor()
                     .map(|e| e.doc.line_str(cl))
                     .unwrap_or_default();
-                let x = x_of(display_col(&line_text, cc));
-                let y = rect.top() + (cl - self.scroll_top) as f32 * line_h;
+                let x = text_x
+                    + (vrow.1.indent as i64 + display_col(&line_text, cc) as i64
+                        - vrow.1.dstart as i64
+                        - scroll_x_cols as i64) as f32
+                        * char_w;
+                let y = rect.top() + sticky_h + row_idx as f32 * line_h;
                 self.caret_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(2.0, line_h));
                 let blink =
                     view.reduced_motion || (ui.ctx().input(|i| i.time) * 1.6) as i64 % 2 == 0;
@@ -1841,7 +2255,7 @@ impl DesktopApp {
                 }
             }
             let vy = mm.top() + self.scroll_top as f32 * scale;
-            let vh = (rows as f32 * scale).max(12.0);
+            let vh = (body_rows as f32 * scale).max(12.0);
             painter.rect_stroke(
                 Rect::from_min_size(Pos2::new(mm.left(), vy), Vec2::new(minimap_w, vh)),
                 0.0,
@@ -1860,9 +2274,9 @@ impl DesktopApp {
         }
 
         // Scrollbar thumb (draggable) + overview marks.
-        if view.line_count > rows {
+        if view.line_count > body_rows {
             let track_h = rect.height();
-            let thumb_h = (rows as f32 / view.line_count as f32 * track_h).max(24.0);
+            let thumb_h = (body_rows as f32 / view.line_count as f32 * track_h).max(24.0);
             let thumb_y = rect.top()
                 + (self.scroll_top as f32 / view.line_count as f32) * (track_h - thumb_h);
             let sb_x = rect.right() - minimap_w - 8.0;
@@ -1884,12 +2298,42 @@ impl DesktopApp {
 
         if resp.clicked() || resp.dragged() {
             if let Some(pos) = resp.interact_pointer_pos() {
+                // UE-238: clicking a sticky row jumps scroll + caret to it.
+                if sticky_rows > 0 && pos.y < rect.top() + sticky_h {
+                    if resp.clicked() {
+                        let i = ((pos.y - rect.top()) / line_h).max(0.0) as usize;
+                        if let Some((ln, _)) = sticky.get(i) {
+                            let ln = *ln;
+                            self.scroll_top = ln;
+                            input::click_to_cursor(&mut self.app, ln, 0, false);
+                            self.last_cursor =
+                                self.app.editor().map(|e| e.cursor()).unwrap_or((0, 0));
+                        }
+                    }
+                    return;
+                }
                 if pos.x < text_x {
                     return;
                 }
-                let row_idx = ((pos.y - rect.top()) / line_h).max(0.0) as usize;
-                let line = (self.scroll_top + row_idx).min(view.line_count.saturating_sub(1));
-                let disp_col = (((pos.x - text_x) / char_w).round() as i64 + self.scroll_col as i64)
+                // UE-231: map the clicked visual row back through the
+                // painted row table to (line, segment); below the last
+                // painted row falls back to the plain line mapping.
+                let row_idx = ((pos.y - rect.top() - sticky_h) / line_h).max(0.0) as usize;
+                let (line, seg) = match visual.get(row_idx) {
+                    Some(v) => (lines[v.0].number, v.1),
+                    None => (
+                        (self.scroll_top + row_idx).min(view.line_count.saturating_sub(1)),
+                        crate::editor::Seg {
+                            start: 0,
+                            end: usize::MAX,
+                            dstart: 0,
+                            indent: 0,
+                        },
+                    ),
+                };
+                let disp_col = (((pos.x - text_x) / char_w).round() as i64 + scroll_x_cols as i64
+                    - seg.indent as i64
+                    + seg.dstart as i64)
                     .max(0) as usize;
                 // Map display column back to a char column (tab stops).
                 let line_text = self
@@ -1904,6 +2348,7 @@ impl DesktopApp {
                         break;
                     }
                 }
+                let col_idx = col_idx.clamp(seg.start, seg.end.min(line_text.chars().count()));
                 let extend = ui.ctx().input(|i| i.modifiers.shift) || resp.dragged();
                 if resp.double_clicked() {
                     input::double_click_word(&mut self.app, line, col_idx);

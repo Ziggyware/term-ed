@@ -1258,12 +1258,17 @@ pub fn render_dialog(buf: &mut Buffer, screen: Rect, app: &mut App, pal: &crate:
     let text_w = w.saturating_sub(9) as usize;
     let mut lines = wrap_text(&d.message, text_w);
     let first_detail = lines.len();
-    lines.extend(wrap_text(
-        "Your changes will be lost if you don't save them.",
-        text_w,
-    ));
+    let deleting = matches!(d.action, crate::app::PendingClose::DeleteExplorer(_));
+    if !deleting {
+        lines.extend(wrap_text(
+            "Your changes will be lost if you don't save them.",
+            text_w,
+        ));
+    }
     let narrow = w < 40;
-    let labels: [&str; 3] = if narrow {
+    let labels: [&str; 3] = if deleting {
+        ["  Delete  ", "  Keep  ", "  Cancel  "]
+    } else if narrow {
         [" Save ", " Don't Save ", " Cancel "]
     } else {
         ["  Save  ", "  Don't Save  ", "  Cancel  "]

@@ -559,6 +559,10 @@ pub fn snapshot(app: &App) -> SessionView {
         None => ((0, 0), None, 0, Vec::new()),
     };
 
+    let mut breadcrumbs = breadcrumbs;
+    if let Some(symbol) = app.breadcrumb_symbol() {
+        breadcrumbs.push(symbol);
+    }
     let (errors, warnings) = app.lsp.error_warning_counts();
     let status = StatusView {
         branch: app.git_branch.clone(),
@@ -627,7 +631,11 @@ pub fn snapshot(app: &App) -> SessionView {
         dialog: app.dialog.as_ref().map(|d| DialogView {
             title: d.title.clone(),
             message: d.message.clone(),
-            buttons: ["Save", "Don't Save", "Cancel"],
+            buttons: if matches!(d.action, crate::app::PendingClose::DeleteExplorer(_)) {
+                ["Delete", "Keep", "Cancel"]
+            } else {
+                ["Save", "Don't Save", "Cancel"]
+            },
             selected: d.selected,
         }),
         toasts: app
@@ -814,6 +822,9 @@ fn search_view(app: &App) -> SearchView {
 /// editor (bounded per frame, like the TUI renderer), then return the
 /// visible lines with styled spans.
 pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
+    // UE-238: folded lines are skipped (computed before the editor
+    // borrow below).
+    let hidden = app.folded_hidden_lines();
     let bookmarked: Vec<usize> = app
         .editor()
         .and_then(|e| e.doc.path.as_deref())
@@ -827,7 +838,7 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         return Vec::new();
     }
     let top = top.min(total - 1);
-    let bottom = (top + count - 1).min(total - 1);
+    let bottom = (top + count - 1 + hidden.len()).min(total - 1);
     let syntax_theme = app.theme.syntax.clone();
     let bg = app.theme.palette.bg;
     editor.hl.ensure_view(
@@ -861,7 +872,9 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                 .collect()
         })
         .unwrap_or_default();
-    (top..=bottom)
+    (top..total)
+        .filter(|line| !hidden.contains(line))
+        .take(count)
         .map(|line| {
             let text = editor.doc.line_str(line);
             let spans = editor

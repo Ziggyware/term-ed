@@ -14,6 +14,7 @@
 //! rendering left to write.
 
 pub mod ai_menu;
+pub mod folding;
 pub mod input;
 pub mod registry;
 pub mod session;

@@ -347,6 +347,21 @@ pub enum Command {
     OpenAiMenu,
     ToggleAiMenus,
     CycleAiMenuCap,
+    // Ultra-modern round 12 UE-221..UE-240: invented AI menus per
+    // surface, explorer file operations, folding and sticky scroll.
+    OpenAiTerminalMenu,
+    OpenAiProblemsMenu,
+    OpenAiGitMenu,
+    OpenAiAgentMenu,
+    ClearAiPickHistory,
+    ExplorerNewFile,
+    ExplorerNewFolder,
+    ExplorerRename,
+    ExplorerDelete,
+    ToggleFold,
+    FoldAll,
+    UnfoldAll,
+    ToggleStickyScroll,
 }
 
 pub struct CommandInfo {
@@ -677,9 +692,22 @@ cmds! {
     InsertUnixTimestamp, "Edit: Insert Unix Timestamp at Caret", "";
     LowercaseLines, "Edit: Lowercase Lines", "";
     UppercaseLines, "Edit: Uppercase Lines", "";
-    OpenAiMenu, "AI: Invented Actions for This Context...", "";
+    OpenAiMenu, "AI: Invented Actions for This Context...", "Ctrl+Alt+A";
     ToggleAiMenus, "AI: Toggle Invented AI Menu Entries", "";
     CycleAiMenuCap, "AI: Cycle Invented AI Menu Entry Cap", "";
+    OpenAiTerminalMenu, "AI: Invented Actions for Terminal...", "";
+    OpenAiProblemsMenu, "AI: Invented Actions for Problems...", "";
+    OpenAiGitMenu, "AI: Invented Actions for Git Changes...", "";
+    OpenAiAgentMenu, "AI: Invented Actions for Agent Conversation...", "";
+    ClearAiPickHistory, "AI: Clear Invented-Action Pick History", "";
+    ExplorerNewFile, "Explorer: New File...", "";
+    ExplorerNewFolder, "Explorer: New Folder...", "";
+    ExplorerRename, "Explorer: Rename...", "";
+    ExplorerDelete, "Explorer: Delete...", "";
+    ToggleFold, "View: Toggle Fold at Caret Line", "";
+    FoldAll, "View: Fold All", "";
+    UnfoldAll, "View: Unfold All", "";
+    ToggleStickyScroll, "View: Toggle Sticky Scroll", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

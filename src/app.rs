@@ -286,10 +286,12 @@ pub const TOOLBAR_PAGES: [[[ToolKey; 9]; 2]; 2] = [
     ],
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingClose {
     Tab(usize),
     Quit,
+    /// UE-237: confirmed explorer delete (dialog buttons Delete/Keep/Cancel).
+    DeleteExplorer(PathBuf),
 }
 
 pub struct Dialog {
@@ -623,6 +625,10 @@ pub struct App {
     selection_stack: Vec<(u64, usize, usize)>,
     /// UE round 3: theme to restore when high contrast toggles off.
     pre_high_contrast_theme: Option<String>,
+    /// UE-226: which invented AI entries get picked, for ranking.
+    pub ai_pick_history: crate::core::ai_menu::PickHistory,
+    /// UE-238: folded header lines per file path.
+    pub folds: Vec<(PathBuf, crate::core::folding::FoldState)>,
 }
 
 impl App {
@@ -742,6 +748,8 @@ impl App {
             bracket_pair_highlight: true,
             selection_stack: Vec::new(),
             pre_high_contrast_theme: None,
+            ai_pick_history: crate::core::ai_menu::PickHistory::default(),
+            folds: Vec::new(),
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -1353,6 +1361,8 @@ impl App {
                 Some(Command::QuickOpen)
             }
             (KeyCode::Char(','), true, ..) => Some(Command::Settings),
+            // UE-229: invented AI actions for this context.
+            (KeyCode::Char('a'), true, _, true) => Some(Command::OpenAiMenu),
             (KeyCode::Char('q'), true, ..) => Some(Command::Quit),
             (KeyCode::Char('n'), true, ..) => Some(Command::NewFile),
             (KeyCode::Char('s'), true, _, true) => Some(Command::SaveAs),
@@ -2777,6 +2787,37 @@ impl App {
             OpenAiMenu => self.open_ai_menu(),
             ToggleAiMenus => self.toggle_ai_menus(),
             CycleAiMenuCap => self.cycle_ai_menu_cap(),
+            // ---- UE round 12 (UE-221..UE-240) ----
+            OpenAiTerminalMenu => {
+                self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Terminal)
+            }
+            OpenAiProblemsMenu => {
+                self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Problems)
+            }
+            OpenAiGitMenu => self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Git),
+            OpenAiAgentMenu => self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Agent),
+            ClearAiPickHistory => {
+                self.ai_pick_history.clear();
+                self.save_session();
+                self.toast("Invented-action pick history cleared", ToastKind::Info);
+            }
+            ExplorerNewFile => self.explorer_prompt(false),
+            ExplorerNewFolder => self.explorer_prompt(true),
+            ExplorerRename => self.explorer_rename_prompt(),
+            ExplorerDelete => self.explorer_delete_prompt(),
+            ToggleFold => self.toggle_fold(),
+            FoldAll => self.set_all_folds(true),
+            UnfoldAll => self.set_all_folds(false),
+            ToggleStickyScroll => {
+                self.preferences.editor.sticky_scroll = !self.preferences.editor.sticky_scroll;
+                let on = self.preferences.editor.sticky_scroll;
+                let prefs = self.preferences.clone();
+                let _ = self.save_preferences(prefs);
+                self.toast(
+                    format!("Sticky scroll {}", if on { "on" } else { "off" }),
+                    ToastKind::Info,
+                );
+            }
         }
         if matches!(
             cmd,
@@ -3392,7 +3433,54 @@ impl App {
             if let Some(word) = self.symbol_under_caret() {
                 ctx.symbol = Some((word.text, word.kind.label().to_string()));
             }
+            // UE-227: box selection + find matches shape invented entries.
+            if let Some(block) = e.block {
+                let (lo, hi) = block.lines();
+                ctx.box_lines = hi + 1 - lo;
+            }
         }
+        if self.find.visible && !self.find.query.is_empty() {
+            ctx.find_query = self.find.query.clone();
+            ctx.find_matches = self.find.matches.len();
+        }
+        // UE-221: terminal tail (capped; generator redacts secret lines).
+        if let Some(term) = self
+            .terminals
+            .iter()
+            .find(|t| t.focused)
+            .or_else(|| self.terminals.last())
+        {
+            ctx.terminal_title = term.title.clone();
+            let tail: Vec<&str> = term
+                .lines
+                .iter()
+                .rev()
+                .take(40)
+                .map(String::as_str)
+                .collect();
+            ctx.terminal_tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        }
+        // UE-223: git working-tree shape (only probed for the Git menu,
+        // so other menus never pay for a subprocess).
+        ctx.dirty_buffers = self.editors.iter().filter(|e| e.doc.is_dirty()).count();
+        if origin == crate::core::ai_menu::MenuOrigin::Git {
+            ctx.changed_files = std::process::Command::new("git")
+                .args(["status", "--porcelain"])
+                .current_dir(&self.explorer.root)
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
+                .unwrap_or(0);
+        }
+        // UE-224: agent conversation shape.
+        ctx.agent_state = match &self.agent.state {
+            AgentState::Idle => "idle".into(),
+            AgentState::NoAgent => "no agent configured".into(),
+            AgentState::Starting => "starting".into(),
+            AgentState::Ready => "ready".into(),
+            AgentState::Working => "working".into(),
+            AgentState::Failed(e) => format!("failed: {e}"),
+        };
+        ctx.agent_entries = self.agent.entries.len();
         Some(ctx)
     }
 
@@ -3402,9 +3490,14 @@ impl App {
         origin: crate::core::ai_menu::MenuOrigin,
     ) -> Vec<crate::core::ai_menu::InventedEntry> {
         match self.ai_menu_context(origin) {
-            Some(ctx) => crate::core::ai_menu::generate(
+            // UE-225 per-origin cap, UE-226 pick-history ranking.
+            Some(ctx) => crate::core::ai_menu::generate_ranked(
                 &ctx,
-                usize::from(self.preferences.editor.ai_menu_cap),
+                crate::core::ai_menu::origin_cap(
+                    origin,
+                    usize::from(self.preferences.editor.ai_menu_cap),
+                ),
+                &self.ai_pick_history,
             ),
             None => Vec::new(),
         }
@@ -3446,7 +3539,14 @@ impl App {
                 .any(|e| e.doc.path.as_deref() == Some(path) && e.doc.is_dirty()),
             ..Default::default()
         };
-        crate::core::ai_menu::generate(&ctx, usize::from(self.preferences.editor.ai_menu_cap))
+        crate::core::ai_menu::generate_ranked(
+            &ctx,
+            crate::core::ai_menu::origin_cap(
+                origin,
+                usize::from(self.preferences.editor.ai_menu_cap),
+            ),
+            &self.ai_pick_history,
+        )
     }
 
     /// UE-217: invented entries for a desktop search-result row.
@@ -3474,7 +3574,14 @@ impl App {
             git_branch: self.git_branch.clone(),
             ..Default::default()
         };
-        crate::core::ai_menu::generate(&ctx, usize::from(self.preferences.editor.ai_menu_cap))
+        crate::core::ai_menu::generate_ranked(
+            &ctx,
+            crate::core::ai_menu::origin_cap(
+                MenuOrigin::Search,
+                usize::from(self.preferences.editor.ai_menu_cap),
+            ),
+            &self.ai_pick_history,
+        )
     }
 
     /// UE-206: run an invented entry through the existing agent. The
@@ -3483,6 +3590,9 @@ impl App {
     /// normal save/permission flow; if a turn is already running the
     /// prompt stays in the input box instead of being lost.
     pub fn run_invented_ai(&mut self, entry: &crate::core::ai_menu::InventedEntry) {
+        // UE-226: learn from picks; persisted with the session.
+        self.ai_pick_history.record(&entry.title);
+        self.save_session();
         if !self.agent.input.trim().is_empty() && !self.agent.input.ends_with('\n') {
             self.agent.input.push_str("\n\n");
         }
@@ -3496,7 +3606,13 @@ impl App {
 
     /// UE-218: a palette of only the invented entries for this context.
     fn open_ai_menu(&mut self) {
-        let entries = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+        self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Editor);
+    }
+
+    /// UE-221..224: invented-actions palette for a specific menu origin
+    /// (terminal / problems / git / agent), same palette both surfaces.
+    fn open_ai_menu_origin(&mut self, origin: crate::core::ai_menu::MenuOrigin) {
+        let entries = self.invented_ai_entries(origin);
         if entries.is_empty() {
             self.toast(
                 if self.preferences.editor.ai_menus {
@@ -3566,6 +3682,246 @@ impl App {
                 ToastKind::Error,
             ),
         }
+    }
+
+    // ================================================= UE round 12
+    // Explorer file operations (UE-234..237), folding (UE-238) and
+    // sticky scroll (UE-239). Logic lives in explorer/core::folding;
+    // these are the shared App paths both surfaces reach via palette.
+
+    fn explorer_target_dir(&self) -> PathBuf {
+        match self.explorer.selected_entry() {
+            Some(e) if e.is_dir => e.path.clone(),
+            Some(e) => e
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.explorer.root.clone()),
+            None => self.explorer.root.clone(),
+        }
+    }
+
+    fn explorer_prompt(&mut self, folder: bool) {
+        let dir = self.explorer_target_dir();
+        self.management.edit = Some(Edit {
+            title: if folder {
+                "New Folder".into()
+            } else {
+                "New File".into()
+            },
+            hint: format!("Created in {}", dir.display()),
+            value: String::new(),
+            secret: false,
+            target: if folder {
+                crate::management::EditTarget::ExplorerNewFolder { dir }
+            } else {
+                crate::management::EditTarget::ExplorerNewFile { dir }
+            },
+        });
+        self.open_palette(PaletteMode::Input);
+    }
+
+    fn explorer_rename_prompt(&mut self) {
+        let Some(entry) = self.explorer.selected_entry().cloned() else {
+            self.toast("Select a file in the explorer first", ToastKind::Info);
+            return;
+        };
+        self.management.edit = Some(Edit {
+            title: format!("Rename `{}`", entry.name),
+            hint: "Open tabs pointing at it follow the rename".into(),
+            value: entry.name.clone(),
+            secret: false,
+            target: crate::management::EditTarget::ExplorerRename { path: entry.path },
+        });
+        self.open_palette(PaletteMode::Input);
+    }
+
+    fn explorer_delete_prompt(&mut self) {
+        let Some(entry) = self.explorer.selected_entry().cloned() else {
+            self.toast("Select a file in the explorer first", ToastKind::Info);
+            return;
+        };
+        self.dialog = Some(Dialog {
+            title: "Delete".into(),
+            message: format!(
+                "Delete `{}`{}? This cannot be undone.",
+                entry.name,
+                if entry.is_dir {
+                    " and everything in it"
+                } else {
+                    ""
+                }
+            ),
+            action: PendingClose::DeleteExplorer(entry.path),
+            selected: 2,
+        });
+    }
+
+    /// UE-234/235 apply path (management EditTarget).
+    pub fn explorer_create(&mut self, dir: &Path, name: &str, folder: bool) {
+        let result = if folder {
+            self.explorer.create_folder(dir, name)
+        } else {
+            self.explorer.create_file(dir, name)
+        };
+        match result {
+            Ok(path) => {
+                self.toast(format!("Created {}", path.display()), ToastKind::Success);
+                if !folder {
+                    self.open_file(&path);
+                }
+            }
+            Err(e) => self.toast(format!("Create failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// UE-236 apply path; open tabs follow the rename.
+    pub fn explorer_rename(&mut self, path: &Path, name: &str) {
+        match self.explorer.rename_entry(path, name) {
+            Ok(new_path) => {
+                for e in &mut self.editors {
+                    if e.doc.path.as_deref() == Some(path) {
+                        e.doc.path = Some(new_path.clone());
+                    }
+                }
+                self.toast(
+                    format!("Renamed to {}", new_path.display()),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast(format!("Rename failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// UE-237 confirmed delete; tabs on deleted files close.
+    fn explorer_delete_confirmed(&mut self, path: &Path) {
+        match self.explorer.delete_entry(path) {
+            Ok(()) => {
+                let mut i = 0;
+                while i < self.editors.len() {
+                    let gone = self.editors[i]
+                        .doc
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| p == path || p.starts_with(path));
+                    if gone {
+                        self.editors.remove(i);
+                    } else {
+                        i += 1;
+                    }
+                }
+                if self.active >= self.editors.len() {
+                    self.active = self.editors.len().saturating_sub(1);
+                }
+                self.toast(format!("Deleted {}", path.display()), ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("Delete failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// UE-240: symbol crumb for breadcrumbs (desktop parity with the
+    /// TUI's enclosing-scope hint).
+    pub fn breadcrumb_symbol(&self) -> Option<String> {
+        self.symbol_under_caret().map(|w| w.text)
+    }
+
+    fn doc_lines(&self) -> Vec<String> {
+        match self.editor() {
+            Some(e) => (0..e.doc.len_lines()).map(|l| e.doc.line_str(l)).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    fn fold_state_mut(&mut self) -> Option<&mut crate::core::folding::FoldState> {
+        let path = self.editor()?.doc.path.clone()?;
+        if !self.folds.iter().any(|(p, _)| *p == path) {
+            self.folds
+                .push((path.clone(), crate::core::folding::FoldState::default()));
+        }
+        self.folds
+            .iter_mut()
+            .find(|(p, _)| *p == path)
+            .map(|(_, f)| f)
+    }
+
+    /// UE-238: fold/unfold the region headed at (or enclosing) the caret.
+    fn toggle_fold(&mut self) {
+        let lines = self.doc_lines();
+        if lines.is_empty() {
+            return;
+        }
+        let caret = self.editor().map(|e| e.cursor().0).unwrap_or(0);
+        let ranges = crate::core::folding::fold_ranges(&lines);
+        let header = ranges
+            .iter()
+            .filter(|(h, end)| *h <= caret && caret <= *end)
+            .max_by_key(|(h, _)| *h)
+            .map(|(h, _)| *h);
+        let Some(header) = header else {
+            self.toast("No foldable region at the caret", ToastKind::Info);
+            return;
+        };
+        if let Some(state) = self.fold_state_mut() {
+            let folded = state.toggle(header);
+            self.toast(if folded { "Folded" } else { "Unfolded" }, ToastKind::Info);
+        }
+    }
+
+    fn set_all_folds(&mut self, fold: bool) {
+        let lines = self.doc_lines();
+        let ranges = crate::core::folding::fold_ranges(&lines);
+        if let Some(state) = self.fold_state_mut() {
+            if fold {
+                state.fold_all(&ranges);
+            } else {
+                state.unfold_all();
+            }
+            self.toast(
+                if fold {
+                    "Folded all regions"
+                } else {
+                    "Unfolded all regions"
+                },
+                ToastKind::Info,
+            );
+        }
+    }
+
+    /// Lines hidden by folding in the active editor (UE-238), for both
+    /// renderers (session visible_lines + TUI editor view).
+    pub fn folded_hidden_lines(&self) -> std::collections::BTreeSet<usize> {
+        let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) else {
+            return Default::default();
+        };
+        let Some((_, state)) = self.folds.iter().find(|(p, _)| *p == path) else {
+            return Default::default();
+        };
+        if state.is_empty() {
+            return Default::default();
+        }
+        let lines = self.doc_lines();
+        let ranges = crate::core::folding::fold_ranges(&lines);
+        state.hidden_lines(&ranges)
+    }
+
+    /// UE-239: enclosing scope lines pinned above the viewport (desktop
+    /// paints them; empty when sticky scroll is off).
+    pub fn sticky_scroll_lines(&self) -> Vec<(usize, String)> {
+        if !self.preferences.editor.sticky_scroll {
+            return Vec::new();
+        }
+        let Some(e) = self.editor() else {
+            return Vec::new();
+        };
+        let top = e.scroll_line;
+        if top == 0 {
+            return Vec::new();
+        }
+        let lines = self.doc_lines();
+        crate::core::folding::sticky_scopes(&lines, top, 4)
+            .into_iter()
+            .map(|l| (l, lines[l].trim_end().to_string()))
+            .collect()
     }
 
     /// Jump to the definition: language server first, built-in fallback.
@@ -5758,6 +6114,7 @@ impl App {
             PendingClose::Quit => (0..self.editors.len())
                 .filter(|i| self.editors[*i].doc.is_dirty())
                 .collect(),
+            PendingClose::DeleteExplorer(_) => Vec::new(),
         };
         if dirty.is_empty() {
             self.do_close(what);
@@ -5781,6 +6138,7 @@ impl App {
 
     fn do_close(&mut self, what: PendingClose) {
         match what {
+            PendingClose::DeleteExplorer(path) => self.explorer_delete_confirmed(&path),
             PendingClose::Quit => {
                 self.cancel_automation();
                 self.agent.stop();
@@ -5837,9 +6195,18 @@ impl App {
 
     fn dialog_choose(&mut self, choice: usize) {
         let Some(d) = self.dialog.take() else { return };
-        let targets: Vec<usize> = match d.action {
-            PendingClose::Tab(i) => vec![i],
+        // UE-237: delete dialog — only the first button deletes.
+        if let PendingClose::DeleteExplorer(path) = &d.action {
+            if choice == 0 {
+                let path = path.clone();
+                self.explorer_delete_confirmed(&path);
+            }
+            return;
+        }
+        let targets: Vec<usize> = match &d.action {
+            PendingClose::Tab(i) => vec![*i],
             PendingClose::Quit => (0..self.editors.len()).collect(),
+            PendingClose::DeleteExplorer(_) => Vec::new(),
         };
         match choice {
             0 => {
@@ -11024,6 +11391,7 @@ impl App {
             "files": files,
             "bookmarks": bookmarks,
             "recent_files": self.recent_files,
+            "ai_pick_history": self.ai_pick_history.pairs(),
             "command_usage": usage,
             "view": {
                 "cursor_line_highlight": self.cursor_line_highlight,
@@ -11095,6 +11463,15 @@ impl App {
                     );
                 }
             }
+        }
+        if let Some(items) = body["ai_pick_history"].as_array() {
+            self.ai_pick_history =
+                crate::core::ai_menu::PickHistory::from_pairs(items.iter().filter_map(|it| {
+                    Some((
+                        it[0].as_str()?.to_string(),
+                        it[1].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+                    ))
+                }));
         }
         let view = &body["view"];
         if let Some(v) = view["cursor_line_highlight"].as_bool() {
@@ -12274,6 +12651,61 @@ mod ue_tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn ue_round_12_menus_explorer_folding() {
+        use crate::core::ai_menu::MenuOrigin;
+        let mut app = app_with("fn outer() {\n    let x = 1;\n    let y = 2;\n}\n");
+        // UE-221..224: every new origin invents entries.
+        for origin in [
+            MenuOrigin::Terminal,
+            MenuOrigin::Problems,
+            MenuOrigin::Git,
+            MenuOrigin::Agent,
+        ] {
+            let entries = app.invented_ai_entries(origin);
+            assert!(!entries.is_empty(), "{origin:?}");
+            assert!(entries.iter().all(|e| e.title.starts_with("✦ AI: ")));
+        }
+        // UE-221 palette opens; UE-226 pick history records + clears.
+        app.run(Command::OpenAiTerminalMenu);
+        assert_eq!(app.palette.as_ref().unwrap().mode, PaletteMode::AiMenu);
+        app.palette = None;
+        let entry = app.invented_ai_entries(MenuOrigin::Editor)[0].clone();
+        app.ai_pick_history.record(&entry.title);
+        assert!(app.ai_pick_history.boost(&entry.title) > 0);
+        app.run(Command::ClearAiPickHistory);
+        assert!(app.ai_pick_history.is_empty());
+
+        // UE-238: fold all hides inner lines; unfold restores.
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        app.editors[app.active].doc.path = Some(root.join("fold.rs"));
+        app.run(Command::FoldAll);
+        assert!(app.folded_hidden_lines().contains(&1));
+        app.run(Command::UnfoldAll);
+        assert!(app.folded_hidden_lines().is_empty());
+
+        // UE-239: sticky scroll toggle flips the persisted preference.
+        let before = app.preferences.editor.sticky_scroll;
+        app.run(Command::ToggleStickyScroll);
+        assert_ne!(app.preferences.editor.sticky_scroll, before);
+        app.run(Command::ToggleStickyScroll);
+
+        // UE-234..237: explorer create/rename/delete through App paths.
+        let dir = std::env::temp_dir().join(format!("termed-ue12-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new(dir.clone(), Vec::new(), "Visual Studio Dark", false);
+        app.explorer_create(&dir, "made.txt", false);
+        assert!(dir.join("made.txt").exists());
+        app.explorer_create(&dir, "sub", true);
+        assert!(dir.join("sub").is_dir());
+        app.explorer_rename(&dir.join("made.txt"), "renamed.txt");
+        assert!(dir.join("renamed.txt").exists());
+        app.explorer_delete_confirmed(&dir.join("renamed.txt"));
+        assert!(!dir.join("renamed.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

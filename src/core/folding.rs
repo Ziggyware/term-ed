@@ -1,0 +1,425 @@
+//! UE-237/238: indent-based code folding and sticky scope headers.
+//!
+//! Pure functions over a line slice plus a small [`FoldState`]; no UI, no
+//! I/O, so both surfaces (TUI and desktop) share one definition of what
+//! folds and what sticks. Lines are generic over `AsRef<str>`, so callers
+//! may pass `&[String]`, `&[&str]`, or any other string-like slice without
+//! converting.
+//!
+//! Indentation is measured in columns: a space is one column and a tab
+//! advances to the next multiple-of-4 tab stop. Blank lines (empty or all
+//! whitespace) have no indentation and never start or end a region.
+//!
+//! This is deliberately a heuristic, not a parser: it knows nothing about
+//! braces, brackets, or strings. A region is simply "a line followed by
+//! more-indented lines", which is how indent folding behaves in VS Code
+//! and friends, closing-brace lines included (they dedent, so they stay
+//! visible below a folded header).
+
+use std::collections::BTreeSet;
+
+/// Columns per tab stop when measuring indentation.
+const TAB_STOP: usize = 4;
+
+/// Indentation of `line` in columns, or `None` if the line is blank.
+fn indent_of(line: &str) -> Option<usize> {
+    let mut col = 0;
+    for ch in line.chars() {
+        match ch {
+            ' ' => col += 1,
+            '\t' => col += TAB_STOP - (col % TAB_STOP),
+            _ => return Some(col),
+        }
+    }
+    None
+}
+
+/// Every foldable region in `lines` as `(header, last_hidden)` line
+/// indices, sorted by header. Folding `header` hides lines
+/// `header + 1 ..= last_hidden`; the header itself stays visible.
+///
+/// A header is any non-blank line whose next non-blank line is indented
+/// further. The region extends over following blank lines and
+/// more-indented lines, ending at the last non-blank line before the
+/// first line indented at or below the header — so trailing blank lines
+/// before a dedent stay visible, and a dedented closing brace is not
+/// hidden. Regions nest: an inner header inside an outer region produces
+/// its own range, and both are returned.
+///
+/// Runs in O(n): one pass with a stack of open headers.
+pub fn fold_ranges<S: AsRef<str>>(lines: &[S]) -> Vec<(usize, usize)> {
+    // Open potential headers, strictly increasing indent. A header is
+    // finalized when a non-blank line at or below its indent appears; its
+    // region then ends at the previous non-blank line. Headers finalized
+    // with end == header never had a deeper line and are discarded.
+    let mut open: Vec<(usize, usize)> = Vec::new(); // (header, indent)
+    let mut ranges = Vec::new();
+    let mut prev_nonblank: Option<usize> = None;
+    for (i, line) in lines.iter().enumerate() {
+        let Some(indent) = indent_of(line.as_ref()) else {
+            continue;
+        };
+        while open
+            .last()
+            .is_some_and(|&(_, open_indent)| open_indent >= indent)
+        {
+            let (header, _) = open.pop().expect("checked by is_some_and");
+            if let Some(end) = prev_nonblank
+                && end > header
+            {
+                ranges.push((header, end));
+            }
+        }
+        open.push((i, indent));
+        prev_nonblank = Some(i);
+    }
+    while let Some((header, _)) = open.pop() {
+        if let Some(end) = prev_nonblank
+            && end > header
+        {
+            ranges.push((header, end));
+        }
+    }
+    ranges.sort_unstable();
+    ranges
+}
+
+/// Header lines of the scopes enclosing line `top` (typically the first
+/// visible line), outermost first, for sticky-scroll rendering. At most
+/// `max` headers are returned; when the chain is longer the outermost
+/// `max` win, since those carry the most context.
+///
+/// The chain is found by scanning upward from `top` for non-blank lines
+/// of strictly decreasing indent, so sibling and inner blocks above are
+/// skipped. `top` itself is never included: when `top` is a header line,
+/// the result is the scopes around it, not it. A blank `top` takes the
+/// deeper of its neighbouring non-blank indents as its level, so a blank
+/// line just inside a scope still reports that scope. Returns empty when
+/// `top` is out of range, `max` is 0, or nothing encloses `top`.
+pub fn sticky_scopes<S: AsRef<str>>(lines: &[S], top: usize, max: usize) -> Vec<usize> {
+    if top >= lines.len() || max == 0 {
+        return Vec::new();
+    }
+    let level = match indent_of(lines[top].as_ref()) {
+        Some(indent) => indent,
+        None => {
+            // Blank line: use the deeper neighbour so blanks at either
+            // edge of a scope (after its header, before its closing line)
+            // still count as inside it.
+            let prev = (0..top).rev().find_map(|i| indent_of(lines[i].as_ref()));
+            let next = (top + 1..lines.len()).find_map(|i| indent_of(lines[i].as_ref()));
+            match (prev, next) {
+                (Some(a), Some(b)) => a.max(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => return Vec::new(),
+            }
+        }
+    };
+    if level == 0 {
+        return Vec::new();
+    }
+    let mut chain = Vec::new();
+    let mut ceiling = level;
+    for i in (0..top).rev() {
+        let Some(indent) = indent_of(lines[i].as_ref()) else {
+            continue;
+        };
+        if indent < ceiling {
+            chain.push(i);
+            if indent == 0 {
+                break;
+            }
+            ceiling = indent;
+        }
+    }
+    chain.reverse();
+    chain.truncate(max);
+    chain
+}
+
+/// Which fold headers are currently folded, by header line index.
+///
+/// The state is just a set of header lines; it does not validate them
+/// against the buffer. After edits, call [`FoldState::retain_valid`] with
+/// fresh [`fold_ranges`] to prune headers that no longer fold. Ranges are
+/// passed in (rather than stored) so the caller controls when they are
+/// recomputed and both surfaces can share one computation per frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoldState {
+    folded: BTreeSet<usize>,
+}
+
+impl FoldState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fold `header` if it is open, unfold it if it is folded. Returns
+    /// whether it is folded afterwards.
+    pub fn toggle(&mut self, header: usize) -> bool {
+        if self.folded.remove(&header) {
+            false
+        } else {
+            self.folded.insert(header);
+            true
+        }
+    }
+
+    /// Fold `header` (no-op if already folded).
+    pub fn fold(&mut self, header: usize) {
+        self.folded.insert(header);
+    }
+
+    /// Unfold `header` (no-op if not folded).
+    pub fn unfold(&mut self, header: usize) {
+        self.folded.remove(&header);
+    }
+
+    pub fn is_folded(&self, header: usize) -> bool {
+        self.folded.contains(&header)
+    }
+
+    /// The folded header lines, ascending.
+    pub fn folded_headers(&self) -> &BTreeSet<usize> {
+        &self.folded
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.folded.is_empty()
+    }
+
+    /// Fold every header in `ranges`.
+    pub fn fold_all(&mut self, ranges: &[(usize, usize)]) {
+        self.folded.extend(ranges.iter().map(|&(header, _)| header));
+    }
+
+    /// Unfold everything.
+    pub fn unfold_all(&mut self) {
+        self.folded.clear();
+    }
+
+    /// Drop folded headers that are not headers in `ranges` any more
+    /// (after an edit shifted or removed them).
+    pub fn retain_valid(&mut self, ranges: &[(usize, usize)]) {
+        let valid: BTreeSet<usize> = ranges.iter().map(|&(header, _)| header).collect();
+        self.folded.retain(|header| valid.contains(header));
+    }
+
+    /// True when `line` is hidden by some folded region in `ranges`. A
+    /// header is never hidden by its own fold, but an outer fold hides
+    /// inner headers along with everything else in its region.
+    pub fn is_hidden(&self, line: usize, ranges: &[(usize, usize)]) -> bool {
+        ranges
+            .iter()
+            .any(|&(header, end)| header < line && line <= end && self.folded.contains(&header))
+    }
+
+    /// Every line hidden by the folded regions in `ranges`, ascending.
+    /// Equivalent to filtering all lines through [`FoldState::is_hidden`],
+    /// computed in one pass over the folded ranges.
+    pub fn hidden_lines(&self, ranges: &[(usize, usize)]) -> BTreeSet<usize> {
+        let mut hidden = BTreeSet::new();
+        for &(header, end) in ranges {
+            if self.folded.contains(&header) {
+                hidden.extend(header + 1..=end);
+            }
+        }
+        hidden
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NESTED: &[&str] = &[
+        "fn main() {",     // 0
+        "    if x {",      // 1
+        "        body();", // 2
+        "        more();", // 3
+        "    }",           // 4
+        "    tail();",     // 5
+        "}",               // 6
+    ];
+
+    #[test]
+    fn nested_regions_and_closing_lines_stay_visible() {
+        // Inner region ends before its closing brace (4); outer ends
+        // before the final brace (6) but includes the tail (5).
+        assert_eq!(fold_ranges(NESTED), vec![(0, 5), (1, 3)]);
+    }
+
+    #[test]
+    fn blank_lines_inside_region_hidden_trailing_blanks_not() {
+        let lines = [
+            "fn f() {",  // 0
+            "    a();",  // 1
+            "",          // 2 blank inside
+            "    b();",  // 3
+            "   ",       // 4 trailing blank before dedent
+            "",          // 5 trailing blank
+            "}",         // 6
+            "",          // 7
+            "fn g() {}", // 8 no deeper line, not a header
+        ];
+        assert_eq!(fold_ranges(&lines), vec![(0, 3)]);
+    }
+
+    #[test]
+    fn blank_lines_alone_do_not_make_a_header() {
+        let lines = ["header", "", "   ", "same level", "", "    deeper"];
+        // Only "same level" is followed by a deeper line.
+        assert_eq!(fold_ranges(&lines), vec![(3, 5)]);
+    }
+
+    #[test]
+    fn tabs_measure_as_tab_stops() {
+        let lines = [
+            "fn f() {",       // 0 indent 0
+            "\tif x {",       // 1 indent 4 (one tab)
+            "\t\tbody();",    // 2 indent 8 (two tabs)
+            "        spaces", // 3 indent 8, same level as 2
+            "\t}",            // 4 indent 4
+            "}",              // 5
+        ];
+        assert_eq!(fold_ranges(&lines), vec![(0, 4), (1, 3)]);
+        // A tab after two spaces still lands on column 4.
+        assert_eq!(indent_of("  \tx"), Some(4));
+        assert_eq!(indent_of("\tx"), Some(4));
+        assert_eq!(indent_of("    \tx"), Some(8));
+        assert_eq!(indent_of(""), None);
+        assert_eq!(indent_of(" \t "), None);
+    }
+
+    #[test]
+    fn degenerate_inputs_have_no_ranges() {
+        assert_eq!(fold_ranges::<&str>(&[]), vec![]);
+        assert_eq!(fold_ranges(&["only"]), vec![]);
+        assert_eq!(fold_ranges(&["a", "b", "c"]), vec![]);
+        assert_eq!(fold_ranges(&["", "  ", ""]), vec![]);
+        // Indented first line still folds over deeper lines.
+        assert_eq!(fold_ranges(&["    a", "        b"]), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn works_over_owned_strings() {
+        let lines: Vec<String> = NESTED.iter().map(|s| s.to_string()).collect();
+        assert_eq!(fold_ranges(&lines), vec![(0, 5), (1, 3)]);
+        assert_eq!(sticky_scopes(&lines, 2, 4), vec![0, 1]);
+    }
+
+    #[test]
+    fn sticky_chain_is_outermost_first_and_capped() {
+        assert_eq!(sticky_scopes(NESTED, 2, 4), vec![0, 1], "body line");
+        assert_eq!(sticky_scopes(NESTED, 3, 4), vec![0, 1]);
+        assert_eq!(
+            sticky_scopes(NESTED, 5, 4),
+            vec![0],
+            "tail: inner scope closed"
+        );
+        assert_eq!(sticky_scopes(NESTED, 2, 1), vec![0], "cap keeps outermost");
+        assert_eq!(sticky_scopes(NESTED, 2, 0), vec![], "max 0");
+    }
+
+    #[test]
+    fn sticky_excludes_top_itself_and_handles_edges() {
+        assert_eq!(
+            sticky_scopes(NESTED, 0, 4),
+            vec![],
+            "top is the outer header"
+        );
+        assert_eq!(
+            sticky_scopes(NESTED, 1, 4),
+            vec![0],
+            "top is the inner header"
+        );
+        assert_eq!(
+            sticky_scopes(NESTED, 6, 4),
+            vec![],
+            "closing brace at column 0"
+        );
+        assert_eq!(sticky_scopes(NESTED, 99, 4), vec![], "out of range");
+        assert_eq!(sticky_scopes::<&str>(&[], 0, 4), vec![]);
+    }
+
+    #[test]
+    fn sticky_skips_sibling_blocks_above() {
+        let lines = [
+            "fn a() {",     // 0
+            "    if x {",   // 1
+            "        a();", // 2
+            "    }",        // 3
+            "    if y {",   // 4
+            "        b();", // 5
+            "    }",        // 6
+            "}",            // 7
+        ];
+        assert_eq!(sticky_scopes(&lines, 5, 4), vec![0, 4], "not the first if");
+    }
+
+    #[test]
+    fn sticky_for_blank_top_line() {
+        let lines = [
+            "fn f() {", // 0
+            "",         // 1 blank just inside
+            "    a();", // 2
+            "",         // 3 blank before closing
+            "}",        // 4
+            "",         // 5 blank between functions
+            "fn g() {", // 6
+        ];
+        assert_eq!(sticky_scopes(&lines, 1, 4), vec![0]);
+        assert_eq!(sticky_scopes(&lines, 3, 4), vec![0]);
+        assert_eq!(sticky_scopes(&lines, 5, 4), vec![]);
+    }
+
+    #[test]
+    fn toggle_and_hidden_lines() {
+        let ranges = fold_ranges(NESTED);
+        let mut state = FoldState::new();
+        assert!(state.is_empty());
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::new());
+
+        assert!(state.toggle(1), "now folded");
+        assert!(state.is_folded(1));
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::from([2, 3]));
+        assert!(state.is_hidden(2, &ranges));
+        assert!(!state.is_hidden(1, &ranges), "header stays visible");
+        assert!(!state.is_hidden(4, &ranges), "closing brace stays visible");
+
+        assert!(!state.toggle(1), "toggled back open");
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::new());
+    }
+
+    #[test]
+    fn outer_fold_hides_inner_header() {
+        let ranges = fold_ranges(NESTED);
+        let mut state = FoldState::new();
+        state.fold(0);
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::from([1, 2, 3, 4, 5]));
+        assert!(state.is_hidden(1, &ranges), "inner header hidden by outer");
+        assert!(!state.is_hidden(0, &ranges));
+        assert!(!state.is_hidden(6, &ranges));
+        state.unfold(0);
+        assert!(state.is_empty());
+    }
+
+    #[test]
+    fn fold_all_unfold_all_and_retain_valid() {
+        let ranges = fold_ranges(NESTED);
+        let mut state = FoldState::new();
+        state.fold_all(&ranges);
+        assert_eq!(state.folded_headers(), &BTreeSet::from([0, 1]));
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::from([1, 2, 3, 4, 5]));
+
+        // Simulate an edit after which only line 0 still folds, plus a
+        // stale header that was never in the ranges.
+        state.fold(42);
+        state.retain_valid(&[(0, 5)]);
+        assert_eq!(state.folded_headers(), &BTreeSet::from([0]));
+
+        state.unfold_all();
+        assert!(state.is_empty());
+        assert_eq!(state.hidden_lines(&ranges), BTreeSet::new());
+    }
+}

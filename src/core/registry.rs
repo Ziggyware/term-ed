@@ -378,6 +378,19 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::OpenAiMenu,
     Command::ToggleAiMenus,
     Command::CycleAiMenuCap,
+    Command::OpenAiTerminalMenu,
+    Command::OpenAiProblemsMenu,
+    Command::OpenAiGitMenu,
+    Command::OpenAiAgentMenu,
+    Command::ClearAiPickHistory,
+    Command::ExplorerNewFile,
+    Command::ExplorerNewFolder,
+    Command::ExplorerRename,
+    Command::ExplorerDelete,
+    Command::ToggleFold,
+    Command::FoldAll,
+    Command::UnfoldAll,
+    Command::ToggleStickyScroll,
 ];
 
 /// Stable slug id for a command. Exhaustive on purpose: a new variant
@@ -712,6 +725,19 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::OpenAiMenu => "open-ai-menu",
         Command::ToggleAiMenus => "toggle-ai-menus",
         Command::CycleAiMenuCap => "cycle-ai-menu-cap",
+        Command::OpenAiTerminalMenu => "open-ai-terminal-menu",
+        Command::OpenAiProblemsMenu => "open-ai-problems-menu",
+        Command::OpenAiGitMenu => "open-ai-git-menu",
+        Command::OpenAiAgentMenu => "open-ai-agent-menu",
+        Command::ClearAiPickHistory => "clear-ai-pick-history",
+        Command::ExplorerNewFile => "explorer-new-file",
+        Command::ExplorerNewFolder => "explorer-new-folder",
+        Command::ExplorerRename => "explorer-rename",
+        Command::ExplorerDelete => "explorer-delete",
+        Command::ToggleFold => "toggle-fold",
+        Command::FoldAll => "fold-all",
+        Command::UnfoldAll => "unfold-all",
+        Command::ToggleStickyScroll => "toggle-sticky-scroll",
     }
 }
 
@@ -874,10 +900,9 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         }
         QuickOpen | CommandPalette | SelectTheme | SelectLanguage | GotoLine | Settings
         | AgentSettings | AgentModel | AgentPick | Problems | DocumentSymbols
-        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu
-        | OpenAiMenu => {
-            DesktopEffect::Palette
-        }
+        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu | OpenAiMenu
+        | OpenAiTerminalMenu | OpenAiProblemsMenu | OpenAiGitMenu | OpenAiAgentMenu
+        | ExplorerNewFile | ExplorerNewFolder | ExplorerRename => DesktopEffect::Palette,
         _ => DesktopEffect::Painted,
     }
 }

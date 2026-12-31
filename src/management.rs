@@ -4,6 +4,7 @@
 use crate::app::{App, PaletteMode, ToastKind};
 use crate::config::{self, AgentConfig, CommandPolicy, Preferences, SubAgentConfig};
 use anyhow::{Result, bail};
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub struct Management {
@@ -66,6 +67,18 @@ pub(crate) enum EditTarget {
     RenameSymbol {
         word: String,
         line: usize,
+    },
+    /// New file name prompt for the explorer (UE round 12).
+    ExplorerNewFile {
+        dir: PathBuf,
+    },
+    /// New folder name prompt for the explorer (UE round 12).
+    ExplorerNewFolder {
+        dir: PathBuf,
+    },
+    /// Rename prompt for an explorer entry (UE round 12).
+    ExplorerRename {
+        path: PathBuf,
     },
     Global(GlobalField),
     EmbeddingModel,
@@ -623,6 +636,7 @@ pub(crate) enum GlobalField {
     MouseWheelLines,
     AiMenus,
     AiMenuCap,
+    StickyScroll,
     LudicrousEnabled,
     LudicrousDisabled,
     LudicrousRouting,
@@ -848,6 +862,11 @@ const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         "editor.ai_menu_cap",
     ),
     (
+        GlobalField::StickyScroll,
+        "Sticky scroll",
+        "editor.sticky_scroll",
+    ),
+    (
         GlobalField::LudicrousEnabled,
         "Ludicrous AI features (L-01..L-20)",
         "ludicrous.enabled",
@@ -1004,6 +1023,7 @@ fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::MouseWheelLines => prefs.editor.mouse_wheel_lines.to_string(),
         GlobalField::AiMenus => on(prefs.editor.ai_menus).into(),
         GlobalField::AiMenuCap => prefs.editor.ai_menu_cap.to_string(),
+        GlobalField::StickyScroll => on(prefs.editor.sticky_scroll).into(),
         GlobalField::LudicrousEnabled => on(prefs.ludicrous.enabled).into(),
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled.join(", "),
         GlobalField::LudicrousRouting => prefs.ludicrous.routing.clone(),
@@ -1104,6 +1124,9 @@ fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::MouseWheelLines => "Lines scrolled per mouse-wheel notch, e.g. 3",
         GlobalField::AiMenus => "Invent context-aware AI actions in the palette and context menus",
         GlobalField::AiMenuCap => "Most invented AI entries shown per menu, 1 to 24",
+        GlobalField::StickyScroll => {
+            "Pin enclosing scope lines at the top of the editor while scrolling"
+        }
         GlobalField::LudicrousEnabled => {
             "Master switch for the twenty ludicrous AI commands (docs/ludicrous-ai.md)"
         }
@@ -2251,6 +2274,7 @@ impl App {
                 | GlobalField::RestoreSession
                 | GlobalField::AutosaveFocusLoss
                 | GlobalField::AiMenus
+                | GlobalField::StickyScroll
                 | GlobalField::LudicrousEnabled
                 | GlobalField::LudicrousGhost
                 | GlobalField::LudicrousSovereigntyLog
@@ -2331,6 +2355,9 @@ impl App {
                     prefs.editor.autosave_on_focus_loss = !prefs.editor.autosave_on_focus_loss
                 }
                 GlobalField::AiMenus => prefs.editor.ai_menus = !prefs.editor.ai_menus,
+                GlobalField::StickyScroll => {
+                    prefs.editor.sticky_scroll = !prefs.editor.sticky_scroll
+                }
                 GlobalField::LudicrousEnabled => prefs.ludicrous.enabled = !prefs.ludicrous.enabled,
                 GlobalField::LudicrousGhost => {
                     prefs.ludicrous.ghost_completions = !prefs.ludicrous.ghost_completions
@@ -2568,6 +2595,11 @@ impl App {
             Some(EditTarget::CreateSub) => Some(PaletteMode::SubAgents),
             Some(EditTarget::Main(_)) => Some(PaletteMode::AgentSettings),
             Some(EditTarget::RenameSymbol { .. }) => None,
+            Some(
+                EditTarget::ExplorerNewFile { .. }
+                | EditTarget::ExplorerNewFolder { .. }
+                | EditTarget::ExplorerRename { .. },
+            ) => None,
             Some(EditTarget::Ludicrous(_)) => None,
             Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
             Some(EditTarget::Global(_)) => Some(PaletteMode::Settings),
@@ -2831,6 +2863,21 @@ impl App {
             EditTarget::RenameSymbol { word, line, .. } => {
                 self.management.edit = None;
                 self.apply_rename(&word, input, line)?;
+                return Ok(());
+            }
+            EditTarget::ExplorerNewFile { dir } => {
+                self.management.edit = None;
+                self.explorer_create(&dir, input, false);
+                return Ok(());
+            }
+            EditTarget::ExplorerNewFolder { dir } => {
+                self.management.edit = None;
+                self.explorer_create(&dir, input, true);
+                return Ok(());
+            }
+            EditTarget::ExplorerRename { path } => {
+                self.management.edit = None;
+                self.explorer_rename(&path, input);
                 return Ok(());
             }
             EditTarget::Ludicrous(id) => {
@@ -3989,6 +4036,7 @@ fn global_kind(field: GlobalField) -> FieldKind {
             step: 1.0,
             float: false,
         },
+        GlobalField::StickyScroll => FieldKind::Bool,
         GlobalField::LudicrousEnabled => FieldKind::Bool,
         GlobalField::LudicrousDisabled => FieldKind::CsvList,
         GlobalField::LudicrousRouting => FieldKind::Enum,

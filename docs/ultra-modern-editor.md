@@ -1138,3 +1138,90 @@ picked; invented entries for multi-cursor/find matches; sticky
 scroll (#3); code folding (#2); split editor groups (#1); SCM
 panel (#46); macro record/playback (#71); user keybindings file
 (#70); explorer create/rename/delete.
+
+## UE round 12 — 20 features (2026-12-30): invented-AI expansion + desktop/explorer parity
+
+Selection: carry-over partials first — round 11's backlog (invented
+entries in terminal/problems/git/agent menus, native desktop editor
+right-click, AI-menu keybinding, per-origin caps, pick-history ranking,
+multi-cursor/find entries) — balanced with desktop painting gaps
+(soft-wrap, image/archive preview), explorer read-only (create/rename/
+delete), and editor essentials (folding, sticky scroll, symbol
+breadcrumbs) so AI does not crowd out fundamentals. Mix: 8 AI-menu,
+5 desktop/parity, 4 explorer, 3 editor-core. 13 new registry commands
+(341 total). Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in.
+
+- UE-221 Terminal-origin invented entries: explain the last error in
+  the terminal tail (error-line detection), suggest a fix command
+  (read-only, runs nothing), summarise the session; tail excerpt
+  capped, secret-looking lines redacted. Palette command both surfaces.
+- UE-222 Problems-origin invented entries: fix all N errors grouped by
+  source, explain the most severe problem, triage warnings.
+- UE-223 Git-origin invented entries: review N changed files (real
+  `git status --porcelain` count, probed only for this menu), draft a
+  commit message from the changes, find risky changes, unsaved-buffer
+  check.
+- UE-224 Agent-origin invented entries: summarise the conversation,
+  suggest next steps, critique the last answer/plan (all read-only).
+- UE-225 Per-origin caps: editor/palette/terminal/problems/git/agent
+  use the full `ai_menu_cap`; explorer/tab/search context menus cap at
+  6 so native menus stay scannable.
+- UE-226 Pick-history ranking: picks recorded under a normalised title
+  key (symbol/line numbers stripped), boost capped so a caret
+  diagnostic still outranks habit; persisted in the session file;
+  `AI: Clear Invented-Action Pick History` command.
+- UE-227 Multi-cursor/find invented entries: box selection (edit all
+  N lines at once, consistency check) and find matches (explain/
+  refactor all N matches for the query), any origin.
+- UE-228 Model-enrichment merge: `merge_enrichment` parses model
+  title|description lines (bullets/numbering tolerated), dedupes,
+  interleaves after the top heuristic entries, read-only guardrails.
+  Partial: live model streaming into an open menu is not wired yet.
+- UE-229 Keybinding: Ctrl+Alt+A opens invented actions (both surfaces,
+  via the shared key path; label in palette/keybindings list).
+- UE-230 Native desktop editor right-click menu: Cut/Copy/Paste/Select
+  All/Find/Go to Definition plus the invented AI section.
+- UE-231 Desktop soft-wrap painting: visual rows from the shared
+  `wrap_line` segments, decorations clipped per segment, click/drag/
+  double-click map through painted rows; wrap-off painting unchanged.
+  Partial: cursor-follow scroll is line-based; wide-char columns use
+  the existing 1-per-char desktop mapping.
+- UE-232 Desktop image preview painting: actual image fit-to-rect with
+  zoom/pan/actual-pixels state, cached egui texture (2048 cap),
+  caption with dimensions/format. Partial: single cached texture, no
+  mouse pan/zoom gestures, no transparency checkerboard.
+- UE-233 Desktop archive preview painting: entry list with sizes,
+  dirs/links marked, wheel scroll. Partial: display-only rows, no
+  click-to-open member.
+- UE-234 Explorer: New File (prompt, no overwrite, opens the file).
+- UE-235 Explorer: New Folder (prompt, validated).
+- UE-236 Explorer: Rename (prompt prefilled, open tabs follow).
+  Create/rename/delete refuse root, outside-root, archive-member and
+  symlink-escape targets; names are single-component only.
+- UE-237 Explorer: Delete with confirm dialog (Delete/Keep/Cancel on
+  both surfaces, default Cancel); symlink-safe recursive delete; tabs
+  on deleted files close.
+- UE-238 Code folding: indent-based fold ranges in shared core
+  (`core::folding`), Toggle Fold / Fold All / Unfold All commands,
+  folded lines hidden on desktop. Partial: TUI does not hide folded
+  lines yet (commands work, painting parity pending); no fold gutter
+  chevrons, no LSP folding ranges.
+- UE-239 Sticky scroll: enclosing scope lines pinned on desktop,
+  `editor.sticky_scroll` setting (default on) + toggle command.
+  Partial: TUI painting pending; sticky rows are plain text.
+- UE-240 Symbol breadcrumbs on desktop: session breadcrumbs append the
+  symbol under the caret (parity with the TUI scope hint).
+
+Partials (honest): UE-228 live enrichment streaming, UE-231 wrap
+scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI
+painting. Still partial from before: search-results/terminal-dock
+desktop rendering, splits, macro record/playback, user keybindings
+file, SCM panel (UE-223 is the invented-menu slice of it).
+
+New backlog candidates discovered: stream model enrichment into open
+menus; invented sections in desktop terminal/agent native menus;
+fold gutter chevrons + TUI fold/sticky painting; explorer drag-drop +
+copy/paste files; image mouse pan/zoom + checkerboard; archive
+click-to-open; sticky-scroll syntax colours; copy selection as
+Python/Rust raw string; wrap in `[[wikilink]]`; extract UUIDs/semver.

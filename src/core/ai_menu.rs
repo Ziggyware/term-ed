@@ -1,4 +1,4 @@
-//! AI menu entries invented on the fly (UE-201..UE-220).
+//! AI menu entries invented on the fly (UE-201..UE-228).
 //!
 //! Menus used to be fixed lists. This module is the shared-core model for
 //! *dynamic* menu entries: at menu-open time the caller snapshots the
@@ -31,6 +31,14 @@ pub enum MenuOrigin {
     Explorer,
     Tab,
     Search,
+    /// UE-221: menu opened from a terminal pane.
+    Terminal,
+    /// UE-222: menu opened from the problems/diagnostics panel.
+    Problems,
+    /// UE-223: menu opened from the git/source-control panel.
+    Git,
+    /// UE-224: menu opened from the agent conversation panel.
+    Agent,
 }
 
 /// What selecting the entry may do. Shown in the menu hint so the user
@@ -131,6 +139,26 @@ pub struct MenuContext {
     pub dirty: bool,
     /// Search query, when the menu came from search results.
     pub query: Option<String>,
+    /// UE-221: recent terminal output (tail only; the generator caps and
+    /// redacts it again before any of it reaches a prompt).
+    pub terminal_tail: String,
+    /// UE-221: terminal pane title / last command label ("" when unknown).
+    pub terminal_title: String,
+    /// UE-223: number of changed files in the working tree.
+    pub changed_files: usize,
+    /// UE-223: number of buffers with unsaved changes.
+    pub dirty_buffers: usize,
+    /// UE-224: agent state label, e.g. `idle`, `running`, `awaiting approval`
+    /// ("" when unknown).
+    pub agent_state: String,
+    /// UE-224: number of entries in the agent conversation so far.
+    pub agent_entries: usize,
+    /// UE-227: lines covered by a box/multi-cursor selection (0/1 = none).
+    pub box_lines: usize,
+    /// UE-227: active find query ("" when no find is active).
+    pub find_query: String,
+    /// UE-227: number of matches for `find_query` in the active buffer.
+    pub find_matches: usize,
 }
 
 /// Hard ceiling whatever the setting says: menus stay scannable.
@@ -226,9 +254,274 @@ impl MenuContext {
     }
 }
 
+/// UE-225: per-origin entry cap derived from the user's configured `base`.
+///
+/// Roomy surfaces (editor, palette, and the UE-221..224 panels, which are
+/// dedicated lists the user opened on purpose) get the full `base`.
+/// Context menus (explorer/tab/search) are overlays on other content, so
+/// they are capped at 6 to stay scannable. The result is clamped to
+/// `1..=MAX_ENTRIES`, except `base == 0` stays 0 (feature off everywhere).
+pub fn origin_cap(origin: MenuOrigin, base: usize) -> usize {
+    if base == 0 {
+        return 0;
+    }
+    let capped = match origin {
+        MenuOrigin::Editor
+        | MenuOrigin::Palette
+        | MenuOrigin::Terminal
+        | MenuOrigin::Problems
+        | MenuOrigin::Git
+        | MenuOrigin::Agent => base,
+        MenuOrigin::Explorer | MenuOrigin::Tab | MenuOrigin::Search => base.min(6),
+    };
+    capped.clamp(1, MAX_ENTRIES)
+}
+
+/// Normalised pick-history key (UE-226): the `✦ AI: ` prefix, backtick-quoted
+/// spans (symbol/file/query names) and digit runs (line numbers, counts) are
+/// removed and whitespace collapsed, so "generate tests for `foo`" and
+/// "generate tests for `bar`" count as the same action.
+fn normalize_pick_key(title: &str) -> String {
+    let title = title.strip_prefix("✦ AI: ").unwrap_or(title);
+    let mut out = String::new();
+    let mut in_backticks = false;
+    let mut last_was_space = true; // also trims leading whitespace
+    for ch in title.chars() {
+        if ch == '`' {
+            in_backticks = !in_backticks;
+            continue;
+        }
+        if in_backticks || ch.is_ascii_digit() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !last_was_space {
+                out.push(' ');
+                last_was_space = true;
+            }
+            continue;
+        }
+        out.extend(ch.to_lowercase());
+        last_was_space = false;
+    }
+    out.trim_end().to_string()
+}
+
+/// UE-226: how often the user has picked each invented action, keyed by
+/// normalised title (see `normalize_pick_key`). Persist via
+/// [`PickHistory::pairs`] / [`PickHistory::from_pairs`]; feed back into
+/// [`generate_ranked`] so frequently picked actions surface sooner.
+#[derive(Clone, Debug, Default)]
+pub struct PickHistory {
+    /// (normalised key, pick count) in first-recorded order.
+    counts: Vec<(String, u32)>,
+}
+
+impl PickHistory {
+    /// Note that the user picked the entry with this (full) title.
+    pub fn record(&mut self, title: &str) {
+        let key = normalize_pick_key(title);
+        if key.is_empty() {
+            return;
+        }
+        if let Some((_, count)) = self.counts.iter_mut().find(|(k, _)| *k == key) {
+            *count = count.saturating_add(1);
+        } else {
+            self.counts.push((key, 1));
+        }
+    }
+
+    /// Score boost for an entry title: `min(count, 8) * 3`, so a habitually
+    /// picked action can climb past neighbouring entries (scores are spaced
+    /// a few points apart) but never leapfrog a caret diagnostic (100).
+    pub fn boost(&self, title: &str) -> i32 {
+        let key = normalize_pick_key(title);
+        let count = self
+            .counts
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, c)| *c)
+            .unwrap_or(0);
+        (count.min(8) * 3) as i32
+    }
+
+    /// (normalised key, count) pairs for persistence, first-recorded order.
+    pub fn pairs(&self) -> Vec<(String, u32)> {
+        self.counts.clone()
+    }
+
+    /// Rebuild from persisted pairs. Keys are re-normalised (so raw titles
+    /// also work), duplicates merge, zero counts and empty keys are dropped.
+    pub fn from_pairs<I: IntoIterator<Item = (String, u32)>>(pairs: I) -> Self {
+        let mut history = PickHistory::default();
+        for (title, count) in pairs {
+            if count == 0 {
+                continue;
+            }
+            let key = normalize_pick_key(&title);
+            if key.is_empty() {
+                continue;
+            }
+            if let Some((_, existing)) = history.counts.iter_mut().find(|(k, _)| *k == key) {
+                *existing = existing.saturating_add(count);
+            } else {
+                history.counts.push((key, count));
+            }
+        }
+        history
+    }
+
+    pub fn clear(&mut self) {
+        self.counts.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.counts.is_empty()
+    }
+}
+
+/// UE-221: bounded, secret-redacted excerpt of a terminal tail for a prompt.
+/// Keeps at most the last 30 lines and `PROMPT_EXCERPT_CHARS` chars; any line
+/// mentioning password/token/secret/api_key (case-insensitive) is replaced
+/// wholesale so credentials echoed in a terminal never reach the agent.
+fn terminal_excerpt(tail: &str) -> String {
+    const SECRET_MARKERS: [&str; 4] = ["password", "token", "secret", "api_key"];
+    let lines: Vec<&str> = tail.lines().collect();
+    let start = lines.len().saturating_sub(30);
+    let redacted: Vec<String> = lines[start..]
+        .iter()
+        .map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if SECRET_MARKERS.iter().any(|m| lower.contains(m)) {
+                "[redacted line: looked like a secret]".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    excerpt(&redacted.join("\n"), PROMPT_EXCERPT_CHARS)
+}
+
+/// UE-221: the most recent error-ish line in a terminal tail, if any.
+fn last_terminal_error(tail: &str) -> Option<String> {
+    const ERROR_MARKERS: [&str; 4] = ["panic", "error", "failed", "exit"];
+    tail.lines()
+        .rev()
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            ERROR_MARKERS.iter().any(|m| lower.contains(m))
+        })
+        .map(|line| first_line(line, 90))
+}
+
+/// UE-228: merge model-suggested entries into the locally generated `base`.
+///
+/// `model_lines` is the raw text a model streamed back, one suggestion per
+/// line as `title | description` (leading bullets/numbering tolerated).
+/// Malformed lines (no `|`, empty title or description) are skipped, as are
+/// suggestions duplicating a base title (compared by normalised key, so
+/// symbol/count differences still dedupe) or an earlier suggestion. Model
+/// entries are `ReadOnly` with the matching prompt guardrail — a model can
+/// suggest, never arm an edit. The top base entries (up to 3) stay first,
+/// then model and remaining base entries interleave, capped at `cap`
+/// (clamped to `MAX_ENTRIES`; 0 yields nothing).
+///
+/// This is the merge half of UE-228; live model streaming into it is a
+/// stated partial for a later round.
+pub fn merge_enrichment(
+    base: Vec<InventedEntry>,
+    model_lines: &str,
+    cap: usize,
+) -> Vec<InventedEntry> {
+    let cap = cap.min(MAX_ENTRIES);
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut seen: Vec<String> = base.iter().map(|e| normalize_pick_key(&e.title)).collect();
+    let mut model: Vec<InventedEntry> = Vec::new();
+    for raw in model_lines.lines() {
+        let mut line = raw.trim();
+        // Tolerate bullets ("- ", "* ", "• ") and numbering ("1. ", "2) ").
+        for bullet in ["- ", "* ", "• "] {
+            if let Some(rest) = line.strip_prefix(bullet) {
+                line = rest.trim_start();
+                break;
+            }
+        }
+        let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            let rest = &line[digits..];
+            if let Some(rest) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+                line = rest.trim_start();
+            }
+        }
+        let Some((title, description)) = line.split_once('|') else {
+            continue;
+        };
+        let title = title.trim().strip_prefix("✦ AI: ").unwrap_or(title.trim());
+        let description = description.trim();
+        if title.is_empty() || description.is_empty() {
+            continue;
+        }
+        let key = normalize_pick_key(title);
+        if key.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let title = first_line(title, 90);
+        let description = first_line(description, 120);
+        model.push(InventedEntry {
+            prompt: format!(
+                "Carry out this suggested action: {title}. {description}\n\n{}",
+                Risk::ReadOnly.guardrail()
+            ),
+            title: format!("✦ AI: {title}"),
+            description,
+            category: "Invent",
+            risk: Risk::ReadOnly,
+        });
+    }
+
+    let mut out: Vec<InventedEntry> = Vec::new();
+    let mut base_iter = base.into_iter();
+    // The strongest local entries keep their places; enrichment follows.
+    for entry in base_iter.by_ref().take(3) {
+        if out.len() >= cap {
+            return out;
+        }
+        out.push(entry);
+    }
+    let mut model_iter = model.into_iter();
+    loop {
+        let mut progressed = false;
+        if let Some(entry) = model_iter.next() {
+            progressed = true;
+            if out.len() < cap {
+                out.push(entry);
+            }
+        }
+        if let Some(entry) = base_iter.next() {
+            progressed = true;
+            if out.len() < cap {
+                out.push(entry);
+            }
+        }
+        if !progressed || out.len() >= cap {
+            break;
+        }
+    }
+    out
+}
+
 /// Invent entries for `ctx`, best first, at most `cap` of them.
 /// Pure and allocation-light: safe to call on every menu open.
 pub fn generate(ctx: &MenuContext, cap: usize) -> Vec<InventedEntry> {
+    generate_ranked(ctx, cap, &PickHistory::default())
+}
+
+/// UE-226: like [`generate`], but each entry's score is boosted by how often
+/// the user has picked that action before (see [`PickHistory::boost`]).
+pub fn generate_ranked(ctx: &MenuContext, cap: usize, history: &PickHistory) -> Vec<InventedEntry> {
     let cap = cap.min(MAX_ENTRIES);
     if cap == 0 {
         return Vec::new();
@@ -889,6 +1182,424 @@ pub fn generate(ctx: &MenuContext, cap: usize) -> Vec<InventedEntry> {
             }
         }
         MenuOrigin::Editor | MenuOrigin::Palette => {}
+        MenuOrigin::Terminal => {
+            let pane = if ctx.terminal_title.trim().is_empty() {
+                "this terminal".to_string()
+            } else {
+                format!("`{}`", first_line(&ctx.terminal_title, 40))
+            };
+            let tail = terminal_excerpt(&ctx.terminal_tail);
+            let tail_block = if tail.trim().is_empty() {
+                "No terminal output was captured.".to_string()
+            } else {
+                format!("Recent terminal output:\n```\n{tail}\n```")
+            };
+            if let Some(error_line) = last_terminal_error(&ctx.terminal_tail) {
+                push(
+                    96,
+                    ctx.entry(
+                        format!("explain the last error in {pane}"),
+                        first_line(&error_line, 90),
+                        &format!(
+                            "Explain the last error in the terminal {pane}: \
+                             `{error_line}`. Say what failed, the likely cause, \
+                             and what to check first.\n\n{tail_block}"
+                        ),
+                        "Explain",
+                        Risk::ReadOnly,
+                    ),
+                );
+                push(
+                    90,
+                    ctx.entry(
+                        format!("suggest a fix command for the failure in {pane}"),
+                        "The exact command to try next, and why".to_string(),
+                        &format!(
+                            "Based on the failure in the terminal {pane} \
+                             (`{error_line}`), suggest the exact command(s) to \
+                             fix it or diagnose it further, in order, with a \
+                             one-line why for each. Do not run anything \
+                             yourself.\n\n{tail_block}"
+                        ),
+                        "Fix",
+                        Risk::ReadOnly,
+                    ),
+                );
+            } else {
+                push(
+                    88,
+                    ctx.entry(
+                        format!("explain the last output in {pane}"),
+                        "What the last command produced and whether it worked".to_string(),
+                        &format!(
+                            "Explain the last output in the terminal {pane}: \
+                             what ran, what it produced, and whether it \
+                             succeeded.\n\n{tail_block}"
+                        ),
+                        "Explain",
+                        Risk::ReadOnly,
+                    ),
+                );
+                push(
+                    84,
+                    ctx.entry(
+                        format!("suggest the next command in {pane}"),
+                        "A sensible follow-up to the last output".to_string(),
+                        &format!(
+                            "Based on the recent output in the terminal {pane}, \
+                             suggest the most useful next command and why. Do \
+                             not run anything yourself.\n\n{tail_block}"
+                        ),
+                        "Invent",
+                        Risk::ReadOnly,
+                    ),
+                );
+            }
+            push(
+                82,
+                ctx.entry(
+                    format!("summarise this terminal session in {pane}"),
+                    "What ran, what changed, what is still open".to_string(),
+                    &format!(
+                        "Summarise the terminal session in {pane}: what ran, \
+                         what succeeded or failed, and anything left \
+                         unfinished.\n\n{tail_block}"
+                    ),
+                    "Explain",
+                    Risk::ReadOnly,
+                ),
+            );
+        }
+        MenuOrigin::Problems => {
+            let total = ctx.diagnostics.len();
+            if errors.is_empty() && warnings == 0 {
+                push(
+                    88,
+                    ctx.entry(
+                        "explain why there are no problems right now".to_string(),
+                        "What is being checked, and what is not".to_string(),
+                        &format!(
+                            "There are currently no error or warning diagnostics \
+                             for {}. Explain what is being checked and which \
+                             classes of problem would not show up here.",
+                            ctx.rel_path
+                        ),
+                        "Explain",
+                        Risk::ReadOnly,
+                    ),
+                );
+            }
+            if !errors.is_empty() {
+                // Group errors by source for the prompt, largest group first.
+                let mut groups: Vec<(String, usize)> = Vec::new();
+                for d in &errors {
+                    let source = if d.source.is_empty() {
+                        "unsourced".to_string()
+                    } else {
+                        d.source.clone()
+                    };
+                    if let Some((_, n)) = groups.iter_mut().find(|(s, _)| *s == source) {
+                        *n += 1;
+                    } else {
+                        groups.push((source, 1));
+                    }
+                }
+                groups.sort_by(|a, b| b.1.cmp(&a.1));
+                let grouped = groups
+                    .iter()
+                    .map(|(source, n)| format!("- {source}: {n} error(s)"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                push(
+                    97,
+                    ctx.entry(
+                        format!("fix all {} errors, grouped by source", errors.len()),
+                        format!("{total} problem(s) in {file}, errors first"),
+                        &format!(
+                            "Fix all {} error diagnostics in {}, grouped by \
+                             source (largest group first):\n{grouped}\n\n{}",
+                            errors.len(),
+                            ctx.rel_path,
+                            errors
+                                .iter()
+                                .take(12)
+                                .map(|d| format!(
+                                    "- line {}: {}",
+                                    d.line + 1,
+                                    first_line(&d.message, 160)
+                                ))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        ),
+                        "Fix",
+                        Risk::EditAndRun,
+                    ),
+                );
+            }
+            if let Some(d) = ctx.diagnostics.iter().min_by_key(|d| d.severity) {
+                let what = match d.severity {
+                    1 => "error",
+                    2 => "warning",
+                    _ => "diagnostic",
+                };
+                push(
+                    93,
+                    ctx.entry(
+                        format!("explain the most severe problem (line {})", d.line + 1),
+                        first_line(&d.message, 90),
+                        &format!(
+                            "Explain the most severe problem in {} — the {what} \
+                             at line {}: {}{}. Say what triggered it and the \
+                             usual fixes.",
+                            ctx.rel_path,
+                            d.line + 1,
+                            d.message,
+                            if d.source.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" [{}]", d.source)
+                            }
+                        ),
+                        "Explain",
+                        Risk::ReadOnly,
+                    ),
+                );
+            }
+            if warnings > 0 {
+                push(
+                    86,
+                    ctx.entry(
+                        format!("triage the {warnings} warning(s) in {file}"),
+                        "Which warnings matter, which are noise".to_string(),
+                        &format!(
+                            "Triage the {warnings} warning diagnostics in {}: \
+                             which indicate real defects, which are style/noise, \
+                             and the order you would fix them in. Do not fix \
+                             anything yet.",
+                            ctx.rel_path
+                        ),
+                        "Review",
+                        Risk::ReadOnly,
+                    ),
+                );
+            }
+        }
+        MenuOrigin::Git => {
+            let branch_note = match &ctx.git_branch {
+                Some(branch) => format!(" on branch `{branch}`"),
+                None => String::new(),
+            };
+            let dirty_note = if ctx.dirty_buffers > 0 {
+                format!(", {} unsaved buffer(s)", ctx.dirty_buffers)
+            } else {
+                String::new()
+            };
+            push(
+                90,
+                ctx.entry(
+                    if ctx.changed_files > 0 {
+                        format!(
+                            "review the {} changed file(s){branch_note}",
+                            ctx.changed_files
+                        )
+                    } else {
+                        format!("review the working tree{branch_note}")
+                    },
+                    format!("A defect hunt across the current changes{dirty_note}"),
+                    &format!(
+                        "Review the current working-tree changes{branch_note} \
+                         ({} changed file(s){dirty_note}) adversarially for \
+                         concrete bugs and failure modes, worst first, citing \
+                         files and lines.",
+                        ctx.changed_files
+                    ),
+                    "Review",
+                    Risk::ReadOnly,
+                ),
+            );
+            push(
+                86,
+                ctx.entry(
+                    format!(
+                        "draft a commit message from the {} changed file(s)",
+                        ctx.changed_files
+                    ),
+                    "From the current diff, in the repo's style".to_string(),
+                    &format!(
+                        "Draft a commit message for the current changes{branch_note} \
+                         ({} changed file(s){dirty_note}), matching this repo's \
+                         commit style. Do not commit anything.",
+                        ctx.changed_files
+                    ),
+                    "Document",
+                    Risk::ReadOnly,
+                ),
+            );
+            push(
+                80,
+                ctx.entry(
+                    format!(
+                        "find risky changes among the {} changed file(s)",
+                        ctx.changed_files
+                    ),
+                    "Secrets, debug leftovers, accidental edits".to_string(),
+                    &format!(
+                        "Inspect the current changes{branch_note} for risky \
+                         content: committed secrets, debug leftovers, generated \
+                         files, unrelated edits, and anything that looks \
+                         accidental. List each with its file.",
+                    ),
+                    "Review",
+                    Risk::ReadOnly,
+                ),
+            );
+            if ctx.dirty_buffers > 0 {
+                push(
+                    76,
+                    ctx.entry(
+                        format!(
+                            "check the {} unsaved buffer(s) before committing",
+                            ctx.dirty_buffers
+                        ),
+                        "Unsaved work a commit would miss".to_string(),
+                        &format!(
+                            "I have {} buffer(s) with unsaved changes{branch_note}. \
+                             Explain what a commit right now would miss and \
+                             sanity-check the unsaved edits for mistakes.",
+                            ctx.dirty_buffers
+                        ),
+                        "Review",
+                        Risk::ReadOnly,
+                    ),
+                );
+            }
+        }
+        MenuOrigin::Agent => {
+            let state = if ctx.agent_state.trim().is_empty() {
+                "unknown state".to_string()
+            } else {
+                first_line(&ctx.agent_state, 40)
+            };
+            push(
+                88,
+                ctx.entry(
+                    format!(
+                        "summarise the agent conversation so far ({} entries, {state})",
+                        ctx.agent_entries
+                    ),
+                    "Decisions made, work done, threads left open".to_string(),
+                    &format!(
+                        "Summarise our agent conversation so far ({} entries, \
+                         currently {state}): decisions made, work completed, \
+                         and anything left open or undecided.",
+                        ctx.agent_entries
+                    ),
+                    "Explain",
+                    Risk::ReadOnly,
+                ),
+            );
+            push(
+                84,
+                ctx.entry(
+                    format!("suggest next steps from here ({state})"),
+                    "The most useful follow-ups, in order".to_string(),
+                    &format!(
+                        "Given the agent conversation so far ({} entries, \
+                         currently {state}), suggest the most useful next \
+                         steps in order, each with a one-line why. Do not \
+                         carry any of them out yet.",
+                        ctx.agent_entries
+                    ),
+                    "Invent",
+                    Risk::ReadOnly,
+                ),
+            );
+            push(
+                78,
+                ctx.entry(
+                    "critique the last agent answer/plan".to_string(),
+                    "Gaps, wrong assumptions, unverified claims".to_string(),
+                    "Critique your last answer/plan in this conversation: \
+                     gaps, wrong assumptions, and claims that were not \
+                     verified. Be specific and do not redo the work yet.",
+                    "Review",
+                    Risk::ReadOnly,
+                ),
+            );
+        }
+    }
+
+    // ---- UE-227: box/multi-cursor and find-match entries (any origin) ----
+    if ctx.box_lines >= 2 {
+        push(
+            76,
+            ctx.entry(
+                format!("edit all {} box-selected lines at once", ctx.box_lines),
+                "One consistent change across every line in the box".to_string(),
+                &format!(
+                    "I have a box/multi-cursor selection spanning {} lines in \
+                     {}. Apply one consistent edit across all of those lines, \
+                     listing each line's change before applying anything.",
+                    ctx.box_lines, ctx.rel_path
+                ),
+                "Refactor",
+                Risk::EditAndRun,
+            ),
+        );
+        push(
+            71,
+            ctx.entry(
+                format!(
+                    "check consistency across the {} box-selected lines",
+                    ctx.box_lines
+                ),
+                "Naming, alignment and pattern drift between the lines".to_string(),
+                &format!(
+                    "Check the {} box-selected lines in {} for consistency: \
+                     naming, alignment, ordering and any line that breaks \
+                     the pattern the others follow.",
+                    ctx.box_lines, ctx.rel_path
+                ),
+                "Review",
+                Risk::ReadOnly,
+            ),
+        );
+    }
+    if ctx.find_matches >= 2 && !ctx.find_query.trim().is_empty() {
+        let q = first_line(&ctx.find_query, 60);
+        push(
+            75,
+            ctx.entry(
+                format!("explain all {} matches for `{q}`", ctx.find_matches),
+                "What each match is for, and which matter".to_string(),
+                &format!(
+                    "I searched {} for `{q}` and found {} matches. Explain \
+                     what the matches are for, which are load-bearing, and \
+                     any that look like leftovers.",
+                    ctx.rel_path, ctx.find_matches
+                ),
+                "Explain",
+                Risk::ReadOnly,
+            ),
+        );
+        push(
+            70,
+            ctx.entry(
+                format!(
+                    "refactor all {} matches for `{q}` consistently",
+                    ctx.find_matches
+                ),
+                "One consistent change across every match".to_string(),
+                &format!(
+                    "Look at all {} matches for `{q}` in {} and propose one \
+                     consistent refactor across them, listing each site \
+                     before changing anything.",
+                    ctx.find_matches, ctx.rel_path
+                ),
+                "Refactor",
+                Risk::EditAndRun,
+            ),
+        );
     }
 
     // ---- git / dirty-buffer entries ----
@@ -973,7 +1684,7 @@ pub fn generate(ctx: &MenuContext, cap: usize) -> Vec<InventedEntry> {
     let mut indexed: Vec<(usize, i32, InventedEntry)> = scored
         .into_iter()
         .enumerate()
-        .map(|(i, (score, entry))| (i, score, entry))
+        .map(|(i, (score, entry))| (i, score + history.boost(&entry.title), entry))
         .collect();
     indexed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut seen: Vec<String> = Vec::new();
@@ -1068,6 +1779,256 @@ mod tests {
         let titles: Vec<String> = generate(&c, 12).into_iter().map(|e| e.title).collect();
         assert!(titles.iter().any(|t| t.contains("audit the dependencies")));
         assert!(titles.iter().any(|t| t.contains("explain Cargo.toml")));
+    }
+
+    #[test]
+    fn terminal_origin_explains_error_and_redacts_secrets() {
+        let mut c = ctx();
+        c.origin = MenuOrigin::Terminal;
+        c.terminal_title = "cargo build".into();
+        c.terminal_tail =
+            "compiling\nAPI_KEY=hunter2\nerror[E0308]: mismatched types\nprocess exit code 101\n"
+                .into();
+        let entries = generate(&c, 12);
+        let titles: Vec<&str> = entries.iter().map(|e| e.title.as_str()).collect();
+        assert!(titles.iter().any(|t| t.contains("explain the last error")));
+        assert!(titles.iter().any(|t| t.contains("suggest a fix command")));
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("summarise this terminal session"))
+        );
+        for e in &entries {
+            assert!(!e.prompt.contains("hunter2"), "{}", e.title);
+            assert!(e.prompt.len() < 4_000, "{}", e.title);
+        }
+        // Clean output: explain last output instead of an error.
+        c.terminal_tail = "all 42 tests passed\n".into();
+        let titles: Vec<String> = generate(&c, 12).into_iter().map(|e| e.title).collect();
+        assert!(titles.iter().any(|t| t.contains("explain the last output")));
+    }
+
+    #[test]
+    fn problems_origin_groups_errors_and_triages_warnings() {
+        let mut c = ctx();
+        c.origin = MenuOrigin::Problems;
+        c.caret_line = 0;
+        c.diagnostics = vec![
+            DiagSummary {
+                line: 3,
+                severity: 1,
+                message: "boom".into(),
+                source: "rustc".into(),
+            },
+            DiagSummary {
+                line: 5,
+                severity: 1,
+                message: "bang".into(),
+                source: "rustc".into(),
+            },
+            DiagSummary {
+                line: 7,
+                severity: 2,
+                message: "unused".into(),
+                source: "clippy".into(),
+            },
+        ];
+        let entries = generate(&c, 12);
+        let titles: Vec<&str> = entries.iter().map(|e| e.title.as_str()).collect();
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("fix all 2 errors, grouped by source"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("explain the most severe problem (line 4)"))
+        );
+        assert!(titles.iter().any(|t| t.contains("triage the 1 warning(s)")));
+        let grouped = entries
+            .iter()
+            .find(|e| e.title.contains("grouped by source"))
+            .unwrap();
+        assert!(grouped.prompt.contains("rustc: 2 error(s)"));
+    }
+
+    #[test]
+    fn git_and_agent_origins_use_their_counts() {
+        let mut c = ctx();
+        c.origin = MenuOrigin::Git;
+        c.changed_files = 7;
+        c.dirty_buffers = 2;
+        c.git_branch = Some("feature/x".into());
+        let titles: Vec<String> = generate(&c, 12).into_iter().map(|e| e.title).collect();
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("review the 7 changed file(s)"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("draft a commit message from the 7"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("find risky changes among the 7"))
+        );
+        assert!(titles.iter().any(|t| t.contains("2 unsaved buffer(s)")));
+
+        c.origin = MenuOrigin::Agent;
+        c.agent_state = "awaiting approval".into();
+        c.agent_entries = 15;
+        let titles: Vec<String> = generate(&c, 12).into_iter().map(|e| e.title).collect();
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("summarise the agent conversation"))
+        );
+        assert!(titles.iter().any(|t| t.contains("15 entries")));
+        assert!(titles.iter().any(|t| t.contains("suggest next steps")));
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("critique the last agent answer"))
+        );
+    }
+
+    #[test]
+    fn origin_caps_shrink_context_menus_only() {
+        assert_eq!(origin_cap(MenuOrigin::Editor, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Palette, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Terminal, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Problems, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Git, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Agent, 12), 12);
+        assert_eq!(origin_cap(MenuOrigin::Explorer, 12), 6);
+        assert_eq!(origin_cap(MenuOrigin::Tab, 12), 6);
+        assert_eq!(origin_cap(MenuOrigin::Search, 12), 6);
+        assert_eq!(origin_cap(MenuOrigin::Explorer, 4), 4);
+        assert_eq!(origin_cap(MenuOrigin::Editor, 0), 0);
+        assert_eq!(origin_cap(MenuOrigin::Explorer, 0), 0);
+        assert_eq!(origin_cap(MenuOrigin::Editor, 999), MAX_ENTRIES);
+        assert_eq!(origin_cap(MenuOrigin::Explorer, 999), 6);
+    }
+
+    #[test]
+    fn pick_history_normalises_and_boosts() {
+        let mut history = PickHistory::default();
+        assert!(history.is_empty());
+        history.record("✦ AI: generate tests for `parse_header`");
+        history.record("✦ AI: generate tests for `other_fn`");
+        history.record("✦ AI: fix the error at line 42");
+        history.record("✦ AI: fix the error at line 7");
+        assert_eq!(history.boost("✦ AI: generate tests for `anything`"), 6);
+        assert_eq!(history.boost("✦ AI: fix the error at line 99"), 6);
+        assert_eq!(history.boost("✦ AI: never picked"), 0);
+        // Round-trip through pairs, merging duplicates.
+        let restored = PickHistory::from_pairs(
+            history
+                .pairs()
+                .into_iter()
+                .chain([("generate tests for `x`".to_string(), 1)]),
+        );
+        assert_eq!(restored.boost("✦ AI: generate tests for `y`"), 9);
+        // Boost is capped.
+        let capped = PickHistory::from_pairs([("explain `x`".to_string(), 100)]);
+        assert_eq!(capped.boost("✦ AI: explain `z`"), 24);
+        let mut cleared = capped;
+        cleared.clear();
+        assert!(cleared.is_empty());
+        assert_eq!(cleared.boost("✦ AI: explain `z`"), 0);
+    }
+
+    #[test]
+    fn generate_ranked_lifts_frequently_picked_actions() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        let plain = generate(&c, 12);
+        let mut history = PickHistory::default();
+        for _ in 0..8 {
+            history.record("✦ AI: document `whatever`");
+        }
+        let ranked = generate_ranked(&c, 12, &history);
+        let pos = |entries: &[InventedEntry]| {
+            entries
+                .iter()
+                .position(|e| e.title.contains("document `"))
+                .unwrap()
+        };
+        assert!(
+            pos(&ranked) < pos(&plain),
+            "boost should lift the picked action"
+        );
+        // Empty history ranks exactly like generate().
+        assert_eq!(generate_ranked(&c, 12, &PickHistory::default()), plain);
+    }
+
+    #[test]
+    fn box_and_find_entries_need_their_thresholds() {
+        let mut c = ctx();
+        c.box_lines = 5;
+        c.find_query = "unwrap".into();
+        c.find_matches = 9;
+        let titles: Vec<String> = generate(&c, 16).into_iter().map(|e| e.title).collect();
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("edit all 5 box-selected lines"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("check consistency across the 5"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("explain all 9 matches for `unwrap`"))
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|t| t.contains("refactor all 9 matches for `unwrap`"))
+        );
+        // Below threshold / empty query: none of them.
+        c.box_lines = 1;
+        c.find_matches = 1;
+        let titles: Vec<String> = generate(&c, 16).into_iter().map(|e| e.title).collect();
+        assert!(!titles.iter().any(|t| t.contains("box-selected")));
+        assert!(!titles.iter().any(|t| t.contains("matches for")));
+    }
+
+    #[test]
+    fn merge_enrichment_parses_dedupes_and_interleaves() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        let base = generate(&c, 8);
+        let base_len = base.len();
+        let model = "- profile the hot path | Find where time actually goes\n\
+                     2. explain `other_fn` | duplicate of a base entry\n\
+                     this line is malformed\n\
+                     * | missing title\n\
+                     missing description |\n\
+                     suggest a benchmark | Measure before optimising\n";
+        let merged = merge_enrichment(base, model, 24);
+        let titles: Vec<&str> = merged.iter().map(|e| e.title.as_str()).collect();
+        assert!(titles.iter().any(|t| t.contains("profile the hot path")));
+        assert!(titles.iter().any(|t| t.contains("suggest a benchmark")));
+        assert_eq!(merged.len(), base_len + 2);
+        // Top-3 base entries stay first; first model entry follows them.
+        assert!(merged[3].title.contains("profile the hot path"));
+        for e in &merged {
+            if e.title.contains("profile") || e.title.contains("benchmark") {
+                assert_eq!(e.risk, Risk::ReadOnly);
+                assert!(e.prompt.contains("do not edit any file"), "{}", e.title);
+            }
+        }
+        // Cap and zero cap hold.
+        assert_eq!(merge_enrichment(generate(&c, 8), model, 4).len(), 4);
+        assert!(merge_enrichment(generate(&c, 8), model, 0).is_empty());
     }
 
     #[test]
