@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Widget};
 use unicode_width::UnicodeWidthChar;
 
 use super::util::{bold, ellipsize, fg, fgbg, fill, put, put_char, shadow, width, wrap_text};
-use crate::app::{App, Focus, ListKind, PaletteMode, ToastKind};
+use crate::app::{App, Focus, PaletteMode, ToastKind};
 use crate::icons;
 use crate::theme::mix;
 

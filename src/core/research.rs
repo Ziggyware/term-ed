@@ -1571,7 +1571,7 @@ impl TaskFeatures {
         irreversible: bool,
     ) -> TaskFeatures {
         let blast_radius = blast_radius.max(changed_files);
-        let localization_confidence = match changed_files {
+        let localization_confidence: f64 = match changed_files {
             1 => 0.92,
             2..=4 => 0.70,
             5..=8 => 0.50,
