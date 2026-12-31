@@ -2093,9 +2093,7 @@ impl EvidencePortfolio {
 
 fn remediation_action(kind: VerificationKind) -> &'static str {
     match kind {
-        VerificationKind::HiddenTests => {
-            "run held-out/hidden tests the patch author never saw"
-        }
+        VerificationKind::HiddenTests => "run held-out/hidden tests the patch author never saw",
         VerificationKind::RegressionTests => "run the existing regression suite",
         VerificationKind::MutationTesting => {
             "run mutation testing to prove the tests can actually fail"
@@ -2414,8 +2412,7 @@ impl UsageLedger {
                     } else {
                         0.0
                     },
-                    cost_per_accepted: (accepted > 0)
-                        .then(|| cost_usd / accepted as f64),
+                    cost_per_accepted: (accepted > 0).then(|| cost_usd / accepted as f64),
                 }
             })
             .collect();
@@ -2464,8 +2461,7 @@ impl UsageLedger {
             spent / self.events.len() as f64
         };
         let accepted = self.accepted_count();
-        let burn_per_accepted =
-            (accepted > 0).then(|| spent / accepted as f64);
+        let burn_per_accepted = (accepted > 0).then(|| spent / accepted as f64);
         let projected_total = spent + burn_per_event * planned_events as f64;
         BudgetForecast {
             budget_usd: budget,
@@ -2473,8 +2469,7 @@ impl UsageLedger {
             remaining_usd: remaining,
             burn_per_event_usd: burn_per_event,
             burn_per_accepted_usd: burn_per_accepted,
-            projected_events_remaining: (burn_per_event > 0.0)
-                .then(|| remaining / burn_per_event),
+            projected_events_remaining: (burn_per_event > 0.0).then(|| remaining / burn_per_event),
             projected_accepted_remaining: burn_per_accepted
                 .filter(|b| *b > 0.0)
                 .map(|b| remaining / b),
@@ -2667,9 +2662,8 @@ impl RoutingLog {
                 .filter(|r| r.level == level && r.outcome.is_some())
                 .collect();
             let closed = mine.len();
-            let count = |outcome: RouteOutcome| {
-                mine.iter().filter(|r| r.outcome == Some(outcome)).count()
-            };
+            let count =
+                |outcome: RouteOutcome| mine.iter().filter(|r| r.outcome == Some(outcome)).count();
             let accepted = count(RouteOutcome::Accepted);
             let regret: f64 = mine.iter().map(|r| record_regret(r)).sum();
             StrategyRegret {
@@ -2947,10 +2941,7 @@ impl ContextBranch {
         id
     }
 
-    pub fn staleness_sweep(
-        &mut self,
-        revisions: &HashMap<String, String>,
-    ) -> StalenessSweep {
+    pub fn staleness_sweep(&mut self, revisions: &HashMap<String, String>) -> StalenessSweep {
         sweep_claims(&mut self.claims, revisions)
     }
 
@@ -3017,10 +3008,7 @@ impl RepoContext {
     /// reported with the base claim kept (never silently overwritten).
     pub fn merge_branch(&mut self, branch: &ContextBranch) -> BranchMerge {
         let conflicts = self.branch_conflicts(branch);
-        let conflicted: Vec<String> = conflicts
-            .iter()
-            .map(|c| c.branch_text.clone())
-            .collect();
+        let conflicted: Vec<String> = conflicts.iter().map(|c| c.branch_text.clone()).collect();
         let mut merge = BranchMerge {
             conflicts,
             ..Default::default()
@@ -3034,14 +3022,16 @@ impl RepoContext {
                 continue;
             }
             let duplicate = self.claims.iter().any(|c| {
-                c.kind == incoming.kind
-                    && c.text == incoming.text
-                    && c.source == incoming.source
+                c.kind == incoming.kind && c.text == incoming.text && c.source == incoming.source
             });
             if duplicate {
                 merge.duplicates += 1;
             } else {
-                self.add(incoming.kind, incoming.text.clone(), incoming.source.clone());
+                self.add(
+                    incoming.kind,
+                    incoming.text.clone(),
+                    incoming.source.clone(),
+                );
                 merge.added += 1;
             }
         }
@@ -3051,10 +3041,7 @@ impl RepoContext {
     /// Sweep every sourced claim against a path->current-revision
     /// map: moved revisions go stale, unknown paths are reported
     /// (their claims are left as-is, not guessed stale).
-    pub fn staleness_sweep(
-        &mut self,
-        revisions: &HashMap<String, String>,
-    ) -> StalenessSweep {
+    pub fn staleness_sweep(&mut self, revisions: &HashMap<String, String>) -> StalenessSweep {
         sweep_claims(&mut self.claims, revisions)
     }
 }
@@ -3208,8 +3195,7 @@ impl TrajectoryMonitor {
                 ));
                 raw.push((
                     TrajectoryAction::AddVerifier,
-                    "run the verification gate (regression + property + independent review)"
-                        .into(),
+                    "run the verification gate (regression + property + independent review)".into(),
                     "execution evidence, not another opinion, breaks the cycle".into(),
                 ));
                 raw.push((
@@ -3483,14 +3469,18 @@ mod tests {
         assert_eq!(merge.duplicates, 2); // forked originals
         assert_eq!(merge.conflicts.len(), 1);
         // Base claim kept; branch claim not silently merged.
-        assert!(context
-            .live(ClaimKind::Fact)
-            .iter()
-            .any(|c| c.text == "auth: uses JWT"));
-        assert!(!context
-            .live(ClaimKind::Fact)
-            .iter()
-            .any(|c| c.text == "auth: uses sessions"));
+        assert!(
+            context
+                .live(ClaimKind::Fact)
+                .iter()
+                .any(|c| c.text == "auth: uses JWT")
+        );
+        assert!(
+            !context
+                .live(ClaimKind::Fact)
+                .iter()
+                .any(|c| c.text == "auth: uses sessions")
+        );
         assert!(merge.lines()[0].contains("1 conflicts"));
     }
 

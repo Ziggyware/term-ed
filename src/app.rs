@@ -3476,6 +3476,69 @@ impl App {
                 self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SemanticMergeResolution)
             }
             AiMenuEnrichment => self.ai_menu_enrichment_list(),
+            // UE round 21: AI improvements only (UE-401..UE-420).
+            AiTaskFoundry => self.ai_task_foundry_list(),
+            AiEnvironmentCompetence => self.ai_environment_list(),
+            AiProofObligations => self.ai_proof_obligations_list(),
+            AiContextCompiler => self.ai_context_compiler_list(),
+            AiTrajectoryPortfolio => self.ai_trajectory_portfolio_list(),
+            AiMutationAdequacy => self.ai_mutation_adequacy_list(),
+            AiFailureEarlyWarning => self.ai_failure_warning_list(),
+            AiInjectionScanner => self.ai_injection_scanner_list(),
+            McpCacheIdempotency => self.mcp_cache_idempotency_list(),
+            McpCapabilityMatrix => self.mcp_capability_matrix_list(),
+            McpResourceSubscriptions => self.mcp_resource_subscriptions_list(),
+            A2aNegotiation => self.a2a_negotiation_list(),
+            A2aTrustLedger => self.a2a_trust_ledger_list(),
+            A2aCheckpointResume => self.a2a_checkpoint_list(),
+            AgentCoEditLeases => self.agent_co_edit_leases_list(),
+            AgentTraceReplayDiff => self.agent_trace_replay_diff_list(),
+            AiProviderPareto => self.ai_provider_pareto_list(),
+            AiIntentGraph => self.ai_intent_graph_list(),
+            AiSandboxRecipe => self.ai_sandbox_recipe_list(),
+            AiSettingsAudit => self.ai_settings_audit_list(),
+            // UE round 22: AI improvements only (UE-421..UE-440).
+            AiMutationExecution => self.ai_mutation_execution_list(),
+            AiTraceRecorder => self.ai_trace_recorder_list(),
+            AgentLeaseAcquisition => self.agent_lease_acquisition_list(),
+            AiFoundryCorpus => self.ai_foundry_corpus_list(),
+            AiProviderQuality => self.ai_provider_quality_list(),
+            AiContextProvenance => self.ai_context_provenance_list(),
+            AiPatchProofAttestation => self.ai_patchproof_attestation_list(),
+            AiAuthorityAuditReplay => self.ai_authority_replay_list(),
+            McpSchemaDrift => self.mcp_schema_drift_list(),
+            McpElicitationForm => self.mcp_elicitation_form_list(),
+            McpSamplingBudget => self.mcp_sampling_budget_list(),
+            A2aDagScheduler => self.a2a_dag_scheduler_list(),
+            A2aContractAmendment => self.a2a_contract_amendment_list(),
+            A2aCapabilityAttestation => self.a2a_capability_attestation_list(),
+            AgentReviewTournament => self.agent_review_tournament_list(),
+            AgentMergeQueue => self.agent_merge_queue_list(),
+            AiBlastRadius => self.ai_blast_radius_list(),
+            AiHealLoopPlanner => self.ai_heal_loop_planner_list(),
+            AiDeadCodeTriage => self.ai_dead_code_triage_list(),
+            AiSettingsMigration => self.ai_settings_migration_list(),
+            // UE round 23: AI improvements only (UE-441..UE-460).
+            AiEvidenceBundle => self.ai_evidence_bundle_list(),
+            AiContextCompression => self.ai_context_compression_list(),
+            AiAutonomyRegret => self.ai_autonomy_regret_list(),
+            AiTrajectoryOscillation => self.ai_trajectory_oscillation_list(),
+            A2aFailureInjection => self.a2a_failure_injection_list(),
+            AiRecipeDrift => self.ai_recipe_drift_list(),
+            AgentIntentCheckpoint => self.agent_intent_checkpoint_list(),
+            AiLeakageAudit => self.ai_leakage_audit_list(),
+            McpSchemaSnapshot => self.mcp_schema_snapshot_list(),
+            McpDecisionReplay => self.mcp_decision_replay_list(),
+            McpSamplingModelRoute => self.mcp_sampling_model_route_list(),
+            A2aCanaryProbes => self.a2a_canary_probes_list(),
+            AgentTournamentSpawn => self.agent_tournament_spawn_list(),
+            AgentLandingSequence => self.agent_landing_sequence_list(),
+            AgentMemoryConsolidation => self.agent_memory_consolidation_list(),
+            AiSemanticDiff => self.ai_semantic_diff_list(),
+            AiSpecMining => self.ai_spec_mining_list(),
+            AiPerformanceProphecy => self.ai_performance_prophecy_list(),
+            AiWarningBudget => self.ai_warning_budget_list(),
+            AiSettingsConflicts => self.ai_settings_conflicts_list(),
         }
         if matches!(
             cmd,
@@ -4838,11 +4901,13 @@ impl App {
             files_changed: changed,
             ..Default::default()
         };
-        proof.results.push(crate::core::research::VerificationResult {
-            kind: crate::core::research::VerificationKind::StaticAnalysis,
-            passed: diagnostics == 0,
-            detail: format!("{diagnostics} diagnostic(s) on active file"),
-        });
+        proof
+            .results
+            .push(crate::core::research::VerificationResult {
+                kind: crate::core::research::VerificationKind::StaticAnalysis,
+                passed: diagnostics == 0,
+                detail: format!("{diagnostics} diagnostic(s) on active file"),
+            });
         proof
     }
 
@@ -4858,7 +4923,10 @@ impl App {
             diagnostics
         ));
         if let Some(plan) = &self.ai_verify_plan {
-            lines.push(format!("armed verification plan: {} step(s)", plan.steps.len()));
+            lines.push(format!(
+                "armed verification plan: {} step(s)",
+                plan.steps.len()
+            ));
         }
         let _ = &mut gate;
         self.open_ai_lines(
@@ -4916,7 +4984,10 @@ impl App {
         let mut lines = branch.lines();
         lines.push(format!("merge conflicts vs base: {}", conflicts.len()));
         for c in &conflicts {
-            lines.push(format!("  conflict {}: base {:?} vs branch {:?}", c.subject, c.base_text, c.branch_text));
+            lines.push(format!(
+                "  conflict {}: base {:?} vs branch {:?}",
+                c.subject, c.base_text, c.branch_text
+            ));
         }
         self.open_ai_lines(
             "🌿 RepoContext branches — fork, merge, staleness (RP-02)",
@@ -5014,7 +5085,9 @@ impl App {
         let task = crate::core::a2a::A2aTask::new("local-probe", "probe", 0);
         let (_task, report) = crate::core::a2a::reduce_task_stream(task, &[], 0);
         let mut lines = report.lines();
-        lines.push("live peer streams fold through this reducer; duplicates/out-of-order tolerated".into());
+        lines.push(
+            "live peer streams fold through this reducer; duplicates/out-of-order tolerated".into(),
+        );
         self.open_ai_lines(
             "⇄ A2A task stream reducer",
             "monotonic progress; terminal states never regress",
@@ -5032,12 +5105,14 @@ impl App {
         );
         contract.max_tokens = 10_000;
         contract.max_cost_cents = 100;
-        contract.acceptance_criteria.push(crate::core::a2a::AcceptanceCriterion {
-            id: "evidence".into(),
-            description: "verified evidence attached".into(),
-            evidence_kind: "test".into(),
-            required: true,
-        });
+        contract
+            .acceptance_criteria
+            .push(crate::core::a2a::AcceptanceCriterion {
+                id: "evidence".into(),
+                description: "verified evidence attached".into(),
+                evidence_kind: "test".into(),
+                required: true,
+            });
         let report = crate::core::a2a::run_delegation_failure_injection(&contract, 0);
         self.open_ai_lines(
             "🧪 A2A delegation failure injection (RP-07)",
@@ -5069,7 +5144,9 @@ impl App {
         let plans = self.edit_ledger_store().approved_execution_plans();
         let mut lines = Vec::new();
         if plans.is_empty() {
-            lines.push("No approved edit transactions — approve one in Agents: Edit Transactions".into());
+            lines.push(
+                "No approved edit transactions — approve one in Agents: Edit Transactions".into(),
+            );
         }
         for plan in &plans {
             lines.extend(plan.lines());
@@ -5118,14 +5195,1066 @@ impl App {
                     None => lines.push("enrichment disabled by cap".into()),
                 }
             }
-            None => lines.push(
-                "invented menus disabled or secret file — enrichment unavailable".into(),
-            ),
+            None => {
+                lines.push("invented menus disabled or secret file — enrichment unavailable".into())
+            }
         }
         self.open_ai_lines(
             "✧ Invented-menu enrichment — live async path",
             "menu renders instantly; model entries merge under cap/risk/dedupe",
             lines,
+        );
+    }
+
+    // ---- UE round 21: AI improvements only (UE-401..UE-420) ----
+    fn root_file_names(&self) -> Vec<String> {
+        std::fs::read_dir(&self.explorer.root)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn ai_task_foundry_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let task = crate::core::ai_frontier::FoundryTask {
+            id: "working-tree".into(),
+            base_rev: "HEAD".into(),
+            fix_rev: "working-tree".into(),
+            visible_tests: vec!["visible: regression suite".into()],
+            hidden_tests: vec!["hidden: held-out validation".into()],
+            issue_text: changed.join(" "),
+        };
+        let mut lines = task.lines();
+        lines.extend(task.leakage(&changed).lines());
+        self.open_ai_lines(
+            "🏭 TaskFoundry — temporal tasks, hidden validation (RP-04)",
+            "leakage is measured; environment failure scored separately",
+            lines,
+        );
+    }
+    fn ai_environment_list(&mut self) {
+        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
+        let mut lines = recipe.lines();
+        lines.push("failure classes: product vs dependency vs environment vs unknown".into());
+        self.open_ai_lines(
+            "🧪 Environment competence (RP-09)",
+            "hermetic recipe by revision; clean reproduction before blame",
+            lines,
+        );
+    }
+    fn ai_proof_obligations_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let mut surfaces = Vec::new();
+        for path in &changed {
+            for s in crate::core::ai_frontier::proof_surfaces(path, "") {
+                if !surfaces.contains(&s) {
+                    surfaces.push(s);
+                }
+            }
+        }
+        let mut lines = crate::core::ai_frontier::proof_obligations(&surfaces);
+        if lines.is_empty() {
+            lines.push("no proof-worthy surface in changed files".into());
+        }
+        lines.push("proof-carrying patches: obligation + machine-checked evidence".into());
+        self.open_ai_lines(
+            "∑ Proof obligations (RP-10)",
+            "parsers, state machines, auth, concurrency get formal treatment",
+            lines,
+        );
+    }
+    fn ai_context_compiler_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let mut items: Vec<crate::core::ai_frontier::ContextItem> = changed
+            .iter()
+            .enumerate()
+            .map(|(i, p)| crate::core::ai_frontier::ContextItem {
+                id: p.clone(),
+                tokens: 400 + i * 50,
+                value: 1.0,
+                provenance: format!("git:{p}"),
+                stale: false,
+            })
+            .collect();
+        items.push(crate::core::ai_frontier::ContextItem {
+            id: format!("diagnostics ({diagnostics})"),
+            tokens: 200,
+            value: 0.9,
+            provenance: "lsp:active-file".into(),
+            stale: false,
+        });
+        let compiled = crate::core::ai_frontier::compile_context(&items, 8000);
+        let mut lines = compiled.lines(8000);
+        lines.extend(compiled.kept.iter().take(12).cloned());
+        self.open_ai_lines(
+            "🗜 Context compiler (RP-02)",
+            "budget by information value; provenance on every kept claim",
+            lines,
+        );
+    }
+    fn ai_trajectory_portfolio_list(&mut self) {
+        use crate::core::ai_frontier::TrajectoryArm;
+        let arms = vec![
+            TrajectoryArm {
+                strategy: "deterministic".into(),
+                prior_success: 0.5,
+                cost_per_attempt: 0.1,
+                attempts: 0,
+                successes: 0,
+            },
+            TrajectoryArm {
+                strategy: "agentless".into(),
+                prior_success: 0.6,
+                cost_per_attempt: 1.0,
+                attempts: 0,
+                successes: 0,
+            },
+            TrajectoryArm {
+                strategy: "single-agent".into(),
+                prior_success: 0.7,
+                cost_per_attempt: 3.0,
+                attempts: 0,
+                successes: 0,
+            },
+            TrajectoryArm {
+                strategy: "multi-trajectory".into(),
+                prior_success: 0.8,
+                cost_per_attempt: 8.0,
+                attempts: 0,
+                successes: 0,
+            },
+        ];
+        self.open_ai_lines(
+            "🎲 Multi-trajectory portfolio (RP-01)",
+            "least autonomy necessary; budget follows value density",
+            crate::core::ai_frontier::portfolio_lines(&arms, 100.0),
+        );
+    }
+    fn ai_mutation_adequacy_list(&mut self) {
+        let report = crate::core::ai_frontier::MutationReport::default();
+        let mut lines = report.lines();
+        lines.push(format!(
+            "operators: {}",
+            crate::core::ai_frontier::MUTATION_OPERATORS.join(", ")
+        ));
+        lines.push("no mutants run yet — score is earned by execution, never assumed".into());
+        self.open_ai_lines(
+            "🧬 Mutation adequacy (RP-03)",
+            "generated tests are not an independent oracle",
+            lines,
+        );
+    }
+    fn ai_failure_warning_list(&mut self) {
+        let (_, diagnostics) = self.ai_live_signals();
+        let features = crate::core::ai_frontier::TrajectoryFeatures {
+            stale_context_items: diagnostics as u32,
+            ..Default::default()
+        };
+        self.open_ai_lines(
+            "⚠ Failure early-warning (RP-05)",
+            "trajectory science: predict, then intervene",
+            features.lines(),
+        );
+    }
+    fn ai_injection_scanner_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let scan =
+            crate::core::ai_frontier::scan_untrusted(&changed.join("\n"), "working-tree paths");
+        self.open_ai_lines(
+            "🛡 Prompt-injection authority scanner (RP-06)",
+            "retrieved text is untrusted data, never instructions",
+            scan.lines(),
+        );
+    }
+    fn mcp_cache_idempotency_list(&mut self) {
+        use crate::core::ai_frontier::{ToolEffect, cache_decision};
+        let lines = vec![
+            format!(
+                "read-only deterministic: {}",
+                cache_decision(ToolEffect::ReadOnly, true, 300)
+            ),
+            format!("write: {}", cache_decision(ToolEffect::Write, false, 0)),
+            format!("execute: {}", cache_decision(ToolEffect::Execute, false, 0)),
+            format!(
+                "delegate: {}",
+                cache_decision(ToolEffect::Delegate, false, 0)
+            ),
+            format!("payment: {}", cache_decision(ToolEffect::Payment, false, 0)),
+        ];
+        self.open_ai_lines(
+            "♻ MCP cache and idempotency planner",
+            "writes never replay; reads cache only when deterministic",
+            lines,
+        );
+    }
+    fn mcp_capability_matrix_list(&mut self) {
+        self.open_ai_lines(
+            "🧩 MCP capability negotiation",
+            "downgrades named, never silent feature loss",
+            crate::core::ai_frontier::CapabilityMatrix::standard().lines(),
+        );
+    }
+    fn mcp_resource_subscriptions_list(&mut self) {
+        let subs: Vec<crate::core::ai_frontier::ResourceSub> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .flat_map(|s| {
+                s.resources
+                    .iter()
+                    .map(|r| crate::core::ai_frontier::ResourceSub {
+                        uri: r.uri.clone(),
+                        in_context: true,
+                        last_change_secs_ago: 0,
+                        bytes: 4096,
+                    })
+            })
+            .collect();
+        let mut lines = crate::core::ai_frontier::subscription_plan(&subs, 262_144);
+        if subs.is_empty() {
+            lines.insert(0, "no MCP resources advertised yet".into());
+        }
+        self.open_ai_lines(
+            "📡 MCP resource subscriptions",
+            "subscribe only to what is in active context",
+            lines,
+        );
+    }
+    fn a2a_negotiation_list(&mut self) {
+        self.agent_roster_seed();
+        let bids: Vec<crate::core::ai_frontier::PeerBid> = self
+            .agent_roster
+            .nodes
+            .iter()
+            .map(|n| crate::core::ai_frontier::PeerBid {
+                peer: n.id.clone(),
+                skill_fit: 0.7,
+                cost_cents: 50,
+                latency_ms: 5000,
+                trust: 0.6,
+                widens_authority: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🤝 A2A delegation negotiation",
+            "authority-widening bids are rejected outright",
+            crate::core::ai_frontier::negotiate(&bids),
+        );
+    }
+    fn a2a_trust_ledger_list(&mut self) {
+        self.agent_roster_seed();
+        let mut lines = Vec::new();
+        for n in &self.agent_roster.nodes {
+            lines.extend(
+                crate::core::ai_frontier::TrustRecord {
+                    peer: n.id.clone(),
+                    accepted: 0,
+                    rejected: 0,
+                    false_accepts: 0,
+                    days_since_seen: 0.0,
+                }
+                .lines(),
+            );
+        }
+        if lines.is_empty() {
+            lines.push("no peers recorded yet".into());
+        }
+        self.open_ai_lines(
+            "⚖ A2A trust ledger",
+            "verified outcomes move trust; silence decays to neutral",
+            lines,
+        );
+    }
+    fn a2a_checkpoint_list(&mut self) {
+        let cp = crate::core::ai_frontier::DelegationCheckpoint {
+            task_id: "(none active)".into(),
+            state: crate::core::ai_frontier::CheckpointState::Checkpointed,
+            steps_done: 0,
+            tokens_spent: 0,
+            last_idempotency_key: String::new(),
+        };
+        self.open_ai_lines(
+            "⏸ A2A checkpoint and resume",
+            "idempotent replay guard; budget snapshot travels",
+            cp.lines(),
+        );
+    }
+    fn agent_co_edit_leases_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let leases: Vec<crate::core::ai_frontier::EditLease> = changed
+            .iter()
+            .map(|p| crate::core::ai_frontier::EditLease {
+                owner: "human".into(),
+                file: p.clone(),
+                start_line: 1,
+                end_line: usize::MAX / 2,
+                base_rev: 0,
+            })
+            .collect();
+        let mut lines = crate::core::ai_frontier::lease_conflicts(&leases);
+        lines.push("agent leases join on delegation; stale plans pause-rebase-replan".into());
+        self.open_ai_lines(
+            "✍ Human-agent co-edit leases (RP-08)",
+            "optimistic concurrency with named conflicts",
+            lines,
+        );
+    }
+    fn agent_trace_replay_diff_list(&mut self) {
+        let lines = crate::core::ai_frontier::trace_diff(&[], &[]);
+        self.open_ai_lines(
+            "⏪ Trace replay diff",
+            "first divergence named; cost and latency compared",
+            lines,
+        );
+    }
+    fn ai_provider_pareto_list(&mut self) {
+        use crate::core::ai_frontier::ProviderOption;
+        let options = vec![
+            ProviderOption {
+                name: "local ONNX".into(),
+                quality: 0.65,
+                latency_ms: 300,
+                cost_cents: 0.0,
+                private: true,
+            },
+            ProviderOption {
+                name: "cloud fast".into(),
+                quality: 0.85,
+                latency_ms: 1500,
+                cost_cents: 2.0,
+                private: false,
+            },
+            ProviderOption {
+                name: "cloud frontier".into(),
+                quality: 0.97,
+                latency_ms: 6000,
+                cost_cents: 15.0,
+                private: false,
+            },
+        ];
+        let mut lines = crate::core::ai_frontier::pareto_frontier(&options, false);
+        lines.push("quality figures are routing priors until measured per workspace".into());
+        self.open_ai_lines(
+            "📈 Provider Pareto routing",
+            "dominated options named; privacy excludes, never downgrades",
+            lines,
+        );
+    }
+    fn ai_intent_graph_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let graph = crate::core::ai_frontier::IntentGraph {
+            edges: changed
+                .iter()
+                .map(|p| ("working-tree".to_string(), p.clone()))
+                .collect(),
+        };
+        let focus = changed.first().cloned().unwrap_or_default();
+        self.open_ai_lines(
+            "🕸 Symbol intent graph",
+            "load-bearing code and blast radius before AI edits",
+            graph.lines(&focus),
+        );
+    }
+    fn ai_sandbox_recipe_list(&mut self) {
+        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
+        let sandbox = crate::core::ai_frontier::sandbox_recipe("candidate-patch", &recipe);
+        self.open_ai_lines(
+            "📦 Verification sandbox",
+            "candidate patches prove themselves off the main tree",
+            sandbox.lines(),
+        );
+    }
+    fn ai_settings_audit_list(&mut self) {
+        let mut lines: Vec<String> = crate::core::ai_frontier::AI_PRESETS
+            .iter()
+            .map(|(n, d)| format!("preset {n}: {d}"))
+            .collect();
+        lines.extend(crate::core::ai_frontier::settings_audit(&[]));
+        self.open_ai_lines(
+            "🎛 AI settings preset compiler",
+            "presets over knobs; no-op settings get deleted",
+            lines,
+        );
+    }
+
+    // ---- UE round 22: AI improvements only (UE-421..UE-440) ----
+    fn ai_mutation_execution_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let mut seeds: Vec<(String, usize, String)> = Vec::new();
+        for path in changed.iter().take(20) {
+            if let Ok(text) = std::fs::read_to_string(self.explorer.root.join(path)) {
+                for (i, line) in text.lines().enumerate().take(400) {
+                    seeds.push((path.clone(), i + 1, line.to_string()));
+                }
+            }
+        }
+        let plans = crate::core::ai_orchestration::plan_mutants(&seeds);
+        self.open_ai_lines(
+            "🧬 Mutation execution planner (RP-03)",
+            "mutants from changed files, cheapest first, kill by execution only",
+            crate::core::ai_orchestration::mutation_execution_lines(&plans, 60_000),
+        );
+    }
+    fn ai_trace_recorder_list(&mut self) {
+        let mut rec = crate::core::ai_orchestration::TraceRecorder::default();
+        for line in self.agent_trace.lines(None).into_iter().take(20) {
+            rec.record("agent", &line, 0, 0);
+        }
+        self.open_ai_lines(
+            "🎞 Trace recorder (RP-05)",
+            "typed events, secrets redacted at capture, replay-ready",
+            rec.lines(),
+        );
+    }
+    fn agent_lease_acquisition_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let held: Vec<crate::core::ai_orchestration::LeaseRequest> = changed
+            .iter()
+            .map(|p| crate::core::ai_orchestration::LeaseRequest {
+                owner: "human".into(),
+                file: p.clone(),
+                start: 1,
+                end: usize::MAX / 2,
+                write: true,
+                expires_at: u64::MAX / 2,
+            })
+            .collect();
+        let mut lines: Vec<String> = changed
+            .iter()
+            .take(12)
+            .map(|p| {
+                crate::core::ai_orchestration::lease_verdict(
+                    &held,
+                    &crate::core::ai_orchestration::LeaseRequest {
+                        owner: "agent".into(),
+                        file: p.clone(),
+                        start: 1,
+                        end: 1,
+                        write: true,
+                        expires_at: u64::MAX / 2,
+                    },
+                    0,
+                )
+            })
+            .collect();
+        if lines.is_empty() {
+            lines.push("no human-held files — delegation leases grant freely".into());
+        }
+        lines.push("leases expire without release; heartbeat renews".into());
+        self.open_ai_lines(
+            "🔐 Co-edit lease acquisition (RP-08)",
+            "human edits outrank agent delegation, per region",
+            lines,
+        );
+    }
+    fn ai_foundry_corpus_list(&mut self) {
+        let root = self.explorer.root.clone();
+        let out = std::process::Command::new("git")
+            .args([
+                "-C",
+                &root.to_string_lossy(),
+                "log",
+                "--format=%H|%ad|%s",
+                "--date=unix",
+                "-60",
+            ])
+            .output();
+        let mut commits = Vec::new();
+        if let Ok(o) = out {
+            for line in String::from_utf8_lossy(&o.stdout).lines() {
+                let parts: Vec<&str> = line.splitn(3, '|').collect();
+                if parts.len() == 3 {
+                    commits.push(crate::core::ai_orchestration::HistoryCommit {
+                        rev: parts[0].to_string(),
+                        subject: parts[2].to_string(),
+                        files: Vec::new(),
+                        day: parts[1].parse::<u64>().unwrap_or(0) / 86_400,
+                    });
+                }
+            }
+        }
+        let holdout = commits
+            .iter()
+            .map(|c| c.day)
+            .max()
+            .unwrap_or(0)
+            .saturating_sub(7);
+        self.open_ai_lines(
+            "🏭 TaskFoundry corpus from history (RP-04)",
+            "temporal split, near-duplicates dropped, leakage measured",
+            crate::core::ai_orchestration::foundry_corpus(&commits, holdout),
+        );
+    }
+    fn ai_provider_quality_list(&mut self) {
+        let lines = vec![
+            crate::core::ai_orchestration::ProviderStats {
+                provider: "local-onnx".into(),
+                attempts: 0,
+                accepted: 0,
+                ewma_success: 0.0,
+                cost_per_accepted_cents: 0.0,
+            }
+            .lines(),
+            "measured quality replaces routing priors as attempts accrue".into(),
+            "Wilson lower bound: small samples cannot outrank proven providers".into(),
+        ];
+        self.open_ai_lines(
+            "📊 Measured provider quality (RP-01)",
+            "EWMA + Wilson bound feed Pareto routing",
+            lines,
+        );
+    }
+    fn ai_context_provenance_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let mut claims = vec![crate::core::ai_orchestration::ProvenanceClaim {
+            id: "working-tree".into(),
+            text: format!("{} changed file(s)", changed.len()),
+            evidence_rev: "working-tree".into(),
+            depends_on: vec![],
+        }];
+        claims.push(crate::core::ai_orchestration::ProvenanceClaim {
+            id: "diagnostics".into(),
+            text: format!("{diagnostics} diagnostic(s) on active file"),
+            evidence_rev: "lsp".into(),
+            depends_on: vec!["working-tree".into()],
+        });
+        self.open_ai_lines(
+            "🧬 Context provenance graph (RP-02)",
+            "claims linked to evidence revisions; invalidation cascades",
+            crate::core::ai_orchestration::provenance_lines(&claims, "working-tree"),
+        );
+    }
+    fn ai_patchproof_attestation_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let chain = crate::core::ai_orchestration::attest_chain(&[
+            ("files", &format!("{} changed", changed.len())),
+            ("static-analysis", &format!("{diagnostics} diagnostics")),
+            (
+                "review",
+                "independent reviewer required, self-review excluded",
+            ),
+        ]);
+        self.open_ai_lines(
+            "⛓ PatchProof attestation chain (RP-03)",
+            "hash-chained evidence; tamper breaks the exact link",
+            crate::core::ai_orchestration::attestation_lines(&chain),
+        );
+    }
+    fn ai_authority_replay_list(&mut self) {
+        self.mcp_authority_refresh();
+        let decisions: Vec<crate::core::ai_orchestration::AuthorityDecision> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .flat_map(|s| {
+                s.tools
+                    .iter()
+                    .map(|t| crate::core::ai_orchestration::AuthorityDecision {
+                        tool: format!("{}__{}", s.name, t.name),
+                        authority: "read",
+                        approved: true,
+                    })
+            })
+            .collect();
+        self.open_ai_lines(
+            "⏪ Authority audit replay (RP-06)",
+            "counterfactual policy check before adoption",
+            crate::core::ai_orchestration::authority_replay(&decisions, "write"),
+        );
+    }
+    fn mcp_schema_drift_list(&mut self) {
+        let mut current: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, String>,
+        > = Default::default();
+        for s in &self.mcp_hub_view.servers {
+            for t in &s.tools {
+                current.insert(format!("{}__{}", s.name, t.name), Default::default());
+            }
+        }
+        self.open_ai_lines(
+            "🧩 MCP schema drift detector",
+            "breaking changes require fresh authority approval",
+            crate::core::ai_orchestration::schema_drift(&current, &current),
+        );
+    }
+    fn mcp_elicitation_form_list(&mut self) {
+        let fields = vec![
+            crate::core::ai_orchestration::ElicitField {
+                name: "purpose".into(),
+                kind: "string",
+                required: true,
+                value: String::new(),
+            },
+            crate::core::ai_orchestration::ElicitField {
+                name: "api_key".into(),
+                kind: "secret",
+                required: false,
+                value: String::new(),
+            },
+        ];
+        self.open_ai_lines(
+            "📝 MCP elicitation form",
+            "typed fields, validation, secrets masked everywhere",
+            crate::core::ai_orchestration::elicitation_lines(&fields),
+        );
+    }
+    fn mcp_sampling_budget_list(&mut self) {
+        let mut lines: Vec<String> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .map(|s| {
+                crate::core::ai_orchestration::sampling_verdict(
+                    &crate::core::ai_orchestration::SamplingBudget {
+                        server: s.name.clone(),
+                        tokens_used: 0,
+                        token_cap: 100_000,
+                        cents_used: 0.0,
+                        cent_cap: 100.0,
+                    },
+                    4_000,
+                    2.0,
+                )
+            })
+            .collect();
+        if lines.is_empty() {
+            lines.push("no MCP servers — sampling budget governor idle".into());
+        }
+        self.open_ai_lines(
+            "💰 MCP sampling budget governor",
+            "per-server token/cost ceilings, typed denials",
+            lines,
+        );
+    }
+    fn a2a_dag_scheduler_list(&mut self) {
+        self.agent_roster_seed();
+        let tasks: Vec<crate::core::ai_orchestration::DagTask> = self
+            .agent_roster
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| crate::core::ai_orchestration::DagTask {
+                id: n.id.clone(),
+                depends_on: if i == 0 {
+                    vec![]
+                } else {
+                    vec![self.agent_roster.nodes[0].id.clone()]
+                },
+                est_ms: 5_000,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🕸 A2A delegation DAG scheduler",
+            "parallel waves, critical path, cycles refused",
+            crate::core::ai_orchestration::dag_schedule(&tasks),
+        );
+    }
+    fn a2a_contract_amendment_list(&mut self) {
+        use crate::core::ai_orchestration::{ContractTerms, amendment_verdict};
+        let old = ContractTerms {
+            scope_files: 10,
+            budget_cents: 500,
+            authority_rank: 1,
+            max_depth: 2,
+        };
+        let lines = vec![
+            format!(
+                "narrow scope: {}",
+                amendment_verdict(
+                    &old,
+                    &ContractTerms {
+                        scope_files: 5,
+                        ..old.clone()
+                    }
+                )
+            ),
+            format!(
+                "widen budget: {}",
+                amendment_verdict(
+                    &old,
+                    &ContractTerms {
+                        budget_cents: 1_000,
+                        ..old.clone()
+                    }
+                )
+            ),
+        ];
+        self.open_ai_lines(
+            "📜 A2A contract amendment",
+            "narrowing applies; widening re-approves",
+            lines,
+        );
+    }
+    fn a2a_capability_attestation_list(&mut self) {
+        self.agent_roster_seed();
+        let probes: Vec<crate::core::ai_orchestration::SkillProbe> = self
+            .agent_roster
+            .nodes
+            .iter()
+            .map(|n| crate::core::ai_orchestration::SkillProbe {
+                peer: n.id.clone(),
+                skill: "advertised".into(),
+                probes: 0,
+                passed: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🎯 A2A capability attestation",
+            "canary probes turn advertised skills into evidence",
+            crate::core::ai_orchestration::attestation_skill_lines(&probes),
+        );
+    }
+    fn agent_review_tournament_list(&mut self) {
+        self.open_ai_lines(
+            "🏟 Adversarial review tournament",
+            "diverse reviewers, quorum, blockers outrank approvals",
+            crate::core::ai_orchestration::tournament_verdict(&[], 2),
+        );
+    }
+    fn agent_merge_queue_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let queue = if changed.is_empty() {
+            Vec::new()
+        } else {
+            vec![crate::core::ai_orchestration::MergeCandidate {
+                branch: "working-tree".into(),
+                agent: "human".into(),
+                files: changed,
+                verified: false,
+            }]
+        };
+        self.open_ai_lines(
+            "🚦 Verified merge queue",
+            "re-verify on new head; conflict forecast from overlap",
+            crate::core::ai_orchestration::merge_queue_lines(&queue),
+        );
+    }
+    fn ai_blast_radius_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        self.open_ai_lines(
+            "💥 Counterfactual blast radius",
+            "predicted risk before apply; execution makes evidence",
+            crate::core::ai_orchestration::blast_radius_lines(
+                &changed,
+                changed.len() * 3,
+                0,
+                diagnostics,
+            ),
+        );
+    }
+    fn ai_heal_loop_planner_list(&mut self) {
+        let (_, diagnostics) = self.ai_live_signals();
+        let iters = if diagnostics > 0 {
+            vec![crate::core::ai_orchestration::HealIteration {
+                diagnosis: format!("{diagnostics} diagnostic(s) on active file"),
+                files_touched: 1,
+                green: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        self.open_ai_lines(
+            "🩹 Self-healing build loop planner",
+            "diagnose, minimal fix, sandbox verify, hard stops",
+            crate::core::ai_orchestration::heal_loop_lines(&iters, 5),
+        );
+    }
+    fn ai_dead_code_triage_list(&mut self) {
+        self.open_ai_lines(
+            "🧹 Dead-code triage (AI paths)",
+            "wire, delete, or keep-with-reason; warnings toward zero",
+            crate::core::ai_orchestration::dead_code_triage(&[]),
+        );
+    }
+    fn ai_settings_migration_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings migration compiler",
+            "legacy knobs to presets, lossless, unmapped named",
+            crate::core::ai_orchestration::settings_migration(&Default::default()),
+        );
+    }
+
+    // ---- UE round 23: AI improvements only (UE-441..UE-460) ----
+    fn ai_changed_lines(&self, cap_files: usize, cap_lines: usize) -> Vec<(String, usize, String)> {
+        let (changed, _) = self.ai_live_signals();
+        let mut out = Vec::new();
+        for path in changed.iter().take(cap_files) {
+            if let Ok(text) = std::fs::read_to_string(self.explorer.root.join(path)) {
+                for (i, line) in text.lines().enumerate().take(cap_lines) {
+                    out.push((path.clone(), i + 1, line.to_string()));
+                }
+            }
+        }
+        out
+    }
+    fn ai_evidence_bundle_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let evidence = vec![crate::core::ai_synthesis::EvidenceItem {
+            requirement: "working-tree change".into(),
+            file: changed.first().cloned().unwrap_or_default(),
+            kind: "static",
+            passed: diagnostics == 0,
+            independent: true,
+        }];
+        self.open_ai_lines(
+            "🧾 PatchProof evidence bundle (RP-03)",
+            "requirement traceability; generated tests are not an oracle",
+            crate::core::ai_synthesis::evidence_bundle_lines(
+                &["working-tree change".into()],
+                &changed,
+                &evidence,
+                &[],
+            ),
+        );
+    }
+    fn ai_context_compression_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let claims: Vec<crate::core::ai_synthesis::ContextClaim> = changed
+            .iter()
+            .map(|f| crate::core::ai_synthesis::ContextClaim {
+                text: format!("changed file {f}"),
+                source: format!("{f}@working-tree"),
+                tokens: 120,
+                value: 0.8,
+                stale: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🗜 Context compression (RP-02)",
+            "value-density knapsack, provenance on every kept claim",
+            crate::core::ai_synthesis::compress_context(&claims, 8000),
+        );
+    }
+    fn ai_autonomy_regret_list(&mut self) {
+        self.open_ai_lines(
+            "🧭 Autonomy regret ledger (RP-01)",
+            "was an agent necessary? cost per accepted artifact",
+            crate::core::ai_synthesis::autonomy_regret_lines(&[]),
+        );
+    }
+    fn ai_trajectory_oscillation_list(&mut self) {
+        let events: Vec<crate::core::ai_synthesis::TrajectorySignal> = self
+            .agent_trace
+            .lines(None)
+            .into_iter()
+            .take(60)
+            .map(crate::core::ai_synthesis::TrajectorySignal::Observe)
+            .collect();
+        self.open_ai_lines(
+            "🌀 Trajectory oscillation (RP-05)",
+            "repeated observations and A->B->A patches, intervention chosen online",
+            crate::core::ai_synthesis::oscillation_lines(&events),
+        );
+    }
+    fn a2a_failure_injection_list(&mut self) {
+        let contract = crate::core::ai_synthesis::DelegationContract {
+            task: "delegated edit".into(),
+            budget_cents: 500,
+            idempotency_key: String::new(),
+            rollback: String::new(),
+            subdelegation_depth: 1,
+        };
+        self.open_ai_lines(
+            "💥 Delegation failure injection (RP-07)",
+            "duplicate, crash, cancel, budget exhaustion — before trust",
+            crate::core::ai_synthesis::failure_injection_lines(&contract),
+        );
+    }
+    fn ai_recipe_drift_list(&mut self) {
+        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
+        let mut pinned = std::collections::BTreeMap::new();
+        pinned.insert(recipe.language.clone(), recipe.build.clone());
+        for pin in &recipe.pinned {
+            pinned.insert(pin.clone(), "pinned".to_string());
+        }
+        self.open_ai_lines(
+            "🧪 Hermetic recipe drift (RP-09)",
+            "environment failure is never scored as product failure",
+            crate::core::ai_synthesis::recipe_drift_lines(&pinned, &Default::default()),
+        );
+    }
+    fn agent_intent_checkpoint_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let revisions: std::collections::BTreeMap<String, u64> =
+            changed.iter().map(|f| (f.clone(), 1)).collect();
+        self.open_ai_lines(
+            "🤝 Dual-control intent checkpoints (RP-08)",
+            "stale plans pause and replan; approval scopes to its diff",
+            crate::core::ai_synthesis::intent_checkpoint_lines(&revisions, &revisions),
+        );
+    }
+    fn ai_leakage_audit_list(&mut self) {
+        self.open_ai_lines(
+            "🔒 TaskFoundry leakage auditor (RP-04)",
+            "hidden validation identifiers must stay hidden",
+            crate::core::ai_synthesis::leakage_audit_lines("", &[]),
+        );
+    }
+    fn mcp_schema_snapshot_list(&mut self) {
+        self.mcp_hub_refresh();
+        let current: Vec<crate::core::ai_synthesis::ToolSchema> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .flat_map(|srv| {
+                srv.tools
+                    .iter()
+                    .map(move |t| crate::core::ai_synthesis::ToolSchema {
+                        server: srv.name.clone(),
+                        tool: t.name.clone(),
+                        params: t.arg_names.clone(),
+                    })
+            })
+            .collect();
+        let mut lines = crate::core::ai_synthesis::schema_snapshot_lines(&[], &current);
+        lines.push(format!(
+            "snapshot text ({} tool(s)) ready to persist as baseline",
+            current.len()
+        ));
+        self.open_ai_lines(
+            "📸 MCP schema snapshot",
+            "stored baseline arms breaking-drift detection across sessions",
+            lines,
+        );
+    }
+    fn mcp_decision_replay_list(&mut self) {
+        let log: Vec<crate::core::ai_synthesis::LoggedDecision> = self
+            .authority_lattice
+            .decision_log
+            .iter()
+            .filter_map(|entry| {
+                let tool = entry.split_whitespace().next()?.to_string();
+                let authority = if entry.contains("authority=Read") {
+                    "read"
+                } else if entry.contains("authority=Write") {
+                    "write"
+                } else if entry.contains("authority=Execute") {
+                    "execute"
+                } else if entry.contains("authority=Delegate") {
+                    "delegate"
+                } else if entry.contains("authority=Payment") {
+                    "payment"
+                } else {
+                    "execute"
+                };
+                Some(crate::core::ai_synthesis::LoggedDecision {
+                    tool,
+                    authority,
+                    allowed: entry.ends_with("allow"),
+                })
+            })
+            .collect();
+        self.open_ai_lines(
+            "⏪ MCP decision-log replay",
+            "proposed ceiling tested against what actually happened",
+            crate::core::ai_synthesis::decision_log_replay_lines(&log, "write"),
+        );
+    }
+    fn mcp_sampling_model_route_list(&mut self) {
+        self.mcp_hub_refresh();
+        let server = self
+            .mcp_hub_view
+            .servers
+            .first()
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "no server discovered".into());
+        self.open_ai_lines(
+            "🧭 MCP sampling model router",
+            "policy-allowed models only, budget forces downgrade",
+            crate::core::ai_synthesis::sampling_model_route_lines(
+                &server,
+                &["local-onnx".into()],
+                &[crate::core::ai_synthesis::SamplingModelOption {
+                    model: "local-onnx".into(),
+                    cents_per_1k: 0.0,
+                    local: true,
+                }],
+                100.0,
+                2000,
+            ),
+        );
+    }
+    fn a2a_canary_probes_list(&mut self) {
+        self.open_ai_lines(
+            "🐤 A2A canary probes",
+            "advertised skills routable only when proven",
+            crate::core::ai_synthesis::canary_probe_lines(&[]),
+        );
+    }
+    fn agent_tournament_spawn_list(&mut self) {
+        self.open_ai_lines(
+            "🏟 Tournament reviewer spawning",
+            "role + model diversity; a quorum of clones is not verification",
+            crate::core::ai_synthesis::tournament_spawn_lines(&[], 3),
+        );
+    }
+    fn agent_landing_sequence_list(&mut self) {
+        self.open_ai_lines(
+            "🛬 Merge-queue landing sequencer",
+            "overlap forces re-verify on the new head before landing",
+            crate::core::ai_synthesis::landing_sequence_lines(&[]),
+        );
+    }
+    fn agent_memory_consolidation_list(&mut self) {
+        self.open_ai_lines(
+            "🧠 Agent memory consolidation",
+            "conflicts surface for a human ruling, never silently overwritten",
+            crate::core::ai_synthesis::memory_consolidation_lines(&[]),
+        );
+    }
+    fn ai_semantic_diff_list(&mut self) {
+        let hunks: Vec<(String, String)> = self
+            .ai_changed_lines(12, 200)
+            .into_iter()
+            .map(|(f, _, t)| (f, t))
+            .collect();
+        self.open_ai_lines(
+            "🔍 Semantic-diff risk reviewer",
+            "intent-classified hunks, review attention where breakage lives",
+            crate::core::ai_synthesis::semantic_diff_lines(&hunks),
+        );
+    }
+    fn ai_spec_mining_list(&mut self) {
+        let signatures: Vec<String> = self
+            .ai_changed_lines(12, 400)
+            .into_iter()
+            .filter(|(_, _, t)| t.trim_start().starts_with("fn ") || t.contains("pub fn "))
+            .map(|(_, _, t)| t.trim().to_string())
+            .take(40)
+            .collect();
+        self.open_ai_lines(
+            "⛏ Specification mining",
+            "implicit invariants to property tests; hypotheses until executed",
+            crate::core::ai_synthesis::spec_mining_lines(&signatures),
+        );
+    }
+    fn ai_performance_prophecy_list(&mut self) {
+        let changed = self.ai_changed_lines(12, 400);
+        self.open_ai_lines(
+            "🔮 Performance prophecy",
+            "hot paths predicted from code shape; benchmarks decide",
+            crate::core::ai_synthesis::performance_prophecy_lines(&changed),
+        );
+    }
+    fn ai_warning_budget_list(&mut self) {
+        self.open_ai_lines(
+            "⚠ Warning-budget governor",
+            "wire, delete, or fix — budget only ratchets down",
+            crate::core::ai_synthesis::warning_budget_lines(&[], 0),
+        );
+    }
+    fn ai_settings_conflicts_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings conflict resolver",
+            "knob beats preset, legacy mapped losslessly, unmapped named",
+            crate::core::ai_synthesis::settings_conflict_lines(
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            ),
         );
     }
 

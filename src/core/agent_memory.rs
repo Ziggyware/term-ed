@@ -917,7 +917,12 @@ mod ue395_tests {
         let report = store.consolidation_report();
         assert_eq!(store.len(), before, "consolidation must not delete");
         assert_eq!(report.entries_scanned, 5);
-        assert_eq!(report.count(ConsolidationAction::Merge), 1, "{:?}", report.lines());
+        assert_eq!(
+            report.count(ConsolidationAction::Merge),
+            1,
+            "{:?}",
+            report.lines()
+        );
         assert_eq!(
             report.count(ConsolidationAction::Supersede),
             1,
@@ -951,17 +956,29 @@ mod ue395_tests {
             2_000,
         ));
         // "do" is not a stopword here, but similarity stays >= 50%.
-        assert!(memory_similarity_percent(
-            "use MCP servers for tool access",
-            "do not use MCP servers for tool access"
-        ) >= 50);
+        assert!(
+            memory_similarity_percent(
+                "use MCP servers for tool access",
+                "do not use MCP servers for tool access"
+            ) >= 50
+        );
         let report = store.consolidation_report();
-        assert_eq!(report.count(ConsolidationAction::Supersede), 1, "{:?}", report.lines());
+        assert_eq!(
+            report.count(ConsolidationAction::Supersede),
+            1,
+            "{:?}",
+            report.lines()
+        );
         assert_eq!(report.count(ConsolidationAction::Merge), 0);
         // Empty store: clean report, no proposals.
         let empty = MemoryStore::new().consolidation_report();
         assert_eq!(empty.entries_scanned, 0);
         assert!(empty.proposals.is_empty());
-        assert!(empty.lines().iter().any(|l| l.contains("nothing to consolidate")));
+        assert!(
+            empty
+                .lines()
+                .iter()
+                .any(|l| l.contains("nothing to consolidate"))
+        );
     }
 }

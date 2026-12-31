@@ -1863,7 +1863,6 @@ impl SamplingLedger {
     }
 }
 
-
 // ---------- UE-388: roots + elicitation surface model ----------
 
 /// Where an advertised root came from, so both surfaces can show (and
@@ -1920,7 +1919,11 @@ impl WorkspaceRoot {
             self.entry.name,
             self.entry.uri,
             self.provenance.label(),
-            if self.writable { "writable" } else { "read-only" }
+            if self.writable {
+                "writable"
+            } else {
+                "read-only"
+            }
         )
     }
 }
@@ -2183,7 +2186,6 @@ impl ElicitationForm {
         self.lines().join("\n")
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -2673,26 +2675,25 @@ mod protocol_tests {
 
     #[test]
     fn roots_surface_provenance_and_containment() {
-        let mut surface = RootsSurface::new(vec![WorkspaceRoot::from_path(
-            "/home/u/proj",
-            "proj",
-            RootProvenance::Workspace,
-            true,
-        )
-        .unwrap()])
+        let mut surface = RootsSurface::new(vec![
+            WorkspaceRoot::from_path("/home/u/proj", "proj", RootProvenance::Workspace, true)
+                .unwrap(),
+        ])
         .unwrap();
         // Duplicate URI keeps first provenance.
-        assert!(!surface
-            .add(
-                WorkspaceRoot::from_path(
-                    "/home/u/proj",
-                    "again",
-                    RootProvenance::ConfigFile(".mcp.json".into()),
-                    false,
+        assert!(
+            !surface
+                .add(
+                    WorkspaceRoot::from_path(
+                        "/home/u/proj",
+                        "again",
+                        RootProvenance::ConfigFile(".mcp.json".into()),
+                        false,
+                    )
+                    .unwrap()
                 )
                 .unwrap()
-            )
-            .unwrap());
+        );
         assert!(surface.contains_path("/home/u/proj/src/main.rs"));
         assert!(!surface.contains_path("/home/u/proj2/main.rs"));
         assert_eq!(surface.to_root_entries().len(), 1);
@@ -2729,7 +2730,10 @@ mod protocol_tests {
         .unwrap();
         let form = ElicitationForm::from_request("fs", &request);
         assert_eq!(form.fields[0].label, "Max Retries");
-        assert!(matches!(form.fields[1].widget, ElicitationWidget::Choice(_)));
+        assert!(matches!(
+            form.fields[1].widget,
+            ElicitationWidget::Choice(_)
+        ));
         let ok = form
             .validate_submission(&[
                 ("max_retries".into(), " 03 ".into()),
@@ -2739,10 +2743,7 @@ mod protocol_tests {
         assert_eq!(ok[0], ("max_retries".to_string(), "3".to_string()));
         // All errors collected at once.
         let errors = form
-            .validate_submission(&[
-                ("mode".into(), "wild".into()),
-                ("bogus".into(), "x".into()),
-            ])
+            .validate_submission(&[("mode".into(), "wild".into()), ("bogus".into(), "x".into())])
             .unwrap_err();
         assert_eq!(errors.len(), 3);
         assert!(form.report().contains("elicitation from fs"));

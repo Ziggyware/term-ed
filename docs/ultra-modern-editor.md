@@ -1974,3 +1974,183 @@ request builder/applier live, model call itself rides the agent path.
 New backlog candidates: gate step execution via jobs runner; provider usage
 threading from builtin_agent turns; route outcome closing on turn end;
 peer stream attach for reducer; sampling elicitation UI form rendering.
+
+## UE round 21 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; research programs RP-01..RP-10
+(UE-401..408), MCP cache/capabilities/subscriptions (UE-409..411),
+A2A negotiation/trust/checkpoint (UE-412..414), dual-control leases,
+trace replay, provider Pareto, intent graph, sandbox, settings audit
+(UE-415..420). New shared-core module `core::ai_frontier`; 425 commands
+(20 new), both surfaces via palette. Tests written in-file, not run per
+Michael's cadence; release build after check-in.
+
+- UE-401 [flagship RP-04] TaskFoundry: temporal tasks, visible/hidden
+  split validation, leakage detection vs issue text.
+- UE-402 [flagship RP-09] Environment competence: toolchain inference
+  (rust/node/python/dotnet), hermetic pins, product/dependency/
+  environment failure classification.
+- UE-403 [RP-10] Proof obligations for parser/state-machine/auth/
+  concurrency surfaces in changed files.
+- UE-404 [flagship RP-02] Context compiler: token budget allocated by
+  information-value density, provenance kept, stale excluded.
+- UE-405 [RP-01] Multi-trajectory portfolio allocation by posterior
+  value density across autonomy strategies.
+- UE-406 [RP-03] Mutation adequacy: kill score, survivor triage,
+  operator set; generated tests never an independent oracle.
+- UE-407 [RP-05] Trajectory failure early-warning risk + intervention.
+- UE-408 [flagship RP-06] Prompt-injection authority scanner over
+  untrusted retrieved text.
+- UE-409 [MCP] Tool-result cache/idempotency planner by effect class.
+- UE-410 [MCP] Capability negotiation matrix with named downgrades.
+- UE-411 [MCP] Resource subscription planner (context-only, byte budget).
+- UE-412 [flagship A2A] Delegation negotiation: bid scoring, authority-
+  widening bids rejected.
+- UE-413 [A2A] Peer trust ledger with decay; false accepts priced hard.
+- UE-414 [A2A] Delegation checkpoint/resume with idempotent replay guard.
+- UE-415 [flagship RP-08] Human-agent co-edit leases + stale-plan check.
+- UE-416 [A2A] Trace replay diff: first divergence, cost/latency deltas.
+- UE-417 [AI routing] Provider Pareto frontier (local ONNX vs cloud).
+- UE-418 [flagship AI] Symbol intent graph: centrality + blast radius.
+- UE-419 [AI verification] Isolated worktree sandbox recipe per toolchain.
+- UE-420 [standing mandate] AI settings preset compiler + no-op audit.
+
+Partials (honest): panels seed from live changed files/diagnostics/
+roster/MCP inventory where available; mutation/traces/checkpoint show
+honest zero state until execution wiring feeds them; provider quality
+figures are routing priors, labelled as such; intent graph edges are
+working-tree level until symbol-graph extraction feeds it.
+
+New backlog candidates: mutation execution via jobs runner; trace
+recording into replay diff; lease acquisition on agent delegation;
+TaskFoundry corpus generation from git history; measured provider
+quality feeding Pareto routing.
+
+## UE round 22 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; research programs RP-01..RP-08
+(UE-421..428), MCP drift/elicitation/sampling-budget (UE-429..431),
+A2A DAG/amendment/attestation (UE-432..434), adversarial tournament,
+merge queue, blast radius, heal loop, standing-mandate triage/migration
+(UE-435..440). New shared-core module `core::ai_orchestration`;
+445 commands (20 new), both surfaces via palette. Tests written
+in-file, not run per Michael's cadence; release build after check-in.
+
+- UE-421 [flagship RP-03] Mutation execution planner from changed
+  files, budget-scheduled, kill by execution only.
+- UE-422 [flagship RP-05] Trace recorder: typed events, secret
+  redaction at capture, replay-ready.
+- UE-423 [RP-08] Co-edit lease acquisition: human write leases deny
+  agent delegation per region; expiry frees without release.
+- UE-424 [flagship RP-04] TaskFoundry corpus mined from git history:
+  temporal holdout split, near-duplicates dropped.
+- UE-425 [RP-01] Measured provider quality: EWMA + Wilson lower bound
+  feeding Pareto routing; small samples cannot outrank proven ones.
+- UE-426 [flagship RP-02] Context provenance graph with invalidation
+  cascade across dependent claims.
+- UE-427 [RP-03] PatchProof attestation chain: hash-chained evidence,
+  tamper detected at the exact link.
+- UE-428 [RP-06] Authority audit replay: counterfactual policy flips
+  named before adoption.
+- UE-429 [flagship MCP] Tool schema drift detector: breaking vs
+  compatible changes; breaking needs fresh authority.
+- UE-430 [MCP] Elicitation form model: typed validation, secret
+  fields masked in every rendering.
+- UE-431 [MCP] Sampling budget governor: per-server token/cost
+  ceilings with typed denials.
+- UE-432 [flagship A2A] Delegation DAG scheduler: parallel waves,
+  critical path, cycles refused not deadlocked.
+- UE-433 [A2A] Contract amendment: narrowing applies immediately,
+  widening held for fresh approval.
+- UE-434 [A2A] Capability attestation: canary probes make advertised
+  skills routable only when proven.
+- UE-435 [flagship agentic] Adversarial review tournament: role
+  diversity + quorum, blockers outrank approvals.
+- UE-436 [agentic] Verified merge queue with re-verify-on-new-head
+  and conflict forecast from file overlap.
+- UE-437 [AI] Counterfactual blast-radius risk prediction before apply.
+- UE-438 [AI] Self-healing build loop planner: scope-doubling
+  escalation, hard iteration stop, sandbox-only.
+- UE-439 [standing mandate] Dead-code triage classifier for AI paths
+  (wire/delete/keep-with-reason).
+- UE-440 [standing mandate] Settings migration compiler: legacy knobs
+  to presets losslessly, unmapped named never dropped.
+
+Partials (honest): panels seed from live changed files/diagnostics/
+roster/MCP inventory/git history; provider quality, tournament,
+triage and migration show honest zero state until execution wiring
+feeds them; schema drift compares current inventory to itself until
+snapshot persistence lands; authority replay classifies advertised
+tools at read until decision-log threading lands.
+
+New backlog candidates: schema snapshot persistence; decision-log
+threading into replay; canary probe execution; tournament reviewer
+spawning; merge-queue branch landing; mutation jobs-runner execution.
+
+## UE round 23 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; research programs RP-01..RP-09
+(UE-441..448), MCP snapshot/replay/sampling-route (UE-449..451, closing
+round-22 backlog: schema snapshot persistence, decision-log threading),
+A2A canary/tournament-spawn/landing (UE-452..454, closing backlog:
+canary probe execution, tournament reviewer spawning, merge-queue
+branch landing), memory consolidation, semantic diff, spec mining,
+performance prophecy, standing-mandate warning budget + settings
+conflicts (UE-455..460). New shared-core module `core::ai_synthesis`;
+465 commands (20 new), both surfaces via palette. Tests written
+in-file, not run per Michael's cadence; release build after check-in.
+
+- UE-441 [flagship RP-03] PatchProof evidence bundle: requirement
+  traceability, self-generated evidence never an oracle, assumptions
+  priced into confidence.
+- UE-442 [flagship RP-02] Context compression: value-density knapsack
+  under token budget, provenance kept, stale dropped by name.
+- UE-443 [RP-01] Autonomy regret ledger: cost per human-accepted
+  artifact by strategy, cheapest sufficient autonomy named.
+- UE-444 [RP-05] Trajectory oscillation detector: repeated
+  observations, A->B->A patch oscillation, online intervention.
+- UE-445 [flagship RP-07] Delegation failure-injection harness:
+  duplicate/crash/cancel/budget-exhaustion, unsafe contracts refused.
+- UE-446 [RP-09] Hermetic recipe drift: pinned vs current toolchain,
+  environment failure separated from product failure.
+- UE-447 [flagship RP-08] Dual-control intent checkpoints: stale-plan
+  detection via revision vectors, pause-rebase-replan.
+- UE-448 [RP-04] TaskFoundry leakage auditor: hidden identifiers in
+  visible text invalidate the task.
+- UE-449 [flagship MCP] Schema snapshot persistence: stable encode/
+  decode baseline, breaking drift needs fresh authority.
+- UE-450 [MCP] Decision-log threading into authority replay: proposed
+  ceiling tested against logged decisions, flips named.
+- UE-451 [MCP] Sampling model policy router: policy-allowed models
+  only, budget forces downgrade, never an unlisted model.
+- UE-452 [flagship A2A] Canary probe execution planner: advertised
+  skills routable only when proven, failures quarantined.
+- UE-453 [A2A] Tournament reviewer spawning: role + model diversity,
+  quorum of clones flagged as weaker verification.
+- UE-454 [flagship A2A] Merge-queue landing sequencer: overlap forces
+  re-verify on new head, small branches land first.
+- UE-455 [agentic] Agent-memory consolidation: dedupe, contradictions
+  surfaced for human ruling, never silently overwritten.
+- UE-456 [flagship AI] Semantic-diff risk reviewer: intent-classified
+  hunks scored by risk, highest first.
+- UE-457 [AI] Specification mining: invariants from signatures to a
+  property-test plan, hypotheses until executed.
+- UE-458 [AI] Performance prophecy: nested loops, allocation in loops,
+  blocking calls predicted before profiling.
+- UE-459 [standing mandate] Warning-budget governor: wire/delete/fix
+  classification against a ratcheting budget.
+- UE-460 [standing mandate] Settings conflict resolver: knob > preset,
+  legacy mapped losslessly, unmapped named.
+
+Partials (honest): panels seed from live changed files/diagnostics/MCP
+inventory/decision log/agent trace where available; regret, canary,
+tournament-spawn, landing, memory and warning panels show honest zero
+state until execution wiring feeds them; schema snapshot encodes the
+live inventory but baseline persistence to disk is not yet wired;
+intent checkpoints compare the working tree to itself until plan
+revision capture lands.
+
+New backlog candidates: schema baseline disk persistence; plan revision
+capture on delegation; regret outcome recording on turn end; canary
+probe execution against live peers; warning feed from build output;
+memory decision store threading into consolidation.

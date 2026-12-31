@@ -690,7 +690,6 @@ pub fn register_in_file(
     Ok(backup)
 }
 
-
 // ---------- UE-389: server-mode tool catalog + scoped tokens ----------
 
 /// One exposed editor tool in the server-mode catalog: what external
@@ -735,10 +734,7 @@ impl ServerToolCatalog {
     /// Catalog from any executor's tool list (all listed = enabled).
     pub fn from_tools(tools: &[McpTool]) -> Self {
         Self {
-            entries: tools
-                .iter()
-                .map(|tool| Self::entry(tool, true))
-                .collect(),
+            entries: tools.iter().map(|tool| Self::entry(tool, true)).collect(),
         }
     }
 
@@ -825,11 +821,9 @@ impl ServerToolCatalog {
         token: &ScopedToken,
         now_unix: u64,
     ) -> Result<&ServerToolCatalogEntry, TokenDenyReason> {
-        let entry = self
-            .get(tool)
-            .ok_or_else(|| TokenDenyReason::UnknownTool {
-                tool: tool.to_string(),
-            })?;
+        let entry = self.get(tool).ok_or_else(|| TokenDenyReason::UnknownTool {
+            tool: tool.to_string(),
+        })?;
         if token.is_expired(now_unix) {
             return Err(TokenDenyReason::Expired {
                 token_id: token.id.clone(),
@@ -907,15 +901,23 @@ impl TokenScope {
 /// Why a scoped-token call was refused, typed for surface rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenDenyReason {
-    UnknownTool { tool: String },
-    ToolDisabled { tool: String },
-    ToolNotInScope { tool: String },
+    UnknownTool {
+        tool: String,
+    },
+    ToolDisabled {
+        tool: String,
+    },
+    ToolNotInScope {
+        tool: String,
+    },
     ScopeExceeded {
         tool: String,
         required: AuthorityLevel,
         max: AuthorityLevel,
     },
-    Expired { token_id: String },
+    Expired {
+        token_id: String,
+    },
     SecretMismatch,
 }
 
@@ -999,8 +1001,7 @@ impl ScopedToken {
     /// Rotation is due when expired, or when the token's age reaches
     /// `max_age_secs` (whichever the caller's policy hits first).
     pub fn needs_rotation(&self, now_unix: u64, max_age_secs: u64) -> bool {
-        self.is_expired(now_unix)
-            || now_unix.saturating_sub(self.issued_unix) >= max_age_secs
+        self.is_expired(now_unix) || now_unix.saturating_sub(self.issued_unix) >= max_age_secs
     }
 
     /// Issue the successor token (same scope, fresh secret/expiry),
@@ -1089,7 +1090,6 @@ pub fn registration_plan_lines(
     }
     lines
 }
-
 
 #[cfg(test)]
 mod tests {

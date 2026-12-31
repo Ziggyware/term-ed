@@ -2050,8 +2050,7 @@ mod tests {
                 .any(|step| step.name == "architecture conformance"
                     && step.command_line().starts_with("cargo clippy"))
         );
-        let transpile =
-            VerificationPlan::new_for(AiTaskKind::CrossLanguageTranspilation, "cargo");
+        let transpile = VerificationPlan::new_for(AiTaskKind::CrossLanguageTranspilation, "cargo");
         assert!(
             transpile
                 .steps
@@ -2059,15 +2058,10 @@ mod tests {
                 .any(|step| step.name == "differential equivalence tests"
                     && step.command_line() == "cargo test")
         );
-        let described =
-            VerificationPlan::new_for(AiTaskKind::NaturalLanguageProgramming, "npm");
-        assert!(
-            described
-                .steps
-                .iter()
-                .any(|step| step.name == "generated behavior tests"
-                    && step.command_line() == "npm test")
-        );
+        let described = VerificationPlan::new_for(AiTaskKind::NaturalLanguageProgramming, "npm");
+        assert!(described.steps.iter().any(
+            |step| step.name == "generated behavior tests" && step.command_line() == "npm test"
+        ));
         let refactor = VerificationPlan::new_for(AiTaskKind::WholeProgramRefactoring, "go");
         assert!(
             refactor

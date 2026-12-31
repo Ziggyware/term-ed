@@ -70,11 +70,7 @@ impl Risk {
     /// pass through here so a model can never arm more authority than
     /// the caller granted (UE-400).
     pub fn capped_at(self, max: Risk) -> Risk {
-        if self.rank() <= max.rank() {
-            self
-        } else {
-            max
-        }
+        if self.rank() <= max.rank() { self } else { max }
     }
 
     /// Parse a model-emitted risk token (`read-only`, `edit`,
@@ -2351,13 +2347,19 @@ mod tests {
         assert!(request.prompt.contains("src/app.rs"));
         assert!(request.prompt.contains("parse_header"));
         assert!(request.prompt.contains("mismatched types"));
-        assert!(request.prompt.contains("title | one-line description | risk"));
+        assert!(
+            request
+                .prompt
+                .contains("title | one-line description | risk")
+        );
         // Base titles are listed so the model does not duplicate them.
         assert!(request.prompt.contains(&base[0].title));
         // Context menus narrow the cap; zero cap disables enrichment.
         c.origin = MenuOrigin::Explorer;
         assert_eq!(
-            enrichment_request(&c, &base, 12, Risk::ReadOnly).unwrap().cap,
+            enrichment_request(&c, &base, 12, Risk::ReadOnly)
+                .unwrap()
+                .cap,
             6
         );
         assert!(enrichment_request(&c, &base, 0, Risk::ReadOnly).is_none());
@@ -2385,7 +2387,11 @@ mod tests {
         assert!(!stale.iter().any(|e| e.title.contains("profile")));
         // Same context: the suggestion lands.
         let fresh = apply_enrichment(&c, base, &request, model);
-        assert!(fresh.iter().any(|e| e.title.contains("profile the hot path")));
+        assert!(
+            fresh
+                .iter()
+                .any(|e| e.title.contains("profile the hot path"))
+        );
     }
 
     #[test]
@@ -2413,10 +2419,17 @@ mod tests {
         assert_eq!(model_entries.len(), 4);
         for entry in &model_entries {
             assert_eq!(entry.risk, Risk::ReadOnly, "{}", entry.title);
-            assert!(entry.prompt.contains("do not edit any file"), "{}", entry.title);
+            assert!(
+                entry.prompt.contains("do not edit any file"),
+                "{}",
+                entry.title
+            );
         }
         assert_eq!(
-            merged.iter().filter(|e| e.title.contains("rewrite the parser")).count(),
+            merged
+                .iter()
+                .filter(|e| e.title.contains("rewrite the parser"))
+                .count(),
             1,
             "duplicate suggestions dedupe"
         );

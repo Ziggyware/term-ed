@@ -997,7 +997,6 @@ pub fn namespaced(server: &str, tool: &str) -> String {
     format!("{}__{}", clean(server), clean(tool))
 }
 
-
 // ---------- UE-390: reconnect / health state machine ----------
 
 /// Circuit-breaker state for one MCP server connection.
@@ -1079,8 +1078,8 @@ impl BackoffPolicy {
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^= z >> 31;
-        let band = (capped.saturating_mul(u64::from(self.jitter_percent)) / 100)
-            .min(i64::MAX as u64 / 2);
+        let band =
+            (capped.saturating_mul(u64::from(self.jitter_percent)) / 100).min(i64::MAX as u64 / 2);
         if band == 0 {
             return Duration::from_millis(capped);
         }
@@ -1263,7 +1262,6 @@ impl ReconnectStateMachine {
         self.lines().join("\n")
     }
 }
-
 
 #[cfg(test)]
 mod tests {

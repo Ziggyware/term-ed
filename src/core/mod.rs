@@ -58,4 +58,10 @@ pub mod mcp_hub;
 pub mod research;
 // UE round 19: A2A shared memory + edit-transaction provenance.
 pub mod agent_memory;
+// UE round 21: AI frontier spines (RP-01..RP-10, MCP, A2A).
+pub mod ai_frontier;
+// UE round 22: AI orchestration spines (UE-421..UE-440).
+pub mod ai_orchestration;
+// UE round 23: AI synthesis spines (UE-441..UE-460).
+pub mod ai_synthesis;
 pub mod edit_transactions;

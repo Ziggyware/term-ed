@@ -3747,9 +3747,7 @@ impl DelegationFault {
     }
     pub fn guarantee(self) -> &'static str {
         match self {
-            DelegationFault::DuplicateDelivery => {
-                "idempotency: re-delivery changes nothing twice"
-            }
+            DelegationFault::DuplicateDelivery => "idempotency: re-delivery changes nothing twice",
             DelegationFault::CrashMidTask => {
                 "rollback: a crashed task is never accepted; partial artifacts are discarded unaccepted"
             }
@@ -3881,7 +3879,10 @@ pub fn run_delegation_failure_injection(
         task.upsert_artifact(Artifact::text("partial", "partial", "half-done"), false);
         let health = evaluate_task_health(&task, Some(contract), now_unix + 3_600, 300);
         let accepted = contract.accept(&task, &verified_evidence, now_unix).is_ok();
-        let stalled = matches!(health, TaskHealth::Stalled { .. } | TaskHealth::DeadlineExceeded);
+        let stalled = matches!(
+            health,
+            TaskHealth::Stalled { .. } | TaskHealth::DeadlineExceeded
+        );
         verdicts.push(FaultVerdict {
             fault: DelegationFault::CrashMidTask,
             passed: stalled && !accepted,
@@ -4053,8 +4054,7 @@ mod ue391_392_tests {
             status(TaskState::Completed),
             status(TaskState::Working), // post-terminal: ignored
         ];
-        let (task, report) =
-            reduce_task_stream(A2aTask::new("t1", "ctx", 100), &events, 200);
+        let (task, report) = reduce_task_stream(A2aTask::new("t1", "ctx", 100), &events, 200);
         assert_eq!(task.state, TaskState::Completed);
         assert_eq!(task.artifacts.len(), 1);
         assert_eq!(report.progress_percent, 100);
@@ -4079,7 +4079,10 @@ mod ue391_392_tests {
         let mut reducer = TaskStreamReducer::new(A2aTask::new("t1", "ctx", 0));
         reducer.ingest(&status(TaskState::Working), 1);
         assert!(!reducer.ingest(
-            &StreamEvent::RpcError { code: -32000, message: "boom".into() },
+            &StreamEvent::RpcError {
+                code: -32000,
+                message: "boom".into()
+            },
             2
         ));
         assert_eq!(reducer.task().state, TaskState::Working);
@@ -4089,7 +4092,11 @@ mod ue391_392_tests {
     #[test]
     fn failure_injection_proves_hardened_contract_and_flags_soft_one() {
         let hardened = DelegationContract::new("c1", "root", "coder", "idem-1")
-            .with_criteria(vec![AcceptanceCriterion::new("tests", "tests pass", "test-run")])
+            .with_criteria(vec![AcceptanceCriterion::new(
+                "tests",
+                "tests pass",
+                "test-run",
+            )])
             .with_budgets(10_000, 500, 50);
         let report = run_delegation_failure_injection(&hardened, 1_000);
         assert_eq!(report.verdicts.len(), DelegationFault::ALL.len());

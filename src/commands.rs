@@ -506,6 +506,69 @@ command_table! {
     AiWholeProgramRefactoring, "ai.whole-program-refactor", "AI: Whole-Program Refactoring Transaction", "";
     AiSemanticMerge, "ai.semantic-merge", "AI: Semantic Merge Resolution", "";
     AiMenuEnrichment, "ai.menu-enrichment", "AI: Invented-Menu Enrichment Status", "";
+    // UE round 21: AI improvements only (UE-401..UE-420).
+    AiTaskFoundry, "ai.task-foundry", "AI: TaskFoundry — Temporal Tasks and Leakage (RP-04)", "";
+    AiEnvironmentCompetence, "ai.environment", "AI: Environment Competence and Hermetic Recipes (RP-09)", "";
+    AiProofObligations, "ai.proof-obligations", "AI: Proof-Carrying Patch Obligations (RP-10)", "";
+    AiContextCompiler, "ai.context-compiler", "AI: Context Compiler — Value per Token (RP-02)", "";
+    AiTrajectoryPortfolio, "ai.trajectory-portfolio", "AI: Multi-Trajectory Portfolio (RP-01)", "";
+    AiMutationAdequacy, "ai.mutation-adequacy", "AI: Mutation Adequacy for PatchProof (RP-03)", "";
+    AiFailureEarlyWarning, "ai.failure-warning", "AI: Trajectory Failure Early-Warning (RP-05)", "";
+    AiInjectionScanner, "ai.injection-scanner", "AI: Prompt-Injection Authority Scanner (RP-06)", "";
+    McpCacheIdempotency, "mcp.cache-idempotency", "MCP: Tool-Result Cache and Idempotency Planner", "";
+    McpCapabilityMatrix, "mcp.capabilities", "MCP: Capability Negotiation Matrix", "";
+    McpResourceSubscriptions, "mcp.subscriptions", "MCP: Resource Subscription Planner", "";
+    A2aNegotiation, "a2a.negotiation", "A2A: Delegation Negotiation and Bid Scoring", "";
+    A2aTrustLedger, "a2a.trust", "A2A: Peer Trust and Reputation Ledger", "";
+    A2aCheckpointResume, "a2a.checkpoint", "A2A: Delegation Checkpoint and Resume", "";
+    AgentCoEditLeases, "agent.co-edit-leases", "Agents: Human-Agent Co-Edit Leases (RP-08)", "";
+    AgentTraceReplayDiff, "agent.trace-diff", "Agents: Trace Replay Diff and Divergence", "";
+    AiProviderPareto, "ai.provider-pareto", "AI: Provider Pareto Routing — Local vs Cloud", "";
+    AiIntentGraph, "ai.intent-graph", "AI: Symbol Intent Graph and Blast Radius", "";
+    AiSandboxRecipe, "ai.sandbox", "AI: Verification Sandbox Recipe", "";
+    AiSettingsAudit, "ai.settings-audit", "AI: Settings Preset Compiler and No-Op Audit", "";
+    // UE round 22: AI improvements only (UE-421..UE-440).
+    AiMutationExecution, "ai.mutation-execution", "AI: Mutation Execution Planner (RP-03)", "";
+    AiTraceRecorder, "ai.trace-recorder", "AI: Trace Recorder with Redaction (RP-05)", "";
+    AgentLeaseAcquisition, "agent.lease-acquisition", "Agents: Co-Edit Lease Acquisition (RP-08)", "";
+    AiFoundryCorpus, "ai.foundry-corpus", "AI: TaskFoundry Corpus from History (RP-04)", "";
+    AiProviderQuality, "ai.provider-quality", "AI: Measured Provider Quality (RP-01)", "";
+    AiContextProvenance, "ai.context-provenance", "AI: Context Provenance Graph (RP-02)", "";
+    AiPatchProofAttestation, "ai.patchproof-attestation", "AI: PatchProof Attestation Chain (RP-03)", "";
+    AiAuthorityAuditReplay, "ai.authority-replay", "AI: Authority Audit Replay (RP-06)", "";
+    McpSchemaDrift, "mcp.schema-drift", "MCP: Tool Schema Drift Detector", "";
+    McpElicitationForm, "mcp.elicitation-form", "MCP: Elicitation Form and Validation", "";
+    McpSamplingBudget, "mcp.sampling-budget", "MCP: Sampling Budget Governor", "";
+    A2aDagScheduler, "a2a.dag-scheduler", "A2A: Delegation DAG Scheduler", "";
+    A2aContractAmendment, "a2a.contract-amendment", "A2A: Contract Amendment Protocol", "";
+    A2aCapabilityAttestation, "a2a.capability-attestation", "A2A: Capability Attestation Probes", "";
+    AgentReviewTournament, "agent.review-tournament", "Agents: Adversarial Review Tournament", "";
+    AgentMergeQueue, "agent.merge-queue", "Agents: Verified Merge Queue", "";
+    AiBlastRadius, "ai.blast-radius", "AI: Counterfactual Blast-Radius Simulator", "";
+    AiHealLoopPlanner, "ai.heal-loop", "AI: Self-Healing Build Loop Planner", "";
+    AiDeadCodeTriage, "ai.dead-code-triage", "AI: Dead-Code Triage for AI Paths", "";
+    AiSettingsMigration, "ai.settings-migration", "AI: Settings Migration Compiler", "";
+    // UE round 23: AI improvements only (UE-441..UE-460).
+    AiEvidenceBundle, "ai.evidence-bundle", "AI: PatchProof Evidence Bundle (RP-03)", "";
+    AiContextCompression, "ai.context-compression", "AI: Context Compression with Provenance (RP-02)", "";
+    AiAutonomyRegret, "ai.autonomy-regret", "AI: Autonomy Regret Ledger (RP-01)", "";
+    AiTrajectoryOscillation, "ai.trajectory-oscillation", "AI: Trajectory Oscillation Detector (RP-05)", "";
+    A2aFailureInjection, "a2a.failure-injection", "A2A: Delegation Failure-Injection Harness (RP-07)", "";
+    AiRecipeDrift, "ai.recipe-drift", "AI: Hermetic Recipe Drift (RP-09)", "";
+    AgentIntentCheckpoint, "agent.intent-checkpoint", "Agents: Dual-Control Intent Checkpoints (RP-08)", "";
+    AiLeakageAudit, "ai.leakage-audit", "AI: TaskFoundry Leakage Auditor (RP-04)", "";
+    McpSchemaSnapshot, "mcp.schema-snapshot", "MCP: Schema Snapshot Persistence", "";
+    McpDecisionReplay, "mcp.decision-replay", "MCP: Decision-Log Authority Replay", "";
+    McpSamplingModelRoute, "mcp.sampling-model-route", "MCP: Sampling Model Policy Router", "";
+    A2aCanaryProbes, "a2a.canary-probes", "A2A: Canary Probe Execution Planner", "";
+    AgentTournamentSpawn, "agent.tournament-spawn", "Agents: Tournament Reviewer Spawning", "";
+    AgentLandingSequence, "agent.landing-sequence", "Agents: Merge-Queue Landing Sequencer", "";
+    AgentMemoryConsolidation, "agent.memory-consolidation", "Agents: Memory Consolidation and Conflicts", "";
+    AiSemanticDiff, "ai.semantic-diff", "AI: Semantic-Diff Risk Reviewer", "";
+    AiSpecMining, "ai.spec-mining", "AI: Specification Mining to Property Tests", "";
+    AiPerformanceProphecy, "ai.performance-prophecy", "AI: Performance Prophecy", "";
+    AiWarningBudget, "ai.warning-budget", "AI: Warning-Budget Governor", "";
+    AiSettingsConflicts, "ai.settings-conflicts", "AI: Settings Conflict Resolver", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

@@ -998,10 +998,7 @@ impl Ledger {
             .ok_or_else(|| format!("unknown transaction: {id}"))?;
         let mut blockers: Vec<String> = Vec::new();
         if tx.state != TxState::Approved {
-            blockers.push(format!(
-                "transaction is {}, not approved",
-                tx.state.title()
-            ));
+            blockers.push(format!("transaction is {}, not approved", tx.state.title()));
         }
         let conflicts = self.conflicts_for(id);
         for conflict in &conflicts {
@@ -1074,7 +1071,10 @@ impl Ledger {
                 "run verification (build, tests, adversarial review) — none recorded yet"
                     .to_string()
             } else {
-                format!("re-run recorded verification: {}", tx.verification.join(", "))
+                format!(
+                    "re-run recorded verification: {}",
+                    tx.verification.join(", ")
+                )
             },
         );
         push(

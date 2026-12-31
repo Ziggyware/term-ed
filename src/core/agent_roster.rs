@@ -2344,13 +2344,9 @@ impl LiveRoster {
                     blockers.push(format!("health is {}", agent.health.title()));
                 }
                 match &agent.status {
-                    AgentStatus::Blocked(reason) => {
-                        blockers.push(format!("blocked: {reason}"))
-                    }
+                    AgentStatus::Blocked(reason) => blockers.push(format!("blocked: {reason}")),
                     AgentStatus::Done => blockers.push("already done".to_string()),
-                    AgentStatus::Failed(reason) => {
-                        blockers.push(format!("failed: {reason}"))
-                    }
+                    AgentStatus::Failed(reason) => blockers.push(format!("failed: {reason}")),
                     AgentStatus::Idle | AgentStatus::Working => {}
                 }
                 if agent.budget.over_budget() {
@@ -2412,9 +2408,7 @@ impl LiveRoster {
     /// Health snapshot: counts by health, stale count, and one line
     /// per agent (registration order) for both surfaces.
     pub fn health_report(&self, now_unix: i64) -> RosterHealthReport {
-        let count = |health: AgentHealth| {
-            self.agents.iter().filter(|a| a.health == health).count()
-        };
+        let count = |health: AgentHealth| self.agents.iter().filter(|a| a.health == health).count();
         let mut report = RosterHealthReport {
             total: self.agents.len(),
             healthy: count(AgentHealth::Healthy),
@@ -2430,7 +2424,9 @@ impl LiveRoster {
         };
         report.lines.push(report.summary_line());
         if self.agents.is_empty() {
-            report.lines.push("  (no live agents registered)".to_string());
+            report
+                .lines
+                .push("  (no live agents registered)".to_string());
         } else {
             report.lines.extend(
                 self.agents
@@ -2447,34 +2443,51 @@ mod ue393_tests {
     use super::*;
 
     fn coder(id: &str, max_tokens: u64) -> AgentNode {
-        AgentNode::new(id, id, AgentRole::Coder)
-            .with_budget(AgentBudget::new(max_tokens, 1_000))
+        AgentNode::new(id, id, AgentRole::Coder).with_budget(AgentBudget::new(max_tokens, 1_000))
     }
 
     #[test]
     fn register_heartbeat_expire_lifecycle() {
         let mut live = LiveRoster::new(60);
-        assert!(live.register(coder("coder-1", 10_000), "local", 1_000).unwrap());
-        assert!(live
-            .register(
+        assert!(
+            live.register(coder("coder-1", 10_000), "local", 1_000)
+                .unwrap()
+        );
+        assert!(
+            live.register(
                 AgentNode::new("rev-1", "rev-1", AgentRole::Reviewer),
                 "https://peer.example",
                 1_000
             )
-            .unwrap());
+            .unwrap()
+        );
         // Re-registration refreshes, preserves budget ledger.
         live.record_usage("coder-1", 4_000, 100).unwrap();
-        assert!(!live.register(coder("coder-1", 10_000), "local", 1_030).unwrap());
+        assert!(
+            !live
+                .register(coder("coder-1", 10_000), "local", 1_030)
+                .unwrap()
+        );
         assert_eq!(live.get("coder-1").unwrap().budget.used_tokens, 4_000);
         // Heartbeat keeps rev-1 fresh; coder-1 goes stale and expires.
-        assert!(live.heartbeat("rev-1", AgentHealth::Healthy, 1_090).unwrap());
+        assert!(
+            live.heartbeat("rev-1", AgentHealth::Healthy, 1_090)
+                .unwrap()
+        );
         // Out-of-order heartbeat is ignored.
-        assert!(!live.heartbeat("rev-1", AgentHealth::Unhealthy, 1_050).unwrap());
+        assert!(
+            !live
+                .heartbeat("rev-1", AgentHealth::Unhealthy, 1_050)
+                .unwrap()
+        );
         assert_eq!(live.get("rev-1").unwrap().health, AgentHealth::Healthy);
         let expired = live.expire_stale(1_100);
         assert_eq!(expired, vec!["coder-1".to_string()]);
         assert_eq!(live.len(), 1);
-        assert!(live.heartbeat("ghost", AgentHealth::Healthy, 1_100).is_err());
+        assert!(
+            live.heartbeat("ghost", AgentHealth::Healthy, 1_100)
+                .is_err()
+        );
         let report = live.health_report(1_100);
         assert_eq!((report.total, report.healthy, report.stale), (1, 1, 0));
         assert!(report.lines[0].contains("1 healthy"));
@@ -2483,8 +2496,10 @@ mod ue393_tests {
     #[test]
     fn eligibility_checks_role_health_staleness_and_budget() {
         let mut live = LiveRoster::new(60);
-        live.register(coder("coder-1", 10_000), "local", 1_000).unwrap();
-        live.register(coder("coder-2", 1_000), "local", 1_000).unwrap();
+        live.register(coder("coder-1", 10_000), "local", 1_000)
+            .unwrap();
+        live.register(coder("coder-2", 1_000), "local", 1_000)
+            .unwrap();
         live.record_usage("coder-2", 900, 0).unwrap();
         // coder-1 can cover 5k tokens; coder-2 has only 100 left.
         let ok = live.eligibility("coder-1", Some(AgentRole::Coder), 5_000, 0, 1_010);
@@ -2498,7 +2513,8 @@ mod ue393_tests {
         let stale = live.eligibility("coder-1", None, 0, 0, 2_000);
         assert!(stale.line().contains("heartbeat stale"));
         // Unhealthy is never routable.
-        live.heartbeat("coder-1", AgentHealth::Unhealthy, 1_020).unwrap();
+        live.heartbeat("coder-1", AgentHealth::Unhealthy, 1_020)
+            .unwrap();
         assert!(!live.eligibility("coder-1", None, 0, 0, 1_030).eligible);
         assert_eq!(
             live.eligible_agents(Some(AgentRole::Coder), 50, 0, 1_030),

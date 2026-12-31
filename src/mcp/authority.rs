@@ -177,7 +177,6 @@ impl AuthorityGate {
     }
 }
 
-
 // ---------- UE-387: sampling routed through the AuthorityLattice ----------
 
 /// Why a sampling request was denied, typed so surfaces can render the
@@ -375,7 +374,6 @@ impl AuthorityGate {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,8 +448,7 @@ mod tests {
             denied.deny,
             Some(SamplingDenyReason::BudgetExceeded { .. })
         ));
-        let denied =
-            gate.authorize_sampling(&input(true, 50), &policy, &SamplingLedger::default());
+        let denied = gate.authorize_sampling(&input(true, 50), &policy, &SamplingLedger::default());
         assert!(matches!(
             denied.deny,
             Some(SamplingDenyReason::TokenBudgetExceeded { .. })

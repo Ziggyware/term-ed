@@ -303,6 +303,66 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiWholeProgramRefactoring
         | AiSemanticMerge
         | AiMenuEnrichment
+        | AiTaskFoundry
+        | AiEnvironmentCompetence
+        | AiProofObligations
+        | AiContextCompiler
+        | AiTrajectoryPortfolio
+        | AiMutationAdequacy
+        | AiFailureEarlyWarning
+        | AiInjectionScanner
+        | McpCacheIdempotency
+        | McpCapabilityMatrix
+        | McpResourceSubscriptions
+        | A2aNegotiation
+        | A2aTrustLedger
+        | A2aCheckpointResume
+        | AgentCoEditLeases
+        | AgentTraceReplayDiff
+        | AiProviderPareto
+        | AiIntentGraph
+        | AiSandboxRecipe
+        | AiSettingsAudit
+        | AiMutationExecution
+        | AiTraceRecorder
+        | AgentLeaseAcquisition
+        | AiFoundryCorpus
+        | AiProviderQuality
+        | AiContextProvenance
+        | AiPatchProofAttestation
+        | AiAuthorityAuditReplay
+        | McpSchemaDrift
+        | McpElicitationForm
+        | McpSamplingBudget
+        | A2aDagScheduler
+        | A2aContractAmendment
+        | A2aCapabilityAttestation
+        | AgentReviewTournament
+        | AgentMergeQueue
+        | AiBlastRadius
+        | AiHealLoopPlanner
+        | AiDeadCodeTriage
+        | AiSettingsMigration
+        | AiEvidenceBundle
+        | AiContextCompression
+        | AiAutonomyRegret
+        | AiTrajectoryOscillation
+        | A2aFailureInjection
+        | AiRecipeDrift
+        | AgentIntentCheckpoint
+        | AiLeakageAudit
+        | McpSchemaSnapshot
+        | McpDecisionReplay
+        | McpSamplingModelRoute
+        | A2aCanaryProbes
+        | AgentTournamentSpawn
+        | AgentLandingSequence
+        | AgentMemoryConsolidation
+        | AiSemanticDiff
+        | AiSpecMining
+        | AiPerformanceProphecy
+        | AiWarningBudget
+        | AiSettingsConflicts
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
