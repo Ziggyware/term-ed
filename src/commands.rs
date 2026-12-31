@@ -362,6 +362,27 @@ pub enum Command {
     FoldAll,
     UnfoldAll,
     ToggleStickyScroll,
+    // Ultra-modern round 13 UE-241..UE-260.
+    CopySelectionAsPythonString,
+    CopySelectionAsRustRawString,
+    WrapSelectionInWikilink,
+    ExtractUuidsSelection,
+    ExtractSemverVersionsSelection,
+    SortLinesByFirstWordLength,
+    InsertParentDirectoryName,
+    ToggleTrailingColonLines,
+    WrapSelectionInMustache,
+    ExtractFilePathsSelection,
+    CopySelectionAsCString,
+    CopySelectionAsGoRawString,
+    WrapSelectionInHighlight,
+    ToggleTrailingPeriodLines,
+    ExtractHashtagsSelection,
+    ExtractMentionsSelection,
+    CopyParentDirectoryName,
+    SortLinesByLastWordLength,
+    WrapSelectionInSuperscript,
+    WrapSelectionInSubscript,
 }
 
 pub struct CommandInfo {
@@ -708,6 +729,26 @@ cmds! {
     FoldAll, "View: Fold All", "";
     UnfoldAll, "View: Unfold All", "";
     ToggleStickyScroll, "View: Toggle Sticky Scroll", "";
+    CopySelectionAsPythonString, "Edit: Copy Selection as Python String", "";
+    CopySelectionAsRustRawString, "Edit: Copy Selection as Rust Raw String", "";
+    WrapSelectionInWikilink, "Edit: Wrap / Unwrap Selection in Wikilink [[ ]]", "";
+    ExtractUuidsSelection, "Edit: Extract UUIDs from Selection", "";
+    ExtractSemverVersionsSelection, "Edit: Extract Semver Versions from Selection", "";
+    SortLinesByFirstWordLength, "Edit: Sort Lines by First-Word Length", "";
+    InsertParentDirectoryName, "Edit: Insert Parent Directory Name at Caret", "";
+    ToggleTrailingColonLines, "Edit: Toggle Trailing Colon on Lines", "";
+    WrapSelectionInMustache, "Edit: Wrap / Unwrap Selection in Mustache {{ }}", "";
+    ExtractFilePathsSelection, "Edit: Extract File Paths from Selection", "";
+    CopySelectionAsCString, "Edit: Copy Selection as C String", "";
+    CopySelectionAsGoRawString, "Edit: Copy Selection as Go Raw String", "";
+    WrapSelectionInHighlight, "Edit: Wrap / Unwrap Selection in Highlight ==", "";
+    ToggleTrailingPeriodLines, "Edit: Toggle Trailing Period on Lines", "";
+    ExtractHashtagsSelection, "Edit: Extract Hashtags from Selection", "";
+    ExtractMentionsSelection, "Edit: Extract @Mentions from Selection", "";
+    CopyParentDirectoryName, "Edit: Copy Parent Directory Name", "";
+    SortLinesByLastWordLength, "Edit: Sort Lines by Last-Word Length", "";
+    WrapSelectionInSuperscript, "Edit: Wrap / Unwrap Selection in Superscript <sup>", "";
+    WrapSelectionInSubscript, "Edit: Wrap / Unwrap Selection in Subscript <sub>", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

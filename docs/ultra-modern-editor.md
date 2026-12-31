@@ -1225,3 +1225,82 @@ fold gutter chevrons + TUI fold/sticky painting; explorer drag-drop +
 copy/paste files; image mouse pan/zoom + checkerboard; archive
 click-to-open; sticky-scroll syntax colours; copy selection as
 Python/Rust raw string; wrap in `[[wikilink]]`; extract UUIDs/semver.
+
+## UE round 13 — 20 features (2026-12-30)
+
+Selection: round 12's discovered backlog first (copy selection as
+Python/Rust raw string, wrap in `[[wikilink]]`, extract
+UUIDs/semver), then the nearest missing neighbours of the
+established copy-as / wrap / extract / sort / toggle / path
+families (C and Go string literals beside Python/Rust, mustache /
+highlight / sup / sub beside wikilink, file paths / hashtags /
+mentions beside UUIDs/semver, first/last-word-length sorts beside
+the other line sorts, trailing colon/period beside comma/semicolon,
+parent directory name beside extension/stem). No duplicates: every
+candidate was grepped against `src/commands.rs` first and none
+needed substitution. Mix: 4 copy-as, 5 wrap, 5 extract, 2 sort,
+2 toggle, 2 path. 20 new registry commands (361 total; 351
+palette titles + 10 contextual), both palettes; behaviour in `App`
+shared core, so TUI and desktop get every item with no per-surface
+code. Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in.
+
+- UE-241 Copy selection as Python string (double-quoted, `\xXX`
+  for control/DEL, non-ASCII kept).
+- UE-242 Copy selection as Rust raw string (hash count auto-grown
+  past any `"###` run inside the text).
+- UE-243 Wrap / unwrap selection in `[[wikilink]]`.
+- UE-244 Extract UUIDs (canonical 8-4-4-4-12 hex, case preserved;
+  fragments of longer hex/hyphen runs rejected, `id-<uuid>` kept).
+- UE-245 Extract semver versions (optional `v`, prerelease/build
+  metadata, leading zeroes rejected, fourth dotted component —
+  IP address / file name — rejected).
+- UE-246 Sort lines by first-word length (chars, stable, blank
+  lines first).
+- UE-247 Insert parent directory name at caret (`src` for
+  `src/main.rs`; toast at a filesystem root).
+- UE-248 Toggle trailing colon on lines.
+- UE-249 Wrap / unwrap selection in `{{mustache}}`.
+- UE-250 Extract file paths (rooted/`~/`/`./`/`../`/drive/UNC
+  always; bare relative needs an extension or two separators, so
+  `and/or` is skipped; URLs excluded, `file://` unwrapped,
+  `:line:col` kept).
+- UE-251 Copy selection as C string (three-digit octal for
+  control/DEL so a following digit cannot merge into the escape).
+- UE-252 Copy selection as Go raw string (backtick-quoted).
+- UE-253 Wrap / unwrap selection in `==highlight==`.
+- UE-254 Toggle trailing period on lines.
+- UE-255 Extract hashtags (`#` + letter/underscore + word chars;
+  glued to a word or another `#` does not count).
+- UE-256 Extract @mentions (the `@` in an email address is glued
+  to the local part, so emails are not extracted).
+- UE-257 Copy parent directory name.
+- UE-258 Sort lines by last-word length (chars, stable).
+- UE-259 Wrap / unwrap selection in superscript `<sup>`.
+- UE-260 Wrap / unwrap selection in subscript `<sub>`.
+
+Partials (honest): UE-252 falls back to an interpreted
+double-quoted Go string when the text contains a backtick or a
+carriage return (Go raw strings allow neither); extract is
+scanning, not parsing (a hex colour like `#cafe` reads as a
+hashtag, a bare two-segment extensionless relative path like
+`src/app` is skipped to keep prose out, semver prerelease/build
+identifiers are shape-checked only); Python/C literals keep
+non-ASCII as source text rather than `\u`/`\x` byte escapes;
+trailing-period toggle strips a whole run of periods when every
+line ends with one (UE-178's rule). Still partial from before:
+UE-228 live enrichment streaming, UE-231 wrap scroll-follow,
+UE-232/233 preview gestures/click-open, UE-238/239 TUI painting,
+search-results/terminal-dock desktop rendering, splits, macro
+record/playback, user keybindings file, SCM panel.
+
+New backlog candidates discovered: copy selection as Java/Kotlin/
+PHP string; wrap in `%%comment%%` (Obsidian) / `__underline__`
+(Discord); extract dates / times / durations; sort lines by
+vowel count / last character; toggle trailing exclamation /
+question mark; insert grandparent directory name; stream model
+enrichment into open menus; invented sections in desktop
+terminal/agent native menus; fold gutter chevrons + TUI
+fold/sticky painting; explorer drag-drop + copy/paste files;
+image mouse pan/zoom + checkerboard; archive click-to-open;
+sticky-scroll syntax colours.

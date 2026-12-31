@@ -2818,6 +2818,43 @@ impl App {
                     ToastKind::Info,
                 );
             }
+            // ---- UE round 13 (UE-241..UE-260) ----
+            CopySelectionAsPythonString => {
+                self.copy_selection_formatted("Python string", python_string)
+            }
+            CopySelectionAsRustRawString => {
+                self.copy_selection_formatted("Rust raw string", rust_raw_string)
+            }
+            WrapSelectionInWikilink => self.wrap_selection_str("Wikilink", "[[", "]]"),
+            ExtractUuidsSelection => self.extract_selection("UUIDs", extract_uuids),
+            ExtractSemverVersionsSelection => {
+                self.extract_selection("semver versions", extract_semver_versions)
+            }
+            SortLinesByFirstWordLength => self.transform_selected_lines(
+                "Sorted lines by first-word length",
+                sort_lines_by_first_word_length,
+            ),
+            InsertParentDirectoryName => self.insert_path_at_caret("parent-name"),
+            ToggleTrailingColonLines => self
+                .transform_selected_lines("Toggled trailing colons", toggle_trailing_colon_lines),
+            WrapSelectionInMustache => self.wrap_selection_str("Mustache", "{{", "}}"),
+            ExtractFilePathsSelection => self.extract_selection("file paths", extract_file_paths),
+            CopySelectionAsCString => self.copy_selection_formatted("C string", c_string),
+            CopySelectionAsGoRawString => {
+                self.copy_selection_formatted("Go raw string", go_raw_string)
+            }
+            WrapSelectionInHighlight => self.wrap_selection_str("Highlight", "==", "=="),
+            ToggleTrailingPeriodLines => self
+                .transform_selected_lines("Toggled trailing periods", toggle_trailing_period_lines),
+            ExtractHashtagsSelection => self.extract_selection("hashtags", extract_hashtags),
+            ExtractMentionsSelection => self.extract_selection("@mentions", extract_mentions),
+            CopyParentDirectoryName => self.copy_path_variant("parent-name"),
+            SortLinesByLastWordLength => self.transform_selected_lines(
+                "Sorted lines by last-word length",
+                sort_lines_by_last_word_length,
+            ),
+            WrapSelectionInSuperscript => self.wrap_selection_str("Superscript", "<sup>", "</sup>"),
+            WrapSelectionInSubscript => self.wrap_selection_str("Subscript", "<sub>", "</sub>"),
         }
         if matches!(
             cmd,
@@ -4574,10 +4611,24 @@ impl App {
                 .extension()
                 .map(|n| format!(".{}", n.to_string_lossy()))
                 .unwrap_or_default(),
+            // UE-257: just the parent folder's name (`src` for
+            // `src/main.rs`), empty at a filesystem root.
+            "parent-name" => path
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             _ => path.to_string_lossy().into_owned(),
         };
         if text.is_empty() {
-            self.toast("This file has no extension", ToastKind::Info);
+            self.toast(
+                if variant == "parent-name" {
+                    "This file has no parent directory name"
+                } else {
+                    "This file has no extension"
+                },
+                ToastKind::Info,
+            );
             return;
         }
         self.clipboard.set(text.clone(), false);
@@ -5691,6 +5742,15 @@ impl App {
                     .unwrap_or_default(),
                 "Inserted file extension",
             )
+        } else if variant == "parent-name" {
+            // UE-247: just the parent folder's name, empty at a root.
+            (
+                path.parent()
+                    .and_then(|d| d.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                "Inserted parent directory name",
+            )
         } else if variant == "stem" {
             // UE-145: file name without extension (`main.rs` -> `main`).
             (
@@ -5706,7 +5766,14 @@ impl App {
             )
         };
         if text.is_empty() {
-            self.toast("This file has no extension", ToastKind::Info);
+            self.toast(
+                if variant == "parent-name" {
+                    "This file has no parent directory name"
+                } else {
+                    "This file has no extension"
+                },
+                ToastKind::Info,
+            );
             return;
         }
         self.insert_at_caret(&text, label);
@@ -10901,6 +10968,390 @@ fn sort_lines_by_extension(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// UE-241: Python string literal (double-quoted; `\xXX` for other
+/// control chars/DEL, non-ASCII kept as Python 3 source text).
+fn python_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{07}' => out.push_str("\\a"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\u{0b}' => out.push_str("\\v"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// UE-242: Rust raw string; the hash count is one more than the
+/// longest run of `#` following a `"` in the text, so the closing
+/// delimiter can never occur inside the literal.
+fn rust_raw_string(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut hashes = 1usize;
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '"' {
+            let run = chars[i + 1..].iter().take_while(|h| **h == '#').count();
+            hashes = hashes.max(run + 1);
+        }
+    }
+    let fence = "#".repeat(hashes);
+    format!("r{fence}\"{text}\"{fence}")
+}
+
+/// UE-244: canonical 8-4-4-4-12 hex UUIDs in order, case preserved;
+/// a longer hex/hyphen run around a candidate rejects it.
+fn extract_uuids(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let groups = [8usize, 4, 4, 4, 12];
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        // `id-<uuid>` counts; a hex digit (or hex + `-`) glued to the
+        // front means this is a fragment of a longer run.
+        let boundary = i == 0
+            || !(chars[i - 1].is_ascii_hexdigit()
+                || (chars[i - 1] == '-' && i >= 2 && chars[i - 2].is_ascii_hexdigit()));
+        if boundary && chars[i].is_ascii_hexdigit() {
+            let mut pos = i;
+            let mut ok = true;
+            for (g, len) in groups.iter().enumerate() {
+                if g > 0 {
+                    if chars.get(pos) != Some(&'-') {
+                        ok = false;
+                        break;
+                    }
+                    pos += 1;
+                }
+                if pos + len > chars.len()
+                    || !chars[pos..pos + len].iter().all(|c| c.is_ascii_hexdigit())
+                {
+                    ok = false;
+                    break;
+                }
+                pos += len;
+            }
+            let tail_ok = match chars.get(pos) {
+                None => true,
+                Some(c) if c.is_ascii_hexdigit() => false,
+                Some(c) if *c == '-' => !chars.get(pos + 1).is_some_and(|c| c.is_ascii_hexdigit()),
+                Some(_) => true,
+            };
+            if ok && tail_ok {
+                out.push(chars[i..pos].iter().collect());
+                i = pos;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// UE-245: semver `X.Y.Z` (optional `v` prefix, prerelease and build
+/// metadata) in order. Core components reject leading zeroes; a
+/// fourth dotted component (IP address, file name) rejects the match.
+fn extract_semver_versions(text: &str) -> Vec<String> {
+    fn parse_at(chars: &[char], start: usize) -> Option<usize> {
+        let mut pos = start;
+        if chars.get(pos) == Some(&'v') {
+            pos += 1;
+        }
+        for part in 0..3 {
+            if part > 0 {
+                if chars.get(pos) != Some(&'.') {
+                    return None;
+                }
+                pos += 1;
+            }
+            let begin = pos;
+            while chars.get(pos).is_some_and(|c| c.is_ascii_digit()) {
+                pos += 1;
+            }
+            if pos == begin || (pos - begin > 1 && chars[begin] == '0') {
+                return None;
+            }
+        }
+        // A fourth component means this is not a version.
+        if chars.get(pos) == Some(&'.')
+            && chars
+                .get(pos + 1)
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        for marker in ['-', '+'] {
+            if chars.get(pos) == Some(&marker) {
+                let mut scan = pos + 1;
+                let mut valid = true;
+                loop {
+                    let begin = scan;
+                    while chars
+                        .get(scan)
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '-')
+                    {
+                        scan += 1;
+                    }
+                    if scan == begin {
+                        valid = false;
+                        break;
+                    }
+                    if chars.get(scan) == Some(&'.') {
+                        scan += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if valid {
+                    pos = scan;
+                }
+            }
+        }
+        if chars
+            .get(pos)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+        {
+            return None;
+        }
+        Some(pos)
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let starts = chars[i].is_ascii_digit()
+            || (chars[i] == 'v' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()));
+        // `release-1.2.3` counts; a letter/digit/dot glued to the
+        // front means this is a fragment of something longer.
+        let boundary = i == 0 || !(chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '.');
+        if starts && boundary {
+            if let Some(end) = parse_at(&chars, i) {
+                out.push(chars[i..end].iter().collect());
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// UE-246: sort by first-word length (chars), stable; blank lines first.
+fn sort_lines_by_first_word_length(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| {
+        l.split_whitespace()
+            .next()
+            .map(|w| w.chars().count())
+            .unwrap_or(0)
+    });
+    lines
+}
+
+/// UE-248: trailing-colon toggle (UE-178's rule, colon).
+fn toggle_trailing_colon_lines(lines: Vec<String>) -> Vec<String> {
+    toggle_trailing_char_lines(lines, ':')
+}
+
+/// UE-250: path-like tokens in order: rooted, `~/`, `./`, `../`,
+/// drive-letter and UNC paths always count; a bare relative path
+/// needs a file extension or at least two separators, so prose like
+/// `and/or` is skipped. URLs are excluded, `file://` is unwrapped,
+/// and a `:line:col` suffix is kept.
+fn extract_file_paths(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for tok in text.split_whitespace() {
+        let tok = tok.rsplit('=').next().unwrap_or(tok);
+        let tok = tok
+            .trim_start_matches(['(', '<', '"', '\'', '[', '{', '`'])
+            .trim_end_matches([')', '>', '"', '\'', ']', '}', '`', ',', ';', '!', '?']);
+        let tok = tok.strip_prefix("file://").unwrap_or(tok);
+        let tok = tok.trim_end_matches(['.', ':']);
+        if !(tok.contains('/') || tok.contains('\\')) || tok.contains("://") {
+            continue;
+        }
+        if !tok.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(
+                    c,
+                    '/' | '\\' | '.' | '_' | '-' | '~' | '@' | '+' | '%' | ':'
+                )
+        }) {
+            continue;
+        }
+        let drive = tok.len() >= 3
+            && tok.as_bytes()[0].is_ascii_alphabetic()
+            && tok.as_bytes()[1] == b':'
+            && matches!(tok.as_bytes()[2], b'/' | b'\\');
+        let rooted = tok.starts_with('/')
+            || tok.starts_with("~/")
+            || tok.starts_with("./")
+            || tok.starts_with("../")
+            || tok.starts_with("\\\\")
+            || drive;
+        let segments: Vec<&str> = tok.split(['/', '\\']).collect();
+        let inner_empty =
+            segments.iter().skip(1).any(|s| s.is_empty()) && !tok.ends_with(['/', '\\']);
+        if inner_empty {
+            continue;
+        }
+        let last = segments.last().copied().unwrap_or("");
+        let last = last.split(':').next().unwrap_or("");
+        let has_extension = match last.rsplit_once('.') {
+            Some((stem, ext)) => !stem.is_empty() && !ext.is_empty(),
+            None => false,
+        };
+        if rooted || has_extension || segments.len() >= 3 {
+            out.push(tok.to_owned());
+        }
+    }
+    out
+}
+
+/// UE-251: C string literal (double-quoted; three-digit octal for
+/// other control chars/DEL so a following digit cannot merge into
+/// the escape, non-ASCII kept as source text).
+fn c_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{07}' => out.push_str("\\a"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\u{0b}' => out.push_str("\\v"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\{:03o}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// UE-252: Go raw string (backtick-quoted). Partial: Go raw strings
+/// cannot contain a backtick and strip carriage returns, so text
+/// with either falls back to an interpreted double-quoted literal.
+fn go_raw_string(text: &str) -> String {
+    if !text.contains('`') && !text.contains('\r') {
+        return format!("`{text}`");
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// UE-254: trailing-period toggle (UE-178's rule, period).
+fn toggle_trailing_period_lines(lines: Vec<String>) -> Vec<String> {
+    toggle_trailing_char_lines(lines, '.')
+}
+
+/// UE-255: `#hashtags` in order (`#` + letter/underscore + word
+/// chars); a `#` glued to a word or another `#` does not start one.
+fn extract_hashtags(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let boundary = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '#');
+        if chars[i] == '#'
+            && boundary
+            && chars
+                .get(i + 1)
+                .is_some_and(|c| c.is_alphabetic() || *c == '_')
+        {
+            let mut pos = i + 1;
+            while chars
+                .get(pos)
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+            {
+                pos += 1;
+            }
+            out.push(chars[i..pos].iter().collect());
+            i = pos;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// UE-256: `@mentions` in order; the `@` in an email address is
+/// glued to the local part, so emails are not extracted.
+fn extract_mentions(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let boundary =
+            i == 0 || !(chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '@' | '.' | '_'));
+        if chars[i] == '@'
+            && boundary
+            && chars
+                .get(i + 1)
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+        {
+            let mut pos = i + 1;
+            while chars
+                .get(pos)
+                .is_some_and(|c| c.is_alphanumeric() || matches!(*c, '_' | '-'))
+            {
+                pos += 1;
+            }
+            while pos > i + 1 && chars[pos - 1] == '-' {
+                pos -= 1;
+            }
+            out.push(chars[i..pos].iter().collect());
+            i = pos;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// UE-258: sort by last-word length (chars), stable; blank lines first.
+fn sort_lines_by_last_word_length(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| {
+        l.split_whitespace()
+            .last()
+            .map(|w| w.chars().count())
+            .unwrap_or(0)
+    });
+    lines
+}
+
 fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -12706,6 +13157,107 @@ mod ue_tests {
         app.explorer_delete_confirmed(&dir.join("renamed.txt"));
         assert!(!dir.join("renamed.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ue_round_13_transforms() {
+        // UE-241/242/251/252 copy-as string literals.
+        let mut app = app_with("say \"hi\"\\path\nnext");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsPythonString);
+        assert_eq!(app.clipboard.get(), "\"say \\\"hi\\\"\\\\path\\nnext\"");
+        app.run(Command::CopySelectionAsCString);
+        assert_eq!(app.clipboard.get(), "\"say \\\"hi\\\"\\\\path\\nnext\"");
+        assert_eq!(python_string("a\u{1}b"), "\"a\\x01b\"");
+        assert_eq!(c_string("\u{0}"), "\"\\000\"");
+        let mut app = app_with("a \"## b");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsRustRawString);
+        assert_eq!(app.clipboard.get(), r####"r###"a "## b"###"####);
+        let mut app = app_with("a\nb");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsGoRawString);
+        assert_eq!(app.clipboard.get(), "`a\nb`");
+        // Backtick present: interpreted-string fallback (partial).
+        assert_eq!(go_raw_string("a`b"), "\"a`b\"");
+        assert_eq!(go_raw_string("a\rb"), "\"a\\rb\"");
+
+        // UE-243/249/253/259/260 wraps toggle.
+        let mut app = app_with("note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInWikilink);
+        assert_eq!(text(&app), "[[note]]");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInWikilink);
+        assert_eq!(text(&app), "note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInMustache);
+        assert_eq!(text(&app), "{{note}}");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInHighlight);
+        assert_eq!(text(&app), "=={{note}}==");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInSuperscript);
+        assert_eq!(text(&app), "<sup>=={{note}}==</sup>");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInSubscript);
+        assert_eq!(text(&app), "<sub><sup>=={{note}}==</sup></sub>");
+
+        // UE-244/245/250/255/256 extracts.
+        let mut app =
+            app_with("id 550e8400-e29b-41d4-a716-446655440000 bad 550e8400-e29b-41d4-a716");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractUuidsSelection);
+        assert_eq!(text(&app), "550e8400-e29b-41d4-a716-446655440000");
+        let mut app = app_with("rel v1.2.3-alpha.1+build ip 10.0.0.1 old 01.2.3 plain 2.0.0.");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractSemverVersionsSelection);
+        assert_eq!(text(&app), "v1.2.3-alpha.1+build\n2.0.0");
+        let mut app = app_with("see src/main.rs and /etc/hosts and and/or or ./run.sh end");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractFilePathsSelection);
+        assert_eq!(text(&app), "src/main.rs\n/etc/hosts\n./run.sh");
+        let mut app = app_with("hi #rust and #_dev not a#b or #123");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractHashtagsSelection);
+        assert_eq!(text(&app), "#rust\n#_dev");
+        let mut app = app_with("hi @bob and @alice-1 mail me@example.com");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractMentionsSelection);
+        assert_eq!(text(&app), "@bob\n@alice-1");
+
+        // UE-246/258 stable word-length sorts, UE-248/254 toggles.
+        let mut app = app_with("bb 1\naa 2\nc 3");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByFirstWordLength);
+        assert_eq!(text(&app), "c 3\nbb 1\naa 2");
+        let mut app = app_with("x ccc\ny a\nz bb");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByLastWordLength);
+        assert_eq!(text(&app), "y a\nz bb\nx ccc");
+        let mut app = app_with("a\nb:");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingColonLines);
+        assert_eq!(text(&app), "a:\nb:");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingColonLines);
+        assert_eq!(text(&app), "a\nb");
+        let mut app = app_with("a\nb.");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingPeriodLines);
+        assert_eq!(text(&app), "a.\nb.");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingPeriodLines);
+        assert_eq!(text(&app), "a\nb");
+
+        // UE-247/257 parent directory name.
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        let mut app = app_with("x");
+        app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
+        app.run(Command::CopyParentDirectoryName);
+        assert_eq!(app.clipboard.get(), "src");
+        app.run(Command::InsertParentDirectoryName);
+        assert!(text(&app).contains("src"));
     }
 
     #[test]
