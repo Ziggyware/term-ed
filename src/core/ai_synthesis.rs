@@ -787,7 +787,7 @@ pub fn landing_sequence_lines(branches: &[LandingBranch]) -> Vec<String> {
     let mut step = 0usize;
     for b in remaining {
         step += 1;
-        let overlap: Vec<&&str> = b
+        let overlap: Vec<&str> = b
             .files
             .iter()
             .map(|f| f.as_str())

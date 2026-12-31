@@ -553,7 +553,7 @@ command_table! {
     AiContextCompression, "ai.context-compression", "AI: Context Compression with Provenance (RP-02)", "";
     AiAutonomyRegret, "ai.autonomy-regret", "AI: Autonomy Regret Ledger (RP-01)", "";
     AiTrajectoryOscillation, "ai.trajectory-oscillation", "AI: Trajectory Oscillation Detector (RP-05)", "";
-    A2aFailureInjection, "a2a.failure-injection", "A2A: Delegation Failure-Injection Harness (RP-07)", "";
+    A2aContractInjection, "a2a.contract-injection", "A2A: Delegation Failure-Injection Harness (RP-07)", "";
     AiRecipeDrift, "ai.recipe-drift", "AI: Hermetic Recipe Drift (RP-09)", "";
     AgentIntentCheckpoint, "agent.intent-checkpoint", "Agents: Dual-Control Intent Checkpoints (RP-08)", "";
     AiLeakageAudit, "ai.leakage-audit", "AI: TaskFoundry Leakage Auditor (RP-04)", "";
@@ -563,10 +563,10 @@ command_table! {
     A2aCanaryProbes, "a2a.canary-probes", "A2A: Canary Probe Execution Planner", "";
     AgentTournamentSpawn, "agent.tournament-spawn", "Agents: Tournament Reviewer Spawning", "";
     AgentLandingSequence, "agent.landing-sequence", "Agents: Merge-Queue Landing Sequencer", "";
-    AgentMemoryConsolidation, "agent.memory-consolidation", "Agents: Memory Consolidation and Conflicts", "";
-    AiSemanticDiff, "ai.semantic-diff", "AI: Semantic-Diff Risk Reviewer", "";
+    AgentMemoryConflictAudit, "agent.memory-conflict-audit", "Agents: Memory Consolidation and Conflicts", "";
+    AiSemanticDiffRisk, "ai.semantic-diff-risk", "AI: Semantic-Diff Risk Reviewer", "";
     AiSpecMining, "ai.spec-mining", "AI: Specification Mining to Property Tests", "";
-    AiPerformanceProphecy, "ai.performance-prophecy", "AI: Performance Prophecy", "";
+    AiHotPathProphecy, "ai.hot-path-prophecy", "AI: Performance Prophecy", "";
     AiWarningBudget, "ai.warning-budget", "AI: Warning-Budget Governor", "";
     AiSettingsConflicts, "ai.settings-conflicts", "AI: Settings Conflict Resolver", "";
 }

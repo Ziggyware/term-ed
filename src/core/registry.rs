@@ -347,7 +347,7 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiContextCompression
         | AiAutonomyRegret
         | AiTrajectoryOscillation
-        | A2aFailureInjection
+        | A2aContractInjection
         | AiRecipeDrift
         | AgentIntentCheckpoint
         | AiLeakageAudit
@@ -357,10 +357,10 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | A2aCanaryProbes
         | AgentTournamentSpawn
         | AgentLandingSequence
-        | AgentMemoryConsolidation
-        | AiSemanticDiff
+        | AgentMemoryConflictAudit
+        | AiSemanticDiffRisk
         | AiSpecMining
-        | AiPerformanceProphecy
+        | AiHotPathProphecy
         | AiWarningBudget
         | AiSettingsConflicts
         | RemoteSaveBack

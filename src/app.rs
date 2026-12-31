@@ -3523,7 +3523,7 @@ impl App {
             AiContextCompression => self.ai_context_compression_list(),
             AiAutonomyRegret => self.ai_autonomy_regret_list(),
             AiTrajectoryOscillation => self.ai_trajectory_oscillation_list(),
-            A2aFailureInjection => self.a2a_failure_injection_list(),
+            A2aContractInjection => self.a2a_contract_injection_list(),
             AiRecipeDrift => self.ai_recipe_drift_list(),
             AgentIntentCheckpoint => self.agent_intent_checkpoint_list(),
             AiLeakageAudit => self.ai_leakage_audit_list(),
@@ -3533,10 +3533,10 @@ impl App {
             A2aCanaryProbes => self.a2a_canary_probes_list(),
             AgentTournamentSpawn => self.agent_tournament_spawn_list(),
             AgentLandingSequence => self.agent_landing_sequence_list(),
-            AgentMemoryConsolidation => self.agent_memory_consolidation_list(),
-            AiSemanticDiff => self.ai_semantic_diff_list(),
+            AgentMemoryConflictAudit => self.agent_memory_conflict_audit_list(),
+            AiSemanticDiffRisk => self.ai_semantic_diff_risk_list(),
             AiSpecMining => self.ai_spec_mining_list(),
-            AiPerformanceProphecy => self.ai_performance_prophecy_list(),
+            AiHotPathProphecy => self.ai_hot_path_prophecy_list(),
             AiWarningBudget => self.ai_warning_budget_list(),
             AiSettingsConflicts => self.ai_settings_conflicts_list(),
         }
@@ -6049,7 +6049,7 @@ impl App {
             crate::core::ai_synthesis::oscillation_lines(&events),
         );
     }
-    fn a2a_failure_injection_list(&mut self) {
+    fn a2a_contract_injection_list(&mut self) {
         let contract = crate::core::ai_synthesis::DelegationContract {
             task: "delegated edit".into(),
             budget_cents: 500,
@@ -6198,14 +6198,14 @@ impl App {
             crate::core::ai_synthesis::landing_sequence_lines(&[]),
         );
     }
-    fn agent_memory_consolidation_list(&mut self) {
+    fn agent_memory_conflict_audit_list(&mut self) {
         self.open_ai_lines(
             "🧠 Agent memory consolidation",
             "conflicts surface for a human ruling, never silently overwritten",
             crate::core::ai_synthesis::memory_consolidation_lines(&[]),
         );
     }
-    fn ai_semantic_diff_list(&mut self) {
+    fn ai_semantic_diff_risk_list(&mut self) {
         let hunks: Vec<(String, String)> = self
             .ai_changed_lines(12, 200)
             .into_iter()
@@ -6231,7 +6231,7 @@ impl App {
             crate::core::ai_synthesis::spec_mining_lines(&signatures),
         );
     }
-    fn ai_performance_prophecy_list(&mut self) {
+    fn ai_hot_path_prophecy_list(&mut self) {
         let changed = self.ai_changed_lines(12, 400);
         self.open_ai_lines(
             "🔮 Performance prophecy",
