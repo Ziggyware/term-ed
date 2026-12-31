@@ -237,6 +237,27 @@ pub enum Command {
     ShuffleLines,
     InsertDate,
     ToggleHover,
+    // Ultra-modern round 6 UE-101..UE-120.
+    AlignLinesOnColon,
+    CopyLineReference,
+    ToggleCompletionAutoTrigger,
+    ToggleDiagnostics,
+    ToggleCompletionSnippets,
+    ToggleGhostCompletions,
+    SortLinesByLengthDescending,
+    AlignLinesOnComma,
+    SortLinesUnique,
+    CollapseWhitespaceLines,
+    InsertUtcTime,
+    BinaryEncodeSelection,
+    BinaryDecodeSelection,
+    Rot13Selection,
+    SentenceCaseSelection,
+    ConstantCaseSelection,
+    CopyDirectoryPath,
+    CopyFileStem,
+    CountSelection,
+    SelectInsideQuotes,
 }
 
 pub struct CommandInfo {
@@ -467,6 +488,26 @@ cmds! {
     ShuffleLines, "Edit: Shuffle Lines", "";
     InsertDate, "Edit: Insert UTC Date", "";
     ToggleHover, "IntelliSense: Toggle Hover", "";
+    AlignLinesOnColon, "Edit: Align Lines on :", "";
+    CopyLineReference, "File: Copy Line Reference (path:line:col)", "";
+    ToggleCompletionAutoTrigger, "IntelliSense: Toggle Completion Auto-Trigger", "";
+    ToggleDiagnostics, "IntelliSense: Toggle Diagnostics", "";
+    ToggleCompletionSnippets, "IntelliSense: Toggle Completion Snippets", "";
+    ToggleGhostCompletions, "AI: Toggle Ghost Completions", "";
+    SortLinesByLengthDescending, "Edit: Sort Lines by Length Descending", "";
+    AlignLinesOnComma, "Edit: Align Lines on ,", "";
+    SortLinesUnique, "Edit: Sort Lines (Unique)", "";
+    CollapseWhitespaceLines, "Edit: Collapse Whitespace in Lines", "";
+    InsertUtcTime, "Edit: Insert UTC Time", "";
+    BinaryEncodeSelection, "Edit: Binary Encode Selection", "";
+    BinaryDecodeSelection, "Edit: Binary Decode Selection", "";
+    Rot13Selection, "Edit: ROT13 Selection", "";
+    SentenceCaseSelection, "Edit: Transform to Sentence case", "";
+    ConstantCaseSelection, "Edit: Transform to CONSTANT_CASE", "";
+    CopyDirectoryPath, "File: Copy Directory Path", "";
+    CopyFileStem, "File: Copy File Name Without Extension", "";
+    CountSelection, "Selection: Count Selection", "";
+    SelectInsideQuotes, "Selection: Select Inside Quotes", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

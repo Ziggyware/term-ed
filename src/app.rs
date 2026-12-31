@@ -2567,6 +2567,50 @@ impl App {
                 self.insert_at_caret(&stamp[..10], "Inserted UTC date");
             }
             ToggleHover => self.toggle_intellisense_pref("Hover", |c| &mut c.hover),
+            // ---- UE round 6 (UE-101..UE-120) ----
+            AlignLinesOnColon => {
+                self.transform_selected_lines("Aligned lines on :", align_on_colon)
+            }
+            CopyLineReference => self.copy_line_reference(),
+            ToggleCompletionAutoTrigger => self
+                .toggle_intellisense_pref("Completion auto-trigger", |c| {
+                    &mut c.completion_auto_trigger
+                }),
+            ToggleDiagnostics => {
+                self.toggle_intellisense_pref("Diagnostics", |c| &mut c.diagnostics)
+            }
+            ToggleCompletionSnippets => {
+                self.toggle_intellisense_pref("Completion snippets", |c| &mut c.completion_snippets)
+            }
+            ToggleGhostCompletions => self.toggle_ghost_completions(),
+            SortLinesByLengthDescending => {
+                self.transform_selected_lines("Sorted lines by length descending", |mut lines| {
+                    lines.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()));
+                    lines
+                })
+            }
+            AlignLinesOnComma => {
+                self.transform_selected_lines("Aligned lines on ,", align_on_comma)
+            }
+            SortLinesUnique => {
+                self.transform_selected_lines("Sorted lines (unique)", sort_lines_unique)
+            }
+            CollapseWhitespaceLines => {
+                self.transform_selected_lines("Collapsed whitespace", collapse_whitespace_lines)
+            }
+            InsertUtcTime => {
+                let stamp = utc_timestamp_now();
+                self.insert_at_caret(&stamp[11..19], "Inserted UTC time");
+            }
+            BinaryEncodeSelection => self.binary_selection(true),
+            BinaryDecodeSelection => self.binary_selection(false),
+            Rot13Selection => self.transform_selection_text("ROT13", rot13),
+            SentenceCaseSelection => self.transform_selection_text("Sentence case", sentence_case),
+            ConstantCaseSelection => self.transform_selection_text("CONSTANT_CASE", constant_case),
+            CopyDirectoryPath => self.copy_path_variant("directory"),
+            CopyFileStem => self.copy_path_variant("stem"),
+            CountSelection => self.count_selection(),
+            SelectInsideQuotes => self.select_inside_quotes(),
         }
         if matches!(
             cmd,
@@ -3726,6 +3770,17 @@ impl App {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| e.doc.name()),
+            // UE-117: the containing directory (absolute, like "absolute").
+            "directory" => path
+                .parent()
+                .map(|d| d.to_string_lossy().into_owned())
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+            // UE-118: file name without its extension (`main.rs` -> `main`).
+            "stem" => path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| e.doc.name()),
             _ => path.to_string_lossy().into_owned(),
         };
         self.clipboard.set(text.clone(), false);
@@ -4632,6 +4687,134 @@ impl App {
             if encode { "Hex encoded" } else { "Hex decoded" },
             move |_| next.clone(),
         );
+    }
+
+    /// UE-102: copy `path:line:col` for the caret (workspace-relative
+    /// path, 1-based line and char column) — the reference you paste
+    /// into a chat or issue. Unlike CopySymbolPath it needs no word
+    /// under the caret and appends no symbol name.
+    fn copy_line_reference(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast("Untitled buffer has no path yet", ToastKind::Info);
+            return;
+        };
+        let rel = crate::search::relative(&self.explorer.root, &path);
+        let (line, col) = e.cursor();
+        let text = format!("{rel}:{}:{}", line + 1, col + 1);
+        self.clipboard.set(text.clone(), false);
+        self.toast(format!("Copied {text}"), ToastKind::Success);
+    }
+
+    /// UE-106: flip the ghost-completions preference. It lives in
+    /// `LudicrousConfig` (L-17 Pair-Programmer Telepathy), not in the
+    /// IntelliSense struct `toggle_intellisense_pref` handles, so it
+    /// gets the same flip-persist-toast shape here; `App::ludicrous`
+    /// refuses L-17 while it is off.
+    fn toggle_ghost_completions(&mut self) {
+        self.preferences.ludicrous.ghost_completions =
+            !self.preferences.ludicrous.ghost_completions;
+        let on = self.preferences.ludicrous.ghost_completions;
+        let prefs = self.preferences.clone();
+        match self.save_preferences(prefs) {
+            Ok(()) => self.toast(
+                format!("Ghost completions {}", if on { "on" } else { "off" }),
+                ToastKind::Info,
+            ),
+            Err(e) => self.toast(
+                format!(
+                    "Ghost completions {} (not saved: {e:#})",
+                    if on { "on" } else { "off" }
+                ),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// UE-112/113: binary encode/decode selection or word, mirroring
+    /// hex (UE-95/96). Decode validates (whole bytes of 0/1, UTF-8)
+    /// before the buffer is touched.
+    fn binary_selection(&mut self, encode: bool) {
+        let Some(e) = self.editor() else { return };
+        let (start, end) = if e.sel.is_empty() {
+            match e.word_at(e.sel.head) {
+                Some(w) => w,
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+            }
+        } else {
+            (e.sel.start(), e.sel.end())
+        };
+        let text = e.doc.rope.slice(start..end).to_string();
+        let next = if encode {
+            text.bytes()
+                .map(|b| format!("{b:08b}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            match binary_decode(&text) {
+                Some(s) => s,
+                None => {
+                    self.toast(
+                        "Not valid binary (whole bytes of 0/1, UTF-8)",
+                        ToastKind::Info,
+                    );
+                    return;
+                }
+            }
+        };
+        self.transform_selection_text(
+            if encode {
+                "Binary encoded"
+            } else {
+                "Binary decoded"
+            },
+            move |_| next.clone(),
+        );
+    }
+
+    /// UE-119: word/line/char counts for the selection, or the whole
+    /// document when nothing is selected. Complements Document
+    /// Statistics, which always reports the document (and has no
+    /// selection line count).
+    fn count_selection(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let (label, text) = if e.sel.is_empty() {
+            ("Document", e.doc.rope.to_string())
+        } else {
+            ("Selection", e.selected_text())
+        };
+        self.toast(
+            format!(
+                "{label}: {} line(s) \u{b7} {} word(s) \u{b7} {} char(s)",
+                text.lines().count(),
+                text.split_whitespace().count(),
+                text.chars().count()
+            ),
+            ToastKind::Info,
+        );
+    }
+
+    /// UE-120: select the contents of the innermost quote pair around
+    /// the caret on its line (`"..."`, `'...'`, `` `...` ``) — the
+    /// quote analogue of Select Inside Brackets (UE-71). Pairing is
+    /// sequential per quote character on the line, not syntax-aware:
+    /// apostrophes in prose can pair up.
+    fn select_inside_quotes(&mut self) {
+        let Some(e) = self.editor_mut() else { return };
+        let (line, col) = e.cursor();
+        let text = e.doc.line_str(line);
+        match inside_quotes(&text, col) {
+            Some((open, close)) => {
+                let start = e.doc.idx(line, open + 1);
+                let end = e.doc.idx(line, close);
+                e.sel = Selection::new(start, end);
+                e.scroll_into_view();
+            }
+            None => self.toast("No enclosing quotes on this line", ToastKind::Info),
+        }
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -8545,6 +8728,213 @@ fn shuffle_lines(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// UE-101/108: pad the left-hand side of each line so the separator
+/// `find` locates lines up at the widest left side. `find` returns the
+/// separator's byte index; lines it rejects are left alone. Width is
+/// counted in chars (as UE-85), so wide glyphs can still misalign.
+fn align_on_separator(
+    lines: Vec<String>,
+    sep: char,
+    find: impl Fn(&str) -> Option<usize>,
+) -> Vec<String> {
+    let parts: Vec<Option<(String, String)>> = lines
+        .iter()
+        .map(|line| {
+            find(line).map(|i| {
+                (
+                    line[..i].trim_end().to_owned(),
+                    line[i + sep.len_utf8()..].trim_start().to_owned(),
+                )
+            })
+        })
+        .collect();
+    let width = parts
+        .iter()
+        .filter_map(|p| p.as_ref().map(|(lhs, _)| lhs.chars().count()))
+        .max()
+        .unwrap_or(0);
+    lines
+        .into_iter()
+        .zip(parts)
+        .map(|(line, part)| match part {
+            Some((lhs, rhs)) => {
+                let pad = " ".repeat(width - lhs.chars().count());
+                if rhs.is_empty() {
+                    format!("{lhs}{pad}{sep}")
+                } else {
+                    format!("{lhs}{pad}{sep} {rhs}")
+                }
+            }
+            None => line,
+        })
+        .collect()
+}
+
+/// UE-101: align on the first `:` that is not part of `::` (paths,
+/// generics) or `://` (URLs). A line whose first colon is one of
+/// those is still scanned for a later qualifying colon.
+fn align_on_colon(lines: Vec<String>) -> Vec<String> {
+    align_on_separator(lines, ':', |line| {
+        let bytes = line.as_bytes();
+        (0..bytes.len()).find(|&i| {
+            bytes[i] == b':'
+                && bytes.get(i + 1) != Some(&b':')
+                && (i == 0 || bytes[i - 1] != b':')
+                && !(bytes.get(i + 1) == Some(&b'/') && bytes.get(i + 2) == Some(&b'/'))
+        })
+    })
+}
+
+/// UE-108: align on the first `,` (CSV rows, argument lists).
+fn align_on_comma(lines: Vec<String>) -> Vec<String> {
+    align_on_separator(lines, ',', |line| line.find(','))
+}
+
+/// UE-109: sort lines (case-insensitive on the trimmed start, like
+/// Sort Lines) and drop duplicates, keeping the first of each —
+/// DedupeLines' key rules: trailing whitespace ignored, blank lines
+/// always kept.
+fn sort_lines_unique(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| l.trim_start().to_ascii_lowercase());
+    let mut seen = std::collections::HashSet::new();
+    lines.retain(|l| {
+        let key = l.trim_end();
+        key.trim().is_empty() || seen.insert(key.to_owned())
+    });
+    lines
+}
+
+/// UE-110: collapse each line's internal whitespace runs to one
+/// space, preserving its leading indent exactly; trailing whitespace
+/// goes, and an indent-only line becomes empty.
+fn collapse_whitespace_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| {
+            let indent_len = line.len() - line.trim_start().len();
+            let (indent, rest) = line.split_at(indent_len);
+            let body = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            if body.is_empty() {
+                String::new()
+            } else {
+                format!("{indent}{body}")
+            }
+        })
+        .collect()
+}
+
+/// UE-113: whitespace-tolerant binary decode (space-separated or
+/// continuous whole bytes of 0/1); `None` on a partial byte, a
+/// non-binary digit, or a non-UTF-8 result.
+fn binary_decode(text: &str) -> Option<String> {
+    let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if digits.is_empty() || digits.len() % 8 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(digits.len() / 8);
+    for byte in digits.chunks_exact(8) {
+        let mut value = 0u8;
+        for &bit in byte {
+            value = (value << 1)
+                | match bit {
+                    b'0' => 0,
+                    b'1' => 1,
+                    _ => return None,
+                };
+        }
+        out.push(value);
+    }
+    String::from_utf8(out).ok()
+}
+
+/// UE-114: ROT13 — letters rotate by 13 (its own inverse), everything
+/// else passes through.
+fn rot13(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
+            'A'..='Z' => char::from(b'A' + (c as u8 - b'A' + 13) % 26),
+            _ => c,
+        })
+        .collect()
+}
+
+/// UE-115: sentence case — lowercase everything, then capitalise the
+/// first letter and any letter starting a sentence after `.`/`!`/`?`
+/// plus whitespace (so `3.14 value` does not capitalise).
+fn sentence_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut cap_next = true;
+    let mut after_terminator = false;
+    for c in text.chars() {
+        if cap_next && c.is_alphabetic() {
+            out.extend(c.to_uppercase());
+            cap_next = false;
+            after_terminator = false;
+        } else {
+            out.extend(c.to_lowercase());
+            if matches!(c, '.' | '!' | '?') {
+                after_terminator = true;
+            } else if after_terminator && c.is_whitespace() {
+                cap_next = true;
+                after_terminator = false;
+            } else if !c.is_whitespace() {
+                after_terminator = false;
+            }
+        }
+    }
+    out
+}
+
+/// UE-116: CONSTANT_CASE — snake_case's word splitting (UE round 1),
+/// uppercased.
+fn constant_case(text: &str) -> String {
+    let mut out = String::new();
+    let mut prev_lower = false;
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            if c.is_uppercase() && prev_lower && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.extend(c.to_uppercase());
+            prev_lower = c.is_lowercase() || c.is_numeric();
+        } else {
+            if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
+            }
+            prev_lower = false;
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+/// UE-120: the innermost quote pair enclosing char column `col` on
+/// one line, as (open, close) char indices. Quotes pair sequentially
+/// per quote character; a quote preceded by `\` is skipped (a doubled
+/// backslash before a quote is not distinguished).
+fn inside_quotes(line: &str, col: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut best: Option<(usize, usize)> = None;
+    for quote in ['"', '\'', '`'] {
+        let mut open: Option<usize> = None;
+        for (i, &c) in chars.iter().enumerate() {
+            if c != quote || (i > 0 && chars[i - 1] == '\\') {
+                continue;
+            }
+            match open.take() {
+                None => open = Some(i),
+                Some(start) => {
+                    let encloses = (start < col && col <= i) || col == start || col == i + 1;
+                    if encloses && i > start + 1 && best.is_none_or(|(b, e)| i - start < e - b) {
+                        best = Some((start, i));
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
 /// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
 /// the civil-from-days algorithm — no chrono dependency.
 fn format_unix_utc(secs: u64) -> String {
@@ -8944,6 +9334,15 @@ impl App {
                     "{} {} is disabled in Settings (ludicrous)",
                     feature.id, feature.name
                 ),
+                ToastKind::Info,
+            );
+            return;
+        }
+        // UE-106: ghost completions (L-17) honour their own preference,
+        // which lives in LudicrousConfig, not the IntelliSense struct.
+        if id == "L-17" && !self.preferences.ludicrous.ghost_completions {
+            self.toast(
+                "Ghost completions are off (AI: Toggle Ghost Completions)",
                 ToastKind::Info,
             );
             return;
@@ -9489,6 +9888,135 @@ mod ue_tests {
         let mut sorted = shuffled;
         sorted.sort();
         assert_eq!(lines, sorted);
+    }
+
+    #[test]
+    fn ue6_align_colon_comma_and_line_ops() {
+        let aligned = align_on_colon(vec![
+            "a: 1".to_owned(),
+            "longer: 2".to_owned(),
+            "std::io::Read".to_owned(),
+            "url: https://example.com".to_owned(),
+        ]);
+        assert_eq!(aligned[0], "a     : 1");
+        assert_eq!(aligned[1], "longer: 2");
+        assert_eq!(aligned[2], "std::io::Read");
+        assert_eq!(aligned[3], "url   : https://example.com");
+        let aligned = align_on_comma(vec!["a, 1".to_owned(), "longer, 2".to_owned()]);
+        assert_eq!(aligned[0], "a     , 1");
+        assert_eq!(aligned[1], "longer, 2");
+        assert_eq!(
+            sort_lines_unique(vec![
+                "b".to_owned(),
+                "A".to_owned(),
+                "b ".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            ]),
+            vec!["".to_owned(), "".to_owned(), "A".to_owned(), "b".to_owned()]
+        );
+        assert_eq!(
+            collapse_whitespace_lines(vec!["  a   b\tc  ".to_owned(), "   ".to_owned(),]),
+            vec!["  a b c".to_owned(), String::new()]
+        );
+        let mut app = app_with("a\nccc\nbb");
+        app.run(Command::SortLinesByLengthDescending);
+        assert_eq!(text(&app), "ccc\nbb\na");
+    }
+
+    #[test]
+    fn ue6_rot13_sentence_constant_and_binary() {
+        assert_eq!(rot13("Hello, World!"), "Uryyb, Jbeyq!");
+        assert_eq!(rot13(&rot13("Hello")), "Hello");
+        assert_eq!(
+            sentence_case("HELLO WORLD. HOW ARE YOU? PI IS 3.14 OK"),
+            "Hello world. How are you? Pi is 3.14 ok"
+        );
+        assert_eq!(constant_case("helloWorld-x y"), "HELLO_WORLD_X_Y");
+        assert_eq!(binary_decode("01101000 01101001").as_deref(), Some("hi"));
+        assert_eq!(binary_decode("0110100001101001").as_deref(), Some("hi"));
+        assert_eq!(binary_decode("0110100"), None);
+        assert_eq!(binary_decode("01101002"), None);
+        let mut app = app_with("hi");
+        app.editors[0].sel = Selection::new(0, 2);
+        app.run(Command::BinaryEncodeSelection);
+        assert_eq!(text(&app), "01101000 01101001");
+        app.editors[0].sel = Selection::new(0, text(&app).chars().count());
+        app.run(Command::BinaryDecodeSelection);
+        assert_eq!(text(&app), "hi");
+        // Invalid binary leaves the buffer untouched.
+        let mut app = app_with("102");
+        app.editors[0].sel = Selection::new(0, 3);
+        app.run(Command::BinaryDecodeSelection);
+        assert_eq!(text(&app), "102");
+        let mut app = app_with("hello");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::Rot13Selection);
+        assert_eq!(text(&app), "uryyb");
+    }
+
+    #[test]
+    fn ue6_copy_reference_dir_stem_count_and_quotes() {
+        let mut app = app_with("one two\nthree");
+        let path = std::env::temp_dir()
+            .join("termed-ue-tests")
+            .join("src")
+            .join("main.rs");
+        app.editors[0].doc.path = Some(path.clone());
+        app.editors[0].sel = Selection::caret(5);
+        app.run(Command::CopyLineReference);
+        assert_eq!(app.clipboard.get(), "src/main.rs:1:6");
+        app.run(Command::CopyDirectoryPath);
+        assert_eq!(
+            app.clipboard.get(),
+            path.parent().unwrap().to_string_lossy()
+        );
+        app.run(Command::CopyFileStem);
+        assert_eq!(app.clipboard.get(), "main");
+        app.editors[0].sel = Selection::new(0, 13);
+        app.run(Command::CountSelection);
+        assert_eq!(
+            app.toasts.last().unwrap().text,
+            "Selection: 2 line(s) \u{b7} 3 word(s) \u{b7} 13 char(s)"
+        );
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::CountSelection);
+        assert!(app.toasts.last().unwrap().text.starts_with("Document:"));
+        let mut app = app_with("let s = \"hi there\";");
+        let pos = text(&app).find("there").unwrap();
+        app.editors[0].sel = Selection::caret(pos);
+        app.run(Command::SelectInsideQuotes);
+        assert_eq!(app.editor().unwrap().selected_text(), "hi there");
+        assert_eq!(inside_quotes("a 'b' c", 0), None);
+        let mut app = app_with("x");
+        app.editors[0].sel = Selection::caret(1);
+        app.run(Command::InsertUtcTime);
+        let inserted = &text(&app)[1..];
+        assert_eq!(inserted.len(), 8);
+        assert_eq!(&inserted[2..3], ":");
+        assert_eq!(&inserted[5..6], ":");
+    }
+
+    #[test]
+    fn ue6_intellisense_and_ghost_toggles_flip() {
+        let mut app = app_with("x");
+        let before = (
+            app.preferences.intellisense.completion_auto_trigger,
+            app.preferences.intellisense.diagnostics,
+            app.preferences.intellisense.completion_snippets,
+            app.preferences.ludicrous.ghost_completions,
+        );
+        app.run(Command::ToggleCompletionAutoTrigger);
+        app.run(Command::ToggleDiagnostics);
+        app.run(Command::ToggleCompletionSnippets);
+        app.run(Command::ToggleGhostCompletions);
+        assert_eq!(
+            app.preferences.intellisense.completion_auto_trigger,
+            !before.0
+        );
+        assert_eq!(app.preferences.intellisense.diagnostics, !before.1);
+        assert_eq!(app.preferences.intellisense.completion_snippets, !before.2);
+        assert_eq!(app.preferences.ludicrous.ghost_completions, !before.3);
     }
 
     #[test]

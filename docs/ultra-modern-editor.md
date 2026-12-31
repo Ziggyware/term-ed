@@ -692,3 +692,82 @@ copy line reference (`path:line`) to clipboard; delete bookmark from
 list palette; sticky scroll (#3); code folding (#2); split editor
 groups (#1); SCM panel (#46); macro record/playback (#71); user
 keybindings file (#70); explorer create/rename/delete.
+
+## UE round 6 — 20 features (2026-12-30)
+
+Selection: round 5's discovered backlog first (align on `:`/`,`,
+toggle completion auto-trigger / diagnostics master switch, copy
+line reference), then IntelliSense/AI preference toggles that had
+settings entries but no command, then editor-core transforms.
+Dedupe note: 11 of the originally proposed items already existed
+from earlier rounds — sort by length (UE-35), sort descending
+(UE-05), remove duplicate lines (DedupeLines), trim trailing
+whitespace (UE-03), base64 encode/decode (UE-55/56), invert case
+(UE-26), title case (UE-23), copy absolute path / file name
+(UE-12), select current line
+(SelectLine, Ctrl+L) — so those slots were substituted with the
+nearest missing neighbour in the same domain, marked † below.
+Mix: 5 tighten/backlog, 4 preference toggles, 11 editor-core.
+20 new registry commands (245 total), both palettes; behaviour in
+`App`, so TUI and desktop get every item with no per-surface code.
+Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in.
+
+- UE-101 Align lines on `:` (pads left sides to the widest; `::`
+  and `://` colons are skipped, a later qualifying colon still
+  aligns).
+- UE-102 Copy line reference (`path:line:col`, workspace-relative,
+  1-based; needs no word under the caret, unlike CopySymbolPath).
+- UE-103 Toggle completion auto-trigger (persists the real
+  preference).
+- UE-104 Toggle diagnostics master switch (persists
+  `intellisense.diagnostics`; gutter/underline stay separate).
+- UE-105 Toggle completion snippets (persists).
+- UE-106 Toggle ghost completions (persists
+  `ludicrous.ghost_completions` — that preference lives in
+  LudicrousConfig, not the IntelliSense struct; L-17 now refuses
+  to run while it is off, which it previously ignored).
+- UE-107 † Sort lines by length descending (stable; ascending is
+  UE-35).
+- UE-108 † Align lines on `,` (first comma; CSV/argument lists).
+- UE-109 † Sort lines unique (sort + dedupe in one step; blank
+  lines kept, DedupeLines' key rules).
+- UE-110 † Collapse whitespace in lines (internal runs to one
+  space, leading indent preserved, trailing whitespace trimmed).
+- UE-111 Insert UTC time (`HH:MM:SS`).
+- UE-112 † Binary encode selection/word (space-separated bytes).
+- UE-113 † Binary decode selection/word (whitespace-tolerant,
+  validated whole bytes + UTF-8 before touching the buffer).
+- UE-114 ROT13 selection/word (its own inverse).
+- UE-115 † Sentence case selection/word (capitalises after
+  `.`/`!`/`?` + whitespace; `3.14` does not trigger).
+- UE-116 † CONSTANT_CASE selection/word.
+- UE-117 † Copy directory path (containing folder, absolute).
+- UE-118 † Copy file name without extension.
+- UE-119 Count selection (lines/words/chars in a toast; whole
+  document when nothing is selected — Document Statistics always
+  reports the document and has no selection line count).
+- UE-120 † Select inside quotes (innermost `"…"`/`'…'`/`` `…` ``
+  pair on the caret line; quote analogue of UE-71).
+
+Partials (honest): align-on-`:`/`,` is first-separator only, not
+syntax-aware, and width is counted in chars so wide glyphs can
+misalign (same as UE-85); select-inside-quotes pairs quotes
+sequentially per line, so apostrophes in prose can pair up, and a
+doubled backslash before a quote is not distinguished; sentence
+case lowercases proper nouns and acronyms; ghost completions have
+no inline painting to gate — the toggle gates the L-17 command,
+which is the only ghost surface; the IntelliSense toggles take
+effect on the next LSP fetch, they do not restart servers. Still
+partial from before: image/archive preview painting, desktop
+soft-wrap rendering, explorer read-only, no splits/folding/sticky
+scroll.
+
+New backlog candidates discovered: align on `|` (tables); sort by
+column; toggle IntelliSense master switch / Cargo completion
+commands; copy selection as Markdown code block; insert file
+name / relative path at caret; slugify selection; HTML
+escape/unescape selection; delete bookmark from list palette;
+sticky scroll (#3); code folding (#2); split editor groups (#1);
+SCM panel (#46); macro record/playback (#71); user keybindings
+file (#70); explorer create/rename/delete.
