@@ -42,6 +42,10 @@ pub struct ExplorerRow {
     pub dirty: bool,
     /// The active editor's file.
     pub active: bool,
+    /// UE-319: real file/folder icon glyph (nerd_font honoured) + colour,
+    /// from the same `icons` table the TUI explorer paints.
+    pub icon: &'static str,
+    pub icon_color: Color,
 }
 
 #[derive(Clone, Debug)]
@@ -284,7 +288,7 @@ pub struct SessionView {
     pub crumb_paths: Vec<(String, PathBuf)>,
 }
 
-fn palette_title(mode: PaletteMode) -> &'static str {
+fn palette_title(mode: PaletteMode, list_kind: crate::app::ListKind) -> &'static str {
     match mode {
         PaletteMode::Commands => "Command Palette",
         PaletteMode::Files => "Go to File",
@@ -317,7 +321,7 @@ fn palette_title(mode: PaletteMode) -> &'static str {
         PaletteMode::Bookmarks => "Bookmarks",
         PaletteMode::OpenEditors => "Open Editors",
         PaletteMode::AiMenu => "Invented AI Actions",
-        PaletteMode::List => "List",
+        PaletteMode::List => list_kind.title(),
     }
 }
 
@@ -479,7 +483,16 @@ pub fn snapshot(app: &App) -> SessionView {
         .entries
         .iter()
         .enumerate()
-        .map(|(index, e)| ExplorerRow {
+        .map(|(index, e)| {
+            let icon = if e.is_dir {
+                crate::icons::folder_icon(
+                    app.explorer.expanded.contains(&e.path),
+                    app.settings.nerd_font,
+                )
+            } else {
+                crate::icons::file_icon(&e.name, app.settings.nerd_font)
+            };
+            ExplorerRow {
             index,
             name: e.name.clone(),
             path: e.path.clone(),
@@ -493,6 +506,9 @@ pub fn snapshot(app: &App) -> SessionView {
                 .iter()
                 .any(|ed| ed.doc.path.as_deref() == Some(e.path.as_path()) && ed.doc.is_dirty()),
             active: app.editor().and_then(|ed| ed.doc.path.as_deref()) == Some(e.path.as_path()),
+            icon: icon.glyph,
+            icon_color: icon.color,
+            }
         })
         .collect();
 
@@ -507,7 +523,7 @@ pub fn snapshot(app: &App) -> SessionView {
             .unwrap_or_default();
         PaletteView {
             mode: p.mode,
-            title: palette_title(p.mode),
+            title: palette_title(p.mode, app.list_kind),
             input: if secret {
                 "\u{2022}".repeat(p.input.chars().count())
             } else {

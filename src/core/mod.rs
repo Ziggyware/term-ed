@@ -36,3 +36,12 @@ pub mod profiles;
 pub mod table_query;
 pub mod tasks;
 pub mod theme_lab;
+// UE round 16 flagship subsystems.
+pub mod collab;
+pub mod coverage;
+pub mod debug_console;
+pub mod extensions;
+pub mod http_env;
+pub mod notebook;
+pub mod remote;
+pub mod transform;

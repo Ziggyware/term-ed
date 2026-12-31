@@ -612,13 +612,10 @@ impl DesktopApp {
                 } else {
                     " "
                 };
-                let icon = if r.is_dir {
-                    "🗀"
-                } else if r.is_archive {
-                    "🗜"
-                } else {
-                    file_glyph(&r.name)
-                };
+                // UE-319: snapshot icon (nerd_font + per-type colour),
+                // same table as the TUI explorer.
+                let icon = r.icon;
+                let icon_color = r.icon_color;
                 let name = r.name.clone();
                 let depth = r.depth;
                 let dirty = r.dirty;
@@ -653,7 +650,7 @@ impl DesktopApp {
                             Align2::LEFT_CENTER,
                             icon,
                             FontId::proportional(12.0),
-                            col(pal.sidebar_dim),
+                            col(icon_color),
                         );
                         x += 20.0;
                         painter.text(
@@ -2851,24 +2848,6 @@ impl DesktopApp {
                     }
                 });
         }
-    }
-}
-
-fn file_glyph(name: &str) -> &'static str {
-    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "rs" => "🦀",
-        "cs" => "♯",
-        "js" | "ts" | "tsx" | "jsx" | "mjs" => "JS",
-        "py" => "🐍",
-        "md" => "M↓",
-        "toml" | "yaml" | "yml" | "json" | "xml" | "ini" | "cfg" => "⚙",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => "🖼",
-        "zip" | "tar" | "gz" | "7z" => "🗜",
-        "html" | "css" => "🌐",
-        "sh" | "ps1" | "bat" => ">_",
-        "lock" => "🔒",
-        _ => "📄",
     }
 }
 

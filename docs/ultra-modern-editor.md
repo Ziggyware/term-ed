@@ -1497,3 +1497,92 @@ HTTP environments + response history + assertions; notebook cells;
 extension API v2 with sandboxed commands; remote SSH workspace;
 collaborative presence; semantic rename via LSP when available;
 profile import/export + per-workspace profile binding.
+
+## UE round 16 — 20 features (2026-12-30): slop purge + flagship subsystems
+
+Selection: Michael's 23:07/23:18 CST orders — ultra-powerful only,
+complete desktop overhaul + slop purge. Ten of twenty are purge/
+overhaul; seven flagships; 128 trivial commands deleted (454 → 342
+commands with 16 new), replaced by one parameterized Transform
+picker (127 transforms in `core::transform`). Eight new shared-core
+modules (`transform/notebook/coverage/extensions/remote/collab/
+http_env/debug_console`, ~11,700 lines). Tests written in-file, not
+run per Michael's cadence; release build after check-in.
+
+- UE-301 [purge] Copy-as class deleted (13 commands).
+- UE-302 [purge] Wrap/unwrap-selection class deleted (18).
+- UE-303 [purge] Extract-from-selection class deleted (10).
+- UE-304 [purge] Sort-by-trivial-key class deleted (14).
+- UE-305 [purge] Toggle-trailing-punctuation class deleted (4).
+- UE-306 [purge] Insert/copy file/directory-name class deleted (16).
+- UE-307 [purge] Exotic-case class deleted (10).
+- UE-308 [purge] Encode/decode/escape class deleted (16).
+- UE-309 [purge] Align-on-X + remaining text-munging deleted (27).
+- UE-310 [overhaul] One Transform Selection picker replaces all 128:
+  127 parameterized transforms (case/codec/wrap/lines/extract/copy-as)
+  in shared core, both palettes, Copy/Extract go to clipboard.
+- UE-311 [overhaul] `desktop_effect` exhaustive, no wildcard: every
+  command classified Painted/Palette/Partial explicitly; new commands
+  fail to compile until classified. Tautological parity guarantee dead.
+- UE-312 [flagship: notebook] Jupyter notebook engine: .ipynb parse
+  (cells/outputs/metadata/ANSI), cell list + copy source, export as
+  Python script (# %% markers) / Markdown / JSON, pure cell ops
+  (insert/delete/move/duplicate/split/merge/clear outputs) in core.
+  Partial: no kernel execution yet; cell ops not yet in a surface.
+- UE-313 [flagship: coverage] Coverage engine: LCOV + Cobertura parse,
+  per-file/total summary, worst-first report list (Enter opens),
+  uncovered ranges/functions for current file (Enter jumps), gutter
+  marks + merge/delta in core. Partial: gutter marks not yet painted.
+- UE-314 [flagship: extensions] Extension system v2: manifest parse/
+  validate (semver ranges, permission allowlist, namespacing),
+  registry enable/disable, activation events, sandboxed argv command
+  plans (permission-checked, terminal run), conflict detection;
+  scans `.termed/extensions/*/extension.json`. Partial: no marketplace,
+  contributed themes/languages/keybindings not yet applied.
+- UE-315 [flagship: remote] Remote SSH workspace: ~/.ssh/config
+  parser (first-value-wins, wildcards/negation, ProxyJump, forwards),
+  host list, ssh:// + user@host parsing, ssh/scp/rsync argv plans,
+  port-forward specs, remote path algebra, profiles. Connect opens
+  SSH in the integrated terminal. Partial: no remote file browsing yet.
+- UE-316 [flagship: collab] Collaboration foundation: presence store
+  (TTL expiry, deterministic colours), operational transform
+  (insert/delete transform/compose/invert, convergence), comment
+  threads anchored to line ranges (shift/orphan on edits, persistence),
+  panel + comment-on-selection. Partial: no network transport yet.
+- UE-317 [flagship: API] HTTP depth: environments (.env + JSON envs
+  with $shared, nested {{var}} resolution with cycle detection),
+  response history (every executed request recorded, list/copy),
+  assertions DSL (status/header/json-path/body/latency) evaluated on
+  the last response, response diff in core. Partial: selected
+  environment not yet applied to request substitution.
+- UE-318 [flagship: debugger] Debug console + watch: watch store
+  (validated, assignment-rejecting, persisted format), REPL history,
+  expression classification, conditional-breakpoint + logpoint
+  validation/interpolation, variables tree formatting; console submits
+  to the live DAP session when present. Partial: watch values not yet
+  auto-evaluated on stop.
+- UE-319 [overhaul] Desktop explorer real icons: snapshot carries
+  file/folder glyph + colour from the shared `icons` table honoring
+  `nerd_font`; emoji `file_glyph` deleted.
+- UE-320 [overhaul] Single palette-title source: `ListKind::title()`
+  shared by TUI overlay and desktop session; literal "List" title and
+  the duplicated TUI title match deleted.
+
+Partials (honest): UE-312 no kernel; UE-313 gutter painting pending;
+UE-314 themes/languages not applied; UE-315 no remote browsing;
+UE-316 no transport; UE-317 env not applied to substitution;
+UE-318 watch auto-eval pending. Still partial from before: UE-228
+live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233
+preview gestures, UE-284 desktop split previews plain-text,
+explorer drag-drop. Purge remainder: dead helper functions in app.rs
+from deleted arms (warnings only), registry still lists commands in
+COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge
+slice), ludicrous/avant no-op settings, stall/activity semantics,
+dead modules (a2a.rs et al.), blocking IO off UI thread.
+
+New backlog candidates: table-drive registry (declare once, generate
+slug/title); delete dead app.rs helpers; notebook kernel execution;
+coverage gutter painting both surfaces; extension themes/languages
+applied; remote file browsing over SSH; collab transport; HTTP env
+applied + response diff surface; watch auto-eval on DAP stop; SCM
+desktop panel; test explorer desktop panel; agent panel richness.

@@ -135,7 +135,6 @@ pub enum Command {
     ToggleZenMode,
     TrimTrailingWhitespace,
     RemoveEmptyLines,
-    SortLinesDescending,
     ReverseLines,
     JoinLines,
     UppercaseSelection,
@@ -149,9 +148,6 @@ pub enum Command {
     TogglePinTab,
     JumpBack,
     JumpForward,
-    CopyFilePath,
-    CopyRelativePath,
-    CopyFileName,
     DocumentStatistics,
     FormatSelection,
     RestartLanguageServers,
@@ -173,7 +169,6 @@ pub enum Command {
     DecrementNumber,
     TransposeCharacters,
     DuplicateSelection,
-    SortLinesByLength,
     CollapseBlankLines,
     EnsureFinalNewline,
     HighlightAllOccurrences,
@@ -191,11 +186,8 @@ pub enum Command {
     DeleteToLineStart,
     DeleteToLineEnd,
     TransposeLines,
-    WrapSelectionInQuotes,
     FormatJsonSelection,
     MinifyJsonSelection,
-    Base64EncodeSelection,
-    Base64DecodeSelection,
     ToggleFormatOnSave,
     CopyGitCommitHash,
     SendSelectionToAgent,
@@ -207,21 +199,13 @@ pub enum Command {
     PrevChange,
     SelectParagraph,
     SelectInsideBrackets,
-    UrlEncodeSelection,
-    UrlDecodeSelection,
-    WrapSelectionInParentheses,
-    WrapSelectionInBrackets,
     CopyGitRemoteUrl,
     SendDiagnosticsToAgent,
     ToggleDiagnosticsGutter,
     InsertTimestamp,
     InsertUuid,
     // Ultra-modern round 5 UE-81..UE-100.
-    WrapSelectionInBackticks,
-    WrapSelectionInBraces,
-    WrapSelectionInSingleQuotes,
     SortLinesNatural,
-    AlignLinesOnEquals,
     CopyDiagnostics,
     ToggleDiagnosticsUnderline,
     ToggleSemanticTokens,
@@ -231,117 +215,25 @@ pub enum Command {
     CopyCurrentLine,
     CutCurrentLine,
     SelectWord,
-    HexEncodeSelection,
-    HexDecodeSelection,
-    ReverseSelection,
-    ShuffleLines,
-    InsertDate,
     ToggleHover,
     // Ultra-modern round 6 UE-101..UE-120.
-    AlignLinesOnColon,
-    CopyLineReference,
     ToggleCompletionAutoTrigger,
     ToggleDiagnostics,
     ToggleCompletionSnippets,
     ToggleGhostCompletions,
-    SortLinesByLengthDescending,
-    AlignLinesOnComma,
-    SortLinesUnique,
-    CollapseWhitespaceLines,
-    InsertUtcTime,
-    BinaryEncodeSelection,
-    BinaryDecodeSelection,
-    Rot13Selection,
-    SentenceCaseSelection,
-    ConstantCaseSelection,
-    CopyDirectoryPath,
-    CopyFileStem,
-    CountSelection,
     SelectInsideQuotes,
     // Ultra-modern round 7 UE-121..UE-140.
-    AlignLinesOnPipe,
-    CopySelectionAsMarkdownCodeBlock,
-    InsertFileName,
-    InsertRelativePath,
-    SlugifySelection,
-    HtmlEscapeSelection,
-    HtmlUnescapeSelection,
     ToggleIntellisense,
     ToggleCargoCompletion,
-    SortLinesCaseSensitive,
-    TrainCaseSelection,
-    DotCaseSelection,
-    PathCaseSelection,
-    AlternatingCaseSelection,
-    TrimLines,
-    SplitLinesOnComma,
     ToggleBoolean,
-    NumberLines,
-    QuoteLinesMarkdown,
-    CopySelectionAsQuotedString,
     // Ultra-modern round 8 UE-141..UE-160.
-    AlignLinesOnSemicolon,
-    CopySelectionAsJsonString,
-    CopySelectionAsHtmlBlockquote,
-    InsertAbsolutePath,
-    InsertFileStem,
-    StripHtmlTagsSelection,
-    SortWordsSelection,
-    ReverseWordsSelection,
-    DedupeWordsSelection,
     ToggleRustProcMacro,
     ToggleRustAutoImport,
     ToggleRustPostfix,
-    WrapSelectionInAngleBrackets,
-    MarkdownListLines,
-    SortLinesByLastWord,
-    SplitLinesOnSemicolon,
-    UnicodeEscapeSelection,
-    UnicodeUnescapeSelection,
-    RemoveLineNumbers,
-    InsertLineReference,
     // Ultra-modern round 9 UE-161..UE-180.
-    SortLinesByWordCount,
-    CopySelectionAsSqlString,
-    CopySelectionAsShellQuoted,
-    InsertDirectoryPath,
     ToggleRustAllFeatures,
     CycleRustCheck,
-    WrapSelectionInBlockComment,
-    MarkdownCheckboxLines,
-    ExtractUrlsSelection,
-    ExtractEmailsSelection,
-    SortLinesByColumn,
-    CopySelectionAsCsvRow,
-    CenterLines,
-    HardWrapLines80,
-    UnwrapParagraphs,
-    SortLinesByNumericValue,
-    CapitalizeLines,
-    ToggleTrailingSemicolonLines,
-    WrapSelectionInStrikethrough,
-    WrapSelectionInBold,
     // Ultra-modern round 10 UE-181..UE-200.
-    CopySelectionAsTomlString,
-    CopySelectionAsYamlString,
-    InsertFileExtension,
-    WrapSelectionInHtmlComment,
-    RenumberOrderedList,
-    SortLinesByIndentDepth,
-    ExtractHexColorsSelection,
-    ExtractIpAddressesSelection,
-    WrapSelectionInItalic,
-    WrapSelectionInUnderline,
-    CopyFileExtension,
-    ToggleTrailingCommaLines,
-    CycleMarkdownHeadingLines,
-    ExtractNumbersSelection,
-    RegexEscapeSelection,
-    RegexUnescapeSelection,
-    SortLinesByExtension,
-    InsertUnixTimestamp,
-    LowercaseLines,
-    UppercaseLines,
     // Ultra-modern round 11 UE-201..UE-220: AI features invented on
     // the fly in menus (see core::ai_menu).
     OpenAiMenu,
@@ -363,26 +255,6 @@ pub enum Command {
     UnfoldAll,
     ToggleStickyScroll,
     // Ultra-modern round 13 UE-241..UE-260.
-    CopySelectionAsPythonString,
-    CopySelectionAsRustRawString,
-    WrapSelectionInWikilink,
-    ExtractUuidsSelection,
-    ExtractSemverVersionsSelection,
-    SortLinesByFirstWordLength,
-    InsertParentDirectoryName,
-    ToggleTrailingColonLines,
-    WrapSelectionInMustache,
-    ExtractFilePathsSelection,
-    CopySelectionAsCString,
-    CopySelectionAsGoRawString,
-    WrapSelectionInHighlight,
-    ToggleTrailingPeriodLines,
-    ExtractHashtagsSelection,
-    ExtractMentionsSelection,
-    CopyParentDirectoryName,
-    SortLinesByLastWordLength,
-    WrapSelectionInSuperscript,
-    WrapSelectionInSubscript,
     // Ultra-modern round 14 UE-261..UE-280: flagship subsystems
     // (SCM, macros, keybindings, workspace index, tests, debug, splits).
     ScmStatus,
@@ -479,6 +351,23 @@ pub enum Command {
     SplitLayoutSave,
     SplitLayoutRestore,
     SplitFocusPrev,
+    // UE round 16.
+    TransformSelection,
+    NotebookCells,
+    NotebookExport,
+    CoverageReport,
+    CoverageUncovered,
+    ExtensionsList,
+    ExtensionCommands,
+    RemoteHosts,
+    RemoteConnect,
+    CollabPanel,
+    CollabAddComment,
+    HttpEnvironments,
+    HttpHistory,
+    HttpAssertions,
+    DebugWatch,
+    DebugConsole,
 }
 
 pub struct CommandInfo {
@@ -612,7 +501,6 @@ cmds! {
     ToggleZenMode, "View: Toggle Zen Mode", "Ctrl+K Z";
     TrimTrailingWhitespace, "Edit: Trim Trailing Whitespace", "";
     RemoveEmptyLines, "Edit: Remove Empty Lines", "";
-    SortLinesDescending, "Edit: Sort Lines Descending", "";
     ReverseLines, "Edit: Reverse Lines", "";
     JoinLines, "Edit: Join Lines", "";
     UppercaseSelection, "Edit: Transform to Uppercase", "";
@@ -626,9 +514,6 @@ cmds! {
     TogglePinTab, "File: Pin / Unpin Editor", "";
     JumpBack, "Go: Jump Back", "Alt+Left";
     JumpForward, "Go: Jump Forward", "Alt+Right";
-    CopyFilePath, "File: Copy Absolute Path", "";
-    CopyRelativePath, "File: Copy Relative Path", "";
-    CopyFileName, "File: Copy File Name", "";
     DocumentStatistics, "View: Document Statistics", "";
     FormatSelection, "IntelliSense: Format Selection", "Ctrl+K Ctrl+F";
     RestartLanguageServers, "IntelliSense: Restart Language Servers", "";
@@ -649,7 +534,6 @@ cmds! {
     DecrementNumber, "Edit: Decrement Number at Cursor", "Ctrl+Alt+-";
     TransposeCharacters, "Edit: Transpose Characters", "";
     DuplicateSelection, "Edit: Duplicate Selection", "";
-    SortLinesByLength, "Edit: Sort Lines by Length", "";
     CollapseBlankLines, "Edit: Collapse Consecutive Blank Lines", "";
     EnsureFinalNewline, "Edit: Ensure Final Newline", "";
     HighlightAllOccurrences, "Edit: Highlight All Occurrences of Word", "";
@@ -666,11 +550,8 @@ cmds! {
     DeleteToLineStart, "Edit: Delete to Line Start", "";
     DeleteToLineEnd, "Edit: Delete to Line End", "";
     TransposeLines, "Edit: Transpose Lines", "";
-    WrapSelectionInQuotes, "Edit: Wrap / Unwrap Selection in Quotes", "";
     FormatJsonSelection, "Edit: Format JSON Selection", "";
     MinifyJsonSelection, "Edit: Minify JSON Selection", "";
-    Base64EncodeSelection, "Edit: Base64 Encode Selection", "";
-    Base64DecodeSelection, "Edit: Base64 Decode Selection", "";
     ToggleFormatOnSave, "IntelliSense: Toggle Format on Save", "";
     CopyGitCommitHash, "File: Copy Git Commit Hash", "";
     SendSelectionToAgent, "Agent: Send Selection to Agent Input", "";
@@ -680,20 +561,12 @@ cmds! {
     PrevChange, "Go: Previous Change", "";
     SelectParagraph, "Selection: Select Paragraph", "";
     SelectInsideBrackets, "Selection: Select Inside Brackets", "";
-    UrlEncodeSelection, "Edit: URL Encode Selection", "";
-    UrlDecodeSelection, "Edit: URL Decode Selection", "";
-    WrapSelectionInParentheses, "Edit: Wrap / Unwrap Selection in Parentheses", "";
-    WrapSelectionInBrackets, "Edit: Wrap / Unwrap Selection in Brackets", "";
     CopyGitRemoteUrl, "File: Copy Git Remote URL", "";
     SendDiagnosticsToAgent, "Agent: Send File Diagnostics to Agent Input", "";
     ToggleDiagnosticsGutter, "IntelliSense: Toggle Diagnostics Gutter", "";
     InsertTimestamp, "Edit: Insert UTC Timestamp", "";
     InsertUuid, "Edit: Insert UUID", "";
-    WrapSelectionInBackticks, "Edit: Wrap / Unwrap Selection in Backticks", "";
-    WrapSelectionInBraces, "Edit: Wrap / Unwrap Selection in Braces", "";
-    WrapSelectionInSingleQuotes, "Edit: Wrap / Unwrap Selection in Single Quotes", "";
     SortLinesNatural, "Edit: Sort Lines (Natural / Numeric)", "";
-    AlignLinesOnEquals, "Edit: Align Lines on =", "";
     CopyDiagnostics, "IntelliSense: Copy File Diagnostics", "";
     ToggleDiagnosticsUnderline, "IntelliSense: Toggle Diagnostics Underline", "";
     ToggleSemanticTokens, "IntelliSense: Toggle Semantic Tokens", "";
@@ -703,112 +576,20 @@ cmds! {
     CopyCurrentLine, "Edit: Copy Current Line", "";
     CutCurrentLine, "Edit: Cut Current Line", "";
     SelectWord, "Selection: Select Word Under Cursor", "";
-    HexEncodeSelection, "Edit: Hex Encode Selection", "";
-    HexDecodeSelection, "Edit: Hex Decode Selection", "";
-    ReverseSelection, "Edit: Reverse Selection", "";
-    ShuffleLines, "Edit: Shuffle Lines", "";
-    InsertDate, "Edit: Insert UTC Date", "";
     ToggleHover, "IntelliSense: Toggle Hover", "";
-    AlignLinesOnColon, "Edit: Align Lines on :", "";
-    CopyLineReference, "File: Copy Line Reference (path:line:col)", "";
     ToggleCompletionAutoTrigger, "IntelliSense: Toggle Completion Auto-Trigger", "";
     ToggleDiagnostics, "IntelliSense: Toggle Diagnostics", "";
     ToggleCompletionSnippets, "IntelliSense: Toggle Completion Snippets", "";
     ToggleGhostCompletions, "AI: Toggle Ghost Completions", "";
-    SortLinesByLengthDescending, "Edit: Sort Lines by Length Descending", "";
-    AlignLinesOnComma, "Edit: Align Lines on ,", "";
-    SortLinesUnique, "Edit: Sort Lines (Unique)", "";
-    CollapseWhitespaceLines, "Edit: Collapse Whitespace in Lines", "";
-    InsertUtcTime, "Edit: Insert UTC Time", "";
-    BinaryEncodeSelection, "Edit: Binary Encode Selection", "";
-    BinaryDecodeSelection, "Edit: Binary Decode Selection", "";
-    Rot13Selection, "Edit: ROT13 Selection", "";
-    SentenceCaseSelection, "Edit: Transform to Sentence case", "";
-    ConstantCaseSelection, "Edit: Transform to CONSTANT_CASE", "";
-    CopyDirectoryPath, "File: Copy Directory Path", "";
-    CopyFileStem, "File: Copy File Name Without Extension", "";
-    CountSelection, "Selection: Count Selection", "";
     SelectInsideQuotes, "Selection: Select Inside Quotes", "";
-    AlignLinesOnPipe, "Edit: Align Lines on |", "";
-    CopySelectionAsMarkdownCodeBlock, "Edit: Copy Selection as Markdown Code Block", "";
-    InsertFileName, "Edit: Insert File Name at Caret", "";
-    InsertRelativePath, "Edit: Insert Relative Path at Caret", "";
-    SlugifySelection, "Edit: Slugify Selection", "";
-    HtmlEscapeSelection, "Edit: HTML Escape Selection", "";
-    HtmlUnescapeSelection, "Edit: HTML Unescape Selection", "";
     ToggleIntellisense, "IntelliSense: Toggle IntelliSense (Master Switch)", "";
     ToggleCargoCompletion, "IntelliSense: Toggle Cargo Completion", "";
-    SortLinesCaseSensitive, "Edit: Sort Lines (Case-Sensitive)", "";
-    TrainCaseSelection, "Edit: Transform to Train-Case", "";
-    DotCaseSelection, "Edit: Transform to dot.case", "";
-    PathCaseSelection, "Edit: Transform to path/case", "";
-    AlternatingCaseSelection, "Edit: Transform to aLtErNaTiNg CaSe", "";
-    TrimLines, "Edit: Trim Lines (Both Ends)", "";
-    SplitLinesOnComma, "Edit: Split Lines on Commas", "";
     ToggleBoolean, "Edit: Toggle Boolean (true/false)", "";
-    NumberLines, "Edit: Number Lines", "";
-    QuoteLinesMarkdown, "Edit: Quote / Unquote Lines (Markdown)", "";
-    CopySelectionAsQuotedString, "Edit: Copy Selection as Quoted String", "";
-    AlignLinesOnSemicolon, "Edit: Align Lines on ;", "";
-    CopySelectionAsJsonString, "Edit: Copy Selection as JSON String", "";
-    CopySelectionAsHtmlBlockquote, "Edit: Copy Selection as HTML Blockquote", "";
-    InsertAbsolutePath, "Edit: Insert Absolute Path at Caret", "";
-    InsertFileStem, "Edit: Insert File Stem at Caret", "";
-    StripHtmlTagsSelection, "Edit: Strip HTML Tags from Selection", "";
-    SortWordsSelection, "Edit: Sort Words in Selection", "";
-    ReverseWordsSelection, "Edit: Reverse Words in Selection", "";
-    DedupeWordsSelection, "Edit: Dedupe Words in Selection", "";
     ToggleRustProcMacro, "IntelliSense: Toggle rust-analyzer Proc Macros", "";
     ToggleRustAutoImport, "IntelliSense: Toggle rust-analyzer Auto-Import", "";
     ToggleRustPostfix, "IntelliSense: Toggle rust-analyzer Postfix Completion", "";
-    WrapSelectionInAngleBrackets, "Edit: Wrap / Unwrap Selection in Angle Brackets", "";
-    MarkdownListLines, "Edit: Toggle Markdown List (- ) on Lines", "";
-    SortLinesByLastWord, "Edit: Sort Lines by Last Word", "";
-    SplitLinesOnSemicolon, "Edit: Split Lines on Semicolons", "";
-    UnicodeEscapeSelection, "Edit: Unicode Escape Selection", "";
-    UnicodeUnescapeSelection, "Edit: Unicode Unescape Selection", "";
-    RemoveLineNumbers, "Edit: Remove Line Numbers", "";
-    InsertLineReference, "Edit: Insert Line Reference (path:line:col) at Caret", "";
-    SortLinesByWordCount, "Edit: Sort Lines by Word Count", "";
-    CopySelectionAsSqlString, "Edit: Copy Selection as SQL String", "";
-    CopySelectionAsShellQuoted, "Edit: Copy Selection as Shell-Quoted", "";
-    InsertDirectoryPath, "Edit: Insert Directory Path at Caret", "";
     ToggleRustAllFeatures, "IntelliSense: Toggle rust-analyzer All Features", "";
     CycleRustCheck, "IntelliSense: Cycle rust-analyzer Check (clippy/check/none)", "";
-    WrapSelectionInBlockComment, "Edit: Wrap / Unwrap Selection in Block Comment /* */", "";
-    MarkdownCheckboxLines, "Edit: Toggle Markdown Checkbox (- [ ]) on Lines", "";
-    ExtractUrlsSelection, "Edit: Extract URLs from Selection", "";
-    ExtractEmailsSelection, "Edit: Extract Email Addresses from Selection", "";
-    SortLinesByColumn, "Edit: Sort Lines by Caret Column", "";
-    CopySelectionAsCsvRow, "Edit: Copy Selection as CSV Row", "";
-    CenterLines, "Edit: Center Lines (Pad to Widest)", "";
-    HardWrapLines80, "Edit: Hard Wrap Lines at 80 Columns", "";
-    UnwrapParagraphs, "Edit: Unwrap Paragraphs (Join Wrapped Lines)", "";
-    SortLinesByNumericValue, "Edit: Sort Lines by First Number", "";
-    CapitalizeLines, "Edit: Capitalize First Letter of Lines", "";
-    ToggleTrailingSemicolonLines, "Edit: Toggle Trailing Semicolon on Lines", "";
-    WrapSelectionInStrikethrough, "Edit: Wrap / Unwrap Selection in Strikethrough ~~", "";
-    WrapSelectionInBold, "Edit: Wrap / Unwrap Selection in Bold **", "";
-    CopySelectionAsTomlString, "Edit: Copy Selection as TOML String", "";
-    CopySelectionAsYamlString, "Edit: Copy Selection as YAML String", "";
-    InsertFileExtension, "Edit: Insert File Extension at Caret", "";
-    WrapSelectionInHtmlComment, "Edit: Wrap / Unwrap Selection in HTML Comment", "";
-    RenumberOrderedList, "Edit: Renumber Ordered List", "";
-    SortLinesByIndentDepth, "Edit: Sort Lines by Indent Depth", "";
-    ExtractHexColorsSelection, "Edit: Extract Hex Colours from Selection", "";
-    ExtractIpAddressesSelection, "Edit: Extract IP Addresses from Selection", "";
-    WrapSelectionInItalic, "Edit: Wrap / Unwrap Selection in Italic *", "";
-    WrapSelectionInUnderline, "Edit: Wrap / Unwrap Selection in Underline <u>", "";
-    CopyFileExtension, "Edit: Copy File Extension", "";
-    ToggleTrailingCommaLines, "Edit: Toggle Trailing Comma on Lines", "";
-    CycleMarkdownHeadingLines, "Edit: Cycle Markdown Heading Level on Lines", "";
-    ExtractNumbersSelection, "Edit: Extract Numbers from Selection", "";
-    RegexEscapeSelection, "Edit: Regex Escape Selection", "";
-    RegexUnescapeSelection, "Edit: Regex Unescape Selection", "";
-    SortLinesByExtension, "Edit: Sort Lines by File Extension", "";
-    InsertUnixTimestamp, "Edit: Insert Unix Timestamp at Caret", "";
-    LowercaseLines, "Edit: Lowercase Lines", "";
-    UppercaseLines, "Edit: Uppercase Lines", "";
     OpenAiMenu, "AI: Invented Actions for This Context...", "Ctrl+Alt+A";
     ToggleAiMenus, "AI: Toggle Invented AI Menu Entries", "";
     CycleAiMenuCap, "AI: Cycle Invented AI Menu Entry Cap", "";
@@ -825,26 +606,6 @@ cmds! {
     FoldAll, "View: Fold All", "";
     UnfoldAll, "View: Unfold All", "";
     ToggleStickyScroll, "View: Toggle Sticky Scroll", "";
-    CopySelectionAsPythonString, "Edit: Copy Selection as Python String", "";
-    CopySelectionAsRustRawString, "Edit: Copy Selection as Rust Raw String", "";
-    WrapSelectionInWikilink, "Edit: Wrap / Unwrap Selection in Wikilink [[ ]]", "";
-    ExtractUuidsSelection, "Edit: Extract UUIDs from Selection", "";
-    ExtractSemverVersionsSelection, "Edit: Extract Semver Versions from Selection", "";
-    SortLinesByFirstWordLength, "Edit: Sort Lines by First-Word Length", "";
-    InsertParentDirectoryName, "Edit: Insert Parent Directory Name at Caret", "";
-    ToggleTrailingColonLines, "Edit: Toggle Trailing Colon on Lines", "";
-    WrapSelectionInMustache, "Edit: Wrap / Unwrap Selection in Mustache {{ }}", "";
-    ExtractFilePathsSelection, "Edit: Extract File Paths from Selection", "";
-    CopySelectionAsCString, "Edit: Copy Selection as C String", "";
-    CopySelectionAsGoRawString, "Edit: Copy Selection as Go Raw String", "";
-    WrapSelectionInHighlight, "Edit: Wrap / Unwrap Selection in Highlight ==", "";
-    ToggleTrailingPeriodLines, "Edit: Toggle Trailing Period on Lines", "";
-    ExtractHashtagsSelection, "Edit: Extract Hashtags from Selection", "";
-    ExtractMentionsSelection, "Edit: Extract @Mentions from Selection", "";
-    CopyParentDirectoryName, "Edit: Copy Parent Directory Name", "";
-    SortLinesByLastWordLength, "Edit: Sort Lines by Last-Word Length", "";
-    WrapSelectionInSuperscript, "Edit: Wrap / Unwrap Selection in Superscript <sup>", "";
-    WrapSelectionInSubscript, "Edit: Wrap / Unwrap Selection in Subscript <sub>", "";
     ScmStatus, "Source Control: Status...", "";
     ScmStageCurrentFile, "Source Control: Stage Current File", "";
     ScmStageAll, "Source Control: Stage All Changes", "";
@@ -938,6 +699,22 @@ cmds! {
     SplitLayoutSave, "View: Save Split Layout", "";
     SplitLayoutRestore, "View: Restore Split Layout", "";
     SplitFocusPrev, "View: Focus Previous Editor Group", "";
+    TransformSelection, "Edit: Transform Selection...", "";
+    NotebookCells, "Notebook: Cells...", "";
+    NotebookExport, "Notebook: Export as Script / Markdown...", "";
+    CoverageReport, "Test: Coverage Report...", "";
+    CoverageUncovered, "Test: Uncovered Lines in Current File...", "";
+    ExtensionsList, "Extensions: Installed Extensions...", "";
+    ExtensionCommands, "Extensions: Contributed Commands...", "";
+    RemoteHosts, "Remote: SSH Hosts...", "";
+    RemoteConnect, "Remote: Connect via SSH...", "";
+    CollabPanel, "Collaboration: Presence and Comment Threads...", "";
+    CollabAddComment, "Collaboration: Comment on Selection...", "";
+    HttpEnvironments, "API: HTTP Environments...", "";
+    HttpHistory, "API: HTTP Response History...", "";
+    HttpAssertions, "API: Assertions on Last HTTP Response...", "";
+    DebugWatch, "Debug: Watch Expressions...", "";
+    DebugConsole, "Debug: Console and REPL...", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

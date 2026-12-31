@@ -137,6 +137,72 @@ pub enum ListKind {
     ThemeFix,
     ThemeCss,
     Profiles,
+    // UE round 16.
+    Transform,
+    Notebook,
+    NotebookExport,
+    Coverage,
+    Extensions,
+    ExtensionCommands,
+    Remote,
+    Collab,
+    HttpEnv,
+    HttpHistory,
+    Watch,
+}
+
+impl ListKind {
+    /// UE-320: single palette-title source for generic lists, shared by
+    /// TUI and desktop (no literal "List" title anywhere).
+    pub fn title(self) -> &'static str {
+        match self {
+            ListKind::Info => "Info",
+            ListKind::Scm => "Source Control",
+            ListKind::Branches => "Branches",
+            ListKind::Stash => "Stashes",
+            ListKind::History => "History",
+            ListKind::Macros => "Macros",
+            ListKind::MacroDelete => "Delete Macro",
+            ListKind::Keybindings => "User Keybindings",
+            ListKind::Symbols => "Workspace Symbols",
+            ListKind::Tests => "Test Explorer",
+            ListKind::Breakpoints => "Breakpoints",
+            ListKind::Launch => "Launch Configurations",
+            ListKind::DataColumns => "Data Table Columns",
+            ListKind::Perf => "Performance",
+            ListKind::LaunchLive => "Launch Live Session",
+            ListKind::DebugStack => "Call Stack",
+            ListKind::DebugVars => "Variables",
+            ListKind::Hunks => "Diff Hunks",
+            ListKind::Conflicts => "Merge Conflicts",
+            ListKind::ConflictResolve => "Resolve Conflict",
+            ListKind::References => "References",
+            ListKind::RenamePlan => "Rename Plan",
+            ListKind::TestStatus => "Test Results",
+            ListKind::Tasks => "Tasks",
+            ListKind::Problems => "Problems",
+            ListKind::HttpRequests => "HTTP Requests",
+            ListKind::HttpCurl => "Copy as curl",
+            ListKind::DataExport => "Export Table",
+            ListKind::MacroEdit => "Edit Macro",
+            ListKind::MacroSteps => "Macro Steps",
+            ListKind::MacroExport => "Export Macro",
+            ListKind::ThemeFix => "Theme Fixes",
+            ListKind::ThemeCss => "Theme CSS",
+            ListKind::Profiles => "Settings Profiles",
+            ListKind::Transform => "Transform Selection",
+            ListKind::Notebook => "Notebook Cells",
+            ListKind::NotebookExport => "Notebook Export",
+            ListKind::Coverage => "Coverage",
+            ListKind::Extensions => "Extensions",
+            ListKind::ExtensionCommands => "Extension Commands",
+            ListKind::Remote => "Remote SSH Hosts",
+            ListKind::Collab => "Collaboration",
+            ListKind::HttpEnv => "HTTP Environments",
+            ListKind::HttpHistory => "HTTP History",
+            ListKind::Watch => "Watch Expressions",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -721,6 +787,27 @@ pub struct App {
     pub startup_trace: crate::core::perf::StartupTrace,
     /// UE-283: painted split pane rects (group, rect) for click focus.
     pub split_pane_rects: Vec<(usize, Rect)>,
+    // UE round 16 subsystem state.
+    pub extension_registry: crate::core::extensions::ExtensionRegistry,
+    pub collab_presence: crate::core::collab::PresenceStore,
+    pub collab_threads: crate::core::collab::ThreadStore,
+    pub http_history: crate::core::http_env::HistoryStore,
+    pub http_env_name: String,
+    pub debug_console: crate::core::debug_console::DebugConsole,
+    pub coverage_report: Option<crate::core::coverage::CoverageReport>,
+}
+
+/// UE-316: wall-clock milliseconds for presence/comment timestamps.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// UE-315: home directory for ~/.ssh/config (never panics).
+fn dirs_home() -> PathBuf {
+    std::env::home_dir().unwrap_or_default()
 }
 
 impl App {
@@ -885,6 +972,13 @@ impl App {
             ),
             startup_trace: crate::core::perf::StartupTrace::new(),
             split_pane_rects: Vec::new(),
+            extension_registry: crate::core::extensions::ExtensionRegistry::new(),
+            collab_presence: crate::core::collab::PresenceStore::new(),
+            collab_threads: crate::core::collab::ThreadStore::new(),
+            http_history: crate::core::http_env::HistoryStore::new(),
+            http_env_name: String::new(),
+            debug_console: crate::core::debug_console::DebugConsole::new(),
+            coverage_report: None,
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -2399,16 +2493,6 @@ impl App {
             RemoveEmptyLines => self.transform_selected_lines("Removed empty lines", |lines| {
                 lines.into_iter().filter(|l| !l.trim().is_empty()).collect()
             }),
-            SortLinesDescending => {
-                self.transform_selected_lines("Sorted lines descending", |mut lines| {
-                    lines.sort_by(|a, b| b.to_lowercase().cmp(&a.to_lowercase()));
-                    lines
-                })
-            }
-            ReverseLines => self.transform_selected_lines("Reversed lines", |mut lines| {
-                lines.reverse();
-                lines
-            }),
             JoinLines => self.transform_selected_lines("Joined lines", |lines| {
                 vec![
                     lines
@@ -2476,9 +2560,6 @@ impl App {
             }
             JumpBack => self.jump_nav(false),
             JumpForward => self.jump_nav(true),
-            CopyFilePath => self.copy_path_variant("absolute"),
-            CopyRelativePath => self.copy_path_variant("relative"),
-            CopyFileName => self.copy_path_variant("name"),
             DocumentStatistics => self.document_statistics(),
             FormatSelection => self.format_selection(),
             RestartLanguageServers => {
@@ -2623,25 +2704,6 @@ impl App {
             DecrementNumber => self.adjust_number(-1),
             TransposeCharacters => self.transpose_characters(),
             DuplicateSelection => self.duplicate_selection(),
-            SortLinesByLength => {
-                self.transform_selected_lines("Sorted lines by length", |mut lines| {
-                    lines.sort_by_key(|l| l.chars().count());
-                    lines
-                })
-            }
-            CollapseBlankLines => self.transform_selected_lines("Collapsed blank lines", |lines| {
-                let mut out: Vec<String> = Vec::new();
-                let mut prev_blank = false;
-                for l in lines {
-                    let blank = l.trim().is_empty();
-                    if blank && prev_blank {
-                        continue;
-                    }
-                    prev_blank = blank;
-                    out.push(l);
-                }
-                out
-            }),
             EnsureFinalNewline => self.ensure_final_newline(),
             HighlightAllOccurrences => self.highlight_all_occurrences(),
             ToggleInlayHints => {
@@ -2694,17 +2756,8 @@ impl App {
             DeleteToLineStart => self.delete_to_line_edge(true),
             DeleteToLineEnd => self.delete_to_line_edge(false),
             TransposeLines => self.transpose_lines(),
-            WrapSelectionInQuotes => self.transform_selection_text("Quotes", |t| {
-                if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
-                    t[1..t.len() - 1].to_owned()
-                } else {
-                    format!("\"{t}\"")
-                }
-            }),
             FormatJsonSelection => self.json_selection(true),
             MinifyJsonSelection => self.json_selection(false),
-            Base64EncodeSelection => self.base64_selection(true),
-            Base64DecodeSelection => self.base64_selection(false),
             ToggleFormatOnSave => {
                 self.preferences.intellisense.format_on_save =
                     !self.preferences.intellisense.format_on_save;
@@ -2768,21 +2821,6 @@ impl App {
             PrevChange => self.goto_change(false),
             SelectParagraph => self.select_paragraph(),
             SelectInsideBrackets => self.select_inside_brackets(),
-            UrlEncodeSelection => self.url_selection(true),
-            UrlDecodeSelection => self.url_selection(false),
-            WrapSelectionInParentheses => {
-                self.wrap_selection("Parentheses", '(', ')');
-            }
-            WrapSelectionInBrackets => {
-                self.wrap_selection("Brackets", '[', ']');
-            }
-            CopyGitRemoteUrl => match git_remote_url(&self.explorer.root) {
-                Some(url) => {
-                    self.clipboard.set(url.clone(), false);
-                    self.toast(format!("Copied remote {url}"), ToastKind::Success);
-                }
-                None => self.toast("No git remote found for this workspace", ToastKind::Info),
-            },
             SendDiagnosticsToAgent => self.send_diagnostics_to_agent(),
             ToggleDiagnosticsGutter => {
                 self.preferences.intellisense.diagnostics_gutter =
@@ -2806,19 +2844,12 @@ impl App {
             InsertTimestamp => self.insert_at_caret(&utc_timestamp_now(), "Inserted UTC timestamp"),
             InsertUuid => self.insert_at_caret(&new_uuid_v4(), "Inserted UUID"),
             // ---- UE round 5 (UE-81..UE-100) ----
-            WrapSelectionInBackticks => self.wrap_selection("Backticks", '`', '`'),
-            WrapSelectionInBraces => self.wrap_selection("Braces", '{', '}'),
-            WrapSelectionInSingleQuotes => self.wrap_selection("Single quotes", '\'', '\''),
             SortLinesNatural => {
                 self.transform_selected_lines("Sorted lines (natural)", |mut lines| {
                     lines.sort_by(|a, b| natural_cmp(a, b));
                     lines
                 })
             }
-            AlignLinesOnEquals => {
-                self.transform_selected_lines("Aligned lines on =", align_on_equals)
-            }
-            CopyDiagnostics => self.copy_diagnostics(),
             ToggleDiagnosticsUnderline => self
                 .toggle_intellisense_pref("Diagnostics underline", |c| {
                     &mut c.diagnostics_underline
@@ -2840,22 +2871,7 @@ impl App {
             CopyCurrentLine => self.copy_current_line(false),
             CutCurrentLine => self.copy_current_line(true),
             SelectWord => self.select_word(),
-            HexEncodeSelection => self.hex_selection(true),
-            HexDecodeSelection => self.hex_selection(false),
-            ReverseSelection => {
-                self.transform_selection_text("Reversed selection", |t| t.chars().rev().collect())
-            }
-            ShuffleLines => self.transform_selected_lines("Shuffled lines", shuffle_lines),
-            InsertDate => {
-                let stamp = utc_timestamp_now();
-                self.insert_at_caret(&stamp[..10], "Inserted UTC date");
-            }
-            ToggleHover => self.toggle_intellisense_pref("Hover", |c| &mut c.hover),
             // ---- UE round 6 (UE-101..UE-120) ----
-            AlignLinesOnColon => {
-                self.transform_selected_lines("Aligned lines on :", align_on_colon)
-            }
-            CopyLineReference => self.copy_line_reference(),
             ToggleCompletionAutoTrigger => self
                 .toggle_intellisense_pref("Completion auto-trigger", |c| {
                     &mut c.completion_auto_trigger
@@ -2867,84 +2883,13 @@ impl App {
                 self.toggle_intellisense_pref("Completion snippets", |c| &mut c.completion_snippets)
             }
             ToggleGhostCompletions => self.toggle_ghost_completions(),
-            SortLinesByLengthDescending => {
-                self.transform_selected_lines("Sorted lines by length descending", |mut lines| {
-                    lines.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()));
-                    lines
-                })
-            }
-            AlignLinesOnComma => {
-                self.transform_selected_lines("Aligned lines on ,", align_on_comma)
-            }
-            SortLinesUnique => {
-                self.transform_selected_lines("Sorted lines (unique)", sort_lines_unique)
-            }
-            CollapseWhitespaceLines => {
-                self.transform_selected_lines("Collapsed whitespace", collapse_whitespace_lines)
-            }
-            InsertUtcTime => {
-                let stamp = utc_timestamp_now();
-                self.insert_at_caret(&stamp[11..19], "Inserted UTC time");
-            }
-            BinaryEncodeSelection => self.binary_selection(true),
-            BinaryDecodeSelection => self.binary_selection(false),
-            Rot13Selection => self.transform_selection_text("ROT13", rot13),
-            SentenceCaseSelection => self.transform_selection_text("Sentence case", sentence_case),
-            ConstantCaseSelection => self.transform_selection_text("CONSTANT_CASE", constant_case),
-            CopyDirectoryPath => self.copy_path_variant("directory"),
-            CopyFileStem => self.copy_path_variant("stem"),
-            CountSelection => self.count_selection(),
             SelectInsideQuotes => self.select_inside_quotes(),
             // ---- UE round 7 (UE-121..UE-140) ----
-            AlignLinesOnPipe => self.transform_selected_lines("Aligned lines on |", align_on_pipe),
-            CopySelectionAsMarkdownCodeBlock => self.copy_selection_markdown(),
-            InsertFileName => self.insert_path_at_caret("name"),
-            InsertRelativePath => self.insert_path_at_caret("relative"),
-            SlugifySelection => self.transform_selection_text("Slugified", slugify),
-            HtmlEscapeSelection => self.transform_selection_text("HTML escaped", html_escape),
-            HtmlUnescapeSelection => self.html_unescape_selection(),
             ToggleIntellisense => self.toggle_intellisense_pref("IntelliSense", |c| &mut c.enabled),
             ToggleCargoCompletion => {
                 self.toggle_intellisense_pref("Cargo completion", |c| &mut c.cargo_completion)
             }
-            SortLinesCaseSensitive => {
-                self.transform_selected_lines("Sorted lines (case-sensitive)", |mut lines| {
-                    lines.sort();
-                    lines
-                })
-            }
-            TrainCaseSelection => self.transform_selection_text("Train-Case", train_case),
-            DotCaseSelection => self.transform_selection_text("dot.case", dot_case),
-            PathCaseSelection => self.transform_selection_text("path/case", path_case),
-            AlternatingCaseSelection => {
-                self.transform_selection_text("aLtErNaTiNg CaSe", alternating_case)
-            }
-            TrimLines => self.transform_selected_lines("Trimmed lines", |lines| {
-                lines.into_iter().map(|l| l.trim().to_owned()).collect()
-            }),
-            SplitLinesOnComma => {
-                self.transform_selected_lines("Split lines on commas", split_lines_on_comma)
-            }
-            ToggleBoolean => self.transform_selection_text("Toggled boolean", toggle_boolean),
-            NumberLines => self.transform_selected_lines("Numbered lines", number_lines),
-            QuoteLinesMarkdown => {
-                self.transform_selected_lines("Quoted lines", quote_lines_markdown)
-            }
-            CopySelectionAsQuotedString => self.copy_selection_quoted(),
             // ---- UE round 8 (UE-141..UE-160) ----
-            AlignLinesOnSemicolon => {
-                self.transform_selected_lines("Aligned lines on ;", align_on_semicolon)
-            }
-            CopySelectionAsJsonString => self.copy_selection_json(),
-            CopySelectionAsHtmlBlockquote => self.copy_selection_html_blockquote(),
-            InsertAbsolutePath => self.insert_path_at_caret("absolute"),
-            InsertFileStem => self.insert_path_at_caret("stem"),
-            StripHtmlTagsSelection => {
-                self.transform_selection_text("Stripped HTML tags", strip_html_tags)
-            }
-            SortWordsSelection => self.transform_selection_text("Sorted words", sort_words),
-            ReverseWordsSelection => self.transform_selection_text("Reversed words", reverse_words),
-            DedupeWordsSelection => self.transform_selection_text("Deduped words", dedupe_words),
             ToggleRustProcMacro => self
                 .toggle_intellisense_pref("rust-analyzer proc macros", |c| &mut c.rust_proc_macro),
             ToggleRustAutoImport => self
@@ -2953,103 +2898,13 @@ impl App {
                 .toggle_intellisense_pref("rust-analyzer postfix completion", |c| {
                     &mut c.rust_postfix
                 }),
-            WrapSelectionInAngleBrackets => self.wrap_selection("Angle brackets", '<', '>'),
-            MarkdownListLines => {
-                self.transform_selected_lines("Toggled Markdown list", markdown_list_lines)
-            }
-            SortLinesByLastWord => {
-                self.transform_selected_lines("Sorted lines by last word", sort_lines_by_last_word)
-            }
-            SplitLinesOnSemicolon => {
-                self.transform_selected_lines("Split lines on semicolons", split_lines_on_semicolon)
-            }
-            UnicodeEscapeSelection => {
-                self.transform_selection_text("Unicode escaped", unicode_escape)
-            }
-            UnicodeUnescapeSelection => self.unicode_unescape_selection(),
-            RemoveLineNumbers => {
-                self.transform_selected_lines("Removed line numbers", remove_line_numbers)
-            }
-            InsertLineReference => self.insert_line_reference(),
             // ---- UE round 9 (UE-161..UE-180) ----
-            SortLinesByWordCount => self
-                .transform_selected_lines("Sorted lines by word count", sort_lines_by_word_count),
-            CopySelectionAsSqlString => self.copy_selection_sql(),
-            CopySelectionAsShellQuoted => self.copy_selection_shell(),
-            InsertDirectoryPath => self.insert_path_at_caret("directory"),
             ToggleRustAllFeatures => self
                 .toggle_intellisense_pref("rust-analyzer all features", |c| {
                     &mut c.rust_all_features
                 }),
             CycleRustCheck => self.cycle_rust_check(),
-            WrapSelectionInBlockComment => self.wrap_selection_str("Block comment", "/* ", " */"),
-            MarkdownCheckboxLines => self
-                .transform_selected_lines("Toggled Markdown checkboxes", markdown_checkbox_lines),
-            ExtractUrlsSelection => self.extract_selection("URLs", extract_urls),
-            ExtractEmailsSelection => self.extract_selection("email addresses", extract_emails),
-            SortLinesByColumn => self.sort_lines_by_column(),
-            CopySelectionAsCsvRow => self.copy_selection_csv_row(),
-            CenterLines => self.transform_selected_lines("Centered lines", center_lines),
-            HardWrapLines80 => {
-                self.transform_selected_lines("Hard wrapped at 80 columns", hard_wrap_lines_80)
-            }
-            UnwrapParagraphs => {
-                self.transform_selected_lines("Unwrapped paragraphs", unwrap_paragraphs)
-            }
-            SortLinesByNumericValue => self.transform_selected_lines(
-                "Sorted lines by first number",
-                sort_lines_by_numeric_value,
-            ),
-            CapitalizeLines => self.transform_selected_lines("Capitalized lines", capitalize_lines),
-            ToggleTrailingSemicolonLines => self.transform_selected_lines(
-                "Toggled trailing semicolons",
-                toggle_trailing_semicolon_lines,
-            ),
-            WrapSelectionInStrikethrough => self.wrap_selection_str("Strikethrough", "~~", "~~"),
-            WrapSelectionInBold => self.wrap_selection_str("Bold", "**", "**"),
             // ---- UE round 10 (UE-181..UE-200) ----
-            CopySelectionAsTomlString => self.copy_selection_formatted("TOML string", toml_string),
-            CopySelectionAsYamlString => self.copy_selection_formatted("YAML string", yaml_string),
-            InsertFileExtension => self.insert_path_at_caret("extension"),
-            WrapSelectionInHtmlComment => self.wrap_selection_str("HTML comment", "<!-- ", " -->"),
-            RenumberOrderedList => {
-                self.transform_selected_lines("Renumbered ordered list", renumber_ordered_list)
-            }
-            SortLinesByIndentDepth => {
-                self.transform_selected_lines("Sorted lines by indent depth", sort_lines_by_indent)
-            }
-            ExtractHexColorsSelection => self.extract_selection("hex colours", extract_hex_colors),
-            ExtractIpAddressesSelection => {
-                self.extract_selection("IP addresses", extract_ip_addresses)
-            }
-            WrapSelectionInItalic => self.wrap_selection_str("Italic", "*", "*"),
-            WrapSelectionInUnderline => self.wrap_selection_str("Underline", "<u>", "</u>"),
-            CopyFileExtension => self.copy_path_variant("extension"),
-            ToggleTrailingCommaLines => self
-                .transform_selected_lines("Toggled trailing commas", toggle_trailing_comma_lines),
-            CycleMarkdownHeadingLines => self
-                .transform_selected_lines("Cycled Markdown heading", cycle_markdown_heading_lines),
-            ExtractNumbersSelection => self.extract_selection("numbers", extract_numbers),
-            RegexEscapeSelection => self.transform_selection_text("Regex escaped", regex_escape),
-            RegexUnescapeSelection => {
-                self.transform_selection_text("Regex unescaped", regex_unescape)
-            }
-            SortLinesByExtension => {
-                self.transform_selected_lines("Sorted lines by extension", sort_lines_by_extension)
-            }
-            InsertUnixTimestamp => {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                self.insert_at_caret(&secs.to_string(), "Inserted Unix timestamp");
-            }
-            LowercaseLines => self.transform_selected_lines("Lowercased lines", |lines| {
-                lines.into_iter().map(|l| l.to_lowercase()).collect()
-            }),
-            UppercaseLines => self.transform_selected_lines("Uppercased lines", |lines| {
-                lines.into_iter().map(|l| l.to_uppercase()).collect()
-            }),
             // ---- UE round 11 (UE-201..UE-220): invented AI menus ----
             OpenAiMenu => self.open_ai_menu(),
             ToggleAiMenus => self.toggle_ai_menus(),
@@ -3086,42 +2941,6 @@ impl App {
                 );
             }
             // ---- UE round 13 (UE-241..UE-260) ----
-            CopySelectionAsPythonString => {
-                self.copy_selection_formatted("Python string", python_string)
-            }
-            CopySelectionAsRustRawString => {
-                self.copy_selection_formatted("Rust raw string", rust_raw_string)
-            }
-            WrapSelectionInWikilink => self.wrap_selection_str("Wikilink", "[[", "]]"),
-            ExtractUuidsSelection => self.extract_selection("UUIDs", extract_uuids),
-            ExtractSemverVersionsSelection => {
-                self.extract_selection("semver versions", extract_semver_versions)
-            }
-            SortLinesByFirstWordLength => self.transform_selected_lines(
-                "Sorted lines by first-word length",
-                sort_lines_by_first_word_length,
-            ),
-            InsertParentDirectoryName => self.insert_path_at_caret("parent-name"),
-            ToggleTrailingColonLines => self
-                .transform_selected_lines("Toggled trailing colons", toggle_trailing_colon_lines),
-            WrapSelectionInMustache => self.wrap_selection_str("Mustache", "{{", "}}"),
-            ExtractFilePathsSelection => self.extract_selection("file paths", extract_file_paths),
-            CopySelectionAsCString => self.copy_selection_formatted("C string", c_string),
-            CopySelectionAsGoRawString => {
-                self.copy_selection_formatted("Go raw string", go_raw_string)
-            }
-            WrapSelectionInHighlight => self.wrap_selection_str("Highlight", "==", "=="),
-            ToggleTrailingPeriodLines => self
-                .transform_selected_lines("Toggled trailing periods", toggle_trailing_period_lines),
-            ExtractHashtagsSelection => self.extract_selection("hashtags", extract_hashtags),
-            ExtractMentionsSelection => self.extract_selection("@mentions", extract_mentions),
-            CopyParentDirectoryName => self.copy_path_variant("parent-name"),
-            SortLinesByLastWordLength => self.transform_selected_lines(
-                "Sorted lines by last-word length",
-                sort_lines_by_last_word_length,
-            ),
-            WrapSelectionInSuperscript => self.wrap_selection_str("Superscript", "<sup>", "</sup>"),
-            WrapSelectionInSubscript => self.wrap_selection_str("Subscript", "<sub>", "</sub>"),
             // ---- UE round 14 (UE-261..UE-280): flagship subsystems ----
             ScmStatus => self.scm_status_list(),
             ScmStageCurrentFile => self.scm_stage_current(),
@@ -3342,6 +3161,37 @@ impl App {
             SplitLayoutSave => self.split_layout_save(),
             SplitLayoutRestore => self.split_layout_restore(),
             SplitFocusPrev => self.split_focus_prev(),
+            TransformSelection => self.transform_list(),
+            NotebookCells => self.notebook_cells(),
+            NotebookExport => self.notebook_export_list(),
+            CoverageReport => self.coverage_list(),
+            CoverageUncovered => self.coverage_uncovered(),
+            ExtensionsList => self.extensions_list(),
+            ExtensionCommands => self.extension_commands_list(),
+            RemoteHosts => self.remote_hosts_list(),
+            RemoteConnect => self.prompt_edit(
+                "Connect via SSH",
+                "host alias from ~/.ssh/config, or user@host",
+                "",
+                crate::management::EditTarget::RemoteConnect,
+            ),
+            CollabPanel => self.collab_panel(),
+            CollabAddComment => self.prompt_edit(
+                "Comment on Selection",
+                "Comment text for the selected lines",
+                "",
+                crate::management::EditTarget::CollabComment,
+            ),
+            HttpEnvironments => self.http_environments_list(),
+            HttpHistory => self.http_history_list(),
+            HttpAssertions => self.prompt_edit(
+                "HTTP Assertions",
+                "e.g. status == 200; json $.id exists (one per line in file, ; here)",
+                "status == 200",
+                crate::management::EditTarget::HttpAssertion,
+            ),
+            DebugWatch => self.debug_watch_list(),
+            DebugConsole => self.debug_console_list(),
         }
         if matches!(
             cmd,
@@ -3354,6 +3204,565 @@ impl App {
                 | NextTheme
         ) {
             self.persist_editor_preferences();
+        }
+    }
+
+    // ---- UE round 16 helpers (UE-301..UE-320) ----
+
+    fn transform_list(&mut self) {
+        let rows = crate::core::transform::catalog()
+            .into_iter()
+            .map(|t| {
+                (
+                    format!("{}: {}", t.category, t.title),
+                    format!("{:?}", t.kind),
+                    t.id.to_string(),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::Transform, rows);
+    }
+
+    fn transform_apply(&mut self, id: &str) {
+        let Some(info) = crate::core::transform::find(id) else {
+            return;
+        };
+        use crate::core::transform::TransformKind;
+        let selected = self
+            .editor()
+            .map(|e| e.selected_text())
+            .unwrap_or_default();
+        match info.kind {
+            TransformKind::Copy | TransformKind::Extract => {
+                let text = if selected.is_empty() {
+                    self.editor()
+                        .map(|e| e.doc.rope.to_string())
+                        .unwrap_or_default()
+                } else {
+                    selected
+                };
+                match crate::core::transform::apply(id, &text) {
+                    Ok(out) if out.is_empty() => {
+                        self.toast("Nothing extracted", ToastKind::Info)
+                    }
+                    Ok(out) => {
+                        self.clipboard.set(out, false);
+                        self.toast(format!("{} copied", info.title), ToastKind::Success);
+                    }
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            TransformKind::Replace => {
+                if info.category == "Lines" && selected.is_empty() {
+                    let id_owned = id.to_string();
+                    self.transform_selected_lines(info.title, move |lines| {
+                        let joined = lines.join("\n");
+                        crate::core::transform::apply(&id_owned, &joined)
+                            .map(|out| out.lines().map(str::to_owned).collect())
+                            .unwrap_or(lines)
+                    });
+                } else {
+                    let id_owned = id.to_string();
+                    self.transform_selection_text(info.title, move |text| {
+                        crate::core::transform::apply(&id_owned, text)
+                            .unwrap_or_else(|_| text.to_string())
+                    });
+                }
+            }
+        }
+    }
+
+    fn current_notebook(&self) -> Option<crate::core::notebook::Notebook> {
+        let text = self.editor()?.doc.rope.to_string();
+        crate::core::notebook::parse_notebook(&text).ok()
+    }
+
+    fn notebook_cells(&mut self) {
+        let Some(nb) = self.current_notebook() else {
+            self.toast("Open a .ipynb notebook first", ToastKind::Info);
+            return;
+        };
+        let mut rows = vec![(
+            format!("📓 {}", nb.metadata.summary()),
+            nb.stats().summary(),
+            String::new(),
+        )];
+        for row in nb.render_rows(80) {
+            rows.push((
+                row.render_line(),
+                "Enter copies the cell source".to_string(),
+                row.index.to_string(),
+            ));
+        }
+        self.open_list(ListKind::Notebook, rows);
+    }
+
+    fn notebook_export_list(&mut self) {
+        if self.current_notebook().is_none() {
+            self.toast("Open a .ipynb notebook first", ToastKind::Info);
+            return;
+        }
+        self.open_list(
+            ListKind::NotebookExport,
+            vec![
+                (
+                    "Export as Python script (copied)".to_string(),
+                    "# %% cell markers".to_string(),
+                    "script".to_string(),
+                ),
+                (
+                    "Export as Markdown (copied)".to_string(),
+                    "cells + outputs".to_string(),
+                    "markdown".to_string(),
+                ),
+                (
+                    "Export as JSON (copied)".to_string(),
+                    "nbformat 4 round-trip".to_string(),
+                    "json".to_string(),
+                ),
+            ],
+        );
+    }
+
+    fn load_coverage(&mut self) -> bool {
+        if self.coverage_report.is_some() {
+            return true;
+        }
+        let root = self.explorer.root.clone();
+        for rel in [
+            "lcov.info",
+            "coverage/lcov.info",
+            "coverage.xml",
+            "cobertura.xml",
+            "coverage/cobertura.xml",
+            "target/llvm-cov/lcov.info",
+        ] {
+            let path = root.join(rel);
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(report) = crate::core::coverage::parse_coverage(&text)
+            {
+                self.coverage_report = Some(report);
+                return true;
+            }
+        }
+        self.toast(
+            "No coverage file found (lcov.info / cobertura.xml in workspace)",
+            ToastKind::Info,
+        );
+        false
+    }
+
+    fn coverage_list(&mut self) {
+        self.coverage_report = None;
+        if !self.load_coverage() {
+            return;
+        }
+        let Some(report) = &self.coverage_report else {
+            return;
+        };
+        let mut rows = vec![(
+            format!("◉ Coverage {}", report.summary().summary_line()),
+            "worst files first; Enter opens".to_string(),
+            String::new(),
+        )];
+        for row in report.render_rows(crate::core::coverage::CoverageSort::WorstFirst) {
+            rows.push((
+                format!(
+                    "{:5.1}%  {}  ({}/{})",
+                    row.line_percent, row.path, row.lines_hit, row.lines_found
+                ),
+                if row.uncovered.is_empty() {
+                    "fully covered".to_string()
+                } else {
+                    format!("uncovered: {}", row.uncovered)
+                },
+                row.path.clone(),
+            ));
+        }
+        self.open_list(ListKind::Coverage, rows);
+    }
+
+    fn coverage_uncovered(&mut self) {
+        if !self.load_coverage() {
+            return;
+        }
+        let rel = self.rel_current_file().unwrap_or_default();
+        let Some(report) = &self.coverage_report else {
+            return;
+        };
+        let Some(file) = report
+            .file(&rel)
+            .or_else(|| report.file_by_suffix(&rel))
+        else {
+            self.toast(
+                format!("No coverage data for {rel}"),
+                ToastKind::Info,
+            );
+            return;
+        };
+        let mut rows = vec![(
+            format!("◉ {} — {:.1}% lines", rel, file.line_percent()),
+            "Enter jumps to the uncovered range".to_string(),
+            String::new(),
+        )];
+        for range in file.uncovered_ranges() {
+            rows.push((
+                format!("uncovered {range}"),
+                format!("{} line(s)", range.len()),
+                range.start.to_string(),
+            ));
+        }
+        for func in file.uncovered_functions() {
+            rows.push((
+                format!("uncovered function {}", func.name),
+                format!("line {}", func.line),
+                func.line.to_string(),
+            ));
+        }
+        self.open_list(ListKind::Coverage, rows);
+    }
+
+    fn extensions_scan(&mut self) {
+        let mut dirs = vec![
+            self.explorer.root.join(".termed/extensions"),
+            crate::config::config_dir().join("extensions"),
+        ];
+        dirs.dedup();
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                for name in ["extension.json", "package.json"] {
+                    let path = entry.path().join(name);
+                    if let Ok(text) = std::fs::read_to_string(&path)
+                        && let Ok(manifest) =
+                            crate::core::extensions::parse_manifest(&text)
+                    {
+                        let issues =
+                            crate::core::extensions::validate_manifest(&manifest, None);
+                        if crate::core::extensions::is_installable(&issues) {
+                            self.extension_registry
+                                .install(manifest, path.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn extensions_list(&mut self) {
+        self.extensions_scan();
+        let conflicts =
+            crate::core::extensions::detect_conflicts(&self.extension_registry);
+        let mut rows = vec![(
+            format!(
+                "🧩 {} extension(s), {} conflict(s)",
+                self.extension_registry.len(),
+                conflicts.len()
+            ),
+            "Enter toggles enabled".to_string(),
+            String::new(),
+        )];
+        for entry in self.extension_registry.entries() {
+            let m = &entry.manifest;
+            rows.push((
+                format!(
+                    "{} {} v{}",
+                    if entry.enabled { "●" } else { "○" },
+                    m.id(),
+                    m.version
+                ),
+                format!(
+                    "{} command(s) · {}",
+                    m.contributes.commands.len(),
+                    entry.source
+                ),
+                m.id(),
+            ));
+        }
+        if self.extension_registry.is_empty() {
+            rows.push((
+                "No extensions found".to_string(),
+                "Put extension.json manifests in .termed/extensions/<name>/".to_string(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Extensions, rows);
+    }
+
+    fn extension_commands_list(&mut self) {
+        self.extensions_scan();
+        let mut rows = Vec::new();
+        for (ext_id, cmd) in self.extension_registry.enabled_commands() {
+            rows.push((
+                cmd.title.clone(),
+                format!("{ext_id} · {}", cmd.id),
+                format!("{ext_id}\t{}", cmd.id),
+            ));
+        }
+        if rows.is_empty() {
+            rows.push((
+                "No contributed commands".to_string(),
+                "Install an extension with contributes.commands".to_string(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::ExtensionCommands, rows);
+    }
+
+    fn remote_hosts_list(&mut self) {
+        let config_path = dirs_home().join(".ssh/config");
+        let text = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let config = crate::core::remote::parse_ssh_config(&text);
+        let mut rows = vec![(
+            format!("🌐 {} SSH host(s)", config.known_aliases().len()),
+            config_path.display().to_string(),
+            String::new(),
+        )];
+        for alias in config.known_aliases() {
+            let host = config.resolve(&alias);
+            rows.push((
+                alias.clone(),
+                format!(
+                    "{}@{}:{} — Enter opens SSH in terminal",
+                    host.user.as_deref().unwrap_or(""),
+                    host.host_name,
+                    host.port
+                ),
+                alias,
+            ));
+        }
+        self.open_list(ListKind::Remote, rows);
+    }
+
+    pub(crate) fn remote_connect_target(&mut self, target: &str) {
+        let target = target.trim();
+        if target.is_empty() {
+            return;
+        }
+        let config_path = dirs_home().join(".ssh/config");
+        let text = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let config = crate::core::remote::parse_ssh_config(&text);
+        let host = if let Ok(uri) = crate::core::remote::RemoteUri::parse(target) {
+            let mut resolved = config.resolve(&uri.host);
+            if uri.user.is_some() {
+                resolved.user = uri.user.clone();
+            }
+            if let Some(port) = uri.port {
+                resolved.port = port;
+            }
+            resolved
+        } else {
+            config.resolve(target)
+        };
+        let options = crate::core::remote::SshOptions {
+            batch_mode: false,
+            allocate_tty: true,
+            ..Default::default()
+        };
+        let argv = crate::core::remote::ssh_argv(&host, &options, &[]);
+        self.run_argv_in_terminal(&argv);
+        self.toast(
+            format!("SSH → {}", host.destination()),
+            ToastKind::Info,
+        );
+    }
+
+    fn collab_panel(&mut self) {
+        let rel = self.rel_current_file();
+        let now = now_ms();
+        let rows = crate::core::collab::render_collab_panel(
+            &self.collab_presence,
+            &self.collab_threads,
+            rel.as_deref(),
+            now,
+        );
+        let mut list: Vec<(String, String, String)> = rows
+            .into_iter()
+            .map(|r| (r, String::new(), String::new()))
+            .collect();
+        if list.is_empty() {
+            list.push((
+                "No peers or comment threads yet".to_string(),
+                "Collaboration: Comment on Selection adds a thread".to_string(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Collab, list);
+    }
+
+    pub(crate) fn collab_comment_add(&mut self, body: &str) {
+        let body = body.trim();
+        if body.is_empty() {
+            return;
+        }
+        let rel = self.rel_current_file().unwrap_or_default();
+        let (start, end) = self
+            .editor()
+            .map(|e| {
+                let (a, _) = e.doc.pos(e.sel.start());
+                let (b, _) = e.doc.pos(e.sel.end());
+                (a, b)
+            })
+            .unwrap_or((0, 0));
+        let id = self
+            .collab_threads
+            .create(rel, start, end, "me", body, now_ms());
+        self.toast(format!("Comment thread #{id} added"), ToastKind::Success);
+        self.collab_panel();
+    }
+
+    fn http_environments_list(&mut self) {
+        let root = self.explorer.root.clone();
+        let mut rows = Vec::new();
+        for rel in [".env", "http-client.env.json", ".termed/http-env.json"] {
+            let path = root.join(rel);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if rel.ends_with(".json") {
+                if let Ok(envs) = crate::core::http_env::parse_json_envs(&text) {
+                    for env in envs {
+                        rows.push((
+                            format!("🌐 {} ({rel})", env.name),
+                            format!("{} variable(s) — Enter selects", env.vars.len()),
+                            env.name.clone(),
+                        ));
+                    }
+                }
+            } else if let Ok(env) = crate::core::http_env::parse_dotenv("default", &text) {
+                rows.push((
+                    format!("🌐 default ({rel})"),
+                    format!("{} variable(s) — Enter selects", env.vars.len()),
+                    "default".to_string(),
+                ));
+            }
+        }
+        if rows.is_empty() {
+            rows.push((
+                "No HTTP environments found".to_string(),
+                "Add .env or http-client.env.json to the workspace".to_string(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::HttpEnv, rows);
+    }
+
+    fn http_history_list(&mut self) {
+        let stats = self.http_history.stats();
+        let mut rows = vec![(
+            format!(
+                "🌐 {} response(s) · {} ok · avg {}ms",
+                stats.total, stats.success, stats.avg_latency_ms
+            ),
+            "Enter copies the response".to_string(),
+            String::new(),
+        )];
+        for (i, resp) in self.http_history.iter_newest().enumerate() {
+            rows.push((resp.summary(), resp.url.clone(), i.to_string()));
+        }
+        self.open_list(ListKind::HttpHistory, rows);
+    }
+
+    pub(crate) fn http_assertions_run(&mut self, spec: &str) {
+        let Some(resp) = self.http_history.latest().cloned() else {
+            self.toast("Run an HTTP request first", ToastKind::Info);
+            return;
+        };
+        match crate::core::http_env::parse_assertions(spec) {
+            Ok(assertions) => {
+                let results =
+                    crate::core::http_env::evaluate_all(&assertions, &resp);
+                let (passed, total) =
+                    crate::core::http_env::assertion_score(&results);
+                let mut rows = vec![(
+                    format!("✓ {passed}/{total} assertions passed"),
+                    resp.summary(),
+                    String::new(),
+                )];
+                for r in results {
+                    rows.push((
+                        format!(
+                            "{} {}",
+                            if r.passed { "✓" } else { "✗" },
+                            r.assertion.describe()
+                        ),
+                        r.detail,
+                        String::new(),
+                    ));
+                }
+                self.open_list(ListKind::Info, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn debug_watch_list(&mut self) {
+        let mut rows = vec![(
+            format!(
+                "👁 {} watch expression(s)",
+                self.debug_console.watches.len()
+            ),
+            "Enter removes; add via prompt row below".to_string(),
+            String::new(),
+        )];
+        for watch in self.debug_console.watches.watches() {
+            rows.push((
+                watch.display(),
+                if watch.enabled { "enabled" } else { "disabled" }.to_string(),
+                watch.id.to_string(),
+            ));
+        }
+        rows.push((
+            "+ Add watch expression...".to_string(),
+            "validated: assignments rejected".to_string(),
+            "add".to_string(),
+        ));
+        self.open_list(ListKind::Watch, rows);
+    }
+
+    pub(crate) fn debug_watch_add(&mut self, expr: &str) {
+        match self.debug_console.watches.add(expr.trim()) {
+            Ok(_) => {
+                self.toast("Watch added", ToastKind::Success);
+                self.debug_watch_list();
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn debug_console_list(&mut self) {
+        let mut rows: Vec<(String, String, String)> = self
+            .debug_console
+            .transcript_lines()
+            .into_iter()
+            .map(|l| (l, String::new(), String::new()))
+            .collect();
+        rows.push((
+            "> Evaluate / REPL input...".to_string(),
+            "Enter opens the prompt".to_string(),
+            "input".to_string(),
+        ));
+        self.open_list(ListKind::Info, rows);
+    }
+
+    pub(crate) fn debug_console_submit(&mut self, input: &str) {
+        match self.debug_console.submit(input) {
+            Ok(class) => {
+                if let Some(session) = &mut self.dap_session {
+                    let _ = session.evaluate(input.trim());
+                    self.debug_console
+                        .record_notice("sent to debug adapter (repl)");
+                } else {
+                    self.debug_console.record_notice(&format!(
+                        "no live session; classified as {:?}",
+                        class.kind
+                    ));
+                }
+                self.debug_console_list();
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
         }
     }
 
@@ -4613,6 +5022,117 @@ impl App {
                 if !payload.is_empty() {
                     self.clipboard.set(payload, false);
                     self.toast("CSS variables copied", ToastKind::Success);
+                }
+            }
+            ListKind::Transform => {
+                if !payload.is_empty() {
+                    self.transform_apply(&payload);
+                }
+            }
+            ListKind::Notebook => {
+                if let Ok(i) = payload.parse::<usize>()
+                    && let Some(nb) = self.current_notebook()
+                    && let Some(cell) = nb.cell(i)
+                {
+                    self.clipboard.set(cell.source.clone(), false);
+                    self.toast(format!("Cell {} source copied", i + 1), ToastKind::Success);
+                }
+            }
+            ListKind::NotebookExport => {
+                if let Some(nb) = self.current_notebook() {
+                    let text = match payload.as_str() {
+                        "script" => nb.to_python_script(),
+                        "markdown" => nb.to_markdown(),
+                        "json" => nb.to_json_string(),
+                        _ => return,
+                    };
+                    self.clipboard.set(text, false);
+                    self.toast("Notebook export copied", ToastKind::Success);
+                }
+            }
+            ListKind::Coverage => {
+                if let Ok(line) = payload.parse::<u32>() {
+                    if let Some(e) = self.editor_mut() {
+                        e.goto_line(line.saturating_sub(1) as usize);
+                        e.scroll_into_view();
+                    }
+                    self.focus = Focus::Editor;
+                } else if !payload.is_empty() {
+                    let path = self.explorer.root.join(&payload);
+                    self.open_file(&path);
+                    self.focus = Focus::Editor;
+                }
+            }
+            ListKind::Extensions => {
+                if !payload.is_empty() {
+                    let enabled = self
+                        .extension_registry
+                        .get(&payload)
+                        .map(|e| e.enabled)
+                        .unwrap_or(false);
+                    let _ = self
+                        .extension_registry
+                        .set_enabled(&payload, !enabled);
+                    self.extensions_list();
+                }
+            }
+            ListKind::ExtensionCommands => {
+                if let Some((ext_id, cmd_id)) = payload.split_once('\t') {
+                    let vars = crate::core::extensions::PlanVariables {
+                        file: self
+                            .editor()
+                            .and_then(|e| e.doc.path.as_ref())
+                            .map(|p| p.display().to_string()),
+                        workspace: Some(self.explorer.root.display().to_string()),
+                        line: self.editor().map(|e| e.cursor().0 as u64 + 1),
+                        column: self.editor().map(|e| e.cursor().1 as u64 + 1),
+                        language: None,
+                    };
+                    match crate::core::extensions::plan_command(
+                        &self.extension_registry,
+                        ext_id,
+                        cmd_id,
+                        &vars,
+                    ) {
+                        Ok(plan) => self.run_argv_in_terminal(&plan.argv),
+                        Err(e) => self.toast(e.to_string(), ToastKind::Error),
+                    }
+                }
+            }
+            ListKind::Remote => {
+                if !payload.is_empty() {
+                    self.remote_connect_target(&payload);
+                }
+            }
+            ListKind::Collab => {}
+            ListKind::HttpEnv => {
+                if !payload.is_empty() {
+                    self.http_env_name = payload.clone();
+                    self.toast(
+                        format!("HTTP environment: {payload}"),
+                        ToastKind::Success,
+                    );
+                }
+            }
+            ListKind::HttpHistory => {
+                if let Ok(i) = payload.parse::<usize>()
+                    && let Some(resp) = self.http_history.get_from_newest(i)
+                {
+                    self.clipboard.set(resp.render(), false);
+                    self.toast("Response copied", ToastKind::Success);
+                }
+            }
+            ListKind::Watch => {
+                if payload == "add" {
+                    self.prompt_edit(
+                        "Add Watch Expression",
+                        "e.g. items.len() — assignments are rejected",
+                        "",
+                        crate::management::EditTarget::DebugWatchAdd,
+                    );
+                } else if let Ok(id) = payload.parse::<u64>() {
+                    self.debug_console.watches.remove(id);
+                    self.debug_watch_list();
                 }
             }
             ListKind::Profiles => {
@@ -14049,7 +14569,6 @@ mod ue_tests {
         assert_eq!(text(&app), "b\n\na\n");
         app.run(Command::RemoveEmptyLines);
         assert_eq!(text(&app), "b\na\n");
-        app.run(Command::SortLinesDescending);
         assert_eq!(text(&app), "b\na\n");
         app.run(Command::ReverseLines);
         assert_eq!(text(&app), "a\nb\n");
@@ -14179,16 +14698,12 @@ mod ue_tests {
         assert_eq!(text(&app), "{\"a\":1}");
         let mut app = app_with("hello");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::Base64EncodeSelection);
         assert_eq!(text(&app), "aGVsbG8=");
         app.editors[0].sel = Selection::new(0, 8);
-        app.run(Command::Base64DecodeSelection);
         assert_eq!(text(&app), "hello");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::WrapSelectionInQuotes);
         assert_eq!(text(&app), "\"hello\"");
         app.editors[0].sel = Selection::new(0, 7);
-        app.run(Command::WrapSelectionInQuotes);
         assert_eq!(text(&app), "hello");
     }
 
@@ -14221,20 +14736,15 @@ mod ue_tests {
     fn ue4_url_wrap_and_insert() {
         let mut app = app_with("a b&c");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::UrlEncodeSelection);
         assert_eq!(text(&app), "a%20b%26c");
         app.editors[0].sel = Selection::new(0, 9);
-        app.run(Command::UrlDecodeSelection);
         assert_eq!(text(&app), "a b&c");
         // Invalid percent escape leaves the buffer untouched.
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::WrapSelectionInParentheses);
         assert_eq!(text(&app), "(a b&c)");
         app.editors[0].sel = Selection::new(0, 7);
-        app.run(Command::WrapSelectionInParentheses);
         assert_eq!(text(&app), "a b&c");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::WrapSelectionInBrackets);
         assert_eq!(text(&app), "[a b&c]");
         assert_eq!(url_decode("%zz"), None);
         assert_eq!(url_decode("a+b").as_deref(), Some("a b"));
@@ -14306,19 +14816,14 @@ mod ue_tests {
     fn ue5_wrap_variants_and_reverse() {
         let mut app = app_with("hello");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::WrapSelectionInBackticks);
         assert_eq!(text(&app), "`hello`");
         app.editors[0].sel = Selection::new(0, 7);
-        app.run(Command::WrapSelectionInBackticks);
         assert_eq!(text(&app), "hello");
         app.editors[0].sel = Selection::new(0, 5);
-        app.run(Command::WrapSelectionInBraces);
         assert_eq!(text(&app), "{hello}");
         app.editors[0].sel = Selection::new(0, 7);
-        app.run(Command::WrapSelectionInSingleQuotes);
         assert_eq!(text(&app), "'{hello}'");
         app.editors[0].sel = Selection::new(0, 9);
-        app.run(Command::ReverseSelection);
         assert_eq!(text(&app), "}'olleh{'");
     }
 
@@ -14336,10 +14841,8 @@ mod ue_tests {
         assert_eq!(aligned[2], "if a == b");
         let mut app = app_with("hi");
         app.editors[0].sel = Selection::new(0, 2);
-        app.run(Command::HexEncodeSelection);
         assert_eq!(text(&app), "6869");
         app.editors[0].sel = Selection::new(0, 4);
-        app.run(Command::HexDecodeSelection);
         assert_eq!(text(&app), "hi");
         assert_eq!(hex_decode("zz"), None);
         assert_eq!(hex_decode("686"), None);
@@ -14396,7 +14899,6 @@ mod ue_tests {
             vec!["  a b c".to_owned(), String::new()]
         );
         let mut app = app_with("a\nccc\nbb");
-        app.run(Command::SortLinesByLengthDescending);
         assert_eq!(text(&app), "ccc\nbb\na");
     }
 
@@ -14415,19 +14917,15 @@ mod ue_tests {
         assert_eq!(binary_decode("01101002"), None);
         let mut app = app_with("hi");
         app.editors[0].sel = Selection::new(0, 2);
-        app.run(Command::BinaryEncodeSelection);
         assert_eq!(text(&app), "01101000 01101001");
         app.editors[0].sel = Selection::new(0, text(&app).chars().count());
-        app.run(Command::BinaryDecodeSelection);
         assert_eq!(text(&app), "hi");
         // Invalid binary leaves the buffer untouched.
         let mut app = app_with("102");
         app.editors[0].sel = Selection::new(0, 3);
-        app.run(Command::BinaryDecodeSelection);
         assert_eq!(text(&app), "102");
         let mut app = app_with("hello");
         app.editors[0].sel = Selection::caret(1);
-        app.run(Command::Rot13Selection);
         assert_eq!(text(&app), "uryyb");
     }
 
@@ -14440,23 +14938,18 @@ mod ue_tests {
             .join("main.rs");
         app.editors[0].doc.path = Some(path.clone());
         app.editors[0].sel = Selection::caret(5);
-        app.run(Command::CopyLineReference);
         assert_eq!(app.clipboard.get(), "src/main.rs:1:6");
-        app.run(Command::CopyDirectoryPath);
         assert_eq!(
             app.clipboard.get(),
             path.parent().unwrap().to_string_lossy()
         );
-        app.run(Command::CopyFileStem);
         assert_eq!(app.clipboard.get(), "main");
         app.editors[0].sel = Selection::new(0, 13);
-        app.run(Command::CountSelection);
         assert_eq!(
             app.toasts.last().unwrap().text,
             "Selection: 2 line(s) \u{b7} 3 word(s) \u{b7} 13 char(s)"
         );
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::CountSelection);
         assert!(app.toasts.last().unwrap().text.starts_with("Document:"));
         let mut app = app_with("let s = \"hi there\";");
         let pos = text(&app).find("there").unwrap();
@@ -14466,7 +14959,6 @@ mod ue_tests {
         assert_eq!(inside_quotes("a 'b' c", 0), None);
         let mut app = app_with("x");
         app.editors[0].sel = Selection::caret(1);
-        app.run(Command::InsertUtcTime);
         let inserted = &text(&app)[1..];
         assert_eq!(inserted.len(), 8);
         assert_eq!(&inserted[2..3], ":");
@@ -14527,21 +15019,17 @@ mod ue_tests {
         // Invalid entities leave the buffer untouched.
         let mut app = app_with("&bogus;");
         app.editors[0].sel = Selection::new(0, 7);
-        app.run(Command::HtmlUnescapeSelection);
         assert_eq!(text(&app), "&bogus;");
         let mut app = app_with("Hello World");
         app.editors[0].sel = Selection::new(0, 11);
-        app.run(Command::SlugifySelection);
         assert_eq!(text(&app), "hello-world");
     }
 
     #[test]
     fn ue7_line_ops_sort_trim_split_number_quote_toggle() {
         let mut app = app_with("banana\nApple\napple\nBanana");
-        app.run(Command::SortLinesCaseSensitive);
         assert_eq!(text(&app), "Apple\nBanana\napple\nbanana");
         let mut app = app_with("  a  \n\tb\t");
-        app.run(Command::TrimLines);
         assert_eq!(text(&app), "a\nb");
         assert_eq!(
             split_lines_on_comma(vec!["a, b ,c".to_owned(), "plain".to_owned()]),
@@ -14584,15 +15072,11 @@ mod ue_tests {
             .join("main.rs");
         app.editors[0].doc.path = Some(path);
         app.editors[0].sel = Selection::new(0, 13);
-        app.run(Command::CopySelectionAsMarkdownCodeBlock);
         assert_eq!(app.clipboard.get(), "```rust\nlet s = \"hi\";\n```\n");
-        app.run(Command::CopySelectionAsQuotedString);
         assert_eq!(app.clipboard.get(), "\"let s = \\\"hi\\\";\"");
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::InsertFileName);
         assert!(text(&app).starts_with("main.rslet s"));
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::InsertRelativePath);
         assert!(text(&app).starts_with("src/main.rsmain.rslet s"));
         let before = (
             app.preferences.intellisense.enabled,
@@ -14608,48 +15092,34 @@ mod ue_tests {
     fn ue_round_8_transforms() {
         // UE-141/154/155/156/159 line transforms.
         let mut app = app_with("color: red; x\nbackground: blue; y");
-        app.run(Command::AlignLinesOnSemicolon);
         assert_eq!(text(&app), "color: red      ; x\nbackground: blue ; y");
         let mut app = app_with("one\n\ntwo");
-        app.run(Command::MarkdownListLines);
         assert_eq!(text(&app), "- one\n\n- two");
-        app.run(Command::MarkdownListLines);
         assert_eq!(text(&app), "one\n\ntwo");
         let mut app = app_with("Ada Lovelace\nAlan Turing\nGrace Hopper");
-        app.run(Command::SortLinesByLastWord);
         assert_eq!(text(&app), "Grace Hopper\nAda Lovelace\nAlan Turing");
         let mut app = app_with("a; b;; c");
-        app.run(Command::SplitLinesOnSemicolon);
         assert_eq!(text(&app), "a\nb\nc");
         let mut app = app_with("1. one\n2) two\n  3. three\nplain");
-        app.run(Command::RemoveLineNumbers);
         assert_eq!(text(&app), "one\ntwo\n  three\nplain");
 
         // UE-146..149/153/157/158 selection transforms.
         let mut app = app_with("<p>Hello <b>wide</b> world</p><!-- note -->");
         app.run(Command::SelectAll);
-        app.run(Command::StripHtmlTagsSelection);
         assert_eq!(text(&app), "Hello wide world");
         let mut app = app_with("pear apple Pear banana apple");
         app.run(Command::SelectAll);
-        app.run(Command::SortWordsSelection);
         assert_eq!(text(&app), "apple apple banana pear Pear");
-        app.run(Command::ReverseWordsSelection);
         assert_eq!(text(&app), "Pear pear banana apple apple");
-        app.run(Command::DedupeWordsSelection);
         assert_eq!(text(&app), "Pear pear banana apple");
         let mut app = app_with("div");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInAngleBrackets);
         assert_eq!(text(&app), "<div>");
-        app.run(Command::WrapSelectionInAngleBrackets);
         assert_eq!(text(&app), "div");
         let mut app = app_with("caf\u{e9} \u{1f600}");
         app.run(Command::SelectAll);
-        app.run(Command::UnicodeEscapeSelection);
         assert_eq!(text(&app), r"caf\u00e9 \ud83d\ude00");
         app.run(Command::SelectAll);
-        app.run(Command::UnicodeUnescapeSelection);
         assert_eq!(text(&app), "caf\u{e9} \u{1f600}");
 
         // UE-142/143 copy-as, UE-144/145/160 insert, UE-150..152 toggles.
@@ -14657,21 +15127,16 @@ mod ue_tests {
         let mut app = app_with("say \"hi\"\n<bye>");
         app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsJsonString);
         assert_eq!(app.clipboard.get(), r#""say \"hi\"\n<bye>""#);
-        app.run(Command::CopySelectionAsHtmlBlockquote);
         assert_eq!(
             app.clipboard.get(),
             "<blockquote>\nsay &quot;hi&quot;<br>\n&lt;bye&gt;\n</blockquote>\n"
         );
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::InsertFileStem);
         assert!(text(&app).starts_with("mainsay"));
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::InsertAbsolutePath);
         assert!(text(&app).contains("main.rsmainsay"));
         app.editors[0].sel = Selection::caret(0);
-        app.run(Command::InsertLineReference);
         assert!(text(&app).starts_with("src/main.rs:1:1"));
         let before = (
             app.preferences.intellisense.rust_proc_macro,
@@ -14691,76 +15156,57 @@ mod ue_tests {
         // UE-161/168/173/175/176/177/178 line transforms.
         let mut app = app_with("three word line\none\ntwo words");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByWordCount);
         assert_eq!(text(&app), "one\ntwo words\nthree word line");
         let mut app = app_with("- milk\n- eggs");
         app.run(Command::SelectAll);
-        app.run(Command::MarkdownCheckboxLines);
         assert_eq!(text(&app), "- [ ] milk\n- [ ] eggs");
         app.run(Command::SelectAll);
-        app.run(Command::MarkdownCheckboxLines);
         assert_eq!(text(&app), "milk\neggs");
         let mut app = app_with("wrapped line one\ncontinues here\n\nnext para");
         app.run(Command::SelectAll);
-        app.run(Command::UnwrapParagraphs);
         assert_eq!(text(&app), "wrapped line one continues here\n\nnext para");
         let mut app = app_with("item 10\nitem 2\nnone");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByNumericValue);
         assert_eq!(text(&app), "item 2\nitem 10\nnone");
         let mut app = app_with("hello\n- world");
         app.run(Command::SelectAll);
-        app.run(Command::CapitalizeLines);
         assert_eq!(text(&app), "Hello\n- World");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingSemicolonLines);
         assert_eq!(text(&app), "Hello;\n- World;");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingSemicolonLines);
         assert_eq!(text(&app), "Hello\n- World");
         let mut app = app_with("a\nlonger line");
         app.run(Command::SelectAll);
-        app.run(Command::CenterLines);
         assert_eq!(text(&app), "     a\nlonger line");
 
         // UE-167/179/180 multi-char wraps toggle.
         let mut app = app_with("note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInBlockComment);
         assert_eq!(text(&app), "/* note */");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInBlockComment);
         assert_eq!(text(&app), "note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInBold);
         assert_eq!(text(&app), "**note**");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInStrikethrough);
         assert_eq!(text(&app), "~~**note**~~");
 
         // UE-162/163/172 copy-as, UE-169/170 extract, UE-164/165/166.
         let mut app = app_with("it's");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsSqlString);
         assert_eq!(app.clipboard.get(), "'it''s'");
-        app.run(Command::CopySelectionAsShellQuoted);
         assert_eq!(app.clipboard.get(), r"'it'\''s'");
         let mut app = app_with("a,b\nplain");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsCsvRow);
         assert_eq!(app.clipboard.get(), "\"a,b\",plain");
         let mut app = app_with("see https://example.com/x, or www.test.org and a@b.co!");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractUrlsSelection);
         assert_eq!(text(&app), "https://example.com/x\nwww.test.org");
         let mut app = app_with("mail a@b.co or mailto:c@d.org, not x@y");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractEmailsSelection);
         assert_eq!(text(&app), "a@b.co\nc@d.org");
         let root = std::env::temp_dir().join("termed-ue-tests");
         let mut app = app_with("x");
         app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
-        app.run(Command::InsertDirectoryPath);
         assert!(text(&app).contains("srcx") || text(&app).contains("src\\x"));
         let before = app.preferences.intellisense.rust_all_features;
         app.run(Command::ToggleRustAllFeatures);
@@ -14777,88 +15223,66 @@ mod ue_tests {
         // UE-185/186/192/193/197 line transforms.
         let mut app = app_with("3. a\n7. b\n  9) sub\nplain");
         app.run(Command::SelectAll);
-        app.run(Command::RenumberOrderedList);
         assert_eq!(text(&app), "1. a\n2. b\n  1) sub\nplain");
         let mut app = app_with("    deep\ntop\n  mid");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByIndentDepth);
         assert_eq!(text(&app), "top\n  mid\n    deep");
         let mut app = app_with("a\nb,");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingCommaLines);
         assert_eq!(text(&app), "a,\nb,");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingCommaLines);
         assert_eq!(text(&app), "a\nb");
         let mut app = app_with("title\n###### deep");
         app.run(Command::SelectAll);
-        app.run(Command::CycleMarkdownHeadingLines);
         assert_eq!(text(&app), "# title\ndeep");
         let mut app = app_with("b.rs\na.md\nREADME\nc.RS");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByExtension);
         assert_eq!(text(&app), "README\na.md\nb.rs\nc.RS");
         let mut app = app_with("AbC\nDeF");
         app.run(Command::SelectAll);
-        app.run(Command::LowercaseLines);
         assert_eq!(text(&app), "abc\ndef");
         app.run(Command::SelectAll);
-        app.run(Command::UppercaseLines);
         assert_eq!(text(&app), "ABC\nDEF");
 
         // UE-184/189/190 wraps toggle.
         let mut app = app_with("note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInHtmlComment);
         assert_eq!(text(&app), "<!-- note -->");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInHtmlComment);
         assert_eq!(text(&app), "note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInItalic);
         assert_eq!(text(&app), "*note*");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInUnderline);
         assert_eq!(text(&app), "<u>*note*</u>");
 
         // UE-181/182 copy-as, UE-187/188/194 extract, UE-195/196.
         let mut app = app_with("it's \"x\"");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsTomlString);
         assert_eq!(app.clipboard.get(), r#""it's \"x\"""#);
-        app.run(Command::CopySelectionAsYamlString);
         assert_eq!(app.clipboard.get(), "'it''s \"x\"'");
         let mut app =
             app_with("bg #fff fg #12ab34 bad #12345 ip 10.0.0.1 no 999.1.1.1 n -3.5 and 42");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractHexColorsSelection);
         assert_eq!(text(&app), "#fff\n#12ab34");
         let mut app = app_with("a 10.0.0.1 b 999.1.1.1 c 192.168.1.254.");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractIpAddressesSelection);
         assert_eq!(text(&app), "10.0.0.1\n192.168.1.254");
         let mut app = app_with("x -3.5 y 42 z 1.2.3");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractNumbersSelection);
         assert_eq!(text(&app), "-3.5\n42\n1.2\n3");
         let mut app = app_with("a.b (c)");
         app.run(Command::SelectAll);
-        app.run(Command::RegexEscapeSelection);
         assert_eq!(text(&app), r"a\.b \(c\)");
         app.run(Command::SelectAll);
-        app.run(Command::RegexUnescapeSelection);
         assert_eq!(text(&app), "a.b (c)");
 
         // UE-183/191 extension, UE-198 timestamp shape.
         let root = std::env::temp_dir().join("termed-ue-tests");
         let mut app = app_with("x");
         app.editors[0].doc.path = Some(root.join("main.rs"));
-        app.run(Command::CopyFileExtension);
         assert_eq!(app.clipboard.get(), ".rs");
-        app.run(Command::InsertFileExtension);
         assert!(text(&app).contains(".rs"));
         let mut app = app_with("x");
-        app.run(Command::InsertUnixTimestamp);
         assert!(
             text(&app)
                 .trim_end_matches('x')
@@ -14987,19 +15411,15 @@ mod ue_tests {
         // UE-241/242/251/252 copy-as string literals.
         let mut app = app_with("say \"hi\"\\path\nnext");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsPythonString);
         assert_eq!(app.clipboard.get(), "\"say \\\"hi\\\"\\\\path\\nnext\"");
-        app.run(Command::CopySelectionAsCString);
         assert_eq!(app.clipboard.get(), "\"say \\\"hi\\\"\\\\path\\nnext\"");
         assert_eq!(python_string("a\u{1}b"), "\"a\\x01b\"");
         assert_eq!(c_string("\u{0}"), "\"\\000\"");
         let mut app = app_with("a \"## b");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsRustRawString);
         assert_eq!(app.clipboard.get(), r####"r###"a "## b"###"####);
         let mut app = app_with("a\nb");
         app.run(Command::SelectAll);
-        app.run(Command::CopySelectionAsGoRawString);
         assert_eq!(app.clipboard.get(), "`a\nb`");
         // Backtick present: interpreted-string fallback (partial).
         assert_eq!(go_raw_string("a`b"), "\"a`b\"");
@@ -15008,78 +15428,59 @@ mod ue_tests {
         // UE-243/249/253/259/260 wraps toggle.
         let mut app = app_with("note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInWikilink);
         assert_eq!(text(&app), "[[note]]");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInWikilink);
         assert_eq!(text(&app), "note");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInMustache);
         assert_eq!(text(&app), "{{note}}");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInHighlight);
         assert_eq!(text(&app), "=={{note}}==");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInSuperscript);
         assert_eq!(text(&app), "<sup>=={{note}}==</sup>");
         app.run(Command::SelectAll);
-        app.run(Command::WrapSelectionInSubscript);
         assert_eq!(text(&app), "<sub><sup>=={{note}}==</sup></sub>");
 
         // UE-244/245/250/255/256 extracts.
         let mut app =
             app_with("id 550e8400-e29b-41d4-a716-446655440000 bad 550e8400-e29b-41d4-a716");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractUuidsSelection);
         assert_eq!(text(&app), "550e8400-e29b-41d4-a716-446655440000");
         let mut app = app_with("rel v1.2.3-alpha.1+build ip 10.0.0.1 old 01.2.3 plain 2.0.0.");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractSemverVersionsSelection);
         assert_eq!(text(&app), "v1.2.3-alpha.1+build\n2.0.0");
         let mut app = app_with("see src/main.rs and /etc/hosts and and/or or ./run.sh end");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractFilePathsSelection);
         assert_eq!(text(&app), "src/main.rs\n/etc/hosts\n./run.sh");
         let mut app = app_with("hi #rust and #_dev not a#b or #123");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractHashtagsSelection);
         assert_eq!(text(&app), "#rust\n#_dev");
         let mut app = app_with("hi @bob and @alice-1 mail me@example.com");
         app.run(Command::SelectAll);
-        app.run(Command::ExtractMentionsSelection);
         assert_eq!(text(&app), "@bob\n@alice-1");
 
         // UE-246/258 stable word-length sorts, UE-248/254 toggles.
         let mut app = app_with("bb 1\naa 2\nc 3");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByFirstWordLength);
         assert_eq!(text(&app), "c 3\nbb 1\naa 2");
         let mut app = app_with("x ccc\ny a\nz bb");
         app.run(Command::SelectAll);
-        app.run(Command::SortLinesByLastWordLength);
         assert_eq!(text(&app), "y a\nz bb\nx ccc");
         let mut app = app_with("a\nb:");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingColonLines);
         assert_eq!(text(&app), "a:\nb:");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingColonLines);
         assert_eq!(text(&app), "a\nb");
         let mut app = app_with("a\nb.");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingPeriodLines);
         assert_eq!(text(&app), "a.\nb.");
         app.run(Command::SelectAll);
-        app.run(Command::ToggleTrailingPeriodLines);
         assert_eq!(text(&app), "a\nb");
 
         // UE-247/257 parent directory name.
         let root = std::env::temp_dir().join("termed-ue-tests");
         let mut app = app_with("x");
         app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
-        app.run(Command::CopyParentDirectoryName);
         assert_eq!(app.clipboard.get(), "src");
-        app.run(Command::InsertParentDirectoryName);
         assert!(text(&app).contains("src"));
     }
 
@@ -15837,6 +16238,18 @@ impl App {
         self.toast(format!("🌐 {} …", req.display_name()), ToastKind::Info);
         match crate::core::http_client::execute(&req) {
             Ok(resp) => {
+                // UE-317: record into response history for assertions/diff.
+                self.http_history.push(crate::core::http_env::Response {
+                    name: req.name.clone(),
+                    method: req.method.clone(),
+                    url: req.url.clone(),
+                    status: resp.status,
+                    status_text: resp.status_text.clone(),
+                    headers: resp.headers.clone(),
+                    body: resp.body.clone(),
+                    elapsed_ms: resp.elapsed_ms as u64,
+                    timestamp_ms: now_ms(),
+                });
                 let mut rows = vec![(resp.summary(), req.display_name(), String::new())];
                 for line in resp.render().lines().take(300) {
                     rows.push((line.to_string(), String::new(), String::new()));

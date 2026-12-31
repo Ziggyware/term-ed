@@ -101,6 +101,12 @@ pub(crate) enum EditTarget {
     ProfileSave,
     FoldToLevel,
     KeybindingRecord { keys: String },
+    /// UE round 16 prompts.
+    CollabComment,
+    HttpAssertion,
+    DebugWatchAdd,
+    DebugConsoleInput,
+    RemoteConnect,
 }
 
 #[derive(Clone, Copy)]
@@ -2627,7 +2633,12 @@ impl App {
                 | EditTarget::MacroRepeat
                 | EditTarget::ProfileSave
                 | EditTarget::FoldToLevel
-                | EditTarget::KeybindingRecord { .. },
+                | EditTarget::KeybindingRecord { .. }
+                | EditTarget::CollabComment
+                | EditTarget::HttpAssertion
+                | EditTarget::DebugWatchAdd
+                | EditTarget::DebugConsoleInput
+                | EditTarget::RemoteConnect,
             ) => None,
             Some(EditTarget::Ludicrous(_)) => None,
             Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
@@ -2972,6 +2983,31 @@ impl App {
             EditTarget::KeybindingRecord { keys } => {
                 self.management.edit = None;
                 self.keybinding_record_bind(&keys, input);
+                return Ok(());
+            }
+            EditTarget::CollabComment => {
+                self.management.edit = None;
+                self.collab_comment_add(input);
+                return Ok(());
+            }
+            EditTarget::HttpAssertion => {
+                self.management.edit = None;
+                self.http_assertions_run(input);
+                return Ok(());
+            }
+            EditTarget::DebugWatchAdd => {
+                self.management.edit = None;
+                self.debug_watch_add(input);
+                return Ok(());
+            }
+            EditTarget::DebugConsoleInput => {
+                self.management.edit = None;
+                self.debug_console_submit(input);
+                return Ok(());
+            }
+            EditTarget::RemoteConnect => {
+                self.management.edit = None;
+                self.remote_connect_target(input);
                 return Ok(());
             }
             EditTarget::CreateSkill => {

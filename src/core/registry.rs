@@ -178,7 +178,6 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::ToggleZenMode,
     Command::TrimTrailingWhitespace,
     Command::RemoveEmptyLines,
-    Command::SortLinesDescending,
     Command::ReverseLines,
     Command::JoinLines,
     Command::UppercaseSelection,
@@ -192,9 +191,6 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::TogglePinTab,
     Command::JumpBack,
     Command::JumpForward,
-    Command::CopyFilePath,
-    Command::CopyRelativePath,
-    Command::CopyFileName,
     Command::DocumentStatistics,
     Command::FormatSelection,
     Command::RestartLanguageServers,
@@ -215,7 +211,6 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::DecrementNumber,
     Command::TransposeCharacters,
     Command::DuplicateSelection,
-    Command::SortLinesByLength,
     Command::CollapseBlankLines,
     Command::EnsureFinalNewline,
     Command::HighlightAllOccurrences,
@@ -232,11 +227,8 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::DeleteToLineStart,
     Command::DeleteToLineEnd,
     Command::TransposeLines,
-    Command::WrapSelectionInQuotes,
     Command::FormatJsonSelection,
     Command::MinifyJsonSelection,
-    Command::Base64EncodeSelection,
-    Command::Base64DecodeSelection,
     Command::ToggleFormatOnSave,
     Command::CopyGitCommitHash,
     Command::SendSelectionToAgent,
@@ -246,20 +238,12 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::PrevChange,
     Command::SelectParagraph,
     Command::SelectInsideBrackets,
-    Command::UrlEncodeSelection,
-    Command::UrlDecodeSelection,
-    Command::WrapSelectionInParentheses,
-    Command::WrapSelectionInBrackets,
     Command::CopyGitRemoteUrl,
     Command::SendDiagnosticsToAgent,
     Command::ToggleDiagnosticsGutter,
     Command::InsertTimestamp,
     Command::InsertUuid,
-    Command::WrapSelectionInBackticks,
-    Command::WrapSelectionInBraces,
-    Command::WrapSelectionInSingleQuotes,
     Command::SortLinesNatural,
-    Command::AlignLinesOnEquals,
     Command::CopyDiagnostics,
     Command::ToggleDiagnosticsUnderline,
     Command::ToggleSemanticTokens,
@@ -269,112 +253,20 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::CopyCurrentLine,
     Command::CutCurrentLine,
     Command::SelectWord,
-    Command::HexEncodeSelection,
-    Command::HexDecodeSelection,
-    Command::ReverseSelection,
-    Command::ShuffleLines,
-    Command::InsertDate,
     Command::ToggleHover,
-    Command::AlignLinesOnColon,
-    Command::CopyLineReference,
     Command::ToggleCompletionAutoTrigger,
     Command::ToggleDiagnostics,
     Command::ToggleCompletionSnippets,
     Command::ToggleGhostCompletions,
-    Command::SortLinesByLengthDescending,
-    Command::AlignLinesOnComma,
-    Command::SortLinesUnique,
-    Command::CollapseWhitespaceLines,
-    Command::InsertUtcTime,
-    Command::BinaryEncodeSelection,
-    Command::BinaryDecodeSelection,
-    Command::Rot13Selection,
-    Command::SentenceCaseSelection,
-    Command::ConstantCaseSelection,
-    Command::CopyDirectoryPath,
-    Command::CopyFileStem,
-    Command::CountSelection,
     Command::SelectInsideQuotes,
-    Command::AlignLinesOnPipe,
-    Command::CopySelectionAsMarkdownCodeBlock,
-    Command::InsertFileName,
-    Command::InsertRelativePath,
-    Command::SlugifySelection,
-    Command::HtmlEscapeSelection,
-    Command::HtmlUnescapeSelection,
     Command::ToggleIntellisense,
     Command::ToggleCargoCompletion,
-    Command::SortLinesCaseSensitive,
-    Command::TrainCaseSelection,
-    Command::DotCaseSelection,
-    Command::PathCaseSelection,
-    Command::AlternatingCaseSelection,
-    Command::TrimLines,
-    Command::SplitLinesOnComma,
     Command::ToggleBoolean,
-    Command::NumberLines,
-    Command::QuoteLinesMarkdown,
-    Command::CopySelectionAsQuotedString,
-    Command::AlignLinesOnSemicolon,
-    Command::CopySelectionAsJsonString,
-    Command::CopySelectionAsHtmlBlockquote,
-    Command::InsertAbsolutePath,
-    Command::InsertFileStem,
-    Command::StripHtmlTagsSelection,
-    Command::SortWordsSelection,
-    Command::ReverseWordsSelection,
-    Command::DedupeWordsSelection,
     Command::ToggleRustProcMacro,
     Command::ToggleRustAutoImport,
     Command::ToggleRustPostfix,
-    Command::WrapSelectionInAngleBrackets,
-    Command::MarkdownListLines,
-    Command::SortLinesByLastWord,
-    Command::SplitLinesOnSemicolon,
-    Command::UnicodeEscapeSelection,
-    Command::UnicodeUnescapeSelection,
-    Command::RemoveLineNumbers,
-    Command::InsertLineReference,
-    Command::SortLinesByWordCount,
-    Command::CopySelectionAsSqlString,
-    Command::CopySelectionAsShellQuoted,
-    Command::InsertDirectoryPath,
     Command::ToggleRustAllFeatures,
     Command::CycleRustCheck,
-    Command::WrapSelectionInBlockComment,
-    Command::MarkdownCheckboxLines,
-    Command::ExtractUrlsSelection,
-    Command::ExtractEmailsSelection,
-    Command::SortLinesByColumn,
-    Command::CopySelectionAsCsvRow,
-    Command::CenterLines,
-    Command::HardWrapLines80,
-    Command::UnwrapParagraphs,
-    Command::SortLinesByNumericValue,
-    Command::CapitalizeLines,
-    Command::ToggleTrailingSemicolonLines,
-    Command::WrapSelectionInStrikethrough,
-    Command::WrapSelectionInBold,
-    Command::CopySelectionAsTomlString,
-    Command::CopySelectionAsYamlString,
-    Command::InsertFileExtension,
-    Command::WrapSelectionInHtmlComment,
-    Command::RenumberOrderedList,
-    Command::SortLinesByIndentDepth,
-    Command::ExtractHexColorsSelection,
-    Command::ExtractIpAddressesSelection,
-    Command::WrapSelectionInItalic,
-    Command::WrapSelectionInUnderline,
-    Command::CopyFileExtension,
-    Command::ToggleTrailingCommaLines,
-    Command::CycleMarkdownHeadingLines,
-    Command::ExtractNumbersSelection,
-    Command::RegexEscapeSelection,
-    Command::RegexUnescapeSelection,
-    Command::SortLinesByExtension,
-    Command::InsertUnixTimestamp,
-    Command::LowercaseLines,
-    Command::UppercaseLines,
     Command::OpenAiMenu,
     Command::ToggleAiMenus,
     Command::CycleAiMenuCap,
@@ -391,26 +283,6 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::FoldAll,
     Command::UnfoldAll,
     Command::ToggleStickyScroll,
-    Command::CopySelectionAsPythonString,
-    Command::CopySelectionAsRustRawString,
-    Command::WrapSelectionInWikilink,
-    Command::ExtractUuidsSelection,
-    Command::ExtractSemverVersionsSelection,
-    Command::SortLinesByFirstWordLength,
-    Command::InsertParentDirectoryName,
-    Command::ToggleTrailingColonLines,
-    Command::WrapSelectionInMustache,
-    Command::ExtractFilePathsSelection,
-    Command::CopySelectionAsCString,
-    Command::CopySelectionAsGoRawString,
-    Command::WrapSelectionInHighlight,
-    Command::ToggleTrailingPeriodLines,
-    Command::ExtractHashtagsSelection,
-    Command::ExtractMentionsSelection,
-    Command::CopyParentDirectoryName,
-    Command::SortLinesByLastWordLength,
-    Command::WrapSelectionInSuperscript,
-    Command::WrapSelectionInSubscript,
     Command::ScmStatus,
     Command::ScmStageCurrentFile,
     Command::ScmStageAll,
@@ -504,6 +376,22 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::SplitLayoutSave,
     Command::SplitLayoutRestore,
     Command::SplitFocusPrev,
+    Command::TransformSelection,
+    Command::NotebookCells,
+    Command::NotebookExport,
+    Command::CoverageReport,
+    Command::CoverageUncovered,
+    Command::ExtensionsList,
+    Command::ExtensionCommands,
+    Command::RemoteHosts,
+    Command::RemoteConnect,
+    Command::CollabPanel,
+    Command::CollabAddComment,
+    Command::HttpEnvironments,
+    Command::HttpHistory,
+    Command::HttpAssertions,
+    Command::DebugWatch,
+    Command::DebugConsole,
 ];
 
 /// Stable slug id for a command. Exhaustive on purpose: a new variant
@@ -638,7 +526,6 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::ToggleZenMode => "toggle-zen-mode",
         Command::TrimTrailingWhitespace => "trim-trailing-whitespace",
         Command::RemoveEmptyLines => "remove-empty-lines",
-        Command::SortLinesDescending => "sort-lines-descending",
         Command::ReverseLines => "reverse-lines",
         Command::JoinLines => "join-lines",
         Command::UppercaseSelection => "uppercase-selection",
@@ -652,9 +539,6 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::TogglePinTab => "toggle-pin-tab",
         Command::JumpBack => "jump-back",
         Command::JumpForward => "jump-forward",
-        Command::CopyFilePath => "copy-file-path",
-        Command::CopyRelativePath => "copy-relative-path",
-        Command::CopyFileName => "copy-file-name",
         Command::DocumentStatistics => "document-statistics",
         Command::FormatSelection => "format-selection",
         Command::RestartLanguageServers => "restart-language-servers",
@@ -675,7 +559,6 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::DecrementNumber => "decrement-number",
         Command::TransposeCharacters => "transpose-characters",
         Command::DuplicateSelection => "duplicate-selection",
-        Command::SortLinesByLength => "sort-lines-by-length",
         Command::CollapseBlankLines => "collapse-blank-lines",
         Command::EnsureFinalNewline => "ensure-final-newline",
         Command::HighlightAllOccurrences => "highlight-all-occurrences",
@@ -692,11 +575,8 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::DeleteToLineStart => "delete-to-line-start",
         Command::DeleteToLineEnd => "delete-to-line-end",
         Command::TransposeLines => "transpose-lines",
-        Command::WrapSelectionInQuotes => "wrap-selection-in-quotes",
         Command::FormatJsonSelection => "format-json-selection",
         Command::MinifyJsonSelection => "minify-json-selection",
-        Command::Base64EncodeSelection => "base64-encode-selection",
-        Command::Base64DecodeSelection => "base64-decode-selection",
         Command::ToggleFormatOnSave => "toggle-format-on-save",
         Command::CopyGitCommitHash => "copy-git-commit-hash",
         Command::SendSelectionToAgent => "send-selection-to-agent",
@@ -706,20 +586,12 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::PrevChange => "previous-change",
         Command::SelectParagraph => "select-paragraph",
         Command::SelectInsideBrackets => "select-inside-brackets",
-        Command::UrlEncodeSelection => "url-encode-selection",
-        Command::UrlDecodeSelection => "url-decode-selection",
-        Command::WrapSelectionInParentheses => "wrap-selection-in-parentheses",
-        Command::WrapSelectionInBrackets => "wrap-selection-in-brackets",
         Command::CopyGitRemoteUrl => "copy-git-remote-url",
         Command::SendDiagnosticsToAgent => "send-diagnostics-to-agent",
         Command::ToggleDiagnosticsGutter => "toggle-diagnostics-gutter",
         Command::InsertTimestamp => "insert-timestamp",
         Command::InsertUuid => "insert-uuid",
-        Command::WrapSelectionInBackticks => "wrap-selection-in-backticks",
-        Command::WrapSelectionInBraces => "wrap-selection-in-braces",
-        Command::WrapSelectionInSingleQuotes => "wrap-selection-in-single-quotes",
         Command::SortLinesNatural => "sort-lines-natural",
-        Command::AlignLinesOnEquals => "align-lines-on-equals",
         Command::CopyDiagnostics => "copy-diagnostics",
         Command::ToggleDiagnosticsUnderline => "toggle-diagnostics-underline",
         Command::ToggleSemanticTokens => "toggle-semantic-tokens",
@@ -729,112 +601,20 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::CopyCurrentLine => "copy-current-line",
         Command::CutCurrentLine => "cut-current-line",
         Command::SelectWord => "select-word",
-        Command::HexEncodeSelection => "hex-encode-selection",
-        Command::HexDecodeSelection => "hex-decode-selection",
-        Command::ReverseSelection => "reverse-selection",
-        Command::ShuffleLines => "shuffle-lines",
-        Command::InsertDate => "insert-date",
         Command::ToggleHover => "toggle-hover",
-        Command::AlignLinesOnColon => "align-lines-on-colon",
-        Command::CopyLineReference => "copy-line-reference",
         Command::ToggleCompletionAutoTrigger => "toggle-completion-auto-trigger",
         Command::ToggleDiagnostics => "toggle-diagnostics",
         Command::ToggleCompletionSnippets => "toggle-completion-snippets",
         Command::ToggleGhostCompletions => "toggle-ghost-completions",
-        Command::SortLinesByLengthDescending => "sort-lines-by-length-descending",
-        Command::AlignLinesOnComma => "align-lines-on-comma",
-        Command::SortLinesUnique => "sort-lines-unique",
-        Command::CollapseWhitespaceLines => "collapse-whitespace-lines",
-        Command::InsertUtcTime => "insert-utc-time",
-        Command::BinaryEncodeSelection => "binary-encode-selection",
-        Command::BinaryDecodeSelection => "binary-decode-selection",
-        Command::Rot13Selection => "rot13-selection",
-        Command::SentenceCaseSelection => "sentence-case-selection",
-        Command::ConstantCaseSelection => "constant-case-selection",
-        Command::CopyDirectoryPath => "copy-directory-path",
-        Command::CopyFileStem => "copy-file-stem",
-        Command::CountSelection => "count-selection",
         Command::SelectInsideQuotes => "select-inside-quotes",
-        Command::AlignLinesOnPipe => "align-lines-on-pipe",
-        Command::CopySelectionAsMarkdownCodeBlock => "copy-selection-as-markdown-code-block",
-        Command::InsertFileName => "insert-file-name",
-        Command::InsertRelativePath => "insert-relative-path",
-        Command::SlugifySelection => "slugify-selection",
-        Command::HtmlEscapeSelection => "html-escape-selection",
-        Command::HtmlUnescapeSelection => "html-unescape-selection",
         Command::ToggleIntellisense => "toggle-intellisense",
         Command::ToggleCargoCompletion => "toggle-cargo-completion",
-        Command::SortLinesCaseSensitive => "sort-lines-case-sensitive",
-        Command::TrainCaseSelection => "train-case-selection",
-        Command::DotCaseSelection => "dot-case-selection",
-        Command::PathCaseSelection => "path-case-selection",
-        Command::AlternatingCaseSelection => "alternating-case-selection",
-        Command::TrimLines => "trim-lines",
-        Command::SplitLinesOnComma => "split-lines-on-comma",
         Command::ToggleBoolean => "toggle-boolean",
-        Command::NumberLines => "number-lines",
-        Command::QuoteLinesMarkdown => "quote-lines-markdown",
-        Command::CopySelectionAsQuotedString => "copy-selection-as-quoted-string",
-        Command::AlignLinesOnSemicolon => "align-lines-on-semicolon",
-        Command::CopySelectionAsJsonString => "copy-selection-as-json-string",
-        Command::CopySelectionAsHtmlBlockquote => "copy-selection-as-html-blockquote",
-        Command::InsertAbsolutePath => "insert-absolute-path",
-        Command::InsertFileStem => "insert-file-stem",
-        Command::StripHtmlTagsSelection => "strip-html-tags-selection",
-        Command::SortWordsSelection => "sort-words-selection",
-        Command::ReverseWordsSelection => "reverse-words-selection",
-        Command::DedupeWordsSelection => "dedupe-words-selection",
         Command::ToggleRustProcMacro => "toggle-rust-proc-macro",
         Command::ToggleRustAutoImport => "toggle-rust-auto-import",
         Command::ToggleRustPostfix => "toggle-rust-postfix",
-        Command::WrapSelectionInAngleBrackets => "wrap-selection-in-angle-brackets",
-        Command::MarkdownListLines => "markdown-list-lines",
-        Command::SortLinesByLastWord => "sort-lines-by-last-word",
-        Command::SplitLinesOnSemicolon => "split-lines-on-semicolon",
-        Command::UnicodeEscapeSelection => "unicode-escape-selection",
-        Command::UnicodeUnescapeSelection => "unicode-unescape-selection",
-        Command::RemoveLineNumbers => "remove-line-numbers",
-        Command::InsertLineReference => "insert-line-reference",
-        Command::SortLinesByWordCount => "sort-lines-by-word-count",
-        Command::CopySelectionAsSqlString => "copy-selection-as-sql-string",
-        Command::CopySelectionAsShellQuoted => "copy-selection-as-shell-quoted",
-        Command::InsertDirectoryPath => "insert-directory-path",
         Command::ToggleRustAllFeatures => "toggle-rust-all-features",
         Command::CycleRustCheck => "cycle-rust-check",
-        Command::WrapSelectionInBlockComment => "wrap-selection-in-block-comment",
-        Command::MarkdownCheckboxLines => "markdown-checkbox-lines",
-        Command::ExtractUrlsSelection => "extract-urls-selection",
-        Command::ExtractEmailsSelection => "extract-emails-selection",
-        Command::SortLinesByColumn => "sort-lines-by-column",
-        Command::CopySelectionAsCsvRow => "copy-selection-as-csv-row",
-        Command::CenterLines => "center-lines",
-        Command::HardWrapLines80 => "hard-wrap-lines-80",
-        Command::UnwrapParagraphs => "unwrap-paragraphs",
-        Command::SortLinesByNumericValue => "sort-lines-by-numeric-value",
-        Command::CapitalizeLines => "capitalize-lines",
-        Command::ToggleTrailingSemicolonLines => "toggle-trailing-semicolon-lines",
-        Command::WrapSelectionInStrikethrough => "wrap-selection-in-strikethrough",
-        Command::WrapSelectionInBold => "wrap-selection-in-bold",
-        Command::CopySelectionAsTomlString => "copy-selection-as-toml-string",
-        Command::CopySelectionAsYamlString => "copy-selection-as-yaml-string",
-        Command::InsertFileExtension => "insert-file-extension",
-        Command::WrapSelectionInHtmlComment => "wrap-selection-in-html-comment",
-        Command::RenumberOrderedList => "renumber-ordered-list",
-        Command::SortLinesByIndentDepth => "sort-lines-by-indent-depth",
-        Command::ExtractHexColorsSelection => "extract-hex-colors-selection",
-        Command::ExtractIpAddressesSelection => "extract-ip-addresses-selection",
-        Command::WrapSelectionInItalic => "wrap-selection-in-italic",
-        Command::WrapSelectionInUnderline => "wrap-selection-in-underline",
-        Command::CopyFileExtension => "copy-file-extension",
-        Command::ToggleTrailingCommaLines => "toggle-trailing-comma-lines",
-        Command::CycleMarkdownHeadingLines => "cycle-markdown-heading-lines",
-        Command::ExtractNumbersSelection => "extract-numbers-selection",
-        Command::RegexEscapeSelection => "regex-escape-selection",
-        Command::RegexUnescapeSelection => "regex-unescape-selection",
-        Command::SortLinesByExtension => "sort-lines-by-extension",
-        Command::InsertUnixTimestamp => "insert-unix-timestamp",
-        Command::LowercaseLines => "lowercase-lines",
-        Command::UppercaseLines => "uppercase-lines",
         Command::OpenAiMenu => "open-ai-menu",
         Command::ToggleAiMenus => "toggle-ai-menus",
         Command::CycleAiMenuCap => "cycle-ai-menu-cap",
@@ -851,26 +631,6 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::FoldAll => "fold-all",
         Command::UnfoldAll => "unfold-all",
         Command::ToggleStickyScroll => "toggle-sticky-scroll",
-        Command::CopySelectionAsPythonString => "copy-selection-as-python-string",
-        Command::CopySelectionAsRustRawString => "copy-selection-as-rust-raw-string",
-        Command::WrapSelectionInWikilink => "wrap-selection-in-wikilink",
-        Command::ExtractUuidsSelection => "extract-uuids-selection",
-        Command::ExtractSemverVersionsSelection => "extract-semver-versions-selection",
-        Command::SortLinesByFirstWordLength => "sort-lines-by-first-word-length",
-        Command::InsertParentDirectoryName => "insert-parent-directory-name",
-        Command::ToggleTrailingColonLines => "toggle-trailing-colon-lines",
-        Command::WrapSelectionInMustache => "wrap-selection-in-mustache",
-        Command::ExtractFilePathsSelection => "extract-file-paths-selection",
-        Command::CopySelectionAsCString => "copy-selection-as-c-string",
-        Command::CopySelectionAsGoRawString => "copy-selection-as-go-raw-string",
-        Command::WrapSelectionInHighlight => "wrap-selection-in-highlight",
-        Command::ToggleTrailingPeriodLines => "toggle-trailing-period-lines",
-        Command::ExtractHashtagsSelection => "extract-hashtags-selection",
-        Command::ExtractMentionsSelection => "extract-mentions-selection",
-        Command::CopyParentDirectoryName => "copy-parent-directory-name",
-        Command::SortLinesByLastWordLength => "sort-lines-by-last-word-length",
-        Command::WrapSelectionInSuperscript => "wrap-selection-in-superscript",
-        Command::WrapSelectionInSubscript => "wrap-selection-in-subscript",
         Command::ScmStatus => "scm.status",
         Command::ScmStageCurrentFile => "scm.stage-current-file",
         Command::ScmStageAll => "scm.stage-all",
@@ -964,6 +724,22 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::SplitLayoutSave => "split.save-layout",
         Command::SplitLayoutRestore => "split.restore-layout",
         Command::SplitFocusPrev => "split.focus-prev",
+        Command::TransformSelection => "transform.selection",
+        Command::NotebookCells => "notebook.cells",
+        Command::NotebookExport => "notebook.export",
+        Command::CoverageReport => "test.coverage-report",
+        Command::CoverageUncovered => "test.coverage-uncovered",
+        Command::ExtensionsList => "extensions.list",
+        Command::ExtensionCommands => "extensions.commands",
+        Command::RemoteHosts => "remote.hosts",
+        Command::RemoteConnect => "remote.connect",
+        Command::CollabPanel => "collab.panel",
+        Command::CollabAddComment => "collab.add-comment",
+        Command::HttpEnvironments => "api.http-environments",
+        Command::HttpHistory => "api.http-history",
+        Command::HttpAssertions => "api.http-assertions",
+        Command::DebugWatch => "debug.watch",
+        Command::DebugConsole => "debug.console",
     }
 }
 
@@ -1019,6 +795,10 @@ fn category_of(title: &str) -> &'static str {
         "Theme",
         "Accessibility",
         "Workspace",
+        "Notebook",
+        "Extensions",
+        "Remote",
+        "Collaboration",
     ];
     for cat in CATEGORIES {
         if title.starts_with(cat) && title[cat.len()..].starts_with([':', ' ']) {
@@ -1124,22 +904,80 @@ pub enum DesktopEffect {
 
 pub fn desktop_effect(cmd: Command) -> DesktopEffect {
     use Command::*;
+    // UE-311: exhaustive match, no wildcard — a new command fails to
+    // compile here until its desktop effect is honestly classified.
     match cmd {
-        ImageZoomIn | ImageZoomOut | ImageFit | ImageActualSize => {
-            DesktopEffect::Partial("image preview paints as read-only text; zoom controls pending")
-        }
-        OpenArchiveFile => {
-            DesktopEffect::Partial("archive preview paints as read-only text listing")
-        }
-        ToggleToolbar | ToggleSelectMode => {
-            DesktopEffect::Partial("touch toolbar / select-mode badge is TUI-only")
-        }
-        QuickOpen | CommandPalette | SelectTheme | SelectLanguage | GotoLine | Settings
-        | AgentSettings | AgentModel | AgentPick | Problems | DocumentSymbols
-        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu | OpenAiMenu
-        | OpenAiTerminalMenu | OpenAiProblemsMenu | OpenAiGitMenu | OpenAiAgentMenu
-        | ExplorerNewFile | ExplorerNewFolder | ExplorerRename => DesktopEffect::Palette,
-        _ => DesktopEffect::Painted,
+        ImageZoomIn | ImageZoomOut | ImageFit | ImageActualSize => DesktopEffect::Partial("image preview zoom controls pending on desktop"),
+        OpenArchiveFile => DesktopEffect::Partial("archive preview is a read-only listing on desktop"),
+        ToggleToolbar | ToggleSelectMode => DesktopEffect::Partial("touch toolbar / select-mode badge is TUI-only"),
+        QuickOpen | CommandPalette | SelectTheme | SelectLanguage | GotoLine |
+        Settings | AgentSettings | AgentModel | AgentPick | Problems |
+        DocumentSymbols | WorkspaceSymbols | FindReferences | CodeActions | SaveAs |
+        ContextMenu | OpenAiMenu | OpenAiTerminalMenu | OpenAiProblemsMenu | OpenAiGitMenu |
+        OpenAiAgentMenu | ExplorerNewFile | ExplorerNewFolder | ExplorerRename | TransformSelection |
+        NotebookCells | NotebookExport | CoverageReport | CoverageUncovered | ExtensionsList |
+        ExtensionCommands | RemoteHosts | RemoteConnect | CollabPanel | CollabAddComment |
+        HttpEnvironments | HttpHistory | HttpAssertions | DebugWatch | DebugConsole |
+        ExplorerDelete | ScmStatus | ScmCommit | ScmDiffStat | ScmStashList |
+        ScmHistory | ScmSwitchBranch | ScmCreateBranch | MacroList | MacroSaveLast |
+        MacroDelete | KeybindingsList | WorkspaceIndexSearch | TestExplorer | BreakpointList |
+        BreakpointCondition | LaunchConfigs | DataTableView | DataTableSort | PerfReport |
+        DebugLaunchLive | DebugCallStack | DebugVariables | DebugEvaluate | DebugOutput |
+        ScmDiffHunks | ScmConflicts | IndexedReferences | WorkspaceRename | TestStatus |
+        TaskRun | TaskProblems | HttpRun | HttpCopyCurl | DataTableQuery |
+        DataTableExport | DataTableProfile | DataTablePivot | KeybindingRecord | MacroRepeat |
+        MacroEditSteps | MacroExport | PerfGraph | PerfStartup | FoldToLevel |
+        ThemeAudit | ThemeHarmonies | ThemeExport | A11yAudit | ProfileList |
+        ProfileSave => DesktopEffect::Palette,
+        NewFile | Save | SaveAll | CloseTab | NextTab |
+        PrevTab | Quit | Undo | Redo | Cut |
+        Copy | Paste | SelectAll | SelectLine | SelectNextOccurrence |
+        Find | Replace | FindInFiles | ReplaceInFiles | Plugins |
+        OnnxRuntimeMode | SubAgents | Skills | FindNext | FindPrev |
+        GotoBracket | ToggleComment | Indent | Outdent | MoveLineUp |
+        MoveLineDown | DuplicateLineDown | DuplicateLineUp | DeleteLine | InsertLineBelow |
+        InsertLineAbove | ToggleSidebar | FocusExplorer | ToggleMinimap | ToggleWhitespace |
+        ToggleIndentGuides | ToggleLineNumbers | NextTheme | ConvertIndentToSpaces | ConvertIndentToTabs |
+        ToggleLineEnding | RefreshExplorer | RevealInExplorer | ShowKeybindings | ToggleWordWrap |
+        AgentToggle | AgentNewChat | AgentStop | AgentDiagnostics | NewTerminal |
+        FocusNextTerminal | FocusPrevTerminal | ToggleTerminalDock | CloseTerminal | GotoDefinition |
+        InspectSymbol | RenameSymbol | ExtractBlock | SortLines | DedupeLines |
+        CopySymbolPath | FindRelated | ReviewCode | Completion | Hover |
+        SignatureHelp | FormatDocument | NextDiagnostic | PrevDiagnostic | GotoTypeDefinition |
+        GotoImplementation | ReopenClosedTab | SetupCheck | ModelManager | IntentCompiler |
+        CounterfactualBranching | ProofCarryingEdits | SemanticTimeMachine | LivingSpecification | AdversarialTwin |
+        CostLatencyOracle | MemoryPalace | SkillForge | WholeRepoRefactor | BugOracle |
+        TestSynthesizer | DependencySurgeon | PerformanceProphet | NaturalLanguageDebugger | ArchitectureCartographer |
+        GhostTelepathy | MeetingToCode | SelfHealingBuild | SovereigntyDashboard | ToggleBookmark |
+        NextBookmark | PrevBookmark | ToggleZenMode | TrimTrailingWhitespace | RemoveEmptyLines |
+        ReverseLines | JoinLines | UppercaseSelection | LowercaseSelection | SnakeCaseSelection |
+        CamelCaseSelection | ExpandSelection | CloseOtherEditors | CloseEditorsToRight | CloseSavedEditors |
+        TogglePinTab | JumpBack | JumpForward | DocumentStatistics | FormatSelection |
+        RestartLanguageServers | ToggleReducedMotion | ZoomIn | ZoomOut | ZoomReset |
+        ClearAllBookmarks | ShrinkSelection | TitleCaseSelection | KebabCaseSelection | PascalCaseSelection |
+        InvertCaseSelection | ToggleCursorLineHighlight | ToggleRelativeLineNumbers | ToggleBracketPairHighlight | IncrementNumber |
+        DecrementNumber | TransposeCharacters | DuplicateSelection | CollapseBlankLines | EnsureFinalNewline |
+        HighlightAllOccurrences | ToggleInlayHints | CopyGitBranch | ListBookmarks | ListOpenEditors |
+        CloseAllEditors | MoveTabLeft | MoveTabRight | RecenterCursor | NextParagraph |
+        PrevParagraph | DeleteToLineStart | DeleteToLineEnd | TransposeLines | FormatJsonSelection |
+        MinifyJsonSelection | ToggleFormatOnSave | CopyGitCommitHash | SendSelectionToAgent | ToggleHighContrastTheme |
+        ClearRecentFiles | NextChange | PrevChange | SelectParagraph | SelectInsideBrackets |
+        CopyGitRemoteUrl | SendDiagnosticsToAgent | ToggleDiagnosticsGutter | InsertTimestamp | InsertUuid |
+        SortLinesNatural | CopyDiagnostics | ToggleDiagnosticsUnderline | ToggleSemanticTokens | ToggleSignatureHelp |
+        RefreshGitBranch | ClearBookmarksInFile | CopyCurrentLine | CutCurrentLine | SelectWord |
+        ToggleHover | ToggleCompletionAutoTrigger | ToggleDiagnostics | ToggleCompletionSnippets | ToggleGhostCompletions |
+        SelectInsideQuotes | ToggleIntellisense | ToggleCargoCompletion | ToggleBoolean | ToggleRustProcMacro |
+        ToggleRustAutoImport | ToggleRustPostfix | ToggleRustAllFeatures | CycleRustCheck | ToggleAiMenus |
+        CycleAiMenuCap | ClearAiPickHistory | ToggleFold | FoldAll | UnfoldAll |
+        ToggleStickyScroll | ScmStageCurrentFile | ScmStageAll | ScmUnstageAll | ScmStashPush |
+        ScmStashPop | ScmBlameLine | MacroRecord | MacroStop | MacroPlayLast |
+        KeybindingsReload | KeybindingsOpenFile | WorkspaceIndexRebuild | TestRunAll | TestResultsSummary |
+        BreakpointToggle | BreakpointClearAll | SplitVertical | SplitHorizontal | SplitClose |
+        SplitFocusNext | SplitEqualize | SplitResizeGrow | SplitResizeShrink | PerfClear |
+        ExplorerCopy | ExplorerCut | ExplorerPaste | ExplorerDuplicate | DebugContinue |
+        DebugStepOver | DebugStepIn | DebugStepOut | DebugPause | DebugStop |
+        IndexRefresh | TestRunStructured | TestRerunFailed | MacroImport | TrustWorkspace |
+        RestrictWorkspace | SplitLayoutSave | SplitLayoutRestore | SplitFocusPrev => DesktopEffect::Painted,
     }
 }
 
