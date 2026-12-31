@@ -3017,9 +3017,9 @@ impl RepoContext {
     /// reported with the base claim kept (never silently overwritten).
     pub fn merge_branch(&mut self, branch: &ContextBranch) -> BranchMerge {
         let conflicts = self.branch_conflicts(branch);
-        let conflicted: Vec<&str> = conflicts
+        let conflicted: Vec<String> = conflicts
             .iter()
-            .map(|c| c.branch_text.as_str())
+            .map(|c| c.branch_text.clone())
             .collect();
         let mut merge = BranchMerge {
             conflicts,
@@ -3030,7 +3030,7 @@ impl RepoContext {
                 merge.skipped_stale += 1;
                 continue;
             }
-            if conflicted.contains(&incoming.text.as_str()) {
+            if conflicted.contains(&incoming.text) {
                 continue;
             }
             let duplicate = self.claims.iter().any(|c| {

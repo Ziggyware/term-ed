@@ -4682,7 +4682,7 @@ impl App {
 
     /// Live deterministic signals shared by the research systems:
     /// (changed paths, diagnostic count on the active file).
-    fn ai_live_signals(&mut self) -> (Vec<String>, usize) {
+    fn ai_live_signals(&self) -> (Vec<String>, usize) {
         let root = self.explorer.root.clone();
         let changed = crate::core::scm::status(&root)
             .map(|s| s.entries.iter().map(|e| e.path.clone()).collect())
