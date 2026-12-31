@@ -1544,13 +1544,11 @@ impl A2aConfig {
         if d.deadline_secs > 0 {
             criteria.push(format!("deadline {}s from approval", d.deadline_secs));
         }
-        criteria.push(
-            if d.allow_subdelegation {
-                format!("subdelegation allowed to depth {}", d.max_depth)
-            } else {
-                "no subdelegation".to_string()
-            },
-        );
+        criteria.push(if d.allow_subdelegation {
+            format!("subdelegation allowed to depth {}", d.max_depth)
+        } else {
+            "no subdelegation".to_string()
+        });
         crate::core::agent_roster::AgentContract::new(id, agent_id, title)
             .with_budget(crate::core::agent_roster::AgentBudget::new(
                 d.budget_tokens,
@@ -1565,7 +1563,10 @@ impl A2aConfig {
                 bail!("A2A peer ids must be non-empty and unique");
             }
             if !(peer.endpoint.starts_with("https://") || peer.endpoint.starts_with("http://")) {
-                bail!("A2A peer {} endpoint must start with http:// or https://", peer.id);
+                bail!(
+                    "A2A peer {} endpoint must start with http:// or https://",
+                    peer.id
+                );
             }
         }
         if !(1..=8).contains(&self.contract.max_depth) {
@@ -1742,76 +1743,224 @@ impl AiConfig {
         let t = &self.trajectory;
         let c = &self.a2a.contract;
         vec![
-            row("autonomy_preset", "Autonomy", "Autonomy preset",
+            row(
+                "autonomy_preset",
+                "Autonomy",
+                "Autonomy preset",
                 self.autonomy.preset.label().into(),
-                "cautious / balanced / autonomous: routing + monitor strictness"),
-            row("autonomy_mode", "Autonomy", "Routing mode",
+                "cautious / balanced / autonomous: routing + monitor strictness",
+            ),
+            row(
+                "autonomy_mode",
+                "Autonomy",
+                "Routing mode",
                 self.autonomy.mode.label().into(),
-                "least-autonomy-necessary router, capped or floored"),
-            row("verification_preset", "Verification", "Verification preset",
-                v.preset.label().into(), "light / standard / strict portfolio"),
-            row("verify_regression", "Verification", "Regression tests",
-                on_off(v.regression_tests), "execution-grounded, hard-fail"),
-            row("verify_hidden", "Verification", "Hidden tests",
-                on_off(v.hidden_tests), "held-out oracle, strongest weight"),
-            row("verify_property", "Verification", "Property tests",
-                on_off(v.property_tests), "invariants over generated cases"),
-            row("verify_mutation", "Verification", "Mutation testing",
-                on_off(v.mutation_testing), "kills mutants or the tests are weak"),
-            row("verify_static", "Verification", "Static analysis",
-                on_off(v.static_analysis), "lint / type / clippy gate"),
-            row("verify_security", "Verification", "Security scan",
-                on_off(v.security_scan), "hard-fail on findings"),
-            row("verify_independent", "Verification", "Independent review",
-                on_off(v.independent_review), "different model/human than author"),
-            row("verify_self", "Verification", "Self-review",
-                on_off(v.self_review), "weakest; never sufficient alone"),
-            row("min_confidence", "Verification", "Confidence floor",
+                "least-autonomy-necessary router, capped or floored",
+            ),
+            row(
+                "verification_preset",
+                "Verification",
+                "Verification preset",
+                v.preset.label().into(),
+                "light / standard / strict portfolio",
+            ),
+            row(
+                "verify_regression",
+                "Verification",
+                "Regression tests",
+                on_off(v.regression_tests),
+                "execution-grounded, hard-fail",
+            ),
+            row(
+                "verify_hidden",
+                "Verification",
+                "Hidden tests",
+                on_off(v.hidden_tests),
+                "held-out oracle, strongest weight",
+            ),
+            row(
+                "verify_property",
+                "Verification",
+                "Property tests",
+                on_off(v.property_tests),
+                "invariants over generated cases",
+            ),
+            row(
+                "verify_mutation",
+                "Verification",
+                "Mutation testing",
+                on_off(v.mutation_testing),
+                "kills mutants or the tests are weak",
+            ),
+            row(
+                "verify_static",
+                "Verification",
+                "Static analysis",
+                on_off(v.static_analysis),
+                "lint / type / clippy gate",
+            ),
+            row(
+                "verify_security",
+                "Verification",
+                "Security scan",
+                on_off(v.security_scan),
+                "hard-fail on findings",
+            ),
+            row(
+                "verify_independent",
+                "Verification",
+                "Independent review",
+                on_off(v.independent_review),
+                "different model/human than author",
+            ),
+            row(
+                "verify_self",
+                "Verification",
+                "Self-review",
+                on_off(v.self_review),
+                "weakest; never sufficient alone",
+            ),
+            row(
+                "min_confidence",
+                "Verification",
+                "Confidence floor",
                 format!("{:.0}%", v.min_confidence * 100.0),
-                "PatchProof portfolio score required for review"),
-            row("budget_preset", "Budget", "Budget preset",
-                b.preset.label().into(), "frugal / balanced / deep / uncapped"),
-            row("budget_tokens", "Budget", "Token budget",
-                cap_label(b.max_tokens, "tokens"), "per task tree; 0 = uncapped"),
-            row("budget_cost", "Budget", "Cost budget",
-                if b.max_cost_cents == 0 { "uncapped".into() }
-                else { crate::core::mcp_hub::format_cents(b.max_cost_cents) },
-                "per task tree"),
-            row("budget_wall", "Budget", "Wall-time budget",
-                cap_label(b.max_wall_secs, "s"), "per task tree"),
-            row("trajectory_enabled", "Trajectory", "Trajectory monitor",
-                on_off(t.enabled), "online failure prediction from run shape"),
-            row("traj_oscillations", "Trajectory", "Stop at patch oscillations",
-                t.max_patch_oscillations.to_string(), "A->B->A patch cycles"),
-            row("traj_steps", "Trajectory", "Relocalize after stale steps",
-                t.max_steps_since_milestone.to_string(), "steps without a milestone"),
-            row("traj_repeated", "Trajectory", "Compress at repeated observations",
-                t.max_repeated_observations.to_string(), "same observation clusters"),
-            row("context_chars", "Context", "Context pack budget",
+                "PatchProof portfolio score required for review",
+            ),
+            row(
+                "budget_preset",
+                "Budget",
+                "Budget preset",
+                b.preset.label().into(),
+                "frugal / balanced / deep / uncapped",
+            ),
+            row(
+                "budget_tokens",
+                "Budget",
+                "Token budget",
+                cap_label(b.max_tokens, "tokens"),
+                "per task tree; 0 = uncapped",
+            ),
+            row(
+                "budget_cost",
+                "Budget",
+                "Cost budget",
+                if b.max_cost_cents == 0 {
+                    "uncapped".into()
+                } else {
+                    crate::core::mcp_hub::format_cents(b.max_cost_cents)
+                },
+                "per task tree",
+            ),
+            row(
+                "budget_wall",
+                "Budget",
+                "Wall-time budget",
+                cap_label(b.max_wall_secs, "s"),
+                "per task tree",
+            ),
+            row(
+                "trajectory_enabled",
+                "Trajectory",
+                "Trajectory monitor",
+                on_off(t.enabled),
+                "online failure prediction from run shape",
+            ),
+            row(
+                "traj_oscillations",
+                "Trajectory",
+                "Stop at patch oscillations",
+                t.max_patch_oscillations.to_string(),
+                "A->B->A patch cycles",
+            ),
+            row(
+                "traj_steps",
+                "Trajectory",
+                "Relocalize after stale steps",
+                t.max_steps_since_milestone.to_string(),
+                "steps without a milestone",
+            ),
+            row(
+                "traj_repeated",
+                "Trajectory",
+                "Compress at repeated observations",
+                t.max_repeated_observations.to_string(),
+                "same observation clusters",
+            ),
+            row(
+                "context_chars",
+                "Context",
+                "Context pack budget",
                 format!("{} chars", self.context.budget_chars),
-                "compiled evidence cap per task"),
-            row("mcp_sampling_budget", "MCP", "Sampling budget / server",
+                "compiled evidence cap per task",
+            ),
+            row(
+                "mcp_sampling_budget",
+                "MCP",
+                "Sampling budget / server",
                 crate::core::mcp_hub::format_cents(self.mcp.sampling_budget_cents),
-                "$0 = servers may not sample completions"),
-            row("mcp_sampling_approval", "MCP", "Sampling approval",
+                "$0 = servers may not sample completions",
+            ),
+            row(
+                "mcp_sampling_approval",
+                "MCP",
+                "Sampling approval",
                 on_off(self.mcp.sampling_require_approval),
-                "ask before a server samples"),
-            row("mcp_trace_capacity", "MCP", "Trace log capacity",
-                self.mcp.trace_log_capacity.to_string(), "call records retained"),
-            row("a2a_deadline", "A2A", "Contract deadline",
-                cap_label(c.deadline_secs, "s"), "default for new contracts"),
-            row("a2a_subdelegation", "A2A", "Subdelegation",
-                on_off(c.allow_subdelegation), "contracted agents may delegate on"),
-            row("a2a_approval", "A2A", "Contract approval",
-                on_off(c.require_approval), "human approves before execution"),
-            row("a2a_max_depth", "A2A", "Contract max depth",
-                c.max_depth.to_string(), "deepest delegation chain"),
-            row("a2a_budget_tokens", "A2A", "Contract token budget",
-                cap_label(c.budget_tokens, "tokens"), "stamped on new contracts"),
-            row("a2a_budget_cost", "A2A", "Contract cost budget",
-                if c.budget_cost_cents == 0 { "uncapped".into() }
-                else { crate::core::mcp_hub::format_cents(c.budget_cost_cents) },
-                "stamped on new contracts"),
+                "ask before a server samples",
+            ),
+            row(
+                "mcp_trace_capacity",
+                "MCP",
+                "Trace log capacity",
+                self.mcp.trace_log_capacity.to_string(),
+                "call records retained",
+            ),
+            row(
+                "a2a_deadline",
+                "A2A",
+                "Contract deadline",
+                cap_label(c.deadline_secs, "s"),
+                "default for new contracts",
+            ),
+            row(
+                "a2a_subdelegation",
+                "A2A",
+                "Subdelegation",
+                on_off(c.allow_subdelegation),
+                "contracted agents may delegate on",
+            ),
+            row(
+                "a2a_approval",
+                "A2A",
+                "Contract approval",
+                on_off(c.require_approval),
+                "human approves before execution",
+            ),
+            row(
+                "a2a_max_depth",
+                "A2A",
+                "Contract max depth",
+                c.max_depth.to_string(),
+                "deepest delegation chain",
+            ),
+            row(
+                "a2a_budget_tokens",
+                "A2A",
+                "Contract token budget",
+                cap_label(c.budget_tokens, "tokens"),
+                "stamped on new contracts",
+            ),
+            row(
+                "a2a_budget_cost",
+                "A2A",
+                "Contract cost budget",
+                if c.budget_cost_cents == 0 {
+                    "uncapped".into()
+                } else {
+                    crate::core::mcp_hub::format_cents(c.budget_cost_cents)
+                },
+                "stamped on new contracts",
+            ),
         ]
     }
 
@@ -1865,7 +2014,10 @@ impl AiConfig {
                 self.budget.apply_preset(next);
             }
             "budget_tokens" => {
-                cycle_u64(&mut self.budget.max_tokens, &[200_000, 2_000_000, 20_000_000, 0]);
+                cycle_u64(
+                    &mut self.budget.max_tokens,
+                    &[200_000, 2_000_000, 20_000_000, 0],
+                );
                 self.budget.preset = BudgetPreset::Custom;
             }
             "budget_cost" => {
@@ -1923,7 +2075,10 @@ impl AiConfig {
                     .unwrap_or(50);
             }
             "a2a_deadline" => {
-                cycle_u64(&mut self.a2a.contract.deadline_secs, &[900, 3_600, 14_400, 0]);
+                cycle_u64(
+                    &mut self.a2a.contract.deadline_secs,
+                    &[900, 3_600, 14_400, 0],
+                );
             }
             "a2a_subdelegation" => self.a2a.contract.allow_subdelegation ^= true,
             "a2a_approval" => self.a2a.contract.require_approval ^= true,
@@ -1942,7 +2097,10 @@ impl AiConfig {
                 );
             }
             "a2a_budget_cost" => {
-                cycle_u64(&mut self.a2a.contract.budget_cost_cents, &[100, 250, 1_000, 0]);
+                cycle_u64(
+                    &mut self.a2a.contract.budget_cost_cents,
+                    &[100, 250, 1_000, 0],
+                );
             }
             _ => return false,
         }
@@ -3499,7 +3657,10 @@ mod command_policy_tests {
             ..Default::default()
         };
         let mut ai = AiConfig::default();
-        assert_eq!(ai.autonomy.route(&wide).level, AutonomyLevel::MultiTrajectory);
+        assert_eq!(
+            ai.autonomy.route(&wide).level,
+            AutonomyLevel::MultiTrajectory
+        );
         ai.apply_autonomy_preset(AutonomyPreset::Cautious);
         assert_eq!(ai.autonomy.mode, AutonomyMode::AgentlessFirst);
         assert_eq!(ai.autonomy.route(&wide).level, AutonomyLevel::Agentless);
@@ -3658,4 +3819,3 @@ mod command_policy_tests {
         assert_eq!(off.action(&monitor, 0.0), TrajectoryAction::Continue);
     }
 }
-

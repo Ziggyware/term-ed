@@ -283,6 +283,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiTimeTravelDebug
         | AiProgramSynthesis
         | AiLivingDocumentation
+        | AiVerificationGate
+        | AiEvidencePortfolio
+        | AiUsageLedger
+        | AiRoutingCalibration
+        | AiContextBranches
+        | AiInterventionPlan
+        | McpSamplingAuthority
+        | McpRootsElicitation
+        | McpServerCatalog
+        | McpReconnectHealth
+        | A2aTaskStream
+        | A2aFailureInjection
+        | AgentLiveRoster
+        | AgentExecutionPlans
+        | AgentMemoryConsolidation
+        | AiTranspilation
+        | AiNaturalLanguageProgramming
+        | AiWholeProgramRefactoring
+        | AiSemanticMerge
+        | AiMenuEnrichment
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

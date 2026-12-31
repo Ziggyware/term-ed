@@ -53,8 +53,8 @@ impl CapabilityPolicy {
                 | "ai_fix_diagnostic"
                 | "ai_test_gen"
                 | "ai_conflict_resolve" // define_function/call_function are session-scoped declarative
-                             // text/JSON/regex/template ops with no workspace effect, and
-                             // dispatch already allows them read-only; keep policy in sync.
+                                        // text/JSON/regex/template ops with no workspace effect, and
+                                        // dispatch already allows them read-only; keep policy in sync.
         )
     }
 

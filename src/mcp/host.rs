@@ -17,6 +17,7 @@ use crate::core::mcp_hub::{
     ElicitationField, ElicitationFieldType, ElicitationRequest, RootEntry, SamplingLedger,
     SamplingPolicy, estimate_tokens, validate_roots,
 };
+use crate::mcp::authority::{AuthorityGate, SamplingGateInput};
 use crate::mcp::client::McpHost;
 
 /// One sampling completion request, normalized from `sampling/createMessage`.
@@ -41,7 +42,8 @@ pub struct SamplingResponse {
     pub output_tokens: u64,
 }
 
-pub type SamplingProvider = Box<dyn FnMut(&SamplingRequest) -> Result<SamplingResponse, String> + Send>;
+pub type SamplingProvider =
+    Box<dyn FnMut(&SamplingRequest) -> Result<SamplingResponse, String> + Send>;
 pub type SamplingApprover = Box<dyn FnMut(&SamplingRequest, u64) -> bool + Send>;
 /// Returns `Some(answers)` to accept, `None` to decline.
 pub type ElicitationHandler =
@@ -58,6 +60,9 @@ pub struct ProviderHost {
     roots: Vec<RootEntry>,
     current_server: String,
     pub sampling_log: Vec<String>,
+    /// UE-387: lattice gate every sampling request is routed through
+    /// (classification, ceiling/scoped grant, decision log).
+    pub sampling_authority: AuthorityGate,
 }
 
 impl Default for ProviderHost {
@@ -72,6 +77,7 @@ impl Default for ProviderHost {
             roots: Vec::new(),
             current_server: String::new(),
             sampling_log: Vec::new(),
+            sampling_authority: AuthorityGate::default(),
         }
     }
 }
@@ -105,6 +111,22 @@ impl ProviderHost {
     pub fn has_provider(&self) -> bool {
         self.provider.is_some()
     }
+    pub fn with_sampling_authority(mut self, gate: AuthorityGate) -> Self {
+        self.sampling_authority = gate;
+        self
+    }
+    /// UE-387 decision-log lines for both surfaces (authority summary
+    /// plus every sampling allow/deny entry).
+    pub fn sampling_decision_lines(&self) -> Vec<String> {
+        let mut lines = self.sampling_authority.summary_lines();
+        lines.extend(
+            self.sampling_authority
+                .decision_log()
+                .iter()
+                .map(|entry| format!("  {entry}")),
+        );
+        lines
+    }
 }
 
 fn parse_sampling_request(server: &str, params: &Value) -> Result<SamplingRequest, String> {
@@ -117,7 +139,10 @@ fn parse_sampling_request(server: &str, params: &Value) -> Result<SamplingReques
     }
     let mut transcript = String::new();
     for message in messages {
-        let role = message.get("role").and_then(Value::as_str).unwrap_or("user");
+        let role = message
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("user");
         // Content may be one block or an array of blocks.
         let blocks: Vec<Value> = match message.get("content") {
             Some(Value::Array(items)) => items.clone(),
@@ -127,7 +152,10 @@ fn parse_sampling_request(server: &str, params: &Value) -> Result<SamplingReques
         for block in blocks {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
-                    let text = block.get("text").and_then(Value::as_str).unwrap_or_default();
+                    let text = block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     transcript.push_str(&format!("{role}: {text}\n"));
                 }
                 Some(other) => {
@@ -234,8 +262,9 @@ impl McpHost for ProviderHost {
         };
         let request = parse_sampling_request(&server, params)?;
         if self.provider.is_none() {
-            self.sampling_log
-                .push(format!("{server}: sampling refused (no provider installed)"));
+            self.sampling_log.push(format!(
+                "{server}: sampling refused (no provider installed)"
+            ));
             return Err("sampling not enabled: no provider installed in term-ed".into());
         }
         let est_tokens = estimate_tokens(&request.transcript)
@@ -252,12 +281,26 @@ impl McpHost for ProviderHost {
             .cloned()
             .unwrap_or_else(|| "default".into());
         let approved = (self.approver)(&request, est_cents);
-        self.policy
-            .authorize(&server, &model, est_cents, approved)
-            .inspect_err(|e| self.sampling_log.push(format!("{server}: {e}")))?;
-        self.ledger
-            .authorize(&server, est_tokens)
-            .inspect_err(|e| self.sampling_log.push(format!("{server}: {e}")))?;
+        // UE-387: one composed lattice decision (approval, allowlist,
+        // cent + token budgets, ceiling/scoped grant) with a typed
+        // deny reason and a decision-log entry either way.
+        let decision = self.sampling_authority.authorize_sampling(
+            &SamplingGateInput {
+                server: server.clone(),
+                model: model.clone(),
+                est_tokens,
+                est_cents,
+                approved,
+                provider_installed: true,
+            },
+            &self.policy,
+            &self.ledger,
+        );
+        if let Some(reason) = &decision.deny {
+            let message = format!("{server}: {}", reason.label());
+            self.sampling_log.push(message.clone());
+            return Err(message);
+        }
         let provider = self.provider.as_mut().expect("checked above");
         let response = provider(&request)?;
         let actual_tokens = response.input_tokens + response.output_tokens;
@@ -296,8 +339,7 @@ impl McpHost for ProviderHost {
                 request.validate_response(&answers)?;
                 let mut content = serde_json::Map::new();
                 for field in &request.fields {
-                    let Some((_, value)) = answers.iter().find(|(n, _)| n == &field.name)
-                    else {
+                    let Some((_, value)) = answers.iter().find(|(n, _)| n == &field.name) else {
                         continue;
                     };
                     let coerced = match field.field_type {
@@ -376,12 +418,14 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(out["action"], json!("decline"));
-        assert!(parse_elicitation(&json!({
-            "message": "x",
-            "requestedSchema": { "type": "object",
-                "properties": { "nested": { "type": "object" } } }
-        }))
-        .is_err());
+        assert!(
+            parse_elicitation(&json!({
+                "message": "x",
+                "requestedSchema": { "type": "object",
+                    "properties": { "nested": { "type": "object" } } }
+            }))
+            .is_err()
+        );
     }
 
     #[test]
@@ -389,6 +433,30 @@ mod tests {
         let mut host = ProviderHost::default()
             .with_roots(&[Path::new("/home/u/proj")])
             .unwrap();
-        assert_eq!(host.roots()["roots"][0]["uri"], json!("file:///home/u/proj"));
+        assert_eq!(
+            host.roots()["roots"][0]["uri"],
+            json!("file:///home/u/proj")
+        );
+    }
+
+    #[test]
+    fn sampling_decision_logged_in_authority_gate() {
+        let mut host = ProviderHost::default()
+            .with_provider(Box::new(|_: &SamplingRequest| {
+                Ok(SamplingResponse {
+                    text: "ok".into(),
+                    model: "fast-model".into(),
+                    input_tokens: 4,
+                    output_tokens: 2,
+                })
+            }))
+            .with_approver(Box::new(|_, _| true));
+        host.set_current_server("fs");
+        host.policy = SamplingPolicy::new(100, true);
+        host.ledger.per_server_token_cap = 10_000;
+        assert!(host.sampling(&params()).is_ok());
+        let lines = host.sampling_decision_lines();
+        assert!(lines.iter().any(|l| l.contains("fs__sampling")));
+        assert!(lines.iter().any(|l| l.contains("allow")));
     }
 }

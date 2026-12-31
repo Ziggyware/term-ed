@@ -180,7 +180,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if args.a2a_card {
-        let card = termed::core::a2a::term_ed_agent_card("http://127.0.0.1:0/a2a", env!("CARGO_PKG_VERSION"));
+        let card = termed::core::a2a::term_ed_agent_card(
+            "http://127.0.0.1:0/a2a",
+            env!("CARGO_PKG_VERSION"),
+        );
         println!("{}", serde_json::to_string_pretty(&card.to_json())?);
         return Ok(());
     }

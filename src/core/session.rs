@@ -618,7 +618,11 @@ fn a2a_view(app: &App) -> A2aView {
                 format!("{}s", d.deadline_secs)
             },
             if d.allow_subdelegation { "on" } else { "off" },
-            if d.require_approval { "required" } else { "not required" },
+            if d.require_approval {
+                "required"
+            } else {
+                "not required"
+            },
             d.max_depth,
             d.budget_tokens,
             crate::core::mcp_hub::format_cents(d.budget_cost_cents),

@@ -10,9 +10,12 @@
 //! payload are composed from the context, never picked from a static list.
 //!
 //! Generation is local heuristics only, so menu open never waits on a
-//! model (60-second rule: menus feel instant). Model enrichment/re-ranking
-//! is a later round; the entry model already carries everything an
-//! enricher would need. Selecting an entry hands its prompt to the
+//! model (60-second rule: menus feel instant). Model enrichment runs
+//! behind it (UE-400): [`enrichment_request`] builds the prompt and a
+//! context fingerprint at menu-open time, the caller runs the model
+//! asynchronously, and [`apply_enrichment`] merges the result in —
+//! discarding it if the context moved on meanwhile. Selecting an entry
+//! hands its prompt to the
 //! existing agent, so the normal permission/approval flow governs every
 //! edit — an invented entry can never auto-apply anything.
 //!
@@ -54,6 +57,38 @@ pub enum Risk {
 }
 
 impl Risk {
+    /// Authority ordering: `ReadOnly` < `Edit` < `EditAndRun`.
+    pub fn rank(self) -> u8 {
+        match self {
+            Risk::ReadOnly => 0,
+            Risk::Edit => 1,
+            Risk::EditAndRun => 2,
+        }
+    }
+
+    /// This risk, gated down to at most `max`. Model-suggested entries
+    /// pass through here so a model can never arm more authority than
+    /// the caller granted (UE-400).
+    pub fn capped_at(self, max: Risk) -> Risk {
+        if self.rank() <= max.rank() {
+            self
+        } else {
+            max
+        }
+    }
+
+    /// Parse a model-emitted risk token (`read-only`, `edit`,
+    /// `edit-and-run`, plus common spellings); `None` for anything
+    /// else, so unrecognised text stays description, not authority.
+    pub fn from_token(token: &str) -> Option<Risk> {
+        match token.trim().to_ascii_lowercase().as_str() {
+            "read-only" | "readonly" | "read" => Some(Risk::ReadOnly),
+            "edit" => Some(Risk::Edit),
+            "edit-and-run" | "edit+run" | "edit_and_run" | "run" => Some(Risk::EditAndRun),
+            _ => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Risk::ReadOnly => "read-only",
@@ -414,30 +449,23 @@ fn last_terminal_error(tail: &str) -> Option<String> {
         .map(|line| first_line(line, 90))
 }
 
-/// UE-228: merge model-suggested entries into the locally generated `base`.
+/// Parse model suggestion lines into entries, shared by
+/// [`merge_enrichment`] and [`apply_enrichment`] (UE-400).
 ///
-/// `model_lines` is the raw text a model streamed back, one suggestion per
-/// line as `title | description` (leading bullets/numbering tolerated).
-/// Malformed lines (no `|`, empty title or description) are skipped, as are
-/// suggestions duplicating a base title (compared by normalised key, so
-/// symbol/count differences still dedupe) or an earlier suggestion. Model
-/// entries are `ReadOnly` with the matching prompt guardrail — a model can
-/// suggest, never arm an edit. The top base entries (up to 3) stay first,
-/// then model and remaining base entries interleave, capped at `cap`
-/// (clamped to `MAX_ENTRIES`; 0 yields nothing).
-///
-/// This is the merge half of UE-228; live model streaming into it is a
-/// stated partial for a later round.
-pub fn merge_enrichment(
-    base: Vec<InventedEntry>,
+/// One suggestion per line as `title | description`, optionally with a
+/// trailing `| risk` token (`read-only` / `edit` / `edit-and-run`);
+/// leading bullets/numbering are tolerated. Malformed lines (no `|`,
+/// empty title or description) are skipped, as are suggestions whose
+/// normalised key is already in `seen` (base titles first, then earlier
+/// suggestions — `seen` grows as entries are accepted). Each entry's
+/// requested risk is gated down to `max_risk` via [`Risk::capped_at`]
+/// and its prompt carries the matching guardrail, so a model can
+/// suggest but never arm more authority than the caller granted.
+fn parse_model_entries(
     model_lines: &str,
-    cap: usize,
+    seen: &mut Vec<String>,
+    max_risk: Risk,
 ) -> Vec<InventedEntry> {
-    let cap = cap.min(MAX_ENTRIES);
-    if cap == 0 {
-        return Vec::new();
-    }
-    let mut seen: Vec<String> = base.iter().map(|e| normalize_pick_key(&e.title)).collect();
     let mut model: Vec<InventedEntry> = Vec::new();
     for raw in model_lines.lines() {
         let mut line = raw.trim();
@@ -455,8 +483,16 @@ pub fn merge_enrichment(
                 line = rest.trim_start();
             }
         }
-        let Some((title, description)) = line.split_once('|') else {
+        let Some((title, rest)) = line.split_once('|') else {
             continue;
+        };
+        // Optional trailing risk token; anything else stays description.
+        let (description, requested) = match rest.rsplit_once('|') {
+            Some((desc, token)) => match Risk::from_token(token) {
+                Some(risk) => (desc, risk),
+                None => (rest, Risk::ReadOnly),
+            },
+            None => (rest, Risk::ReadOnly),
         };
         let title = title.trim().strip_prefix("✦ AI: ").unwrap_or(title.trim());
         let description = description.trim();
@@ -470,18 +506,29 @@ pub fn merge_enrichment(
         seen.push(key);
         let title = first_line(title, 90);
         let description = first_line(description, 120);
+        let risk = requested.capped_at(max_risk);
         model.push(InventedEntry {
             prompt: format!(
                 "Carry out this suggested action: {title}. {description}\n\n{}",
-                Risk::ReadOnly.guardrail()
+                risk.guardrail()
             ),
             title: format!("✦ AI: {title}"),
             description,
             category: "Invent",
-            risk: Risk::ReadOnly,
+            risk,
         });
     }
+    model
+}
 
+/// Interleave model entries into `base`: the top base entries (up to 3)
+/// keep their places, then model and remaining base entries alternate,
+/// capped at `cap` (already clamped by the caller; 0 yields nothing).
+fn interleave_enrichment(
+    base: Vec<InventedEntry>,
+    model: Vec<InventedEntry>,
+    cap: usize,
+) -> Vec<InventedEntry> {
     let mut out: Vec<InventedEntry> = Vec::new();
     let mut base_iter = base.into_iter();
     // The strongest local entries keep their places; enrichment follows.
@@ -511,6 +558,260 @@ pub fn merge_enrichment(
         }
     }
     out
+}
+
+/// UE-228: merge model-suggested entries into the locally generated `base`.
+///
+/// `model_lines` is the raw text a model streamed back, one suggestion per
+/// line as `title | description` (leading bullets/numbering tolerated).
+/// Malformed lines (no `|`, empty title or description) are skipped, as are
+/// suggestions duplicating a base title (compared by normalised key, so
+/// symbol/count differences still dedupe) or an earlier suggestion. Model
+/// entries are `ReadOnly` with the matching prompt guardrail — a model can
+/// suggest, never arm an edit. The top base entries (up to 3) stay first,
+/// then model and remaining base entries interleave, capped at `cap`
+/// (clamped to `MAX_ENTRIES`; 0 yields nothing).
+///
+/// This is the synchronous merge; the live asynchronous path is
+/// [`enrichment_request`] + [`apply_enrichment`] (UE-400), which adds
+/// stale-context rejection and caller-granted risk gating.
+pub fn merge_enrichment(
+    base: Vec<InventedEntry>,
+    model_lines: &str,
+    cap: usize,
+) -> Vec<InventedEntry> {
+    let cap = cap.min(MAX_ENTRIES);
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut seen: Vec<String> = base.iter().map(|e| normalize_pick_key(&e.title)).collect();
+    let model = parse_model_entries(model_lines, &mut seen, Risk::ReadOnly);
+    interleave_enrichment(base, model, cap)
+}
+
+/// UE-400: deterministic fingerprint of everything in a [`MenuContext`]
+/// that shapes the invented menu (FNV-1a over each field, length- and
+/// separator-delimited so field boundaries cannot alias). Stable across
+/// runs and surfaces; any context change that would alter the menu —
+/// caret moved, symbol changed, diagnostics shifted — changes it.
+pub fn context_fingerprint(ctx: &MenuContext) -> u64 {
+    fn mix(hash: &mut u64, bytes: &[u8]) {
+        for &byte in bytes {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        // Field separator so ("ab", "c") and ("a", "bc") differ.
+        *hash ^= 0xff;
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    fn mix_str(hash: &mut u64, text: &str) {
+        mix(hash, &(text.len() as u64).to_le_bytes());
+        mix(hash, text.as_bytes());
+    }
+    fn mix_usize(hash: &mut u64, value: usize) {
+        mix(hash, &(value as u64).to_le_bytes());
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    mix(&mut hash, &[ctx.origin as u8]);
+    mix_str(&mut hash, &ctx.file_name);
+    mix_str(&mut hash, &ctx.rel_path);
+    mix_str(&mut hash, &ctx.language);
+    match &ctx.symbol {
+        Some((name, kind)) => {
+            mix(&mut hash, &[1]);
+            mix_str(&mut hash, name);
+            mix_str(&mut hash, kind);
+        }
+        None => mix(&mut hash, &[0]),
+    }
+    mix_str(&mut hash, &ctx.selection);
+    mix_usize(&mut hash, ctx.caret_line);
+    mix_str(&mut hash, &ctx.caret_line_text);
+    mix_usize(&mut hash, ctx.diagnostics.len());
+    for diag in &ctx.diagnostics {
+        mix_usize(&mut hash, diag.line);
+        mix(&mut hash, &[diag.severity]);
+        mix_str(&mut hash, &diag.message);
+        mix_str(&mut hash, &diag.source);
+    }
+    match &ctx.git_branch {
+        Some(branch) => {
+            mix(&mut hash, &[1]);
+            mix_str(&mut hash, branch);
+        }
+        None => mix(&mut hash, &[0]),
+    }
+    mix(&mut hash, &[u8::from(ctx.dirty)]);
+    match &ctx.query {
+        Some(query) => {
+            mix(&mut hash, &[1]);
+            mix_str(&mut hash, query);
+        }
+        None => mix(&mut hash, &[0]),
+    }
+    mix_str(&mut hash, &ctx.terminal_tail);
+    mix_str(&mut hash, &ctx.terminal_title);
+    mix_usize(&mut hash, ctx.changed_files);
+    mix_usize(&mut hash, ctx.dirty_buffers);
+    mix_str(&mut hash, &ctx.agent_state);
+    mix_usize(&mut hash, ctx.agent_entries);
+    mix_usize(&mut hash, ctx.box_lines);
+    mix_str(&mut hash, &ctx.find_query);
+    mix_usize(&mut hash, ctx.find_matches);
+    hash
+}
+
+/// UE-400: one asynchronous model-enrichment round for an open menu.
+///
+/// Built by [`enrichment_request`] at menu-open time; the caller sends
+/// `prompt` through the existing agent/provider path (never blocking
+/// menu open) and hands the streamed text to [`apply_enrichment`] with
+/// the then-current context. `fingerprint` pins the request to the
+/// context it was built from; `cap` is the total menu size and
+/// `max_model_entries` the most of it the model may fill; `max_risk`
+/// is the authority ceiling for model-suggested entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnrichmentRequest {
+    pub fingerprint: u64,
+    pub prompt: String,
+    pub cap: usize,
+    pub max_model_entries: usize,
+    pub max_risk: Risk,
+}
+
+fn origin_label(origin: MenuOrigin) -> &'static str {
+    match origin {
+        MenuOrigin::Editor => "editor",
+        MenuOrigin::Palette => "command palette",
+        MenuOrigin::Explorer => "file explorer",
+        MenuOrigin::Tab => "editor tab",
+        MenuOrigin::Search => "search results",
+        MenuOrigin::Terminal => "terminal",
+        MenuOrigin::Problems => "problems panel",
+        MenuOrigin::Git => "source control",
+        MenuOrigin::Agent => "agent panel",
+    }
+}
+
+/// UE-400: build the enrichment request for `ctx` and its locally
+/// generated `base` menu, or `None` when enrichment is off (`cap` 0).
+///
+/// `cap` is the caller's configured menu size, narrowed by
+/// [`origin_cap`] for this origin; the model may fill at most half the
+/// menu (rounded up), so local entries always keep the majority.
+/// `max_risk` is the caller's authority ceiling for model entries —
+/// pass `Risk::ReadOnly` unless the user opted into model-armed edits.
+/// The prompt is bounded and self-contained: context summary, the base
+/// titles not to duplicate, and the exact line format
+/// [`apply_enrichment`] parses. Terminal output goes through the same
+/// secret redaction as local entries.
+pub fn enrichment_request(
+    ctx: &MenuContext,
+    base: &[InventedEntry],
+    cap: usize,
+    max_risk: Risk,
+) -> Option<EnrichmentRequest> {
+    let cap = origin_cap(ctx.origin, cap);
+    if cap == 0 {
+        return None;
+    }
+    let max_model_entries = cap.div_ceil(2).max(1);
+    let mut prompt = format!(
+        "You invent extra actions for an editor menu opened from the {}.          Suggest at most {max_model_entries} additional actions tailored to          the context below — specific to this file, symbol, and moment, not          generic editor commands. One suggestion per line, exactly:\n\
+         title | one-line description | risk\n\
+         where risk is one of read-only, edit, edit-and-run. Titles are          short imperative phrases naming the actual code involved. Do not          repeat or rephrase any existing entry listed below. Output only          the suggestion lines, no preamble.\n\nContext: {}",
+        origin_label(ctx.origin),
+        ctx.whereabouts(),
+    );
+    if !ctx.language.is_empty() {
+        prompt.push_str(&format!(" ({})", ctx.language));
+    }
+    if let Some((symbol, kind)) = &ctx.symbol {
+        prompt.push_str(&format!(", symbol `{symbol}` ({kind})"));
+    }
+    if let Some(branch) = &ctx.git_branch {
+        prompt.push_str(&format!(
+            ", git branch `{branch}`, {} changed file(s)",
+            ctx.changed_files
+        ));
+    }
+    if ctx.dirty {
+        prompt.push_str(", unsaved changes");
+    }
+    prompt.push('.');
+    if !ctx.diagnostics.is_empty() {
+        prompt.push_str("\nDiagnostics:");
+        for diag in ctx.diagnostics.iter().take(6) {
+            prompt.push_str(&format!(
+                "\n- line {} (severity {}): {}",
+                diag.line + 1,
+                diag.severity,
+                first_line(&diag.message, 120)
+            ));
+        }
+    }
+    if !ctx.selection.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\nSelected code:\n```\n{}\n```",
+            excerpt(ctx.selection.trim(), 600)
+        ));
+    } else if !ctx.caret_line_text.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\nCaret line:\n```\n{}\n```",
+            first_line(&ctx.caret_line_text, 300)
+        ));
+    }
+    if ctx.origin == MenuOrigin::Terminal && !ctx.terminal_tail.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\nRecent terminal output:\n```\n{}\n```",
+            terminal_excerpt(&ctx.terminal_tail)
+        ));
+    }
+    if !base.is_empty() {
+        prompt.push_str("\n\nExisting entries (do not duplicate):");
+        for entry in base {
+            prompt.push_str(&format!("\n- {}", entry.title));
+        }
+    }
+    Some(EnrichmentRequest {
+        fingerprint: context_fingerprint(ctx),
+        prompt,
+        cap,
+        max_model_entries,
+        max_risk,
+    })
+}
+
+/// UE-400: apply an asynchronous enrichment result to the open menu.
+///
+/// `current` is the context as it stands when the model answered. If
+/// its [`context_fingerprint`] no longer matches the request's — caret
+/// moved, file switched, diagnostics shifted — the model text is
+/// discarded wholesale and `base` returns capped at the request cap:
+/// stale suggestions for a context the user already left never surface.
+/// On a match, model entries are parsed with dedupe against `base` and
+/// each other, risk-gated to the request's `max_risk`, truncated to
+/// `max_model_entries`, and interleaved under the total `cap` exactly
+/// as [`merge_enrichment`] does.
+pub fn apply_enrichment(
+    current: &MenuContext,
+    base: Vec<InventedEntry>,
+    request: &EnrichmentRequest,
+    model_lines: &str,
+) -> Vec<InventedEntry> {
+    let cap = request.cap.min(MAX_ENTRIES);
+    if context_fingerprint(current) != request.fingerprint {
+        let mut base = base;
+        base.truncate(cap);
+        return base;
+    }
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut seen: Vec<String> = base.iter().map(|e| normalize_pick_key(&e.title)).collect();
+    let mut model = parse_model_entries(model_lines, &mut seen, request.max_risk);
+    model.truncate(request.max_model_entries);
+    interleave_enrichment(base, model, cap)
 }
 
 /// Invent entries for `ctx`, best first, at most `cap` of them.
@@ -2029,6 +2330,107 @@ mod tests {
         // Cap and zero cap hold.
         assert_eq!(merge_enrichment(generate(&c, 8), model, 4).len(), 4);
         assert!(merge_enrichment(generate(&c, 8), model, 0).is_empty());
+    }
+
+    #[test]
+    fn enrichment_request_builds_prompt_fingerprint_and_caps() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        c.diagnostics.push(DiagSummary {
+            line: 41,
+            severity: 1,
+            message: "mismatched types".into(),
+            source: "rustc".into(),
+        });
+        let base = generate(&c, 8);
+        let request = enrichment_request(&c, &base, 8, Risk::ReadOnly).unwrap();
+        assert_eq!(request.fingerprint, context_fingerprint(&c));
+        assert_eq!(request.cap, 8);
+        assert_eq!(request.max_model_entries, 4);
+        assert_eq!(request.max_risk, Risk::ReadOnly);
+        assert!(request.prompt.contains("src/app.rs"));
+        assert!(request.prompt.contains("parse_header"));
+        assert!(request.prompt.contains("mismatched types"));
+        assert!(request.prompt.contains("title | one-line description | risk"));
+        // Base titles are listed so the model does not duplicate them.
+        assert!(request.prompt.contains(&base[0].title));
+        // Context menus narrow the cap; zero cap disables enrichment.
+        c.origin = MenuOrigin::Explorer;
+        assert_eq!(
+            enrichment_request(&c, &base, 12, Risk::ReadOnly).unwrap().cap,
+            6
+        );
+        assert!(enrichment_request(&c, &base, 0, Risk::ReadOnly).is_none());
+        // Fingerprint is stable for equal contexts, sensitive to moves.
+        let same = ctx();
+        assert_eq!(context_fingerprint(&same), context_fingerprint(&ctx()));
+        let mut moved = ctx();
+        moved.caret_line += 1;
+        assert_ne!(context_fingerprint(&moved), context_fingerprint(&ctx()));
+    }
+
+    #[test]
+    fn apply_enrichment_discards_stale_context() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        let base = generate(&c, 8);
+        let request = enrichment_request(&c, &base, 8, Risk::Edit).unwrap();
+        let model = "profile the hot path | Find where time goes | edit-and-run";
+        // Caret moved while the model was thinking: result discarded,
+        // local menu returns untouched (capped).
+        let mut moved = c.clone();
+        moved.caret_line += 5;
+        let stale = apply_enrichment(&moved, base.clone(), &request, model);
+        assert_eq!(stale, base);
+        assert!(!stale.iter().any(|e| e.title.contains("profile")));
+        // Same context: the suggestion lands.
+        let fresh = apply_enrichment(&c, base, &request, model);
+        assert!(fresh.iter().any(|e| e.title.contains("profile the hot path")));
+    }
+
+    #[test]
+    fn apply_enrichment_gates_risk_dedupes_and_caps() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        let base = generate(&c, 8);
+        let model = "rewrite the parser | Bold new parser | edit-and-run\n\
+                     explain `other_fn` | duplicate of a base entry | edit\n\
+                     rewrite the parser | same suggestion twice | edit\n\
+                     add a benchmark | Measure first | read-only\n\
+                     audit the unsafe blocks | Check invariants | edit\n\
+                     trace the call graph | Who calls what | read-only\n\
+                     one suggestion too many | Beyond the model cap | read-only";
+        // ReadOnly ceiling: every model entry is gated down, guardrail
+        // included, and at most max_model_entries (4) survive. A short
+        // base leaves room under the total cap so the model cap is the
+        // binding constraint.
+        let short_base = base[..3].to_vec();
+        let request = enrichment_request(&c, &base, 8, Risk::ReadOnly).unwrap();
+        let merged = apply_enrichment(&c, short_base.clone(), &request, model);
+        assert_eq!(merged.len(), 7);
+        let model_entries: Vec<&InventedEntry> =
+            merged.iter().filter(|e| e.category == "Invent").collect();
+        assert_eq!(model_entries.len(), 4);
+        for entry in &model_entries {
+            assert_eq!(entry.risk, Risk::ReadOnly, "{}", entry.title);
+            assert!(entry.prompt.contains("do not edit any file"), "{}", entry.title);
+        }
+        assert_eq!(
+            merged.iter().filter(|e| e.title.contains("rewrite the parser")).count(),
+            1,
+            "duplicate suggestions dedupe"
+        );
+        assert!(!merged.iter().any(|e| e.title.contains("too many")));
+        // Edit ceiling: edit-and-run is gated down to Edit, not dropped,
+        // and its prompt carries the approval guardrail.
+        let request = enrichment_request(&c, &base, 8, Risk::Edit).unwrap();
+        let merged = apply_enrichment(&c, short_base, &request, model);
+        let rewrite = merged
+            .iter()
+            .find(|e| e.title.contains("rewrite the parser"))
+            .unwrap();
+        assert_eq!(rewrite.risk, Risk::Edit);
+        assert!(rewrite.prompt.contains("approval"), "{}", rewrite.prompt);
     }
 
     #[test]

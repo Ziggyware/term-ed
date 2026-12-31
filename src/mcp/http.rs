@@ -36,7 +36,9 @@ impl HttpTransport {
     pub fn new(url: String, env_keys: &[String], timeout: Duration) -> Self {
         let mut auth_headers = Vec::new();
         for key in env_keys {
-            let Ok(value) = std::env::var(key) else { continue };
+            let Ok(value) = std::env::var(key) else {
+                continue;
+            };
             if value.is_empty() {
                 continue;
             }
@@ -177,8 +179,8 @@ impl HttpTransport {
                 on_notification(&msg);
             }
         }
-        let msg = response
-            .ok_or_else(|| format!("{method}: no JSON-RPC response in HTTP reply"))?;
+        let msg =
+            response.ok_or_else(|| format!("{method}: no JSON-RPC response in HTTP reply"))?;
         if let Some(error) = msg.get("error") {
             let text = error
                 .get("message")

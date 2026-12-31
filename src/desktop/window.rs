@@ -613,7 +613,11 @@ impl DesktopApp {
                         ("▦", Activity::Data, "Data table grid"),
                         ("⬤", Activity::Debug, "Debugger"),
                         ("☰", Activity::Output, "Task output"),
-                        ("✧", Activity::Ai, "AI settings (autonomy, verification, budgets)"),
+                        (
+                            "✧",
+                            Activity::Ai,
+                            "AI settings (autonomy, verification, budgets)",
+                        ),
                         ("🔌", Activity::Mcp, "MCP servers, tools, sampling, trace"),
                         ("⇄", Activity::A2a, "A2A peers, tasks, contracts"),
                     ] {
@@ -1508,8 +1512,7 @@ impl DesktopApp {
                     format!("{e} (required: {})", required_args.join(", "))
                 };
                 self.app.toast(hint, crate::app::ToastKind::Info);
-                self.app.agent.input =
-                    format!("Call the MCP tool {namespaced} with arguments: ");
+                self.app.agent.input = format!("Call the MCP tool {namespaced} with arguments: ");
                 self.app.agent.cursor = self.app.agent.input.chars().count();
                 self.app.show_agent = true;
                 self.app.focus = Focus::Agent;

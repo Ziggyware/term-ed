@@ -1604,9 +1604,10 @@ impl ExternalAgentEntry {
         node.status = match self.health {
             AgentHealth::Healthy | AgentHealth::Degraded => AgentStatus::Idle,
             AgentHealth::Unknown => AgentStatus::Blocked("not probed yet".to_string()),
-            AgentHealth::Unhealthy => {
-                AgentStatus::Failed(format!("{} consecutive probe failures", self.consecutive_failures))
-            }
+            AgentHealth::Unhealthy => AgentStatus::Failed(format!(
+                "{} consecutive probe failures",
+                self.consecutive_failures
+            )),
         };
         node
     }
@@ -1635,7 +1636,9 @@ pub struct ExternalRoster {
 }
 impl ExternalRoster {
     pub fn new() -> Self {
-        ExternalRoster { entries: Vec::new() }
+        ExternalRoster {
+            entries: Vec::new(),
+        }
     }
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -1974,49 +1977,533 @@ mod external_tests {
     #[test]
     fn external_routing_health_and_latency() {
         let mut external = ExternalRoster::new();
-        assert!(external.upsert(entry("slow", &["review"], &[])).expect("add"));
-        assert!(external.upsert(entry("fast", &["Review"], &["code"])).expect("add"));
-        assert!(external.upsert(entry("sick", &["review"], &[])).expect("add"));
+        assert!(
+            external
+                .upsert(entry("slow", &["review"], &[]))
+                .expect("add")
+        );
+        assert!(
+            external
+                .upsert(entry("fast", &["Review"], &["code"]))
+                .expect("add")
+        );
+        assert!(
+            external
+                .upsert(entry("sick", &["review"], &[]))
+                .expect("add")
+        );
         // Unknown health + unknown latency: id order decides.
-        assert_eq!(external.route("review").map(|e| e.agent_id.as_str()), Some("fast"));
-        external.get_mut("slow").expect("slow").record_probe(true, Some(900), 100);
-        external.get_mut("fast").expect("fast").record_probe(true, Some(100), 100);
+        assert_eq!(
+            external.route("review").map(|e| e.agent_id.as_str()),
+            Some("fast")
+        );
+        external
+            .get_mut("slow")
+            .expect("slow")
+            .record_probe(true, Some(900), 100);
+        external
+            .get_mut("fast")
+            .expect("fast")
+            .record_probe(true, Some(100), 100);
         for tick in 0..3 {
-            external.get_mut("sick").expect("sick").record_probe(false, None, 100 + tick);
+            external
+                .get_mut("sick")
+                .expect("sick")
+                .record_probe(false, None, 100 + tick);
         }
-        assert_eq!(external.get("sick").expect("sick").health, AgentHealth::Unhealthy);
+        assert_eq!(
+            external.get("sick").expect("sick").health,
+            AgentHealth::Unhealthy
+        );
         let routed: Vec<&str> = external
             .route_all("REVIEW")
             .iter()
             .map(|e| e.agent_id.as_str())
             .collect();
         assert_eq!(routed, vec!["fast", "slow"]); // unhealthy excluded
-        assert_eq!(external.route("code").map(|e| e.agent_id.as_str()), Some("fast"));
+        assert_eq!(
+            external.route("code").map(|e| e.agent_id.as_str()),
+            Some("fast")
+        );
         assert!(external.route("vision").is_none());
         // EWMA latency: (100*3 + 500) / 4 = 200.
-        external.get_mut("fast").expect("fast").record_probe(true, Some(500), 200);
+        external
+            .get_mut("fast")
+            .expect("fast")
+            .record_probe(true, Some(500), 200);
         assert_eq!(external.get("fast").expect("fast").latency_ms, Some(200));
         // Rediscovery refreshes identity, not the failure streak.
-        assert!(!external.upsert(entry("sick", &["review"], &["new"])).expect("refresh"));
+        assert!(
+            !external
+                .upsert(entry("sick", &["review"], &["new"]))
+                .expect("refresh")
+        );
         let sick = external.get("sick").expect("sick");
         assert_eq!(sick.consecutive_failures, 3);
         assert_eq!(sick.capability_tags, vec!["new".to_string()]);
-        assert!(matches!(external.upsert(entry(" ", &[], &[])), Err(RosterError::EmptyId)));
+        assert!(matches!(
+            external.upsert(entry(" ", &[], &[])),
+            Err(RosterError::EmptyId)
+        ));
     }
     #[test]
     fn external_sync_prune_and_summary() {
         let mut external = ExternalRoster::new();
-        external.upsert(entry("peer", &["edit"], &["code"])).expect("add");
-        external.get_mut("peer").expect("peer").record_probe(true, Some(42), 1_000);
+        external
+            .upsert(entry("peer", &["edit"], &["code"]))
+            .expect("add");
+        external
+            .get_mut("peer")
+            .expect("peer")
+            .record_probe(true, Some(42), 1_000);
         let mut roster = Roster::new();
-        roster.add(AgentNode::new("root", "Root", AgentRole::Root)).expect("root");
-        assert_eq!(external.sync_into_roster(&mut roster, Some("root")).expect("sync"), 1);
-        assert_eq!(external.sync_into_roster(&mut roster, Some("root")).expect("resync"), 0);
+        roster
+            .add(AgentNode::new("root", "Root", AgentRole::Root))
+            .expect("root");
+        assert_eq!(
+            external
+                .sync_into_roster(&mut roster, Some("root"))
+                .expect("sync"),
+            1
+        );
+        assert_eq!(
+            external
+                .sync_into_roster(&mut roster, Some("root"))
+                .expect("resync"),
+            0
+        );
         let node = roster.get("peer").expect("peer node");
         assert_eq!(node.parent.as_deref(), Some("root"));
         assert_eq!(node.permissions, vec!["code".to_string()]);
         assert!(external.summary_lines()[0].contains("healthy 42ms"));
         assert_eq!(external.prune_stale(1_000 + 3_601, 3_600), 1);
         assert!(external.is_empty() && !external.remove("peer"));
+    }
+}
+
+// ---------------------------------------------------------------------
+// UE-393: live agent registration + heartbeat
+// ---------------------------------------------------------------------
+/// One live (currently reachable) agent: identity and role from its
+/// [`AgentNode`], plus liveness the static roster never had —
+/// registration time, last heartbeat, heartbeat count, probed
+/// health, and the budget delegation eligibility checks against.
+/// Time is caller-supplied unix seconds, as everywhere here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveAgent {
+    pub id: String,
+    pub name: String,
+    pub role: AgentRole,
+    pub endpoint: String,
+    pub status: AgentStatus,
+    pub health: AgentHealth,
+    pub budget: AgentBudget,
+    pub registered_unix: i64,
+    pub last_heartbeat_unix: i64,
+    pub heartbeat_count: u64,
+}
+impl LiveAgent {
+    pub fn heartbeat_age_secs(&self, now_unix: i64) -> i64 {
+        now_unix.saturating_sub(self.last_heartbeat_unix)
+    }
+    pub fn is_stale(&self, now_unix: i64, stale_after_secs: i64) -> bool {
+        stale_after_secs > 0 && self.heartbeat_age_secs(now_unix) > stale_after_secs
+    }
+    pub fn summary_line(&self, now_unix: i64, stale_after_secs: i64) -> String {
+        format!(
+            "{} [{}] {} health={} heartbeat {}s ago x{}{} budget {} {}% ({})",
+            self.name,
+            self.role.title(),
+            self.status.title(),
+            self.health.title(),
+            self.heartbeat_age_secs(now_unix),
+            self.heartbeat_count,
+            if self.is_stale(now_unix, stale_after_secs) {
+                " STALE"
+            } else {
+                ""
+            },
+            self.budget.bar(),
+            (self.budget.fraction() * 100.0).round() as u64,
+            self.id,
+        )
+    }
+}
+
+/// Why one agent may or may not receive a delegation right now.
+/// Every blocker is named, so the delegator (or Michael) sees the
+/// exact gate instead of a bare "no".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationEligibility {
+    pub agent_id: String,
+    pub eligible: bool,
+    pub blockers: Vec<String>,
+}
+impl DelegationEligibility {
+    pub fn line(&self) -> String {
+        if self.eligible {
+            format!("{}: eligible for delegation", self.agent_id)
+        } else {
+            format!(
+                "{}: NOT eligible — {}",
+                self.agent_id,
+                self.blockers.join("; ")
+            )
+        }
+    }
+}
+
+/// Roster-wide liveness snapshot for both surfaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterHealthReport {
+    pub total: usize,
+    pub healthy: usize,
+    pub degraded: usize,
+    pub unknown: usize,
+    pub unhealthy: usize,
+    pub stale: usize,
+    pub lines: Vec<String>,
+}
+impl RosterHealthReport {
+    pub fn summary_line(&self) -> String {
+        format!(
+            "live roster: {} agent(s) — {} healthy, {} degraded, {} unknown, {} unhealthy, {} stale",
+            self.total, self.healthy, self.degraded, self.unknown, self.unhealthy, self.stale
+        )
+    }
+}
+
+/// Registry of live agents with heartbeat expiry and delegation
+/// eligibility by role + health + budget. Registration is an upsert:
+/// a re-announcing agent refreshes identity/endpoint and heartbeat
+/// but keeps its budget ledger and heartbeat count, so it cannot
+/// launder spent budget or a failure history by re-registering.
+/// `stale_after_secs <= 0` disables expiry (agents never go stale).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRoster {
+    pub agents: Vec<LiveAgent>,
+    pub stale_after_secs: i64,
+}
+impl LiveRoster {
+    pub fn new(stale_after_secs: i64) -> Self {
+        LiveRoster {
+            agents: Vec::new(),
+            stale_after_secs,
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.agents.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.agents.is_empty()
+    }
+    pub fn get(&self, id: &str) -> Option<&LiveAgent> {
+        self.agents.iter().find(|a| a.id == id)
+    }
+    fn get_mut(&mut self, id: &str) -> Option<&mut LiveAgent> {
+        self.agents.iter_mut().find(|a| a.id == id)
+    }
+    /// Register (or re-register) an agent as live at `now_unix`.
+    /// Returns `true` when newly added. A terminal status from a
+    /// previous incarnation resets to `Idle` on re-registration —
+    /// the agent is demonstrably back — but budget is preserved.
+    pub fn register(
+        &mut self,
+        node: AgentNode,
+        endpoint: impl Into<String>,
+        now_unix: i64,
+    ) -> Result<bool, RosterError> {
+        if node.id.trim().is_empty() {
+            return Err(RosterError::EmptyId);
+        }
+        if let Some(existing) = self.get_mut(&node.id) {
+            existing.name = node.name;
+            existing.role = node.role;
+            existing.endpoint = endpoint.into();
+            if existing.status.is_terminal() {
+                existing.status = AgentStatus::Idle;
+            }
+            existing.last_heartbeat_unix = existing.last_heartbeat_unix.max(now_unix);
+            existing.heartbeat_count = existing.heartbeat_count.saturating_add(1);
+            if existing.health == AgentHealth::Unknown {
+                existing.health = AgentHealth::Healthy;
+            }
+            return Ok(false);
+        }
+        self.agents.push(LiveAgent {
+            id: node.id,
+            name: node.name,
+            role: node.role,
+            endpoint: endpoint.into(),
+            status: node.status,
+            health: AgentHealth::Healthy,
+            budget: node.budget,
+            registered_unix: now_unix,
+            last_heartbeat_unix: now_unix,
+            heartbeat_count: 1,
+        });
+        Ok(true)
+    }
+    /// Record a heartbeat with the agent's self-reported health.
+    /// Out-of-order heartbeats (older than the last one seen) are
+    /// ignored and return `false` — a delayed packet must not
+    /// rewind liveness or resurrect a stale verdict.
+    pub fn heartbeat(
+        &mut self,
+        id: &str,
+        health: AgentHealth,
+        now_unix: i64,
+    ) -> Result<bool, RosterError> {
+        let agent = self
+            .get_mut(id)
+            .ok_or_else(|| RosterError::UnknownAgent(id.to_string()))?;
+        if now_unix < agent.last_heartbeat_unix {
+            return Ok(false);
+        }
+        agent.last_heartbeat_unix = now_unix;
+        agent.health = health;
+        agent.heartbeat_count = agent.heartbeat_count.saturating_add(1);
+        Ok(true)
+    }
+    pub fn set_status(&mut self, id: &str, status: AgentStatus) -> Result<(), RosterError> {
+        match self.get_mut(id) {
+            Some(agent) => {
+                agent.status = status;
+                Ok(())
+            }
+            None => Err(RosterError::UnknownAgent(id.to_string())),
+        }
+    }
+    /// Charge usage against a live agent's budget (saturating).
+    pub fn record_usage(
+        &mut self,
+        id: &str,
+        tokens: u64,
+        cost_cents: u64,
+    ) -> Result<(), RosterError> {
+        match self.get_mut(id) {
+            Some(agent) => {
+                agent.budget.record(tokens, cost_cents);
+                Ok(())
+            }
+            None => Err(RosterError::UnknownAgent(id.to_string())),
+        }
+    }
+    /// Remove every agent whose heartbeat is older than the stale
+    /// threshold; returns the expired ids in registration order.
+    /// Expiry is removal from the *live* registry only — the static
+    /// delegation [`Roster`] keeps the historical node.
+    pub fn expire_stale(&mut self, now_unix: i64) -> Vec<String> {
+        if self.stale_after_secs <= 0 {
+            return Vec::new();
+        }
+        let stale_after = self.stale_after_secs;
+        let expired: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|a| a.is_stale(now_unix, stale_after))
+            .map(|a| a.id.clone())
+            .collect();
+        self.agents.retain(|a| !a.is_stale(now_unix, stale_after));
+        expired
+    }
+    /// Delegation eligibility for one agent: role must match (when
+    /// `role` is given), heartbeat must be fresh, health must be
+    /// routable, status must not be terminal/blocked, and the
+    /// remaining budget must cover the delegation's estimated cost
+    /// (uncapped dimensions always cover).
+    pub fn eligibility(
+        &self,
+        id: &str,
+        role: Option<AgentRole>,
+        need_tokens: u64,
+        need_cost_cents: u64,
+        now_unix: i64,
+    ) -> DelegationEligibility {
+        let mut blockers: Vec<String> = Vec::new();
+        match self.get(id) {
+            None => blockers.push("not registered live".to_string()),
+            Some(agent) => {
+                if let Some(wanted) = role {
+                    if agent.role != wanted {
+                        blockers.push(format!(
+                            "role is {}, delegation needs {}",
+                            agent.role.title(),
+                            wanted.title()
+                        ));
+                    }
+                }
+                if agent.is_stale(now_unix, self.stale_after_secs) {
+                    blockers.push(format!(
+                        "heartbeat stale ({}s old, limit {}s)",
+                        agent.heartbeat_age_secs(now_unix),
+                        self.stale_after_secs
+                    ));
+                }
+                if !agent.health.is_routable() {
+                    blockers.push(format!("health is {}", agent.health.title()));
+                }
+                match &agent.status {
+                    AgentStatus::Blocked(reason) => {
+                        blockers.push(format!("blocked: {reason}"))
+                    }
+                    AgentStatus::Done => blockers.push("already done".to_string()),
+                    AgentStatus::Failed(reason) => {
+                        blockers.push(format!("failed: {reason}"))
+                    }
+                    AgentStatus::Idle | AgentStatus::Working => {}
+                }
+                if agent.budget.over_budget() {
+                    blockers.push("already over budget".to_string());
+                }
+                if let Some(remaining) = agent.budget.remaining_tokens() {
+                    if remaining < need_tokens {
+                        blockers.push(format!(
+                            "token budget: {remaining} remaining, delegation needs {need_tokens}"
+                        ));
+                    }
+                }
+                if let Some(remaining) = agent.budget.remaining_cost_cents() {
+                    if remaining < need_cost_cents {
+                        blockers.push(format!(
+                            "cost budget: {remaining}c remaining, delegation needs {need_cost_cents}c"
+                        ));
+                    }
+                }
+            }
+        }
+        DelegationEligibility {
+            agent_id: id.to_string(),
+            eligible: blockers.is_empty(),
+            blockers,
+        }
+    }
+    /// Ids of every currently eligible agent for a delegation,
+    /// best first: health rank, then least budget consumed, then id.
+    pub fn eligible_agents(
+        &self,
+        role: Option<AgentRole>,
+        need_tokens: u64,
+        need_cost_cents: u64,
+        now_unix: i64,
+    ) -> Vec<String> {
+        let mut eligible: Vec<&LiveAgent> = self
+            .agents
+            .iter()
+            .filter(|a| {
+                self.eligibility(&a.id, role, need_tokens, need_cost_cents, now_unix)
+                    .eligible
+            })
+            .collect();
+        eligible.sort_by(|a, b| {
+            a.health
+                .rank()
+                .cmp(&b.health.rank())
+                .then_with(|| {
+                    a.budget
+                        .fraction()
+                        .partial_cmp(&b.budget.fraction())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        eligible.into_iter().map(|a| a.id.clone()).collect()
+    }
+    /// Health snapshot: counts by health, stale count, and one line
+    /// per agent (registration order) for both surfaces.
+    pub fn health_report(&self, now_unix: i64) -> RosterHealthReport {
+        let count = |health: AgentHealth| {
+            self.agents.iter().filter(|a| a.health == health).count()
+        };
+        let mut report = RosterHealthReport {
+            total: self.agents.len(),
+            healthy: count(AgentHealth::Healthy),
+            degraded: count(AgentHealth::Degraded),
+            unknown: count(AgentHealth::Unknown),
+            unhealthy: count(AgentHealth::Unhealthy),
+            stale: self
+                .agents
+                .iter()
+                .filter(|a| a.is_stale(now_unix, self.stale_after_secs))
+                .count(),
+            lines: Vec::new(),
+        };
+        report.lines.push(report.summary_line());
+        if self.agents.is_empty() {
+            report.lines.push("  (no live agents registered)".to_string());
+        } else {
+            report.lines.extend(
+                self.agents
+                    .iter()
+                    .map(|a| format!("  {}", a.summary_line(now_unix, self.stale_after_secs))),
+            );
+        }
+        report
+    }
+}
+
+#[cfg(test)]
+mod ue393_tests {
+    use super::*;
+
+    fn coder(id: &str, max_tokens: u64) -> AgentNode {
+        AgentNode::new(id, id, AgentRole::Coder)
+            .with_budget(AgentBudget::new(max_tokens, 1_000))
+    }
+
+    #[test]
+    fn register_heartbeat_expire_lifecycle() {
+        let mut live = LiveRoster::new(60);
+        assert!(live.register(coder("coder-1", 10_000), "local", 1_000).unwrap());
+        assert!(live
+            .register(
+                AgentNode::new("rev-1", "rev-1", AgentRole::Reviewer),
+                "https://peer.example",
+                1_000
+            )
+            .unwrap());
+        // Re-registration refreshes, preserves budget ledger.
+        live.record_usage("coder-1", 4_000, 100).unwrap();
+        assert!(!live.register(coder("coder-1", 10_000), "local", 1_030).unwrap());
+        assert_eq!(live.get("coder-1").unwrap().budget.used_tokens, 4_000);
+        // Heartbeat keeps rev-1 fresh; coder-1 goes stale and expires.
+        assert!(live.heartbeat("rev-1", AgentHealth::Healthy, 1_090).unwrap());
+        // Out-of-order heartbeat is ignored.
+        assert!(!live.heartbeat("rev-1", AgentHealth::Unhealthy, 1_050).unwrap());
+        assert_eq!(live.get("rev-1").unwrap().health, AgentHealth::Healthy);
+        let expired = live.expire_stale(1_100);
+        assert_eq!(expired, vec!["coder-1".to_string()]);
+        assert_eq!(live.len(), 1);
+        assert!(live.heartbeat("ghost", AgentHealth::Healthy, 1_100).is_err());
+        let report = live.health_report(1_100);
+        assert_eq!((report.total, report.healthy, report.stale), (1, 1, 0));
+        assert!(report.lines[0].contains("1 healthy"));
+    }
+
+    #[test]
+    fn eligibility_checks_role_health_staleness_and_budget() {
+        let mut live = LiveRoster::new(60);
+        live.register(coder("coder-1", 10_000), "local", 1_000).unwrap();
+        live.register(coder("coder-2", 1_000), "local", 1_000).unwrap();
+        live.record_usage("coder-2", 900, 0).unwrap();
+        // coder-1 can cover 5k tokens; coder-2 has only 100 left.
+        let ok = live.eligibility("coder-1", Some(AgentRole::Coder), 5_000, 0, 1_010);
+        assert!(ok.eligible, "{}", ok.line());
+        let poor = live.eligibility("coder-2", Some(AgentRole::Coder), 5_000, 0, 1_010);
+        assert!(!poor.eligible);
+        assert!(poor.line().contains("token budget"));
+        // Wrong role and stale heartbeat both named.
+        let wrong = live.eligibility("coder-1", Some(AgentRole::Reviewer), 0, 0, 1_010);
+        assert!(wrong.line().contains("role is Coder"));
+        let stale = live.eligibility("coder-1", None, 0, 0, 2_000);
+        assert!(stale.line().contains("heartbeat stale"));
+        // Unhealthy is never routable.
+        live.heartbeat("coder-1", AgentHealth::Unhealthy, 1_020).unwrap();
+        assert!(!live.eligibility("coder-1", None, 0, 0, 1_030).eligible);
+        assert_eq!(
+            live.eligible_agents(Some(AgentRole::Coder), 50, 0, 1_030),
+            vec!["coder-2".to_string()]
+        );
+        assert!(!live.eligibility("ghost", None, 0, 0, 1_030).eligible);
     }
 }

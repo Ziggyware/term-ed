@@ -623,3 +623,345 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---------------------------------------------------------------------
+// UE-395: memory consolidation proposals
+// ---------------------------------------------------------------------
+/// What consolidation proposes for a group of entries. Proposals
+/// only — consolidation never deletes or rewrites memory on its
+/// own; Michael (or an approved agent contract) applies them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConsolidationAction {
+    Keep,
+    Merge,
+    Supersede,
+}
+impl ConsolidationAction {
+    pub fn title(self) -> &'static str {
+        match self {
+            ConsolidationAction::Keep => "keep",
+            ConsolidationAction::Merge => "merge",
+            ConsolidationAction::Supersede => "supersede",
+        }
+    }
+}
+/// One consolidation proposal over entry indexes (positions in
+/// [`MemoryStore::entries`]). For `Merge`, `proposed_text` is the
+/// surviving wording; for `Supersede`, the newer entry that should
+/// replace the older; for `Keep`, empty (entries stand as-is).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsolidationProposal {
+    pub action: ConsolidationAction,
+    pub subject: String,
+    pub entry_indexes: Vec<usize>,
+    pub similarity_percent: u8,
+    pub reason: String,
+    pub proposed_text: String,
+}
+impl ConsolidationProposal {
+    pub fn line(&self) -> String {
+        let indexes: Vec<String> = self.entry_indexes.iter().map(usize::to_string).collect();
+        let mut line = format!(
+            "[{}] subject {:?} entries [{}] similarity {}% — {}",
+            self.action.title(),
+            self.subject,
+            indexes.join(", "),
+            self.similarity_percent,
+            self.reason
+        );
+        if !self.proposed_text.is_empty() {
+            line.push_str(&format!("; proposed: {:?}", self.proposed_text));
+        }
+        line
+    }
+}
+/// Whole-store consolidation scan: near-duplicates to merge,
+/// conflicting decisions to supersede, and one aggregated keep
+/// proposal for everything untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsolidationReport {
+    pub entries_scanned: usize,
+    pub proposals: Vec<ConsolidationProposal>,
+}
+impl ConsolidationReport {
+    pub fn count(&self, action: ConsolidationAction) -> usize {
+        self.proposals.iter().filter(|p| p.action == action).count()
+    }
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "memory consolidation ({} entries scanned): {} merge, {} supersede, {} keep group(s) — proposals only, nothing deleted",
+            self.entries_scanned,
+            self.count(ConsolidationAction::Merge),
+            self.count(ConsolidationAction::Supersede),
+            self.count(ConsolidationAction::Keep),
+        )];
+        if self.proposals.is_empty() {
+            lines.push("  (nothing to consolidate)".to_string());
+        } else {
+            lines.extend(self.proposals.iter().map(|p| format!("  {}", p.line())));
+        }
+        lines
+    }
+}
+/// Significant tokens of a memory text: lowercase alphanumeric words
+/// minus stopwords. Negation words are kept out of the token set
+/// and reported separately, so "use X" vs "do not use X" scores as
+/// highly similar *and* polarity-opposite — a conflict, not a dup.
+fn memory_tokens(text: &str) -> (Vec<String>, bool) {
+    const STOPWORDS: &[&str] = &[
+        "the", "a", "an", "to", "of", "for", "in", "on", "is", "are", "be", "and", "or", "with",
+        "this", "that", "it", "as", "at", "by", "from", "we", "should", "must", "always",
+    ];
+    const NEGATIONS: &[&str] = &["not", "no", "never", "avoid", "dont", "don", "without"];
+    let mut tokens: Vec<String> = Vec::new();
+    let mut negated = false;
+    for raw in text
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+    {
+        if raw.is_empty() {
+            continue;
+        }
+        if NEGATIONS.contains(&raw) {
+            negated = true;
+            continue;
+        }
+        if STOPWORDS.contains(&raw) || tokens.iter().any(|t| t == raw) {
+            continue;
+        }
+        tokens.push(raw.to_string());
+    }
+    (tokens, negated)
+}
+/// Token-set Jaccard similarity as a percent (0..=100).
+pub fn memory_similarity_percent(a: &str, b: &str) -> u8 {
+    let (tokens_a, _) = memory_tokens(a);
+    let (tokens_b, _) = memory_tokens(b);
+    if tokens_a.is_empty() || tokens_b.is_empty() {
+        return 0;
+    }
+    let shared = tokens_a.iter().filter(|t| tokens_b.contains(t)).count();
+    let union = tokens_a.len() + tokens_b.len() - shared;
+    ((shared * 100) / union.max(1)) as u8
+}
+/// Subject key of an entry: the explicit `subject:` prefix when the
+/// text carries one, else its first three significant tokens.
+fn memory_subject(text: &str) -> String {
+    if let Some((prefix, _)) = text.split_once(':') {
+        let prefix = prefix.trim().to_ascii_lowercase();
+        if !prefix.is_empty() && prefix.split_whitespace().count() <= 4 {
+            return prefix;
+        }
+    }
+    let (tokens, _) = memory_tokens(text);
+    tokens.into_iter().take(3).collect::<Vec<_>>().join(" ")
+}
+impl MemoryStore {
+    /// Consolidation scan at the default 70% near-duplicate
+    /// threshold. See [`MemoryStore::consolidation_report_with_threshold`].
+    pub fn consolidation_report(&self) -> ConsolidationReport {
+        self.consolidation_report_with_threshold(70)
+    }
+    /// Scan for consolidation opportunities without mutating the
+    /// store:
+    /// - **Merge**: same-kind entries at or above
+    ///   `min_similarity_percent` token similarity with the same
+    ///   polarity — near-duplicates saying the same thing twice.
+    ///   The newer (then longer) wording survives.
+    /// - **Supersede**: conflicting decisions — same explicit
+    ///   `subject:` prefix with different bodies, or ≥50% similar
+    ///   with opposite negation polarity. The newer entry
+    ///   supersedes; the older stays until Michael approves.
+    /// - **Keep**: one aggregated proposal listing every entry in
+    ///   no merge/supersede pair.
+    /// A conflicting pair is never also reported as a merge.
+    pub fn consolidation_report_with_threshold(
+        &self,
+        min_similarity_percent: u8,
+    ) -> ConsolidationReport {
+        let entries = self.entries();
+        let mut proposals: Vec<ConsolidationProposal> = Vec::new();
+        let mut involved: Vec<bool> = vec![false; entries.len()];
+        for i in 0..entries.len() {
+            for j in (i + 1)..entries.len() {
+                let (a, b) = (&entries[i], &entries[j]);
+                let similarity = memory_similarity_percent(&a.text, &b.text);
+                let (_, neg_a) = memory_tokens(&a.text);
+                let (_, neg_b) = memory_tokens(&b.text);
+                let subject_a = memory_subject(&a.text);
+                let subject_b = memory_subject(&b.text);
+                let same_explicit_subject = a.text.contains(':')
+                    && b.text.contains(':')
+                    && !subject_a.is_empty()
+                    && subject_a == subject_b;
+                let polarity_conflict = neg_a != neg_b && similarity >= 50;
+                let subject_conflict = same_explicit_subject
+                    && a.kind == MemoryKind::Decision
+                    && b.kind == MemoryKind::Decision
+                    && similarity < 100;
+                if polarity_conflict || subject_conflict {
+                    let (older, newer) = if a.timestamp_ms <= b.timestamp_ms {
+                        (i, j)
+                    } else {
+                        (j, i)
+                    };
+                    proposals.push(ConsolidationProposal {
+                        action: ConsolidationAction::Supersede,
+                        subject: subject_a.clone(),
+                        entry_indexes: vec![older, newer],
+                        similarity_percent: similarity,
+                        reason: if polarity_conflict {
+                            format!(
+                                "conflicting decisions on the same subject (opposite polarity): {:?} vs {:?}",
+                                entries[older].text, entries[newer].text
+                            )
+                        } else {
+                            format!(
+                                "two decisions claim subject {subject_a:?} with different bodies"
+                            )
+                        },
+                        proposed_text: entries[newer].text.clone(),
+                    });
+                    involved[i] = true;
+                    involved[j] = true;
+                } else if a.kind == b.kind
+                    && neg_a == neg_b
+                    && similarity >= min_similarity_percent.max(1)
+                {
+                    // Survivor: newer wording, tie-broken by longer.
+                    let survivor = if b.timestamp_ms > a.timestamp_ms
+                        || (b.timestamp_ms == a.timestamp_ms && b.text.len() > a.text.len())
+                    {
+                        b
+                    } else {
+                        a
+                    };
+                    proposals.push(ConsolidationProposal {
+                        action: ConsolidationAction::Merge,
+                        subject: subject_a.clone(),
+                        entry_indexes: vec![i, j],
+                        similarity_percent: similarity,
+                        reason: format!(
+                            "near-duplicate {} entries ({}% token overlap)",
+                            a.kind.slug(),
+                            similarity
+                        ),
+                        proposed_text: survivor.text.clone(),
+                    });
+                    involved[i] = true;
+                    involved[j] = true;
+                }
+            }
+        }
+        let keep_indexes: Vec<usize> = involved
+            .iter()
+            .enumerate()
+            .filter(|(_, seen)| !**seen)
+            .map(|(index, _)| index)
+            .collect();
+        if !keep_indexes.is_empty() {
+            proposals.push(ConsolidationProposal {
+                action: ConsolidationAction::Keep,
+                subject: "unchanged".to_string(),
+                entry_indexes: keep_indexes,
+                similarity_percent: 0,
+                reason: "no near-duplicate or conflict found; entries stand as-is".to_string(),
+                proposed_text: String::new(),
+            });
+        }
+        ConsolidationReport {
+            entries_scanned: entries.len(),
+            proposals,
+        }
+    }
+}
+
+#[cfg(test)]
+mod ue395_tests {
+    use super::*;
+
+    #[test]
+    fn consolidation_finds_merge_supersede_and_keep_without_deleting() {
+        let mut store = MemoryStore::new();
+        store.add(MemoryEntry::new(
+            MemoryKind::Convention,
+            "always run cargo build release before claiming done",
+            "coder-1",
+            1_000,
+        ));
+        store.add(MemoryEntry::new(
+            MemoryKind::Convention,
+            "run cargo build release before claiming work done",
+            "coder-2",
+            2_000,
+        ));
+        store.add(MemoryEntry::new(
+            MemoryKind::Decision,
+            "database: use Postgres for storage",
+            "root",
+            1_000,
+        ));
+        store.add(MemoryEntry::new(
+            MemoryKind::Decision,
+            "database: use SQLite for storage",
+            "root",
+            3_000,
+        ));
+        store.add(MemoryEntry::new(
+            MemoryKind::Fact,
+            "the desktop window uses egui",
+            "coder-1",
+            1_500,
+        ));
+        let before = store.len();
+        let report = store.consolidation_report();
+        assert_eq!(store.len(), before, "consolidation must not delete");
+        assert_eq!(report.entries_scanned, 5);
+        assert_eq!(report.count(ConsolidationAction::Merge), 1, "{:?}", report.lines());
+        assert_eq!(
+            report.count(ConsolidationAction::Supersede),
+            1,
+            "{:?}",
+            report.lines()
+        );
+        assert_eq!(report.count(ConsolidationAction::Keep), 1);
+        let supersede = report
+            .proposals
+            .iter()
+            .find(|p| p.action == ConsolidationAction::Supersede)
+            .expect("supersede proposal");
+        assert_eq!(supersede.subject, "database");
+        assert!(supersede.proposed_text.contains("SQLite"), "newer wins");
+        assert!(report.lines()[0].contains("nothing deleted"));
+    }
+
+    #[test]
+    fn polarity_conflict_is_supersede_not_merge() {
+        let mut store = MemoryStore::new();
+        store.add(MemoryEntry::new(
+            MemoryKind::Decision,
+            "use MCP servers for tool access",
+            "root",
+            1_000,
+        ));
+        store.add(MemoryEntry::new(
+            MemoryKind::Decision,
+            "do not use MCP servers for tool access",
+            "root",
+            2_000,
+        ));
+        // "do" is not a stopword here, but similarity stays >= 50%.
+        assert!(memory_similarity_percent(
+            "use MCP servers for tool access",
+            "do not use MCP servers for tool access"
+        ) >= 50);
+        let report = store.consolidation_report();
+        assert_eq!(report.count(ConsolidationAction::Supersede), 1, "{:?}", report.lines());
+        assert_eq!(report.count(ConsolidationAction::Merge), 0);
+        // Empty store: clean report, no proposals.
+        let empty = MemoryStore::new().consolidation_report();
+        assert_eq!(empty.entries_scanned, 0);
+        assert!(empty.proposals.is_empty());
+        assert!(empty.lines().iter().any(|l| l.contains("nothing to consolidate")));
+    }
+}

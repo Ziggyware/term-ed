@@ -6,7 +6,9 @@
 //! archaeology, counterfactual simulation, adversarial review,
 //! specification mining, security red-teaming, performance prophecy,
 //! architecture oracle, dependency omniscience, time-travel
-//! debugging, program synthesis, living documentation —
+//! debugging, program synthesis, living documentation, cross-language
+//! transpilation, natural-language programming, whole-program
+//! refactoring, semantic merge resolution —
 //! are composed here from three deterministic parts around one AI
 //! reasoning step:
 //!
@@ -93,11 +95,26 @@ pub enum AiTaskKind {
     /// drift: docs that diverge from the code fail the gate instead
     /// of silently rotting.
     LivingDocumentation,
+    /// Transpile code between languages and prove the translation
+    /// equivalent by differential testing: both implementations run
+    /// the same inputs and must agree on outputs and effects.
+    CrossLanguageTranspilation,
+    /// Turn a plain-language description of behavior into a verified
+    /// implementation in this codebase's own style, with tests that
+    /// pin the described behavior down.
+    NaturalLanguageProgramming,
+    /// Rename, restructure, or re-architect across every file,
+    /// language, config, and doc it touches, as one verified
+    /// transaction with a rollback point.
+    WholeProgramRefactoring,
+    /// Resolve merge conflicts by the intent of each side, read from
+    /// both branches and their history — never by picking a side.
+    SemanticMergeResolution,
 }
 
 impl AiTaskKind {
     /// Every task kind, in declaration order.
-    pub const ALL: [AiTaskKind; 13] = [
+    pub const ALL: [AiTaskKind; 17] = [
         AiTaskKind::SemanticDiffReview,
         AiTaskKind::SelfHealingBuild,
         AiTaskKind::IntentArchaeology,
@@ -111,6 +128,10 @@ impl AiTaskKind {
         AiTaskKind::TimeTravelDebug,
         AiTaskKind::ProgramSynthesis,
         AiTaskKind::LivingDocumentation,
+        AiTaskKind::CrossLanguageTranspilation,
+        AiTaskKind::NaturalLanguageProgramming,
+        AiTaskKind::WholeProgramRefactoring,
+        AiTaskKind::SemanticMergeResolution,
     ];
 
     /// Human-readable title for menus, panels, and pack headers.
@@ -129,6 +150,10 @@ impl AiTaskKind {
             AiTaskKind::TimeTravelDebug => "Time-Travel Debug",
             AiTaskKind::ProgramSynthesis => "Program Synthesis",
             AiTaskKind::LivingDocumentation => "Living Documentation",
+            AiTaskKind::CrossLanguageTranspilation => "Cross-Language Transpilation",
+            AiTaskKind::NaturalLanguageProgramming => "Natural-Language Programming",
+            AiTaskKind::WholeProgramRefactoring => "Whole-Program Refactoring",
+            AiTaskKind::SemanticMergeResolution => "Semantic Merge Resolution",
         }
     }
 
@@ -148,6 +173,10 @@ impl AiTaskKind {
             AiTaskKind::TimeTravelDebug => "time-travel-debug",
             AiTaskKind::ProgramSynthesis => "program-synthesis",
             AiTaskKind::LivingDocumentation => "living-documentation",
+            AiTaskKind::CrossLanguageTranspilation => "cross-language-transpilation",
+            AiTaskKind::NaturalLanguageProgramming => "natural-language-programming",
+            AiTaskKind::WholeProgramRefactoring => "whole-program-refactoring",
+            AiTaskKind::SemanticMergeResolution => "semantic-merge-resolution",
         }
     }
 
@@ -307,6 +336,18 @@ impl AiTaskKind {
                  diverge again, so divergence breaks the build instead of rotting \
                  silently."
             }
+            AiTaskKind::CrossLanguageTranspilation => {
+                "You transpile code between languages as a semantic translation, not a                  transliteration. From the supplied source, its tests, and the target                  language context, recover what the code actually guarantees - value                  semantics, integer and float behavior, string encoding, error and                  exception paths, ordering, concurrency, and resource lifetimes - then                  express those guarantees idiomatically in the target language, naming                  every place the two languages disagree and the choice you made. Never                  invent a source behavior, target API, or library the context does not                  establish; where the source is ambiguous, say so and state the                  assumption. Present the translation as a previewable diff for human                  approval, never auto-applied. Equivalence is a claim machinery must                  prove, not assert: specify the differential tests that run both                  implementations on the same inputs - examples, boundary and malformed                  cases, generated inputs - and compare outputs, errors, and observable                  effects, plus the build and test commands for both sides that must                  pass before the translation may replace the original."
+            }
+            AiTaskKind::NaturalLanguageProgramming => {
+                "You turn a plain-language description of behavior into working code in                  this codebase. First restate the description as a precise specification                  - inputs, outputs, error cases, and the edge cases the words imply but                  do not state - separating what the user actually asked for from what                  you inferred, and naming every ambiguity with the assumption you chose                  instead of silently guessing. Then implement it the way this codebase                  already writes such things: its naming, error handling, module                  boundaries, and idioms, grounded in the supplied neighboring code,                  never a generic tutorial implementation and never an invented API the                  context does not establish. Present the implementation as a previewable                  diff for human approval, never auto-applied, together with tests that                  pin the described behavior - the examples from the description, the                  boundaries, and the failure paths - written in the project's existing                  test style, and name the build and test commands that must pass: a                  description becomes a feature only when its tests run green."
+            }
+            AiTaskKind::WholeProgramRefactoring => {
+                "You refactor the whole program, not one file. The change - a rename, a                  restructure, a re-architecture - lands as one verified transaction                  across every file, language, configuration, and document it touches,                  or it does not land at all. From the supplied index, references, and                  history evidence, enumerate the full affected surface first:                  definitions, callers, stringly-typed references, serialized names,                  config keys, build scripts, tests, and docs, distinguishing what                  machinery found from what you merely suspect. Never invent a reference                  or a file the context does not establish, and flag every site whose                  safety the evidence cannot decide. Order the transformation so the                  tree builds after each step, present it as a previewable diff for                  human approval - never auto-applied - with the rollback point that                  restores the pre-transaction state, and name the verification that                  proves behavior survived: the whole-program build, the full test                  suite, and the checks for the non-code surfaces (config, docs,                  generated files) a compiler cannot see."
+            }
+            AiTaskKind::SemanticMergeResolution => {
+                "You resolve merge conflicts by intent, never by picking a side. From                  both branches, their common base, and the history evidence for each,                  reconstruct what each side was trying to achieve and why - the feature,                  the fix, the constraint that forced its shape - citing the commits,                  tests, and code that prove it; where the record is silent, say so                  instead of inventing a motive. Produce a merged result that preserves                  both intents where they are compatible, reconciling definitions,                  imports, and invariants so the result compiles in context with no                  leftover markers and no duplicated definitions, and say plainly where                  the intents truly conflict and a human must choose, with the cost of                  each choice. Present the resolution as a previewable diff for human                  approval, never auto-applied, and name the verification that proves                  the merge kept both sides' promises: the build, the tests covering                  each side's behavior, and the checks for behavior neither side's                  tests reach."
+            }
         }
     }
 
@@ -404,6 +445,34 @@ impl AiTaskKind {
                 "Drift Findings",
                 "Regenerated Documentation",
                 "Drift Gate",
+                "Verification",
+            ],
+            AiTaskKind::CrossLanguageTranspilation => &[
+                "Source Semantics",
+                "Transpiled Implementation",
+                "Equivalence Proof",
+                "Differential Tests",
+                "Verification",
+            ],
+            AiTaskKind::NaturalLanguageProgramming => &[
+                "Interpreted Specification",
+                "Implementation",
+                "Codebase Style Fit",
+                "Generated Tests",
+                "Verification",
+            ],
+            AiTaskKind::WholeProgramRefactoring => &[
+                "Refactoring Transaction",
+                "Affected Surface",
+                "Transformation Plan",
+                "Rollback",
+                "Verification",
+            ],
+            AiTaskKind::SemanticMergeResolution => &[
+                "Intent Of Each Side",
+                "History Evidence",
+                "Merged Resolution",
+                "Conflict Risks",
                 "Verification",
             ],
         }
@@ -1042,8 +1111,13 @@ impl VerificationPlan {
     /// toolchain has a standard one; dependency migrations audit the
     /// new set, synthesis and time-travel debugging re-run the test
     /// command as their execution proof, living documentation runs
-    /// its drift gate (Rust doctests), and architecture work re-runs
-    /// the lint/boundary checks as its conformance proof.
+    /// its drift gate (Rust doctests), architecture work re-runs the
+    /// lint/boundary checks as its conformance proof, transpilation
+    /// re-runs the test command as its differential-equivalence
+    /// proof, natural-language programming runs the tests pinning the
+    /// described behavior, whole-program refactoring re-runs the
+    /// build across the full affected surface, and semantic merge
+    /// resolution runs the tests covering both sides' behavior.
     pub fn new_for(kind: AiTaskKind, toolchain_hint: &str) -> Self {
         let hint = toolchain_hint.to_ascii_lowercase();
         let is_rust = hint.contains("cargo") || hint.contains("rust");
@@ -1177,9 +1251,10 @@ impl VerificationPlan {
             // Regenerated docs only count when their executable
             // examples run: Rust doctests directly, other toolchains
             // through the test command that hosts the drift gate.
-            AiTaskKind::LivingDocumentation if is_rust => {
-                Some(("documentation drift check", argv(&["cargo", "test", "--doc"])))
-            }
+            AiTaskKind::LivingDocumentation if is_rust => Some((
+                "documentation drift check",
+                argv(&["cargo", "test", "--doc"]),
+            )),
             AiTaskKind::LivingDocumentation => steps
                 .iter()
                 .find(|step| step.name == "test")
@@ -1190,6 +1265,31 @@ impl VerificationPlan {
                 .iter()
                 .find(|step| step.name == "lint")
                 .map(|step| ("architecture conformance", step.argv.clone())),
+            // A translation only counts once both implementations have
+            // been run on the same inputs and agreed: the differential
+            // suite rides the toolchain's own test command.
+            AiTaskKind::CrossLanguageTranspilation => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("differential equivalence tests", step.argv.clone())),
+            // Described behavior only counts once the tests pinning it
+            // down have actually run.
+            AiTaskKind::NaturalLanguageProgramming => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("generated behavior tests", step.argv.clone())),
+            // A whole-program transaction only counts once the build
+            // proves every touched surface still compiles together.
+            AiTaskKind::WholeProgramRefactoring => steps
+                .iter()
+                .find(|step| step.name == "build")
+                .map(|step| ("whole-program build", step.argv.clone())),
+            // A merge resolution only counts once the tests covering
+            // both sides' behavior pass against the merged result.
+            AiTaskKind::SemanticMergeResolution => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("merge resolution tests", step.argv.clone())),
             _ => None,
         };
         if let Some((name, extra_argv)) = extra {
@@ -1427,7 +1527,6 @@ impl BlastRadius {
     }
 }
 
-
 // ---------- Ultra-useful AI methods ----------
 
 /// The six high-leverage agent methods, each composed as
@@ -1478,7 +1577,7 @@ impl MethodKind {
             Self::RootCause => AiTaskKind::SelfHealingBuild,
             Self::NlSearch => AiTaskKind::IntentArchaeology,
             Self::TestGen => AiTaskKind::SpecificationMining,
-            Self::ConflictResolve => AiTaskKind::SemanticDiffReview,
+            Self::ConflictResolve => AiTaskKind::SemanticMergeResolution,
             Self::Migrate => AiTaskKind::CounterfactualSimulation,
         }
     }
@@ -1693,7 +1792,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_title_instruction_and_sections() {
-        assert_eq!(AiTaskKind::ALL.len(), 13);
+        assert_eq!(AiTaskKind::ALL.len(), 17);
         let mut slugs: Vec<&str> = AiTaskKind::ALL.iter().map(|kind| kind.slug()).collect();
         slugs.sort_unstable();
         slugs.dedup();
@@ -1714,15 +1813,26 @@ mod tests {
             AiTaskKind::TimeTravelDebug,
             AiTaskKind::ProgramSynthesis,
             AiTaskKind::LivingDocumentation,
+            AiTaskKind::CrossLanguageTranspilation,
+            AiTaskKind::NaturalLanguageProgramming,
+            AiTaskKind::WholeProgramRefactoring,
+            AiTaskKind::SemanticMergeResolution,
         ] {
             assert!(AiTaskKind::ALL.contains(&kind), "{}", kind.title());
-            let pack = ContextPack::with_default_budget("evidence", kind)
-                .with_section("Evidence", "deterministic context", "test");
+            let pack = ContextPack::with_default_budget("evidence", kind).with_section(
+                "Evidence",
+                "deterministic context",
+                "test",
+            );
             let prompt = compose_prompt(kind, &pack);
             assert!(prompt.contains(kind.instruction()), "{}", kind.title());
             let mut answer = String::new();
             for section in kind.required_output_sections() {
-                assert!(prompt.contains(&format!("## {section}")), "{}", kind.title());
+                assert!(
+                    prompt.contains(&format!("## {section}")),
+                    "{}",
+                    kind.title()
+                );
                 answer.push_str(&format!("## {section}\nGrounded in evidence.\n"));
             }
             answer.push_str("VERDICT: ready for approval\nCONFIDENCE: 75\n");
@@ -1939,6 +2049,40 @@ mod tests {
                 .iter()
                 .any(|step| step.name == "architecture conformance"
                     && step.command_line().starts_with("cargo clippy"))
+        );
+        let transpile =
+            VerificationPlan::new_for(AiTaskKind::CrossLanguageTranspilation, "cargo");
+        assert!(
+            transpile
+                .steps
+                .iter()
+                .any(|step| step.name == "differential equivalence tests"
+                    && step.command_line() == "cargo test")
+        );
+        let described =
+            VerificationPlan::new_for(AiTaskKind::NaturalLanguageProgramming, "npm");
+        assert!(
+            described
+                .steps
+                .iter()
+                .any(|step| step.name == "generated behavior tests"
+                    && step.command_line() == "npm test")
+        );
+        let refactor = VerificationPlan::new_for(AiTaskKind::WholeProgramRefactoring, "go");
+        assert!(
+            refactor
+                .steps
+                .iter()
+                .any(|step| step.name == "whole-program build"
+                    && step.command_line() == "go build ./...")
+        );
+        let merge = VerificationPlan::new_for(AiTaskKind::SemanticMergeResolution, "python");
+        assert!(
+            merge
+                .steps
+                .iter()
+                .any(|step| step.name == "merge resolution tests"
+                    && step.argv.contains(&"pytest".to_string()))
         );
         // Unknown toolchain: no invented verification for new kinds.
         let generic = VerificationPlan::new_for(AiTaskKind::ProgramSynthesis, "cobol");

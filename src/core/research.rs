@@ -1704,9 +1704,1861 @@ impl RunEconomics {
     }
 }
 
+// ---------- UE-381: verification-gate execution state machine ----------
+
+impl VerificationKind {
+    /// Hard-fail kinds: a failure aborts the gate and caps PatchProof
+    /// confidence (same set `PatchProof::confidence` already uses).
+    pub fn is_hard_fail(self) -> bool {
+        matches!(
+            self,
+            Self::RegressionTests | Self::HiddenTests | Self::SecurityScan
+        )
+    }
+
+    /// Every kind, heaviest independence weight first.
+    pub fn all_by_weight() -> [VerificationKind; 8] {
+        [
+            Self::HiddenTests,
+            Self::RegressionTests,
+            Self::MutationTesting,
+            Self::PropertyTests,
+            Self::IndependentReview,
+            Self::StaticAnalysis,
+            Self::SecurityScan,
+            Self::SelfReview,
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateStepState {
+    Pending,
+    Running,
+    Passed,
+    Failed,
+    Skipped,
+}
+
+impl GateStepState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GateStep {
+    pub kind: VerificationKind,
+    pub state: GateStepState,
+    pub duration_ms: Option<u64>,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateVerdict {
+    NotStarted,
+    Running,
+    Passed,
+    Failed,
+    /// Finished, but evidence is incomplete (a step was skipped).
+    Incomplete,
+}
+
+impl GateVerdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NotStarted => "not-started",
+            Self::Running => "running",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Incomplete => "incomplete",
+        }
+    }
+}
+
+/// Ordered execution of verification steps for one patch. The caller
+/// (agent runner / CI probe) performs each check; this machine owns
+/// sequencing, hard-fail abort, timing, and PatchProof ingestion, so
+/// TUI and desktop render identical gate state. A hard-fail failure
+/// skips every remaining pending step: later evidence cannot average
+/// away a failing regression/hidden/security check.
+#[derive(Clone, Debug, Default)]
+pub struct GateRun {
+    steps: Vec<GateStep>,
+    started: bool,
+}
+
+impl GateRun {
+    /// Gate over `kinds` in the given order; duplicates collapse to
+    /// their first occurrence.
+    pub fn new(kinds: impl IntoIterator<Item = VerificationKind>) -> Self {
+        let mut steps: Vec<GateStep> = Vec::new();
+        for kind in kinds {
+            if !steps.iter().any(|s| s.kind == kind) {
+                steps.push(GateStep {
+                    kind,
+                    state: GateStepState::Pending,
+                    duration_ms: None,
+                    detail: String::new(),
+                });
+            }
+        }
+        Self {
+            steps,
+            started: false,
+        }
+    }
+
+    /// Full flagship gate: cheap static/security first, execution
+    /// evidence next, independent review, self-review last (weakest).
+    pub fn standard() -> Self {
+        Self::new([
+            VerificationKind::StaticAnalysis,
+            VerificationKind::SecurityScan,
+            VerificationKind::RegressionTests,
+            VerificationKind::PropertyTests,
+            VerificationKind::MutationTesting,
+            VerificationKind::HiddenTests,
+            VerificationKind::IndependentReview,
+            VerificationKind::SelfReview,
+        ])
+    }
+
+    pub fn steps(&self) -> &[GateStep] {
+        &self.steps
+    }
+
+    pub fn current(&self) -> Option<VerificationKind> {
+        self.steps
+            .iter()
+            .find(|s| s.state == GateStepState::Running)
+            .map(|s| s.kind)
+    }
+
+    /// Start the gate: mark the first pending step running. Idempotent
+    /// while a step is running (returns that step); `None` when no
+    /// pending step remains.
+    pub fn start(&mut self) -> Option<VerificationKind> {
+        self.started = true;
+        if let Some(kind) = self.current() {
+            return Some(kind);
+        }
+        let step = self
+            .steps
+            .iter_mut()
+            .find(|s| s.state == GateStepState::Pending)?;
+        step.state = GateStepState::Running;
+        Some(step.kind)
+    }
+
+    /// Advance to the next step to execute (starts the gate if needed).
+    pub fn next(&mut self) -> Option<VerificationKind> {
+        self.start()
+    }
+
+    /// Record the running step's outcome. Hard-fail failures abort the
+    /// remaining pending steps (marked skipped with the reason).
+    pub fn record(
+        &mut self,
+        passed: bool,
+        duration_ms: u64,
+        detail: impl Into<String>,
+    ) -> Result<GateVerdict, String> {
+        let detail = detail.into();
+        let index = self
+            .steps
+            .iter()
+            .position(|s| s.state == GateStepState::Running)
+            .ok_or_else(|| "gate: no running step to record".to_string())?;
+        let kind = self.steps[index].kind;
+        self.steps[index].state = if passed {
+            GateStepState::Passed
+        } else {
+            GateStepState::Failed
+        };
+        self.steps[index].duration_ms = Some(duration_ms);
+        self.steps[index].detail = detail;
+        if !passed && kind.is_hard_fail() {
+            for step in &mut self.steps {
+                if step.state == GateStepState::Pending {
+                    step.state = GateStepState::Skipped;
+                    step.detail = format!("aborted: hard failure in {kind:?}");
+                }
+            }
+        }
+        Ok(self.verdict())
+    }
+
+    /// Skip the running step with a stated reason (e.g. no hidden-test
+    /// harness in this repo). Skipping never fabricates a pass.
+    pub fn skip_current(&mut self, detail: impl Into<String>) -> Result<GateVerdict, String> {
+        let index = self
+            .steps
+            .iter()
+            .position(|s| s.state == GateStepState::Running)
+            .ok_or_else(|| "gate: no running step to skip".to_string())?;
+        self.steps[index].state = GateStepState::Skipped;
+        self.steps[index].detail = detail.into();
+        Ok(self.verdict())
+    }
+
+    /// Abort the whole gate: running and pending steps become skipped.
+    pub fn abort(&mut self, detail: impl Into<String>) {
+        let detail = detail.into();
+        self.started = true;
+        for step in &mut self.steps {
+            if matches!(step.state, GateStepState::Pending | GateStepState::Running) {
+                step.state = GateStepState::Skipped;
+                step.detail = format!("aborted: {detail}");
+            }
+        }
+    }
+
+    pub fn verdict(&self) -> GateVerdict {
+        if self.steps.is_empty() {
+            return GateVerdict::Incomplete;
+        }
+        if !self.started {
+            return GateVerdict::NotStarted;
+        }
+        if self
+            .steps
+            .iter()
+            .any(|s| matches!(s.state, GateStepState::Pending | GateStepState::Running))
+        {
+            return GateVerdict::Running;
+        }
+        if self.steps.iter().any(|s| s.state == GateStepState::Failed) {
+            return GateVerdict::Failed;
+        }
+        if self.steps.iter().any(|s| s.state == GateStepState::Skipped) {
+            return GateVerdict::Incomplete;
+        }
+        GateVerdict::Passed
+    }
+
+    pub fn is_complete(&self) -> bool {
+        matches!(
+            self.verdict(),
+            GateVerdict::Passed | GateVerdict::Failed | GateVerdict::Incomplete
+        )
+    }
+
+    pub fn count(&self, state: GateStepState) -> usize {
+        self.steps.iter().filter(|s| s.state == state).count()
+    }
+
+    pub fn total_duration_ms(&self) -> u64 {
+        self.steps.iter().filter_map(|s| s.duration_ms).sum()
+    }
+
+    /// Fold finished steps into a PatchProof bundle. Passed/failed
+    /// steps become verification results (duration appended to the
+    /// detail); skipped steps become stated assumptions, never
+    /// results. Returns the number of results ingested.
+    pub fn ingest_into(&self, proof: &mut PatchProof) -> usize {
+        let mut ingested = 0;
+        for step in &self.steps {
+            match step.state {
+                GateStepState::Passed | GateStepState::Failed => {
+                    let duration = step
+                        .duration_ms
+                        .map(|ms| format!(" ({ms}ms)"))
+                        .unwrap_or_default();
+                    proof.add_result(
+                        step.kind,
+                        step.state == GateStepState::Passed,
+                        format!("{}{duration}", step.detail),
+                    );
+                    ingested += 1;
+                }
+                GateStepState::Skipped => {
+                    proof
+                        .assumptions
+                        .push(format!("gate skipped {:?}: {}", step.kind, step.detail));
+                }
+                GateStepState::Pending | GateStepState::Running => {}
+            }
+        }
+        ingested
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "verification gate: {} · {}/{} passed · {} failed · {} skipped · {}ms",
+            self.verdict().label(),
+            self.count(GateStepState::Passed),
+            self.steps.len(),
+            self.count(GateStepState::Failed),
+            self.count(GateStepState::Skipped),
+            self.total_duration_ms()
+        )];
+        if self.steps.is_empty() {
+            lines.push("  (no steps)".to_string());
+            return lines;
+        }
+        for step in &self.steps {
+            let duration = step
+                .duration_ms
+                .map(|ms| format!(" {ms}ms"))
+                .unwrap_or_default();
+            let detail = if step.detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", step.detail)
+            };
+            lines.push(format!(
+                "  [{}] {:?} (weight {:.2}){duration}{detail}",
+                step.state.label(),
+                step.kind,
+                step.kind.weight()
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+// ---------- UE-382: PatchProof evidence portfolio scoring ----------
+
+#[derive(Clone, Debug)]
+pub struct EvidenceScore {
+    pub kind: VerificationKind,
+    pub weight: f64,
+    /// `None` = no result of this kind; `Some(false)` = at least one
+    /// failure (a failure dominates passes of the same kind).
+    pub passed: Option<bool>,
+    /// Weighted contribution toward full coverage (weight when passed).
+    pub contribution: f64,
+    /// Contribution as a share of the maximum possible portfolio.
+    pub share: f64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct EvidencePortfolio {
+    pub scores: Vec<EvidenceScore>,
+    /// Existing PatchProof weighted confidence (0.0..=1.0).
+    pub confidence: f64,
+    /// Present-evidence weight / maximum possible weight.
+    pub coverage: f64,
+    /// Estimated probability this patch is wrong if accepted now.
+    pub false_acceptance_risk: f64,
+    /// Ordered remediation steps, heaviest missing evidence first.
+    pub remediation: Vec<String>,
+}
+
+impl EvidencePortfolio {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "evidence portfolio: confidence {:.0}% · coverage {:.0}% · false-acceptance risk {:.0}%",
+            self.confidence * 100.0,
+            self.coverage * 100.0,
+            self.false_acceptance_risk * 100.0
+        )];
+        for score in &self.scores {
+            lines.push(format!(
+                "  {:?}: {} · weight {:.2} · contribution {:.2} ({:.0}% of max)",
+                score.kind,
+                score.status,
+                score.weight,
+                score.contribution,
+                score.share * 100.0
+            ));
+        }
+        if self.remediation.is_empty() {
+            lines.push("  remediation: none — portfolio complete".to_string());
+        } else {
+            lines.push("  remediation (heaviest first):".to_string());
+            for (i, step) in self.remediation.iter().enumerate() {
+                lines.push(format!("    {}. {step}", i + 1));
+            }
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+fn remediation_action(kind: VerificationKind) -> &'static str {
+    match kind {
+        VerificationKind::HiddenTests => {
+            "run held-out/hidden tests the patch author never saw"
+        }
+        VerificationKind::RegressionTests => "run the existing regression suite",
+        VerificationKind::MutationTesting => {
+            "run mutation testing to prove the tests can actually fail"
+        }
+        VerificationKind::PropertyTests => "add/run property tests over the changed invariants",
+        VerificationKind::IndependentReview => {
+            "get an independent review (different model or human, limited context)"
+        }
+        VerificationKind::StaticAnalysis => "run static analysis / typecheck / lint",
+        VerificationKind::SecurityScan => "run a security scan over the diff",
+        VerificationKind::SelfReview => "record a self-review (weakest evidence; never alone)",
+    }
+}
+
+impl PatchProof {
+    /// Per-kind weighted breakdown over the full evidence portfolio,
+    /// false-acceptance risk if accepted now, and a remediation plan
+    /// ordered by evidence weight. Risk is a deterministic estimate,
+    /// not a guarantee: missing coverage, low confidence, absent
+    /// execution evidence, and self-review-only bundles all raise it.
+    pub fn evidence_portfolio(&self) -> EvidencePortfolio {
+        let max_weight: f64 = VerificationKind::all_by_weight()
+            .iter()
+            .map(|k| k.weight())
+            .sum();
+        let mut scores = Vec::new();
+        let mut present_weight = 0.0;
+        for kind in VerificationKind::all_by_weight() {
+            let results: Vec<&VerificationResult> =
+                self.results.iter().filter(|r| r.kind == kind).collect();
+            let passed = if results.is_empty() {
+                None
+            } else if results.iter().any(|r| !r.passed) {
+                Some(false)
+            } else {
+                Some(true)
+            };
+            if passed.is_some() {
+                present_weight += kind.weight();
+            }
+            let contribution = if passed == Some(true) {
+                kind.weight()
+            } else {
+                0.0
+            };
+            scores.push(EvidenceScore {
+                kind,
+                weight: kind.weight(),
+                passed,
+                contribution,
+                share: contribution / max_weight,
+                status: match passed {
+                    Some(true) => "passed".to_string(),
+                    Some(false) => "FAILED".to_string(),
+                    None => "missing".to_string(),
+                },
+            });
+        }
+        let coverage = present_weight / max_weight;
+        let confidence = self.confidence();
+        let has_execution = self.results.iter().any(|r| {
+            r.passed
+                && matches!(
+                    r.kind,
+                    VerificationKind::RegressionTests
+                        | VerificationKind::HiddenTests
+                        | VerificationKind::PropertyTests
+                        | VerificationKind::MutationTesting
+                )
+        });
+        let only_self_review = !self.results.is_empty()
+            && self
+                .results
+                .iter()
+                .all(|r| r.kind == VerificationKind::SelfReview);
+        let mut risk = (1.0 - coverage) * 0.45 + (1.0 - confidence) * 0.35;
+        if !has_execution {
+            risk += 0.20;
+        }
+        if only_self_review {
+            risk += 0.15;
+        }
+        let false_acceptance_risk = risk.clamp(0.0, 0.98);
+        EvidencePortfolio {
+            scores,
+            confidence,
+            coverage,
+            false_acceptance_risk,
+            remediation: self.remediation_plan(),
+        }
+    }
+
+    pub fn false_acceptance_risk(&self) -> f64 {
+        self.evidence_portfolio().false_acceptance_risk
+    }
+
+    /// What to do next, ordered by evidence weight: fix hard failures
+    /// first (they cap confidence), then add the heaviest missing
+    /// evidence, then fix remaining failures. Empty only when every
+    /// kind is present and passing.
+    pub fn remediation_plan(&self) -> Vec<String> {
+        let mut plan = Vec::new();
+        for kind in VerificationKind::all_by_weight() {
+            let failed = self.results.iter().any(|r| r.kind == kind && !r.passed);
+            if failed && kind.is_hard_fail() {
+                plan.push(format!(
+                    "fix the failing {kind:?} first: hard failures cap confidence at 25%"
+                ));
+            }
+        }
+        for kind in VerificationKind::all_by_weight() {
+            if !self.results.iter().any(|r| r.kind == kind) {
+                plan.push(format!(
+                    "add {:?} (weight {:.2}): {}",
+                    kind,
+                    kind.weight(),
+                    remediation_action(kind)
+                ));
+            }
+        }
+        for kind in VerificationKind::all_by_weight() {
+            let failed = self.results.iter().any(|r| r.kind == kind && !r.passed);
+            if failed && !kind.is_hard_fail() {
+                plan.push(format!(
+                    "fix the failing {kind:?} (weight {:.2}): {}",
+                    kind.weight(),
+                    remediation_action(kind)
+                ));
+            }
+        }
+        plan
+    }
+
+    pub fn portfolio_lines(&self) -> Vec<String> {
+        self.evidence_portfolio().lines()
+    }
+}
+
+// ---------- UE-383: provider-usage ingestion + budget forecast ----------
+
+#[derive(Clone, Debug)]
+pub struct ProviderUsageEvent {
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+    pub latency_ms: u64,
+    /// Whether this call's output was accepted (human or verifier).
+    pub accepted: bool,
+}
+
+impl ProviderUsageEvent {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
+    }
+
+    fn sanitized_cost(&self) -> f64 {
+        if self.cost_usd.is_finite() && self.cost_usd > 0.0 {
+            self.cost_usd
+        } else {
+            0.0
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelUsageRollup {
+    pub model: String,
+    pub events: u32,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+    pub accepted: u32,
+    pub avg_latency_ms: f64,
+    pub acceptance_rate: f64,
+    pub cost_per_accepted: Option<f64>,
+}
+
+impl ModelUsageRollup {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BudgetForecast {
+    pub budget_usd: f64,
+    pub spent_usd: f64,
+    pub remaining_usd: f64,
+    pub burn_per_event_usd: f64,
+    pub burn_per_accepted_usd: Option<f64>,
+    /// Events the remaining budget buys at the observed burn rate.
+    pub projected_events_remaining: Option<f64>,
+    /// Accepted results the remaining budget buys at observed rates.
+    pub projected_accepted_remaining: Option<f64>,
+    /// Projected total spend if `planned_events` more calls run.
+    pub projected_total_usd: f64,
+    pub over_budget_by_usd: f64,
+}
+
+impl BudgetForecast {
+    pub fn lines(&self) -> Vec<String> {
+        vec![
+            format!(
+                "budget forecast: spent ${:.2} of ${:.2} · remaining ${:.2} · burn ${:.4}/event",
+                self.spent_usd, self.budget_usd, self.remaining_usd, self.burn_per_event_usd
+            ),
+            format!(
+                "  projected events remaining: {} · projected accepted remaining: {}",
+                self.projected_events_remaining
+                    .map(|n| format!("{n:.1}"))
+                    .unwrap_or_else(|| "n/a".into()),
+                self.projected_accepted_remaining
+                    .map(|n| format!("{n:.1}"))
+                    .unwrap_or_else(|| "n/a".into())
+            ),
+            format!(
+                "  projected total at planned volume: ${:.2} · over budget by ${:.2}",
+                self.projected_total_usd, self.over_budget_by_usd
+            ),
+        ]
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+/// Append-only provider usage ledger. Feeds `RunEconomics` exactly
+/// once per event (ingestion is watermarked, never double-counted)
+/// and answers per-model cost-per-accepted plus budget burn.
+#[derive(Clone, Debug, Default)]
+pub struct UsageLedger {
+    events: Vec<ProviderUsageEvent>,
+    ingested: usize,
+}
+
+impl UsageLedger {
+    pub fn record(&mut self, event: ProviderUsageEvent) {
+        // Bounded memory, oldest first; the ingestion watermark moves
+        // with eviction so already-ingested events are never re-fed.
+        const MAX_EVENTS: usize = 4096;
+        if self.events.len() >= MAX_EVENTS {
+            self.events.remove(0);
+            self.ingested = self.ingested.saturating_sub(1);
+        }
+        self.events.push(event);
+    }
+
+    pub fn record_usage(
+        &mut self,
+        model: impl Into<String>,
+        input_tokens: u64,
+        output_tokens: u64,
+        cost_usd: f64,
+        latency_ms: u64,
+        accepted: bool,
+    ) {
+        self.record(ProviderUsageEvent {
+            model: model.into(),
+            input_tokens,
+            output_tokens,
+            cost_usd,
+            latency_ms,
+            accepted,
+        });
+    }
+
+    pub fn events(&self) -> &[ProviderUsageEvent] {
+        &self.events
+    }
+
+    pub fn total_cost_usd(&self) -> f64 {
+        self.events.iter().map(|e| e.sanitized_cost()).sum()
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.events.iter().map(|e| e.total_tokens()).sum()
+    }
+
+    pub fn accepted_count(&self) -> u32 {
+        self.events.iter().filter(|e| e.accepted).count() as u32
+    }
+
+    /// Per-model rollup, highest spend first (name breaks ties, so
+    /// rendering is deterministic).
+    pub fn rollups(&self) -> Vec<ModelUsageRollup> {
+        let mut models: Vec<String> = Vec::new();
+        for event in &self.events {
+            if !models.contains(&event.model) {
+                models.push(event.model.clone());
+            }
+        }
+        let mut rollups: Vec<ModelUsageRollup> = models
+            .into_iter()
+            .map(|model| {
+                let mine: Vec<&ProviderUsageEvent> =
+                    self.events.iter().filter(|e| e.model == model).collect();
+                let events = mine.len() as u32;
+                let accepted = mine.iter().filter(|e| e.accepted).count() as u32;
+                let cost_usd: f64 = mine.iter().map(|e| e.sanitized_cost()).sum();
+                ModelUsageRollup {
+                    model,
+                    events,
+                    input_tokens: mine.iter().map(|e| e.input_tokens).sum(),
+                    output_tokens: mine.iter().map(|e| e.output_tokens).sum(),
+                    cost_usd,
+                    accepted,
+                    avg_latency_ms: if events > 0 {
+                        mine.iter().map(|e| e.latency_ms).sum::<u64>() as f64 / events as f64
+                    } else {
+                        0.0
+                    },
+                    acceptance_rate: if events > 0 {
+                        accepted as f64 / events as f64
+                    } else {
+                        0.0
+                    },
+                    cost_per_accepted: (accepted > 0)
+                        .then(|| cost_usd / accepted as f64),
+                }
+            })
+            .collect();
+        rollups.sort_by(|a, b| {
+            b.cost_usd
+                .partial_cmp(&a.cost_usd)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.model.cmp(&b.model))
+        });
+        rollups
+    }
+
+    pub fn cost_per_accepted_for(&self, model: &str) -> Option<f64> {
+        self.rollups()
+            .into_iter()
+            .find(|r| r.model == model)
+            .and_then(|r| r.cost_per_accepted)
+    }
+
+    /// Cheapest model per accepted result (the capability-routing
+    /// answer), `None` until some model has an accepted result.
+    pub fn cheapest_per_accepted(&self) -> Option<ModelUsageRollup> {
+        self.rollups()
+            .into_iter()
+            .filter(|r| r.cost_per_accepted.is_some())
+            .min_by(|a, b| {
+                a.cost_per_accepted
+                    .partial_cmp(&b.cost_per_accepted)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    }
+
+    /// Burn forecast against `budget_usd` if `planned_events` more
+    /// calls run at the observed average cost/acceptance.
+    pub fn forecast(&self, budget_usd: f64, planned_events: usize) -> BudgetForecast {
+        let budget = if budget_usd.is_finite() && budget_usd > 0.0 {
+            budget_usd
+        } else {
+            0.0
+        };
+        let spent = self.total_cost_usd();
+        let remaining = (budget - spent).max(0.0);
+        let burn_per_event = if self.events.is_empty() {
+            0.0
+        } else {
+            spent / self.events.len() as f64
+        };
+        let accepted = self.accepted_count();
+        let burn_per_accepted =
+            (accepted > 0).then(|| spent / accepted as f64);
+        let projected_total = spent + burn_per_event * planned_events as f64;
+        BudgetForecast {
+            budget_usd: budget,
+            spent_usd: spent,
+            remaining_usd: remaining,
+            burn_per_event_usd: burn_per_event,
+            burn_per_accepted_usd: burn_per_accepted,
+            projected_events_remaining: (burn_per_event > 0.0)
+                .then(|| remaining / burn_per_event),
+            projected_accepted_remaining: burn_per_accepted
+                .filter(|b| *b > 0.0)
+                .map(|b| remaining / b),
+            projected_total_usd: projected_total,
+            over_budget_by_usd: (projected_total - budget).max(0.0),
+        }
+    }
+
+    /// Feed not-yet-ingested events into `RunEconomics`. Watermarked:
+    /// calling twice never double-counts. Returns events ingested.
+    pub fn ingest_into(&mut self, economics: &mut RunEconomics) -> usize {
+        let mut count = 0;
+        while self.ingested < self.events.len() {
+            let event = &self.events[self.ingested];
+            economics.attempts += 1;
+            economics.tokens += event.total_tokens();
+            economics.cost_usd += event.sanitized_cost();
+            if event.accepted {
+                economics.accepted += 1;
+            }
+            self.ingested += 1;
+            count += 1;
+        }
+        count
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "usage ledger: {} events · {} tokens · ${:.2} · {} accepted",
+            self.events.len(),
+            self.total_tokens(),
+            self.total_cost_usd(),
+            self.accepted_count()
+        )];
+        if self.events.is_empty() {
+            lines.push("  (no usage recorded)".to_string());
+            return lines;
+        }
+        for rollup in self.rollups() {
+            lines.push(format!(
+                "  {}: {} events · {} tokens ({} in / {} out) · ${:.2} · {:.0}% accepted · cost/accepted {} · avg {:.0}ms",
+                rollup.model,
+                rollup.events,
+                rollup.total_tokens(),
+                rollup.input_tokens,
+                rollup.output_tokens,
+                rollup.cost_usd,
+                rollup.acceptance_rate * 100.0,
+                rollup
+                    .cost_per_accepted
+                    .map(|c| format!("${c:.2}"))
+                    .unwrap_or_else(|| "n/a".into()),
+                rollup.avg_latency_ms
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+// ---------- UE-384: AutonomyRouter regret learning ----------
+
+#[derive(Clone, Debug)]
+pub struct StrategyRegret {
+    pub level: AutonomyLevel,
+    pub closed: usize,
+    pub accepted: usize,
+    pub escalated: usize,
+    pub failed: usize,
+    /// Summed regret: under-routing (escalated/failed at a cheap
+    /// level) counts most; accepted multi-trajectory counts 0.25 as
+    /// an over-routing upper bound (a cheaper level might have won).
+    pub regret: f64,
+    pub regret_rate: f64,
+    pub acceptance_rate: f64,
+    pub avg_tokens: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutingAdjustment {
+    CollectMoreData,
+    Hold,
+    /// Route borderline tasks one level higher than today.
+    EscalateEarlier,
+    /// Try one level lower for borderline tasks.
+    Deescalate,
+    /// Cheap level is winning: widen what routes to it.
+    ExpandCheapRouting,
+}
+
+impl RoutingAdjustment {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CollectMoreData => "collect-more-data",
+            Self::Hold => "hold",
+            Self::EscalateEarlier => "escalate-earlier",
+            Self::Deescalate => "de-escalate",
+            Self::ExpandCheapRouting => "expand-cheap-routing",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutingRecommendation {
+    pub level: AutonomyLevel,
+    pub adjustment: RoutingAdjustment,
+    pub rationale: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutingCalibration {
+    pub strategies: Vec<StrategyRegret>,
+    pub recommendations: Vec<RoutingRecommendation>,
+    pub closed: usize,
+    pub overall_regret_rate: f64,
+}
+
+impl RoutingCalibration {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "routing calibration: {} closed · overall regret rate {:.2}",
+            self.closed, self.overall_regret_rate
+        )];
+        for s in &self.strategies {
+            lines.push(format!(
+                "  {}: {} closed · {:.0}% accepted · {} escalated · {} failed · regret {:.2} ({:.2}/task) · avg {:.0} tokens",
+                s.level.label(),
+                s.closed,
+                s.acceptance_rate * 100.0,
+                s.escalated,
+                s.failed,
+                s.regret,
+                s.regret_rate,
+                s.avg_tokens
+            ));
+        }
+        for r in &self.recommendations {
+            lines.push(format!(
+                "  -> {}: {} — {}",
+                r.level.label(),
+                r.adjustment.label(),
+                r.rationale
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+fn record_regret(record: &RouteRecord) -> f64 {
+    match record.outcome {
+        Some(RouteOutcome::Escalated) => match record.level {
+            AutonomyLevel::MultiTrajectory => 0.5,
+            _ => 1.0,
+        },
+        Some(RouteOutcome::Failed) => match record.level {
+            AutonomyLevel::Deterministic | AutonomyLevel::Agentless => 1.0,
+            AutonomyLevel::SingleAgent => 0.75,
+            AutonomyLevel::MultiTrajectory => 0.5,
+        },
+        Some(RouteOutcome::Accepted) => match record.level {
+            AutonomyLevel::MultiTrajectory => 0.25,
+            _ => 0.0,
+        },
+        None => 0.0,
+    }
+}
+
+impl RoutingLog {
+    /// Regret per autonomy strategy over closed records, cheapest
+    /// level first. Levels with no closed records report zeroes.
+    pub fn strategy_regret(&self) -> Vec<StrategyRegret> {
+        [
+            AutonomyLevel::Deterministic,
+            AutonomyLevel::Agentless,
+            AutonomyLevel::SingleAgent,
+            AutonomyLevel::MultiTrajectory,
+        ]
+        .into_iter()
+        .map(|level| {
+            let mine: Vec<&RouteRecord> = self
+                .records
+                .iter()
+                .filter(|r| r.level == level && r.outcome.is_some())
+                .collect();
+            let closed = mine.len();
+            let count = |outcome: RouteOutcome| {
+                mine.iter().filter(|r| r.outcome == Some(outcome)).count()
+            };
+            let accepted = count(RouteOutcome::Accepted);
+            let regret: f64 = mine.iter().map(|r| record_regret(r)).sum();
+            StrategyRegret {
+                level,
+                closed,
+                accepted,
+                escalated: count(RouteOutcome::Escalated),
+                failed: count(RouteOutcome::Failed),
+                regret,
+                regret_rate: if closed > 0 {
+                    regret / closed as f64
+                } else {
+                    0.0
+                },
+                acceptance_rate: if closed > 0 {
+                    accepted as f64 / closed as f64
+                } else {
+                    0.0
+                },
+                avg_tokens: if closed > 0 {
+                    mine.iter().map(|r| r.tokens).sum::<u64>() as f64 / closed as f64
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect()
+    }
+
+    /// Calibration report: per-strategy regret plus a concrete
+    /// threshold adjustment per level. Deterministic rules:
+    /// <3 closed = collect more data; regret rate >= 0.40 below the
+    /// top level = escalate earlier; multi-trajectory accepting
+    /// >=90% over >=5 with no escalation/failure = de-escalate
+    /// borderline work; cheap levels accepting >=90% with regret
+    /// rate <= 0.10 = expand cheap routing; otherwise hold.
+    pub fn calibration(&self) -> RoutingCalibration {
+        let strategies = self.strategy_regret();
+        let closed: usize = strategies.iter().map(|s| s.closed).sum();
+        let total_regret: f64 = strategies.iter().map(|s| s.regret).sum();
+        let recommendations = strategies
+            .iter()
+            .map(|s| {
+                let (adjustment, rationale) = if s.closed < 3 {
+                    (
+                        RoutingAdjustment::CollectMoreData,
+                        format!("only {} closed tasks at this level", s.closed),
+                    )
+                } else if s.regret_rate >= 0.40
+                    && s.level != AutonomyLevel::MultiTrajectory
+                {
+                    (
+                        RoutingAdjustment::EscalateEarlier,
+                        format!(
+                            "regret {:.2}/task: borderline tasks should start one level higher",
+                            s.regret_rate
+                        ),
+                    )
+                } else if s.level == AutonomyLevel::MultiTrajectory
+                    && s.closed >= 5
+                    && s.acceptance_rate >= 0.90
+                    && s.escalated == 0
+                    && s.failed == 0
+                {
+                    (
+                        RoutingAdjustment::Deescalate,
+                        "multi-trajectory always wins cleanly: try single-agent first on borderline tasks"
+                            .to_string(),
+                    )
+                } else if matches!(
+                    s.level,
+                    AutonomyLevel::Deterministic | AutonomyLevel::Agentless
+                ) && s.acceptance_rate >= 0.90
+                    && s.regret_rate <= 0.10
+                {
+                    (
+                        RoutingAdjustment::ExpandCheapRouting,
+                        format!(
+                            "{:.0}% accepted at regret {:.2}/task: widen what routes here",
+                            s.acceptance_rate * 100.0,
+                            s.regret_rate
+                        ),
+                    )
+                } else {
+                    (
+                        RoutingAdjustment::Hold,
+                        format!(
+                            "{:.0}% accepted, regret {:.2}/task: thresholds calibrated",
+                            s.acceptance_rate * 100.0,
+                            s.regret_rate
+                        ),
+                    )
+                };
+                RoutingRecommendation {
+                    level: s.level,
+                    adjustment,
+                    rationale,
+                }
+            })
+            .collect();
+        RoutingCalibration {
+            strategies,
+            recommendations,
+            closed,
+            overall_regret_rate: if closed > 0 {
+                total_regret / closed as f64
+            } else {
+                0.0
+            },
+        }
+    }
+
+    pub fn calibration_lines(&self) -> Vec<String> {
+        self.calibration().lines()
+    }
+}
+
+// ---------- UE-385: branchable RepoContext ----------
+
+/// Subject of a claim for conflict detection: the `subject:` prefix
+/// before the first colon (`auth: uses JWT` -> subject `auth`), when
+/// present and short. Claims without a subject prefix key on their
+/// full normalized text, so they can duplicate but never conflict.
+fn claim_subject(text: &str) -> String {
+    if let Some((head, _)) = text.split_once(':') {
+        let head = head.trim().to_ascii_lowercase();
+        if !head.is_empty() && head.len() <= 80 && !head.contains(char::is_whitespace) {
+            return head;
+        }
+    }
+    text.trim().to_ascii_lowercase()
+}
+
+#[derive(Clone, Debug)]
+pub struct ClaimConflict {
+    pub subject: String,
+    pub kind: ClaimKind,
+    pub base_text: String,
+    pub branch_text: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BranchMerge {
+    pub added: usize,
+    pub duplicates: usize,
+    pub skipped_stale: usize,
+    pub conflicts: Vec<ClaimConflict>,
+}
+
+impl BranchMerge {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "context merge: {} added · {} duplicates · {} stale skipped · {} conflicts",
+            self.added,
+            self.duplicates,
+            self.skipped_stale,
+            self.conflicts.len()
+        )];
+        for conflict in &self.conflicts {
+            lines.push(format!(
+                "  conflict [{}:{}] base {:?} vs branch {:?} — base kept, resolve explicitly",
+                conflict.kind.label(),
+                conflict.subject,
+                conflict.base_text,
+                conflict.branch_text
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StalenessSweep {
+    pub checked: usize,
+    pub marked_stale: usize,
+    pub already_stale: usize,
+    /// Source paths with no revision supplied (sorted, unique).
+    pub unknown_paths: Vec<String>,
+}
+
+impl StalenessSweep {
+    pub fn lines(&self) -> Vec<String> {
+        vec![
+            format!(
+                "staleness sweep: {} sourced claims checked · {} newly stale · {} already stale · {} unknown paths",
+                self.checked,
+                self.marked_stale,
+                self.already_stale,
+                self.unknown_paths.len()
+            ),
+            format!("  unknown: {}", self.unknown_paths.join(", ")),
+        ]
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+fn sweep_claims(claims: &mut [Claim], revisions: &HashMap<String, String>) -> StalenessSweep {
+    let mut sweep = StalenessSweep::default();
+    for claim in claims.iter_mut() {
+        let Some((path, revision)) = &claim.source else {
+            continue;
+        };
+        sweep.checked += 1;
+        match revisions.get(path) {
+            Some(current) if current != revision => {
+                if claim.stale {
+                    sweep.already_stale += 1;
+                } else {
+                    claim.stale = true;
+                    sweep.marked_stale += 1;
+                }
+            }
+            Some(_) => {}
+            None => {
+                if !sweep.unknown_paths.contains(path) {
+                    sweep.unknown_paths.push(path.clone());
+                }
+            }
+        }
+    }
+    sweep.unknown_paths.sort();
+    sweep
+}
+
+/// A named fork of a RepoContext: an agent explores on a branch,
+/// then merges back through conflict detection instead of silently
+/// overwriting the shared compiled context.
+#[derive(Clone, Debug)]
+pub struct ContextBranch {
+    pub name: String,
+    claims: Vec<Claim>,
+}
+
+impl ContextBranch {
+    pub fn claims(&self) -> &[Claim] {
+        &self.claims
+    }
+
+    pub fn live_count(&self) -> usize {
+        self.claims.iter().filter(|c| !c.stale).count()
+    }
+
+    /// Add a claim to the branch (exact duplicates return the
+    /// existing id, mirroring `RepoContext::add`).
+    pub fn add(
+        &mut self,
+        kind: ClaimKind,
+        text: impl Into<String>,
+        source: Option<(String, String)>,
+    ) -> u64 {
+        let text = text.into();
+        if let Some(existing) = self
+            .claims
+            .iter_mut()
+            .find(|c| c.kind == kind && c.text == text && c.source == source)
+        {
+            existing.stale = false;
+            return existing.id;
+        }
+        let id = self.claims.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        self.claims.push(Claim {
+            id,
+            kind,
+            text,
+            source,
+            stale: false,
+        });
+        id
+    }
+
+    pub fn staleness_sweep(
+        &mut self,
+        revisions: &HashMap<String, String>,
+    ) -> StalenessSweep {
+        sweep_claims(&mut self.claims, revisions)
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "context branch {:?}: {} claims · {} live",
+            self.name,
+            self.claims.len(),
+            self.live_count()
+        )];
+        for claim in &self.claims {
+            lines.push(format!(
+                "  #{} [{}] {}{}",
+                claim.id,
+                claim.kind.label(),
+                claim.text,
+                if claim.stale { " [stale]" } else { "" }
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+impl RepoContext {
+    /// Fork the current claims into a named branch. The base context
+    /// is untouched until `merge_branch`.
+    pub fn fork_branch(&self, name: impl Into<String>) -> ContextBranch {
+        ContextBranch {
+            name: name.into(),
+            claims: self.claims.clone(),
+        }
+    }
+
+    /// Conflicts a merge would hit, without mutating anything: same
+    /// kind + same subject, different claim text, both live.
+    pub fn branch_conflicts(&self, branch: &ContextBranch) -> Vec<ClaimConflict> {
+        let mut conflicts = Vec::new();
+        for incoming in branch.claims.iter().filter(|c| !c.stale) {
+            let subject = claim_subject(&incoming.text);
+            if let Some(existing) = self.claims.iter().find(|c| {
+                !c.stale
+                    && c.kind == incoming.kind
+                    && c.text != incoming.text
+                    && claim_subject(&c.text) == subject
+                    && subject != incoming.text.trim().to_ascii_lowercase()
+            }) {
+                conflicts.push(ClaimConflict {
+                    subject,
+                    kind: incoming.kind,
+                    base_text: existing.text.clone(),
+                    branch_text: incoming.text.clone(),
+                });
+            }
+        }
+        conflicts
+    }
+
+    /// Merge a branch back: new claims are added, exact duplicates
+    /// counted, stale branch claims skipped, and subject conflicts
+    /// reported with the base claim kept (never silently overwritten).
+    pub fn merge_branch(&mut self, branch: &ContextBranch) -> BranchMerge {
+        let conflicts = self.branch_conflicts(branch);
+        let conflicted: Vec<&str> = conflicts
+            .iter()
+            .map(|c| c.branch_text.as_str())
+            .collect();
+        let mut merge = BranchMerge {
+            conflicts,
+            ..Default::default()
+        };
+        for incoming in &branch.claims {
+            if incoming.stale {
+                merge.skipped_stale += 1;
+                continue;
+            }
+            if conflicted.contains(&incoming.text.as_str()) {
+                continue;
+            }
+            let duplicate = self.claims.iter().any(|c| {
+                c.kind == incoming.kind
+                    && c.text == incoming.text
+                    && c.source == incoming.source
+            });
+            if duplicate {
+                merge.duplicates += 1;
+            } else {
+                self.add(incoming.kind, incoming.text.clone(), incoming.source.clone());
+                merge.added += 1;
+            }
+        }
+        merge
+    }
+
+    /// Sweep every sourced claim against a path->current-revision
+    /// map: moved revisions go stale, unknown paths are reported
+    /// (their claims are left as-is, not guessed stale).
+    pub fn staleness_sweep(
+        &mut self,
+        revisions: &HashMap<String, String>,
+    ) -> StalenessSweep {
+        sweep_claims(&mut self.claims, revisions)
+    }
+}
+
+// ---------- UE-386: trajectory intervention planner ----------
+
+#[derive(Clone, Debug)]
+pub struct InterventionStep {
+    pub order: usize,
+    pub action: TrajectoryAction,
+    pub title: String,
+    pub rationale: String,
+    pub budget_guard: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct InterventionPlan {
+    pub action: TrajectoryAction,
+    pub rationale: String,
+    pub budget_fraction_used: f64,
+    pub steps: Vec<InterventionStep>,
+}
+
+impl InterventionPlan {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![
+            format!(
+                "intervention plan: {} (budget {:.0}% used)",
+                self.action.label(),
+                self.budget_fraction_used * 100.0
+            ),
+            format!("  rationale: {}", self.rationale),
+        ];
+        for step in &self.steps {
+            lines.push(format!(
+                "  {}. [{}] {} — {} (guard: {})",
+                step.order,
+                step.action.label(),
+                step.title,
+                step.rationale,
+                step.budget_guard
+            ));
+        }
+        lines
+    }
+
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+impl TrajectoryMonitor {
+    /// Plan for the monitor's current action at this budget fraction.
+    pub fn intervention_plan(&self, budget_fraction_used: f64) -> InterventionPlan {
+        self.plan_intervention(self.action(budget_fraction_used), budget_fraction_used)
+    }
+
+    /// Concrete ordered intervention steps for `action`, grounded in
+    /// the live counters. Budget guard: at >=90% spent every plan
+    /// starts with a human checkpoint; at >=98% the plan is forced
+    /// to Stop — no intervention may spend the last of the budget
+    /// proving it should have stopped.
+    pub fn plan_intervention(
+        &self,
+        action: TrajectoryAction,
+        budget_fraction_used: f64,
+    ) -> InterventionPlan {
+        let budget = if budget_fraction_used.is_finite() {
+            budget_fraction_used.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let counters = format!(
+            "{} steps since milestone, {} patch oscillations, {} repeated observations",
+            self.steps_since_milestone,
+            self.patch_oscillations,
+            self.repeated_observations()
+        );
+        let guard = |ceiling: f64| {
+            format!(
+                "abort step if budget exceeds {:.0}% before it completes",
+                ceiling.min(1.0) * 100.0
+            )
+        };
+        let effective = if budget >= 0.98 && action != TrajectoryAction::Stop {
+            TrajectoryAction::Stop
+        } else {
+            action
+        };
+        let mut raw: Vec<(TrajectoryAction, String, String)> = Vec::new();
+        if budget >= 0.90 && effective != TrajectoryAction::AskHuman {
+            raw.push((
+                TrajectoryAction::AskHuman,
+                "human checkpoint before spending further".into(),
+                format!("budget {:.0}% used with {counters}", budget * 100.0),
+            ));
+        }
+        match effective {
+            TrajectoryAction::Continue => {
+                raw.push((
+                    TrajectoryAction::Continue,
+                    "continue current trajectory".into(),
+                    format!("trajectory healthy: {counters}"),
+                ));
+                raw.push((
+                    TrajectoryAction::AddVerifier,
+                    "verify at the next milestone".into(),
+                    "cheapest sufficient check before the patch grows".into(),
+                ));
+            }
+            TrajectoryAction::CompressContext => {
+                raw.push((
+                    TrajectoryAction::CompressContext,
+                    "snapshot live RepoContext claims".into(),
+                    "provenance-bearing claims survive compression; raw transcript does not need to"
+                        .into(),
+                ));
+                raw.push((
+                    TrajectoryAction::CompressContext,
+                    "compact repeated observations into compiled claims".into(),
+                    format!("{counters}: re-reading the same evidence is burning context"),
+                ));
+                raw.push((
+                    TrajectoryAction::Relocalize,
+                    "re-ground on the compacted context before editing".into(),
+                    "stale claims are excluded; re-read only what the plan touches".into(),
+                ));
+            }
+            TrajectoryAction::Relocalize => {
+                raw.push((
+                    TrajectoryAction::Relocalize,
+                    "stop editing and re-localize from diagnostics + symbol index".into(),
+                    format!("{counters}: edits without a milestone are guesses"),
+                ));
+                raw.push((
+                    TrajectoryAction::CompressContext,
+                    "invalidate claims resting on moved revisions".into(),
+                    "the mental model, not just the location, may be stale".into(),
+                ));
+                raw.push((
+                    TrajectoryAction::Continue,
+                    "resume only with a named failing test or diagnostic".into(),
+                    "an executable oracle turns exploration back into repair".into(),
+                ));
+            }
+            TrajectoryAction::AddVerifier => {
+                raw.push((
+                    TrajectoryAction::AddVerifier,
+                    "freeze the current patch as a candidate".into(),
+                    format!("{counters}: oscillation means variants are cycling unjudged"),
+                ));
+                raw.push((
+                    TrajectoryAction::AddVerifier,
+                    "run the verification gate (regression + property + independent review)"
+                        .into(),
+                    "execution evidence, not another opinion, breaks the cycle".into(),
+                ));
+                raw.push((
+                    TrajectoryAction::AskHuman,
+                    "present the PatchProof portfolio for approval".into(),
+                    "accept only with the false-acceptance risk visible".into(),
+                ));
+            }
+            TrajectoryAction::AskHuman => {
+                raw.push((
+                    TrajectoryAction::AskHuman,
+                    "summarize state: goal, counters, best candidate, open question".into(),
+                    format!("{counters} at {:.0}% budget", budget * 100.0),
+                ));
+                raw.push((
+                    TrajectoryAction::Stop,
+                    "park the trajectory until the human answers".into(),
+                    "waiting is cheaper than guessing with a spent budget".into(),
+                ));
+            }
+            TrajectoryAction::Stop => {
+                raw.push((
+                    TrajectoryAction::Stop,
+                    "stop the trajectory and preserve the best candidate + proof".into(),
+                    if budget >= 0.98 {
+                        format!("budget {:.0}% used: {counters}", budget * 100.0)
+                    } else {
+                        format!("{counters}: cycling edits destroy information")
+                    },
+                ));
+                raw.push((
+                    TrajectoryAction::AskHuman,
+                    "report what was tried and what would restart it".into(),
+                    "a stopped trajectory with evidence beats a longer one without".into(),
+                ));
+            }
+        }
+        let steps = raw
+            .into_iter()
+            .enumerate()
+            .map(|(i, (step_action, title, rationale))| InterventionStep {
+                order: i + 1,
+                action: step_action,
+                title,
+                rationale,
+                budget_guard: guard((budget + 0.05).max(0.95)),
+            })
+            .collect();
+        InterventionPlan {
+            action: effective,
+            rationale: format!(
+                "{} — {counters}, budget {:.0}% used",
+                Self::intervention(effective),
+                budget * 100.0
+            ),
+            budget_fraction_used: budget,
+            steps,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ue381_gate_hard_fail_aborts_and_ingests() {
+        let mut gate = GateRun::new([
+            VerificationKind::StaticAnalysis,
+            VerificationKind::RegressionTests,
+            VerificationKind::IndependentReview,
+            VerificationKind::RegressionTests, // duplicate collapses
+        ]);
+        assert_eq!(gate.steps().len(), 3);
+        assert_eq!(gate.verdict(), GateVerdict::NotStarted);
+        assert_eq!(gate.next(), Some(VerificationKind::StaticAnalysis));
+        assert_eq!(gate.next(), Some(VerificationKind::StaticAnalysis)); // idempotent
+        gate.record(true, 120, "clean").unwrap();
+        assert_eq!(gate.next(), Some(VerificationKind::RegressionTests));
+        let verdict = gate.record(false, 900, "3 failing").unwrap();
+        assert_eq!(verdict, GateVerdict::Failed);
+        assert_eq!(gate.count(GateStepState::Skipped), 1); // review aborted
+        assert_eq!(gate.total_duration_ms(), 1020);
+        assert!(gate.is_complete());
+        let mut proof = PatchProof::default();
+        assert_eq!(gate.ingest_into(&mut proof), 2);
+        assert_eq!(proof.results.len(), 2);
+        assert!(proof.results[1].detail.contains("900ms"));
+        assert_eq!(proof.assumptions.len(), 1); // skipped step, not a result
+        assert!(gate.lines()[0].contains("failed"));
+    }
+
+    #[test]
+    fn ue381_gate_soft_fail_continues_and_skip_is_incomplete() {
+        let mut gate = GateRun::standard();
+        assert_eq!(gate.steps().len(), 8);
+        gate.start();
+        gate.record(false, 10, "lint warnings").unwrap(); // soft: continues
+        assert_eq!(gate.verdict(), GateVerdict::Running);
+        assert_eq!(gate.next(), Some(VerificationKind::SecurityScan));
+        gate.skip_current("no scanner configured").unwrap();
+        // Drain the rest as passes.
+        while let Some(_kind) = gate.next() {
+            gate.record(true, 5, "ok").unwrap();
+        }
+        assert_eq!(gate.verdict(), GateVerdict::Failed); // static failure stands
+        let mut skipped_only = GateRun::new([VerificationKind::PropertyTests]);
+        skipped_only.start();
+        assert_eq!(
+            skipped_only.skip_current("no harness").unwrap(),
+            GateVerdict::Incomplete
+        );
+        assert!(GateRun::default().record(true, 1, "x").is_err());
+    }
+
+    #[test]
+    fn ue382_portfolio_scores_risk_and_remediation_order() {
+        let empty = PatchProof::default();
+        let portfolio = empty.evidence_portfolio();
+        assert_eq!(portfolio.coverage, 0.0);
+        assert!(portfolio.false_acceptance_risk > 0.9);
+        // Remediation is weight-ordered: hidden tests first.
+        assert!(portfolio.remediation[0].contains("HiddenTests"));
+        let mut proof = PatchProof::default();
+        proof.add_result(VerificationKind::SelfReview, true, "looks fine");
+        assert!(proof.false_acceptance_risk() > 0.75);
+        proof.add_result(VerificationKind::RegressionTests, true, "42 passed");
+        proof.add_result(VerificationKind::HiddenTests, true, "held-out green");
+        let portfolio = proof.evidence_portfolio();
+        assert!(portfolio.coverage > 0.3);
+        assert!(portfolio.false_acceptance_risk < 0.4);
+        let hidden = portfolio
+            .scores
+            .iter()
+            .find(|s| s.kind == VerificationKind::HiddenTests)
+            .unwrap();
+        assert_eq!(hidden.passed, Some(true));
+        assert_eq!(hidden.contribution, 1.0);
+        assert!(proof.portfolio_lines()[0].contains("false-acceptance risk"));
+    }
+
+    #[test]
+    fn ue382_remediation_puts_hard_failure_first() {
+        let mut proof = PatchProof::default();
+        proof.add_result(VerificationKind::SecurityScan, false, "secret in diff");
+        proof.add_result(VerificationKind::StaticAnalysis, false, "warnings");
+        let plan = proof.remediation_plan();
+        assert!(plan[0].contains("SecurityScan"));
+        assert!(plan[0].contains("hard failures cap"));
+        // Missing evidence follows, heaviest first, before soft fixes.
+        assert!(plan[1].contains("HiddenTests"));
+        assert!(plan.last().unwrap().contains("StaticAnalysis"));
+    }
+
+    #[test]
+    fn ue383_usage_ledger_rollups_and_forecast() {
+        let mut ledger = UsageLedger::default();
+        ledger.record_usage("cheap", 1000, 500, 0.10, 800, true);
+        ledger.record_usage("cheap", 1000, 500, 0.10, 1200, false);
+        ledger.record_usage("pricey", 2000, 1000, 1.00, 3000, true);
+        ledger.record_usage("pricey", 0, 0, -5.0, 0, false); // bad cost sanitized
+        assert_eq!(ledger.total_tokens(), 6000);
+        assert!((ledger.total_cost_usd() - 1.20).abs() < 1e-9);
+        let rollups = ledger.rollups();
+        assert_eq!(rollups[0].model, "pricey"); // highest spend first
+        assert_eq!(ledger.cost_per_accepted_for("cheap"), Some(0.20));
+        assert_eq!(ledger.cheapest_per_accepted().unwrap().model, "cheap");
+        let forecast = ledger.forecast(2.40, 4);
+        assert!((forecast.remaining_usd - 1.20).abs() < 1e-9);
+        assert!((forecast.burn_per_event_usd - 0.30).abs() < 1e-9);
+        assert!((forecast.projected_events_remaining.unwrap() - 4.0).abs() < 1e-9);
+        assert!((forecast.projected_total_usd - 2.40).abs() < 1e-9);
+        assert_eq!(forecast.over_budget_by_usd, 0.0);
+        assert!(ledger.lines()[0].contains("4 events"));
+    }
+
+    #[test]
+    fn ue383_usage_ingestion_never_double_counts() {
+        let mut ledger = UsageLedger::default();
+        ledger.record_usage("m", 100, 50, 0.30, 100, true);
+        let mut economics = RunEconomics::default();
+        assert_eq!(ledger.ingest_into(&mut economics), 1);
+        assert_eq!(ledger.ingest_into(&mut economics), 0);
+        assert_eq!(economics.attempts, 1);
+        assert_eq!(economics.tokens, 150);
+        assert_eq!(economics.accepted, 1);
+        ledger.record_usage("m", 10, 10, 0.10, 50, false);
+        assert_eq!(ledger.ingest_into(&mut economics), 1);
+        assert_eq!(economics.attempts, 2);
+        assert!((economics.cost_usd - 0.40).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ue384_regret_learning_recommends_escalation() {
+        let mut log = RoutingLog::default();
+        let decision = |level| AutonomyDecision {
+            level,
+            rationale: "test".into(),
+            escalate_if: "test".into(),
+        };
+        for _ in 0..3 {
+            let i = log.record(&decision(AutonomyLevel::Agentless));
+            log.close(i, RouteOutcome::Escalated, 1000);
+        }
+        let i = log.record(&decision(AutonomyLevel::Agentless));
+        log.close(i, RouteOutcome::Accepted, 500);
+        for _ in 0..6 {
+            let i = log.record(&decision(AutonomyLevel::MultiTrajectory));
+            log.close(i, RouteOutcome::Accepted, 9000);
+        }
+        let calibration = log.calibration();
+        assert_eq!(calibration.closed, 10);
+        let agentless = &calibration.strategies[1];
+        assert_eq!(agentless.escalated, 3);
+        assert!((agentless.regret_rate - 0.75).abs() < 1e-9);
+        let recommendation = |level| {
+            calibration
+                .recommendations
+                .iter()
+                .find(|r| r.level == level)
+                .unwrap()
+                .adjustment
+        };
+        assert_eq!(
+            recommendation(AutonomyLevel::Agentless),
+            RoutingAdjustment::EscalateEarlier
+        );
+        assert_eq!(
+            recommendation(AutonomyLevel::MultiTrajectory),
+            RoutingAdjustment::Deescalate
+        );
+        assert_eq!(
+            recommendation(AutonomyLevel::Deterministic),
+            RoutingAdjustment::CollectMoreData
+        );
+        assert!(calibration.lines()[0].contains("routing calibration"));
+    }
+
+    #[test]
+    fn ue384_cheap_routing_expands_when_winning() {
+        let mut log = RoutingLog::default();
+        for _ in 0..10 {
+            let i = log.record(&AutonomyDecision {
+                level: AutonomyLevel::Deterministic,
+                rationale: "narrow".into(),
+                escalate_if: "validation fails".into(),
+            });
+            log.close(i, RouteOutcome::Accepted, 10);
+        }
+        let calibration = log.calibration();
+        assert_eq!(calibration.overall_regret_rate, 0.0);
+        assert_eq!(
+            calibration.recommendations[0].adjustment,
+            RoutingAdjustment::ExpandCheapRouting
+        );
+    }
+
+    #[test]
+    fn ue385_branch_merge_detects_subject_conflicts() {
+        let mut context = RepoContext::default();
+        context.add(ClaimKind::Fact, "auth: uses JWT", None);
+        context.add(ClaimKind::Fact, "db is sqlite", None);
+        let mut branch = context.fork_branch("explore-oauth");
+        branch.add(ClaimKind::Fact, "auth: uses sessions", None);
+        branch.add(ClaimKind::Decision, "cache: redis", None);
+        let conflicts = context.branch_conflicts(&branch);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].subject, "auth");
+        let merge = context.merge_branch(&branch);
+        assert_eq!(merge.added, 1); // cache decision
+        assert_eq!(merge.duplicates, 2); // forked originals
+        assert_eq!(merge.conflicts.len(), 1);
+        // Base claim kept; branch claim not silently merged.
+        assert!(context
+            .live(ClaimKind::Fact)
+            .iter()
+            .any(|c| c.text == "auth: uses JWT"));
+        assert!(!context
+            .live(ClaimKind::Fact)
+            .iter()
+            .any(|c| c.text == "auth: uses sessions"));
+        assert!(merge.lines()[0].contains("1 conflicts"));
+    }
+
+    #[test]
+    fn ue385_staleness_sweep_by_revision_map() {
+        let mut context = RepoContext::default();
+        context.add(
+            ClaimKind::Fact,
+            "parser: recursive descent",
+            Some(("src/parse.rs".into(), "aaa".into())),
+        );
+        context.add(
+            ClaimKind::Fact,
+            "lexer: logos",
+            Some(("src/lex.rs".into(), "bbb".into())),
+        );
+        context.add(ClaimKind::Decision, "no source", None);
+        let mut revisions = HashMap::new();
+        revisions.insert("src/parse.rs".to_string(), "ccc".to_string());
+        let sweep = context.staleness_sweep(&revisions);
+        assert_eq!(sweep.checked, 2);
+        assert_eq!(sweep.marked_stale, 1);
+        assert_eq!(sweep.unknown_paths, vec!["src/lex.rs".to_string()]);
+        assert_eq!(context.stale_count(), 1);
+        let again = context.staleness_sweep(&revisions);
+        assert_eq!(again.marked_stale, 0);
+        assert_eq!(again.already_stale, 1);
+    }
+
+    #[test]
+    fn ue386_intervention_plan_steps_and_budget_guard() {
+        let mut monitor = TrajectoryMonitor::default();
+        for _ in 0..3 {
+            monitor.observe("read src/main.rs");
+            monitor.observe("read src/lib.rs");
+            monitor.observe("grep TODO");
+        }
+        let plan = monitor.intervention_plan(0.5);
+        assert_eq!(plan.action, TrajectoryAction::CompressContext);
+        assert_eq!(plan.steps.len(), 3);
+        assert_eq!(plan.steps[0].order, 1);
+        assert!(plan.steps[0].budget_guard.contains("abort"));
+        assert!(plan.lines()[0].contains("compress-context"));
+        // Near-exhausted budget forces Stop regardless of action.
+        let forced = monitor.plan_intervention(TrajectoryAction::Continue, 0.99);
+        assert_eq!(forced.action, TrajectoryAction::Stop);
+        // At 90%+ a human checkpoint leads the plan.
+        let guarded = monitor.plan_intervention(TrajectoryAction::Relocalize, 0.92);
+        assert_eq!(guarded.steps[0].action, TrajectoryAction::AskHuman);
+    }
+
+    #[test]
+    fn ue386_healthy_and_oscillating_plans() {
+        let healthy = TrajectoryMonitor::default();
+        let plan = healthy.intervention_plan(0.1);
+        assert_eq!(plan.action, TrajectoryAction::Continue);
+        assert!(plan.rationale.contains("healthy"));
+        let mut oscillating = TrajectoryMonitor::default();
+        oscillating.record_patch(1);
+        oscillating.record_patch(2);
+        oscillating.record_patch(1);
+        oscillating.record_patch(2);
+        oscillating.record_patch(1);
+        oscillating.record_patch(2);
+        let plan = oscillating.intervention_plan(0.3);
+        assert_eq!(plan.action, TrajectoryAction::Stop);
+        assert!(plan.steps.iter().any(|s| s.title.contains("preserve")));
+    }
 
     #[test]
     fn autonomy_routes_cheapest_sufficient() {

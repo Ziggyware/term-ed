@@ -24,20 +24,20 @@ use serde_json::{Value, json};
 use crate::aep::AepPatch;
 use crate::agui::AGUIHub;
 use crate::config::{AgentConfig, CommandPolicy};
-use crate::decisions::{
-    DecisionContext, DecisionEngine, ModelSelector, PermissionPolicy, PermissionVerdict,
-    default_engine, engine_for,
-};
 use crate::core::ai_spine::{
     BlastRadius, ContextPack, MethodKind, VerificationPlan, compose_method_prompt,
     extract_proposed_edit, parse_method_output, toolchain_hint,
 };
 use crate::core::research::{
-    AutonomyDecision, AutonomyLevel, ClaimKind, PatchProof, RepoContext, RouteOutcome,
-    RoutingLog, RunEconomics, TrajectoryAction, TrajectoryMonitor, VerificationKind,
-    classify_task, content_hash, mentioned_paths, parse_conflicts, parse_stack_frames,
-    rank_locations, resolve_conflict_deterministic, revision_of, route_autonomy, search_tokens,
+    AutonomyDecision, AutonomyLevel, ClaimKind, PatchProof, RepoContext, RouteOutcome, RoutingLog,
+    RunEconomics, TrajectoryAction, TrajectoryMonitor, VerificationKind, classify_task,
+    content_hash, mentioned_paths, parse_conflicts, parse_stack_frames, rank_locations,
+    resolve_conflict_deterministic, revision_of, route_autonomy, search_tokens,
     test_strengthening_plan,
+};
+use crate::decisions::{
+    DecisionContext, DecisionEngine, ModelSelector, PermissionPolicy, PermissionVerdict,
+    default_engine, engine_for,
 };
 use crate::shell::{ShellAnalysis, analyze_command, build_shell_command_with};
 
@@ -1609,10 +1609,7 @@ impl Worker {
     fn begin_turn_research(&mut self, raw_prompt: &str, user_content: &mut String) {
         let implicated: Vec<String> = mentioned_paths(raw_prompt)
             .into_iter()
-            .filter(|path| {
-                self.resolve(path)
-                    .is_ok_and(|resolved| resolved.is_file())
-            })
+            .filter(|path| self.resolve(path).is_ok_and(|resolved| resolved.is_file()))
             .collect();
         let lower = raw_prompt.to_ascii_lowercase();
         let workspace_files = if ["refactor", "migrat", "rename", "everywhere", "across"]
@@ -1637,9 +1634,7 @@ impl Worker {
         let step_cap = match decision.level {
             AutonomyLevel::Deterministic => 12,
             AutonomyLevel::Agentless => 25,
-            AutonomyLevel::SingleAgent | AutonomyLevel::MultiTrajectory => {
-                self.options.max_steps
-            }
+            AutonomyLevel::SingleAgent | AutonomyLevel::MultiTrajectory => self.options.max_steps,
         }
         .min(self.options.max_steps.max(1));
         self.status(&format!(
@@ -1713,7 +1708,8 @@ impl Worker {
         } else {
             RouteOutcome::Failed
         };
-        self.routing_log.close(turn.record_index, outcome, turn.tokens);
+        self.routing_log
+            .close(turn.record_index, outcome, turn.tokens);
         // Provider cost is not reported to the worker; tokens are real,
         // cost stays 0 and is labelled unreported rather than invented.
         self.economics.record_turn(turn.tokens, 0.0, accepted);
@@ -2838,7 +2834,9 @@ impl Worker {
             .and_then(|t| t.stop_reason.clone())
         {
             return Err(Step::Failed(
-                format!("Trajectory monitor stopped the turn: {reason}. The edits so far are in the PatchProof report; re-send with a narrower task or review the oscillation manually."),
+                format!(
+                    "Trajectory monitor stopped the turn: {reason}. The edits so far are in the PatchProof report; re-send with a narrower task or review the oscillation manually."
+                ),
                 Some(409),
             ));
         }
@@ -3141,7 +3139,11 @@ impl Worker {
             let first = result.lines().next().unwrap_or("no matches");
             self.repo_context.add(
                 ClaimKind::Evidence,
-                format!("search `{}`: {}", arg("pattern"), first.chars().take(140).collect::<String>()),
+                format!(
+                    "search `{}`: {}",
+                    arg("pattern"),
+                    first.chars().take(140).collect::<String>()
+                ),
                 None,
             );
         }
@@ -3221,7 +3223,11 @@ impl Worker {
                     turn.proof.add_result(
                         kind,
                         passed,
-                        format!("`{}` -> {}", command.chars().take(100).collect::<String>(), result.lines().next().unwrap_or("")),
+                        format!(
+                            "`{}` -> {}",
+                            command.chars().take(100).collect::<String>(),
+                            result.lines().next().unwrap_or("")
+                        ),
                     );
                     milestone = milestone || passed;
                 }
@@ -3280,7 +3286,10 @@ impl Worker {
             return;
         }
         let intervention = TrajectoryMonitor::intervention(action);
-        self.notice(&format!("Trajectory monitor: {intervention}"), action == TrajectoryAction::Stop);
+        self.notice(
+            &format!("Trajectory monitor: {intervention}"),
+            action == TrajectoryAction::Stop,
+        );
         self.agui.emit(
             "research:trajectory",
             "builtin",
@@ -3370,7 +3379,9 @@ impl Worker {
             let marked = self.repo_context.invalidate_path(&path);
             if marked > 0 {
                 self.notice(
-                    &format!("{path} changed outside the agent; {marked} context claim(s) invalidated."),
+                    &format!(
+                        "{path} changed outside the agent; {marked} context claim(s) invalidated."
+                    ),
                     false,
                 );
                 if let Some(turn) = &mut self.turn_research {
@@ -4327,7 +4338,6 @@ impl Worker {
         }
     }
 
-
     // ---------- Ultra-useful AI methods ----------
     // Each method: deterministic context gathering -> one model call
     // (honest unavailable state, never invented output) ->
@@ -4341,8 +4351,7 @@ impl Worker {
     ) -> Result<(String, crate::core::ai_spine::ParsedOutput), String> {
         if self.options.uses_local() && self.local.is_none() {
             return Err(
-                "local model is not running (start it with local_inference action=start)"
-                    .into(),
+                "local model is not running (start it with local_inference action=start)".into(),
             );
         }
         let endpoint = match &self.local {
@@ -4380,7 +4389,10 @@ impl Worker {
         });
         let mut request = self
             .http
-            .post(format!("{}/chat/completions", endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/chat/completions",
+                endpoint.trim_end_matches('/')
+            ))
             .config()
             .timeout_per_call(Some(self.call_timeout()))
             .max_redirects(0)
@@ -4413,9 +4425,7 @@ impl Worker {
         }
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| "model returned invalid JSON".to_string())?;
-        if let Some(used) = value
-            .pointer("/usage/total_tokens")
-            .and_then(Value::as_u64)
+        if let Some(used) = value.pointer("/usage/total_tokens").and_then(Value::as_u64)
             && let Some(turn) = &mut self.turn_research
         {
             turn.tokens += used;
@@ -4549,9 +4559,7 @@ impl Worker {
         }
     }
 
-    fn method_json(
-        parsed: &crate::core::ai_spine::ParsedOutput,
-    ) -> Value {
+    fn method_json(parsed: &crate::core::ai_spine::ParsedOutput) -> Value {
         json!({
             "sections": parsed.sections.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<String, Value>>(),
             "verdict": parsed.verdict,
@@ -4588,11 +4596,7 @@ impl Worker {
         );
         pack.add_section(
             "Diagnostic",
-            format!(
-                "{path}:{line} {} {}: {message}",
-                s("severity"),
-                s("code")
-            ),
+            format!("{path}:{line} {} {}: {message}", s("severity"), s("code")),
             "LSP/compiler diagnostic supplied by caller",
         );
         pack.add_section(
@@ -4601,10 +4605,8 @@ impl Worker {
             "workspace file",
         );
         pack.add_section("Symbols", outline_lines(&text), "workspace index (outline)");
-        let plan = VerificationPlan::new_for(
-            MethodKind::FixDiagnostic.spine_kind(),
-            self.toolchain(),
-        );
+        let plan =
+            VerificationPlan::new_for(MethodKind::FixDiagnostic.spine_kind(), self.toolchain());
         let apply = a.get("apply").and_then(Value::as_bool).unwrap_or(false);
         let (raw, parsed) = match self.method_model(MethodKind::FixDiagnostic, &pack) {
             Ok(pair) => pair,
@@ -4629,7 +4631,10 @@ impl Worker {
                     count == 1,
                 )
             }
-            None => ("model proposed no extractable old_text/new_text edit".into(), false),
+            None => (
+                "model proposed no extractable old_text/new_text edit".into(),
+                false,
+            ),
         };
         let mut out = json!({
             "model": "ok",
@@ -4645,7 +4650,8 @@ impl Worker {
                 return Err("Denied: this agent is read-only; preview only".into());
             }
             let Some((old, new)) = edit.filter(|_| applicable) else {
-                out["apply_refused"] = json!("edit missing or not uniquely applicable; preview only");
+                out["apply_refused"] =
+                    json!("edit missing or not uniquely applicable; preview only");
                 return Ok(out);
             };
             let rel = self.rel(&resolved);
@@ -4653,7 +4659,9 @@ impl Worker {
             // Re-read to close the check/use gap, then write.
             let (encoding, current) = read_text(&resolved)?;
             if current.matches(old.as_str()).count() != 1 {
-                return Err(format!("{rel} changed since validation; re-run ai_fix_diagnostic"));
+                return Err(format!(
+                    "{rel} changed since validation; re-run ai_fix_diagnostic"
+                ));
             }
             let updated = current.replacen(old.as_str(), &new, 1);
             std::fs::write(&resolved, crate::text_encoding::encode(encoding, &updated))
@@ -4698,23 +4706,32 @@ impl Worker {
         );
         for frame in frames.iter().take(16) {
             let normalized = frame.path.replace('\\', "/");
-            let resolved = self.resolve(&normalized).ok().filter(|p| p.is_file()).or_else(|| {
-                files
-                    .iter()
-                    .find(|f| {
-                        let rel = self.rel(f);
-                        rel == normalized
-                            || normalized.ends_with(&format!("/{rel}"))
-                            || rel.ends_with(&normalized)
-                    })
-                    .cloned()
-            });
+            let resolved = self
+                .resolve(&normalized)
+                .ok()
+                .filter(|p| p.is_file())
+                .or_else(|| {
+                    files
+                        .iter()
+                        .find(|f| {
+                            let rel = self.rel(f);
+                            rel == normalized
+                                || normalized.ends_with(&format!("/{rel}"))
+                                || rel.ends_with(&normalized)
+                        })
+                        .cloned()
+                });
             let Some(resolved) = resolved else {
                 evidence.push(json!({"frame": frame.path, "line": frame.line,
                     "function": frame.function, "in_workspace": false}));
                 continue;
             };
-            if evidence.iter().filter(|e| e["in_workspace"] == json!(true)).count() >= 8 {
+            if evidence
+                .iter()
+                .filter(|e| e["in_workspace"] == json!(true))
+                .count()
+                >= 8
+            {
                 continue;
             }
             let rel = self.rel(&resolved);
@@ -4805,9 +4822,9 @@ impl Worker {
                     .ok()
                     .and_then(|p| read_text(&p).ok())
                     .is_some_and(|(_, text)| {
-                        text.lines()
-                            .nth(loc.line - 1)
-                            .is_some_and(|l| l.trim().starts_with(loc.text.trim_end_matches('…').trim()))
+                        text.lines().nth(loc.line - 1).is_some_and(|l| {
+                            l.trim().starts_with(loc.text.trim_end_matches('…').trim())
+                        })
                     });
                 json!({"path": loc.path, "line": loc.line, "text": loc.text,
                        "score": (loc.score * 100.0).round() / 100.0,
@@ -4816,8 +4833,7 @@ impl Worker {
             .collect();
         // Embedding retrieval only when the local server is already
         // running; never stall a search starting one implicitly.
-        let (embeddings, snippets) = if self.local.is_some()
-            && self.options.retrieval.agent_context
+        let (embeddings, snippets) = if self.local.is_some() && self.options.retrieval.agent_context
         {
             let found = crate::embeddings::context_snippets_cached(
                 &mut self.retrieval_cache,
@@ -4829,7 +4845,10 @@ impl Worker {
             );
             (if found.is_empty() { "no hits" } else { "used" }, found)
         } else {
-            ("unavailable (embedding server not running); lexical ranking only", Vec::new())
+            (
+                "unavailable (embedding server not running); lexical ranking only",
+                Vec::new(),
+            )
         };
         let mut out = json!({
             "query": query,
@@ -4899,10 +4918,7 @@ impl Worker {
             .unwrap_or("unknown")
             .to_string();
         let target = if !symbol.is_empty()
-            && let Some((i, _)) = text
-                .lines()
-                .enumerate()
-                .find(|(_, l)| l.contains(&symbol))
+            && let Some((i, _)) = text.lines().enumerate().find(|(_, l)| l.contains(&symbol))
         {
             Self::line_window(&text, i + 1, 60)
         } else {
@@ -4918,7 +4934,11 @@ impl Worker {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let needle = if symbol.is_empty() { stem.clone() } else { symbol.clone() };
+        let needle = if symbol.is_empty() {
+            stem.clone()
+        } else {
+            symbol.clone()
+        };
         let mut style_samples: Vec<String> = Vec::new();
         for file in self.workspace_files_capped(1500) {
             let rel = self.rel(&file);
@@ -5006,7 +5026,8 @@ impl Worker {
                 return Err("ai_test_gen apply=true requires test_path".into());
             }
             if !sound {
-                out["apply_refused"] = json!("generated tests failed deterministic checks; preview only");
+                out["apply_refused"] =
+                    json!("generated tests failed deterministic checks; preview only");
                 return Ok(out);
             }
             let target_path = self.resolve(&test_path)?;
@@ -5054,10 +5075,8 @@ impl Worker {
         if hunks.is_empty() {
             return Err(format!("no git conflict markers in {path}"));
         }
-        let mut resolutions: Vec<Option<String>> = hunks
-            .iter()
-            .map(resolve_conflict_deterministic)
-            .collect();
+        let mut resolutions: Vec<Option<String>> =
+            hunks.iter().map(resolve_conflict_deterministic).collect();
         let unresolved: Vec<usize> = resolutions
             .iter()
             .enumerate()
@@ -5090,8 +5109,7 @@ impl Worker {
                 Ok((raw, parsed)) => {
                     model_status = "ok".into();
                     analysis = Self::method_json(&parsed);
-                    let blocks =
-                        Self::fenced_blocks(parsed.section("Resolution").unwrap_or(&raw));
+                    let blocks = Self::fenced_blocks(parsed.section("Resolution").unwrap_or(&raw));
                     if blocks.len() == unresolved.len() {
                         for (&i, block) in unresolved.iter().zip(blocks) {
                             resolutions[i] = Some(format!("{block}\n"));
@@ -5180,7 +5198,11 @@ impl Worker {
         if goal.is_empty() || goal.len() > 2000 {
             return Err("ai_migrate requires a bounded goal".into());
         }
-        let pattern = a.get("pattern").and_then(Value::as_str).unwrap_or("").trim();
+        let pattern = a
+            .get("pattern")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         let terms: Vec<String> = if pattern.is_empty() {
             search_tokens(goal)
                 .into_iter()
@@ -5219,12 +5241,7 @@ impl Worker {
         let public_api = goal.to_ascii_lowercase().contains("public")
             || goal.to_ascii_lowercase().contains("api")
             || pattern.contains("pub ");
-        let blast = BlastRadius::estimate(
-            per_file.len(),
-            callers,
-            covering_tests,
-            public_api,
-        );
+        let blast = BlastRadius::estimate(per_file.len(), callers, covering_tests, public_api);
         let implicated: Vec<String> = per_file
             .iter()
             .take(20)
@@ -7030,7 +7047,12 @@ mod ai_tool_tests {
         );
         worker.finish_turn_research("end_turn");
         assert_eq!(worker.economics.attempts, 1);
-        assert!(worker.routing_log.regret_summary().contains("routed-too-low"));
+        assert!(
+            worker
+                .routing_log
+                .regret_summary()
+                .contains("routed-too-low")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

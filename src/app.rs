@@ -3447,6 +3447,35 @@ impl App {
             AiLivingDocumentation => {
                 self.ai_spine_task(crate::core::ai_spine::AiTaskKind::LivingDocumentation)
             }
+            // UE round 20: AI improvements only (UE-381..UE-400).
+            AiVerificationGate => self.ai_verification_gate_list(),
+            AiEvidencePortfolio => self.ai_evidence_portfolio_list(),
+            AiUsageLedger => self.ai_usage_ledger_list(),
+            AiRoutingCalibration => self.ai_routing_calibration_list(),
+            AiContextBranches => self.ai_context_branches_list(),
+            AiInterventionPlan => self.ai_intervention_plan_list(),
+            McpSamplingAuthority => self.mcp_sampling_authority_list(),
+            McpRootsElicitation => self.mcp_roots_elicitation_list(),
+            McpServerCatalog => self.mcp_server_catalog_list(),
+            McpReconnectHealth => self.mcp_reconnect_health_list(),
+            A2aTaskStream => self.a2a_task_stream_list(),
+            A2aFailureInjection => self.a2a_failure_injection_list(),
+            AgentLiveRoster => self.agent_live_roster_list(),
+            AgentExecutionPlans => self.agent_execution_plans_list(),
+            AgentMemoryConsolidation => self.agent_memory_consolidation_list(),
+            AiTranspilation => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::CrossLanguageTranspilation)
+            }
+            AiNaturalLanguageProgramming => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::NaturalLanguageProgramming)
+            }
+            AiWholeProgramRefactoring => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::WholeProgramRefactoring)
+            }
+            AiSemanticMerge => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SemanticMergeResolution)
+            }
+            AiMenuEnrichment => self.ai_menu_enrichment_list(),
         }
         if matches!(
             cmd,
@@ -4790,6 +4819,314 @@ impl App {
             rows.push((line.clone(), String::new(), line));
         }
         self.open_list(ListKind::AiResearch, rows);
+    }
+
+    // ---- UE round 20 (UE-381..UE-400): AI improvements only ----
+
+    fn open_ai_lines(&mut self, title: &str, subtitle: &str, lines: Vec<String>) {
+        let mut rows = vec![(title.to_string(), subtitle.to_string(), String::new())];
+        for line in lines {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn working_tree_proof(&self) -> crate::core::research::PatchProof {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let mut proof = crate::core::research::PatchProof {
+            requirement: "working-tree change".into(),
+            files_changed: changed,
+            ..Default::default()
+        };
+        proof.results.push(crate::core::research::VerificationResult {
+            kind: crate::core::research::VerificationKind::StaticAnalysis,
+            passed: diagnostics == 0,
+            detail: format!("{diagnostics} diagnostic(s) on active file"),
+        });
+        proof
+    }
+
+    fn ai_verification_gate_list(&mut self) {
+        // UE-381: standard gate; static step seeded from live diagnostics,
+        // remaining steps pending execution evidence (never faked).
+        let (_, diagnostics) = self.ai_live_signals();
+        let mut gate = crate::core::research::GateRun::standard();
+        let mut lines = gate.lines();
+        lines.push(format!(
+            "live seed: static analysis would {} ({} diagnostic(s)); run steps to record real results",
+            if diagnostics == 0 { "pass" } else { "fail" },
+            diagnostics
+        ));
+        if let Some(plan) = &self.ai_verify_plan {
+            lines.push(format!("armed verification plan: {} step(s)", plan.steps.len()));
+        }
+        let _ = &mut gate;
+        self.open_ai_lines(
+            "🚦 Verification gate — hard failures abort the run (RP-03)",
+            "pending steps are not results; execution evidence only",
+            lines,
+        );
+    }
+
+    fn ai_evidence_portfolio_list(&mut self) {
+        // UE-382
+        let proof = self.working_tree_proof();
+        let mut lines = proof.portfolio_lines();
+        lines.push(format!(
+            "false-acceptance risk: {:.0}%",
+            proof.false_acceptance_risk() * 100.0
+        ));
+        lines.extend(proof.remediation_plan());
+        self.open_ai_lines(
+            "🧾 Evidence portfolio — weighted proof, not vibes (RP-03)",
+            "remediation ordered by evidence weight",
+            lines,
+        );
+    }
+
+    fn ai_usage_ledger_list(&mut self) {
+        // UE-383: ledger surface; provider usage events join as turns report them.
+        let ledger = crate::core::research::UsageLedger::default();
+        let mut lines = ledger.lines();
+        lines.push(self.run_economics.report());
+        lines.extend(ledger.forecast(10.0, 20).lines());
+        self.open_ai_lines(
+            "💸 Provider usage ledger — cost per accepted, by model",
+            "unreported cost is labelled, never invented",
+            lines,
+        );
+    }
+
+    fn ai_routing_calibration_list(&mut self) {
+        // UE-384
+        let log = crate::core::research::RoutingLog::default();
+        let mut lines = log.calibration_lines();
+        lines.push("closed route outcomes feed regret learning as agent turns finish".into());
+        self.open_ai_lines(
+            "🧭 Routing calibration — was an agent necessary? (RP-01)",
+            "regret per strategy drives escalate/de-escalate advice",
+            lines,
+        );
+    }
+
+    fn ai_context_branches_list(&mut self) {
+        // UE-385
+        let branch = self.repo_context.fork_branch("working-tree");
+        let conflicts = self.repo_context.branch_conflicts(&branch);
+        let mut lines = branch.lines();
+        lines.push(format!("merge conflicts vs base: {}", conflicts.len()));
+        for c in &conflicts {
+            lines.push(format!("  conflict {}: base {:?} vs branch {:?}", c.subject, c.base_text, c.branch_text));
+        }
+        self.open_ai_lines(
+            "🌿 RepoContext branches — fork, merge, staleness (RP-02)",
+            "base wins conflicts; stale claims never merge",
+            lines,
+        );
+    }
+
+    fn ai_intervention_plan_list(&mut self) {
+        // UE-386
+        let plan = self.trajectory.intervention_plan(0.0);
+        self.open_ai_lines(
+            "🩺 Trajectory intervention plan (RP-05)",
+            "continue / compress / re-localize / switch / verifier / ask / stop",
+            plan.lines(),
+        );
+    }
+
+    fn mcp_sampling_authority_list(&mut self) {
+        // UE-387: compose the gate against current policy; no request sent.
+        let mut gate = crate::mcp::authority::AuthorityGate::default();
+        let input = crate::mcp::authority::SamplingGateInput {
+            server: "(probe)".into(),
+            model: String::new(),
+            est_tokens: 0,
+            est_cents: 0,
+            approved: false,
+            provider_installed: false,
+        };
+        let ledger = crate::core::mcp_hub::SamplingLedger::default();
+        let decision = gate.authorize_sampling(&input, &self.mcp_sampling, &ledger);
+        let mut lines = decision.lines();
+        lines.push("probe only — real sampling requests route through this same gate".into());
+        self.open_ai_lines(
+            "🛡 MCP sampling through the Authority Lattice (RP-06)",
+            "approval + budget + ceiling composed; every decision logged",
+            lines,
+        );
+    }
+
+    fn mcp_roots_elicitation_list(&mut self) {
+        // UE-388
+        let root = self.explorer.root.display().to_string();
+        let mut lines = Vec::new();
+        match crate::core::mcp_hub::WorkspaceRoot::from_path(
+            &root,
+            "workspace",
+            crate::core::mcp_hub::RootProvenance::Workspace,
+            true,
+        ) {
+            Ok(ws_root) => match crate::core::mcp_hub::RootsSurface::new(vec![ws_root]) {
+                Ok(surface) => lines.extend(surface.lines()),
+                Err(e) => lines.push(format!("roots surface error: {e}")),
+            },
+            Err(e) => lines.push(format!("workspace root rejected: {e}")),
+        }
+        lines.push("elicitation forms render natively; submissions validate before reply".into());
+        self.open_ai_lines(
+            "🌱 MCP roots and elicitation (RP-06)",
+            "provenance-labelled roots; typed form fields",
+            lines,
+        );
+    }
+
+    fn mcp_server_catalog_list(&mut self) {
+        // UE-389: catalog only; no token secret is minted or shown here.
+        let catalog = crate::mcp::server::ServerToolCatalog::standard(false, false);
+        let mut lines = catalog.lines();
+        lines.push("write/exec tools disabled by default; scoped tokens gate every call".into());
+        self.open_ai_lines(
+            "🔌 term-ed as MCP server — tool catalog",
+            "authority-classified; token secrets never rendered",
+            lines,
+        );
+    }
+
+    fn mcp_reconnect_health_list(&mut self) {
+        // UE-390
+        let machine = crate::mcp::client::ReconnectStateMachine::new(
+            crate::mcp::client::BackoffPolicy::default(),
+            3,
+            30_000,
+        );
+        let mut lines = machine.lines();
+        lines.extend(crate::mcp::client::BackoffPolicy::default().lines());
+        self.open_ai_lines(
+            "💓 MCP reconnect — backoff and circuit breaker",
+            "health from success ratio and latency, not hope",
+            lines,
+        );
+    }
+
+    fn a2a_task_stream_list(&mut self) {
+        // UE-391: reducer surface over an empty stream (honest zero state).
+        let task = crate::core::a2a::A2aTask::new("local-probe", "probe", 0);
+        let (_task, report) = crate::core::a2a::reduce_task_stream(task, &[], 0);
+        let mut lines = report.lines();
+        lines.push("live peer streams fold through this reducer; duplicates/out-of-order tolerated".into());
+        self.open_ai_lines(
+            "⇄ A2A task stream reducer",
+            "monotonic progress; terminal states never regress",
+            lines,
+        );
+    }
+
+    fn a2a_failure_injection_list(&mut self) {
+        // UE-392: hardened reference contract proves the guarantees.
+        let mut contract = crate::core::a2a::DelegationContract::new(
+            "probe-contract",
+            "term-ed",
+            "peer",
+            "probe-idempotency-key",
+        );
+        contract.max_tokens = 10_000;
+        contract.max_cost_cents = 100;
+        contract.acceptance_criteria.push(crate::core::a2a::AcceptanceCriterion {
+            id: "evidence".into(),
+            description: "verified evidence attached".into(),
+            evidence_kind: "test".into(),
+            required: true,
+        });
+        let report = crate::core::a2a::run_delegation_failure_injection(&contract, 0);
+        self.open_ai_lines(
+            "🧪 A2A delegation failure injection (RP-07)",
+            "duplicates, crash, cancellation, budget, evidence gate",
+            report.lines(),
+        );
+    }
+
+    fn agent_live_roster_list(&mut self) {
+        // UE-393: seeded roster registered as live agents with heartbeats.
+        self.agent_roster_seed();
+        let now = (now_ms() / 1000) as i64;
+        let mut live = crate::core::agent_roster::LiveRoster::new(120);
+        for node in self.agent_roster.nodes.clone() {
+            let _ = live.register(node, "local", now);
+        }
+        let report = live.health_report(now);
+        let mut lines = vec![report.summary_line()];
+        lines.extend(report.lines);
+        self.open_ai_lines(
+            "🤖 Live agent roster — heartbeats and eligibility",
+            "stale agents expire; delegation blockers named",
+            lines,
+        );
+    }
+
+    fn agent_execution_plans_list(&mut self) {
+        // UE-394
+        let plans = self.edit_ledger_store().approved_execution_plans();
+        let mut lines = Vec::new();
+        if plans.is_empty() {
+            lines.push("No approved edit transactions — approve one in Agents: Edit Transactions".into());
+        }
+        for plan in &plans {
+            lines.extend(plan.lines());
+        }
+        self.open_ai_lines(
+            "🔀 Edit execution plans — apply and rollback (RP-08)",
+            "snapshot before apply; rollback is the inverse, verified",
+            lines,
+        );
+    }
+
+    fn agent_memory_consolidation_list(&mut self) {
+        // UE-395: proposals only, never deletes.
+        let report = self.agent_memory_store().consolidation_report();
+        self.open_ai_lines(
+            "🧠 Agent memory consolidation — proposals only",
+            "merge near-duplicates, supersede conflicts, delete nothing",
+            report.lines(),
+        );
+    }
+
+    fn ai_menu_enrichment_list(&mut self) {
+        // UE-400: build the live enrichment request for current context.
+        let mut lines = Vec::new();
+        match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
+            Some(ctx) => {
+                let base = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+                lines.push(format!(
+                    "context fingerprint: {:016x}; {} heuristic entr(ies)",
+                    crate::core::ai_menu::context_fingerprint(&ctx),
+                    base.len()
+                ));
+                match crate::core::ai_menu::enrichment_request(
+                    &ctx,
+                    &base,
+                    12,
+                    crate::core::ai_menu::Risk::Edit,
+                ) {
+                    Some(req) => {
+                        lines.push(format!(
+                            "enrichment ready: cap {}, model may add at most {}, risk capped at edit",
+                            req.cap, req.max_model_entries
+                        ));
+                        lines.push("stale-context model replies are discarded wholesale".into());
+                    }
+                    None => lines.push("enrichment disabled by cap".into()),
+                }
+            }
+            None => lines.push(
+                "invented menus disabled or secret file — enrichment unavailable".into(),
+            ),
+        }
+        self.open_ai_lines(
+            "✧ Invented-menu enrichment — live async path",
+            "menu renders instantly; model entries merge under cap/risk/dedupe",
+            lines,
+        );
     }
 
     fn mcp_authority_refresh(&mut self) {

@@ -485,6 +485,27 @@ command_table! {
     AiTimeTravelDebug, "ai.time-travel-debug", "AI: Time-Travel Debugging by Reasoning", "";
     AiProgramSynthesis, "ai.program-synthesis", "AI: Program Synthesis from Examples", "";
     AiLivingDocumentation, "ai.living-docs", "AI: Living Documentation Drift Check", "";
+    // UE round 20: AI improvements only (UE-381..UE-400).
+    AiVerificationGate, "ai.verification-gate", "AI: Verification Gate Execution (PatchProof)", "";
+    AiEvidencePortfolio, "ai.evidence-portfolio", "AI: Evidence Portfolio and False-Acceptance Risk", "";
+    AiUsageLedger, "ai.usage-ledger", "AI: Provider Usage Ledger and Budget Forecast", "";
+    AiRoutingCalibration, "ai.routing-calibration", "AI: Autonomy Routing Regret Calibration", "";
+    AiContextBranches, "ai.context-branches", "AI: RepoContext Branches, Merge and Staleness", "";
+    AiInterventionPlan, "ai.intervention-plan", "AI: Trajectory Intervention Plan", "";
+    McpSamplingAuthority, "mcp.sampling-authority", "MCP: Sampling Through Authority Lattice", "";
+    McpRootsElicitation, "mcp.roots-elicitation", "MCP: Roots and Elicitation Forms", "";
+    McpServerCatalog, "mcp.server-catalog", "MCP: Server-Mode Catalog and Scoped Tokens", "";
+    McpReconnectHealth, "mcp.reconnect-health", "MCP: Reconnect Backoff and Circuit Breaker", "";
+    A2aTaskStream, "a2a.task-stream", "A2A: Task Stream Reducer and Progress", "";
+    A2aFailureInjection, "a2a.failure-injection", "A2A: Delegation Failure-Injection Verdicts", "";
+    AgentLiveRoster, "agent.live-roster", "Agents: Live Roster, Heartbeats and Eligibility", "";
+    AgentExecutionPlans, "agent.execution-plans", "Agents: Edit Apply and Rollback Plans", "";
+    AgentMemoryConsolidation, "agent.memory-consolidation", "Agents: Memory Consolidation Proposals", "";
+    AiTranspilation, "ai.transpilation", "AI: Cross-Language Transpilation with Equivalence Proof", "";
+    AiNaturalLanguageProgramming, "ai.nl-programming", "AI: Natural-Language Programming, Verified", "";
+    AiWholeProgramRefactoring, "ai.whole-program-refactor", "AI: Whole-Program Refactoring Transaction", "";
+    AiSemanticMerge, "ai.semantic-merge", "AI: Semantic Merge Resolution", "";
+    AiMenuEnrichment, "ai.menu-enrichment", "AI: Invented-Menu Enrichment Status", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

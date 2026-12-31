@@ -409,7 +409,10 @@ impl McpClient {
     /// stdio, which writes it inline, and HTTP, which POSTs it back).
     fn server_reply(msg: &Value, host: &mut dyn McpHost) -> Value {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
+        let method = msg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
             "sampling/createMessage" => host.sampling(&params),
@@ -485,15 +488,29 @@ impl McpClient {
         }
         if self.capabilities.get("resources").is_some() {
             // Templates are optional; failure here is not fatal.
-            if let Ok(templates) = self.list_all("resources/templates/list", "resourceTemplates", host) {
+            if let Ok(templates) =
+                self.list_all("resources/templates/list", "resourceTemplates", host)
+            {
                 self.resource_templates = templates
                     .iter()
                     .filter_map(|r| {
                         Some(McpResource {
                             uri: r.get("uriTemplate")?.as_str()?.to_string(),
-                            name: r.get("name").and_then(Value::as_str).unwrap_or_default().into(),
-                            description: r.get("description").and_then(Value::as_str).unwrap_or_default().into(),
-                            mime_type: r.get("mimeType").and_then(Value::as_str).unwrap_or_default().into(),
+                            name: r
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .into(),
+                            description: r
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .into(),
+                            mime_type: r
+                                .get("mimeType")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .into(),
                         })
                     })
                     .collect();
@@ -590,13 +607,27 @@ impl McpClient {
     }
 
     pub fn subscribe_resource(&mut self, uri: &str, host: &mut dyn McpHost) -> Result<(), String> {
-        self.request("resources/subscribe", json!({ "uri": uri }), host, DEFAULT_TIMEOUT)?;
+        self.request(
+            "resources/subscribe",
+            json!({ "uri": uri }),
+            host,
+            DEFAULT_TIMEOUT,
+        )?;
         self.subscriptions.subscribe(uri);
         Ok(())
     }
 
-    pub fn unsubscribe_resource(&mut self, uri: &str, host: &mut dyn McpHost) -> Result<(), String> {
-        self.request("resources/unsubscribe", json!({ "uri": uri }), host, DEFAULT_TIMEOUT)?;
+    pub fn unsubscribe_resource(
+        &mut self,
+        uri: &str,
+        host: &mut dyn McpHost,
+    ) -> Result<(), String> {
+        self.request(
+            "resources/unsubscribe",
+            json!({ "uri": uri }),
+            host,
+            DEFAULT_TIMEOUT,
+        )?;
         self.subscriptions.unsubscribe(uri);
         Ok(())
     }
@@ -905,7 +936,9 @@ impl McpHub {
             .unwrap_or_default();
         for (arg, _, required) in &prompt.arguments {
             if *required && !supplied.iter().any(|s| s == arg) {
-                return Err(format!("{server} prompt {name}: missing required argument {arg}"));
+                return Err(format!(
+                    "{server} prompt {name}: missing required argument {arg}"
+                ));
             }
         }
         let result = self.clients[index].get_prompt(name, arguments, host)?;
@@ -914,7 +947,10 @@ impl McpHub {
         )];
         if let Some(messages) = result.get("messages").and_then(Value::as_array) {
             for message in messages {
-                let role = message.get("role").and_then(Value::as_str).unwrap_or("user");
+                let role = message
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .unwrap_or("user");
                 let content = message.get("content").cloned().unwrap_or(Value::Null);
                 let text = match content.get("type").and_then(Value::as_str) {
                     Some("text") => content
@@ -960,6 +996,274 @@ pub fn namespaced(server: &str, tool: &str) -> String {
     };
     format!("{}__{}", clean(server), clean(tool))
 }
+
+
+// ---------- UE-390: reconnect / health state machine ----------
+
+/// Circuit-breaker state for one MCP server connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitState {
+    /// Calls flow; failures count toward the threshold.
+    Closed,
+    /// Calls are refused fast until the open duration elapses.
+    Open,
+    /// One probe call is allowed through to test recovery.
+    HalfOpen,
+}
+
+impl CircuitState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Open => "open",
+            Self::HalfOpen => "half-open",
+        }
+    }
+}
+
+/// Exponential backoff with a hard cap and deterministic jitter.
+/// Jitter is derived from a caller-supplied seed (e.g. server name
+/// hash + attempt) so delays are reproducible in tests/logs and
+/// different servers do not retry in lockstep; the cap is applied
+/// after jitter, so a delay never exceeds `max_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackoffPolicy {
+    pub base_ms: u64,
+    pub max_ms: u64,
+    /// Growth per attempt in percent (200 = double each attempt).
+    pub factor_percent: u32,
+    /// Symmetric jitter band in percent of the uncapped delay.
+    pub jitter_percent: u32,
+}
+
+impl Default for BackoffPolicy {
+    fn default() -> Self {
+        Self {
+            base_ms: 500,
+            max_ms: 30_000,
+            factor_percent: 200,
+            jitter_percent: 20,
+        }
+    }
+}
+
+impl BackoffPolicy {
+    pub fn new(base_ms: u64, max_ms: u64, factor_percent: u32, jitter_percent: u32) -> Self {
+        Self {
+            base_ms: base_ms.max(1),
+            max_ms: max_ms.max(base_ms.max(1)),
+            factor_percent: factor_percent.max(100),
+            jitter_percent: jitter_percent.min(90),
+        }
+    }
+
+    /// Delay before retry `attempt` (0 = first retry). Saturating
+    /// growth, jittered within ±`jitter_percent`, capped at `max_ms`.
+    pub fn delay_for_attempt(&self, attempt: u32, jitter_seed: u64) -> Duration {
+        let mut delay = self.base_ms as u128;
+        for _ in 0..attempt.min(32) {
+            delay = delay.saturating_mul(u128::from(self.factor_percent)) / 100;
+            if delay >= u128::from(self.max_ms) {
+                delay = u128::from(self.max_ms);
+                break;
+            }
+        }
+        let capped = delay.min(u128::from(self.max_ms)) as u64;
+        if self.jitter_percent == 0 {
+            return Duration::from_millis(capped);
+        }
+        // SplitMix64-style mix of seed+attempt -> [0, 1) fraction.
+        let mut z = jitter_seed
+            .wrapping_add(0x9e37_79b9_7f4a_7c15)
+            .wrapping_add(u64::from(attempt).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let band = (capped.saturating_mul(u64::from(self.jitter_percent)) / 100)
+            .min(i64::MAX as u64 / 2);
+        if band == 0 {
+            return Duration::from_millis(capped);
+        }
+        // Offset in [-band, +band], then re-cap (jitter never breaks
+        // the ceiling) and floor at 1ms.
+        let offset = (z % (2 * band + 1)) as i128 - band as i128;
+        let jittered = (i128::from(capped) + offset).clamp(1, i128::from(self.max_ms));
+        Duration::from_millis(jittered as u64)
+    }
+
+    pub fn report(&self) -> String {
+        format!(
+            "backoff base {}ms · x{:.2}/attempt · cap {}ms · jitter ±{}%",
+            self.base_ms,
+            f64::from(self.factor_percent) / 100.0,
+            self.max_ms,
+            self.jitter_percent
+        )
+    }
+    pub fn lines(&self) -> Vec<String> {
+        vec![self.report()]
+    }
+}
+
+/// Reconnect + health state for one server: circuit breaker, backoff
+/// scheduling, and a 0–100 health score from success ratio and EWMA
+/// latency. Time is caller-supplied monotonic milliseconds, so the
+/// machine is deterministic and testable; the client feeds it real
+/// connect/call outcomes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReconnectStateMachine {
+    pub policy: BackoffPolicy,
+    pub state: CircuitState,
+    /// Consecutive failures that open the circuit.
+    pub failure_threshold: u32,
+    /// How long the circuit stays open before a half-open probe.
+    pub open_duration_ms: u64,
+    pub consecutive_failures: u32,
+    pub successes: u64,
+    pub failures: u64,
+    pub ewma_latency_ms: Option<f64>,
+    pub last_error: Option<String>,
+    opened_at_ms: Option<u64>,
+    probe_in_flight: bool,
+}
+
+impl Default for ReconnectStateMachine {
+    fn default() -> Self {
+        Self::new(BackoffPolicy::default(), 5, 30_000)
+    }
+}
+
+impl ReconnectStateMachine {
+    pub fn new(policy: BackoffPolicy, failure_threshold: u32, open_duration_ms: u64) -> Self {
+        Self {
+            policy,
+            state: CircuitState::Closed,
+            failure_threshold: failure_threshold.max(1),
+            open_duration_ms,
+            consecutive_failures: 0,
+            successes: 0,
+            failures: 0,
+            ewma_latency_ms: None,
+            last_error: None,
+            opened_at_ms: None,
+            probe_in_flight: false,
+        }
+    }
+
+    /// May a call/reconnect be attempted at `now_ms`? Transitions
+    /// Open -> HalfOpen once the open duration elapses and admits
+    /// exactly one probe until its outcome is recorded.
+    pub fn can_attempt(&mut self, now_ms: u64) -> bool {
+        match self.state {
+            CircuitState::Closed => true,
+            CircuitState::HalfOpen => {
+                if self.probe_in_flight {
+                    false
+                } else {
+                    self.probe_in_flight = true;
+                    true
+                }
+            }
+            CircuitState::Open => {
+                let opened = self.opened_at_ms.unwrap_or(now_ms);
+                if now_ms.saturating_sub(opened) >= self.open_duration_ms {
+                    self.state = CircuitState::HalfOpen;
+                    self.probe_in_flight = true;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Record a successful round-trip: closes the circuit, clears the
+    /// failure streak, folds latency into the EWMA (alpha 0.2).
+    pub fn record_success(&mut self, latency_ms: u64) {
+        self.successes += 1;
+        self.consecutive_failures = 0;
+        self.probe_in_flight = false;
+        self.state = CircuitState::Closed;
+        self.opened_at_ms = None;
+        self.ewma_latency_ms = Some(match self.ewma_latency_ms {
+            Some(prev) => prev * 0.8 + latency_ms as f64 * 0.2,
+            None => latency_ms as f64,
+        });
+    }
+
+    /// Record a failure at `now_ms`; returns the resulting state.
+    /// Half-open probe failure re-opens immediately; closed-state
+    /// failures open at the threshold.
+    pub fn record_failure(&mut self, error: impl Into<String>, now_ms: u64) -> CircuitState {
+        self.failures += 1;
+        self.consecutive_failures += 1;
+        self.last_error = Some(error.into());
+        self.probe_in_flight = false;
+        if self.state == CircuitState::HalfOpen
+            || self.consecutive_failures >= self.failure_threshold
+        {
+            self.state = CircuitState::Open;
+            self.opened_at_ms = Some(now_ms);
+        }
+        self.state
+    }
+
+    /// Delay before the next reconnect attempt, from the current
+    /// failure streak (attempt 0 when healthy).
+    pub fn next_delay(&self, jitter_seed: u64) -> Duration {
+        self.policy
+            .delay_for_attempt(self.consecutive_failures, jitter_seed)
+    }
+
+    /// 0–100 health: success ratio (70 pts) + latency (30 pts, full
+    /// at <=50ms EWMA, zero at >=2s), minus open/half-open penalty.
+    /// No observations yet = 100 (unknown is not unhealthy).
+    pub fn health_score(&self) -> u8 {
+        let total = self.successes + self.failures;
+        if total == 0 {
+            return 100;
+        }
+        let ratio = self.successes as f64 / total as f64;
+        let latency_pts = match self.ewma_latency_ms {
+            None => 0.0,
+            Some(ms) if ms <= 50.0 => 30.0,
+            Some(ms) if ms >= 2000.0 => 0.0,
+            Some(ms) => 30.0 * (1.0 - (ms - 50.0) / 1950.0),
+        };
+        let penalty = match self.state {
+            CircuitState::Closed => 0.0,
+            CircuitState::HalfOpen => 10.0,
+            CircuitState::Open => 25.0,
+        };
+        (ratio * 70.0 + latency_pts - penalty)
+            .clamp(0.0, 100.0)
+            .round() as u8
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "health {} · circuit {} · {} ok / {} failed (streak {}){}",
+            self.health_score(),
+            self.state.label(),
+            self.successes,
+            self.failures,
+            self.consecutive_failures,
+            match self.ewma_latency_ms {
+                Some(ms) => format!(" · latency ~{ms:.0}ms"),
+                None => String::new(),
+            }
+        )];
+        lines.push(format!("  {}", self.policy.report()));
+        if let Some(error) = &self.last_error {
+            lines.push(format!("  last error: {error}"));
+        }
+        lines
+    }
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1088,5 +1392,51 @@ for line in sys.stdin:
         drop(hub);
         let _ = handle.join();
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn backoff_grows_jitters_and_caps() {
+        let policy = BackoffPolicy::new(500, 30_000, 200, 20);
+        assert!(policy.delay_for_attempt(0, 42) <= Duration::from_millis(600));
+        assert!(policy.delay_for_attempt(1, 42) >= Duration::from_millis(800));
+        // Cap holds after jitter, however large the attempt.
+        for seed in 0..64u64 {
+            assert!(policy.delay_for_attempt(20, seed) <= Duration::from_millis(30_000));
+        }
+        // Deterministic for a given seed; seeds spread the delay.
+        assert_eq!(
+            policy.delay_for_attempt(3, 7),
+            policy.delay_for_attempt(3, 7)
+        );
+        let no_jitter = BackoffPolicy::new(500, 30_000, 200, 0);
+        assert_eq!(
+            no_jitter.delay_for_attempt(2, 7),
+            Duration::from_millis(2000)
+        );
+    }
+
+    #[test]
+    fn circuit_breaker_and_health() {
+        let mut machine = ReconnectStateMachine::new(BackoffPolicy::default(), 3, 10_000);
+        assert_eq!(machine.health_score(), 100);
+        assert!(machine.can_attempt(0));
+        for i in 0..3 {
+            machine.record_failure("boom", i * 100);
+        }
+        assert_eq!(machine.state, CircuitState::Open);
+        assert!(!machine.can_attempt(1_000));
+        // Open duration elapsed: one half-open probe only.
+        assert!(machine.can_attempt(10_200));
+        assert_eq!(machine.state, CircuitState::HalfOpen);
+        assert!(!machine.can_attempt(10_300));
+        // Probe failure re-opens; next probe success closes + resets.
+        machine.record_failure("still down", 10_400);
+        assert_eq!(machine.state, CircuitState::Open);
+        assert!(machine.can_attempt(20_400));
+        machine.record_success(40);
+        assert_eq!(machine.state, CircuitState::Closed);
+        assert_eq!(machine.consecutive_failures, 0);
+        assert!(machine.health_score() < 100);
+        assert!(machine.report().contains("circuit closed"));
     }
 }

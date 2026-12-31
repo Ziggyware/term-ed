@@ -23,8 +23,8 @@
 //! no listener is wired into the app in this packet. Time is
 //! caller-supplied unix seconds, matching `agent_roster`.
 use super::agent_roster::{AgentRole, ExternalAgentEntry, ExternalRoster, Roster};
-use super::http_client::{execute as http_execute, HttpRequest};
-use serde_json::{json, Map, Value};
+use super::http_client::{HttpRequest, execute as http_execute};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -56,18 +56,45 @@ pub const ERR_CONTRACT_VIOLATION: i64 = -32011;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum A2aError {
     Transport(String),
-    Http { status: u16, body: String },
-    JsonRpc { code: i64, message: String },
+    Http {
+        status: u16,
+        body: String,
+    },
+    JsonRpc {
+        code: i64,
+        message: String,
+    },
     Protocol(String),
-    SchemaVersionMismatch { expected: String, found: String },
+    SchemaVersionMismatch {
+        expected: String,
+        found: String,
+    },
     ContractViolation(String),
-    BudgetExhausted { dimension: &'static str, used: u64, cap: u64 },
-    DeadlineExceeded { deadline_unix: i64, now_unix: i64 },
-    DepthExceeded { depth: u32, max_depth: u32 },
-    ApprovalRequired { contract_id: String },
-    EvidenceMissing { criteria: Vec<String> },
+    BudgetExhausted {
+        dimension: &'static str,
+        used: u64,
+        cap: u64,
+    },
+    DeadlineExceeded {
+        deadline_unix: i64,
+        now_unix: i64,
+    },
+    DepthExceeded {
+        depth: u32,
+        max_depth: u32,
+    },
+    ApprovalRequired {
+        contract_id: String,
+    },
+    EvidenceMissing {
+        criteria: Vec<String>,
+    },
     UnknownTask(String),
-    InvalidTransition { task_id: String, from: String, to: String },
+    InvalidTransition {
+        task_id: String,
+        from: String,
+        to: String,
+    },
     AuthRequired(String),
 }
 impl fmt::Display for A2aError {
@@ -82,23 +109,43 @@ impl fmt::Display for A2aError {
             }
             A2aError::Protocol(msg) => write!(f, "A2A protocol error: {msg}"),
             A2aError::SchemaVersionMismatch { expected, found } => {
-                write!(f, "A2A schema version mismatch: speak {expected}, peer declares {found}")
+                write!(
+                    f,
+                    "A2A schema version mismatch: speak {expected}, peer declares {found}"
+                )
             }
             A2aError::ContractViolation(msg) => write!(f, "delegation contract violation: {msg}"),
-            A2aError::BudgetExhausted { dimension, used, cap } => {
-                write!(f, "budget exhausted: {dimension} used {used} over cap {cap}")
+            A2aError::BudgetExhausted {
+                dimension,
+                used,
+                cap,
+            } => {
+                write!(
+                    f,
+                    "budget exhausted: {dimension} used {used} over cap {cap}"
+                )
             }
-            A2aError::DeadlineExceeded { deadline_unix, now_unix } => {
+            A2aError::DeadlineExceeded {
+                deadline_unix,
+                now_unix,
+            } => {
                 write!(f, "deadline {deadline_unix} exceeded at {now_unix}")
             }
             A2aError::DepthExceeded { depth, max_depth } => {
                 write!(f, "subdelegation depth {depth} exceeds limit {max_depth}")
             }
             A2aError::ApprovalRequired { contract_id } => {
-                write!(f, "contract {contract_id} requires approval before delegation")
+                write!(
+                    f,
+                    "contract {contract_id} requires approval before delegation"
+                )
             }
             A2aError::EvidenceMissing { criteria } => {
-                write!(f, "evidence missing for acceptance criteria: {}", criteria.join(", "))
+                write!(
+                    f,
+                    "evidence missing for acceptance criteria: {}",
+                    criteria.join(", ")
+                )
             }
             A2aError::UnknownTask(id) => write!(f, "unknown A2A task: {id}"),
             A2aError::InvalidTransition { task_id, from, to } => {
@@ -168,7 +215,11 @@ pub struct AgentSkill {
     pub output_modes: Vec<String>,
 }
 impl AgentSkill {
-    pub fn new(id: impl Into<String>, name: impl Into<String>, description: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
         AgentSkill {
             id: id.into(),
             name: name.into(),
@@ -185,7 +236,9 @@ impl AgentSkill {
         Some(AgentSkill {
             id: str_field(obj, "id")?.to_string(),
             name: str_field(obj, "name").unwrap_or_default().to_string(),
-            description: str_field(obj, "description").unwrap_or_default().to_string(),
+            description: str_field(obj, "description")
+                .unwrap_or_default()
+                .to_string(),
             tags: str_vec(obj, "tags"),
             examples: str_vec(obj, "examples"),
             input_modes: str_vec(obj, "inputModes"),
@@ -250,7 +303,10 @@ impl AgentCard {
         let obj = value
             .as_object()
             .ok_or_else(|| A2aError::Protocol("agent card is not a JSON object".into()))?;
-        let name = str_field(obj, "name").unwrap_or_default().trim().to_string();
+        let name = str_field(obj, "name")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if name.is_empty() {
             return Err(A2aError::Protocol("agent card has no name".into()));
         }
@@ -266,7 +322,9 @@ impl AgentCard {
             }
         }
         if url.is_empty() {
-            return Err(A2aError::Protocol(format!("agent card {name:?} has no endpoint url")));
+            return Err(A2aError::Protocol(format!(
+                "agent card {name:?} has no endpoint url"
+            )));
         }
         let caps = obj.get("capabilities").and_then(Value::as_object);
         let capabilities = AgentCapabilities {
@@ -289,8 +347,12 @@ impl AgentCard {
                 if let Some(scheme_obj) = scheme_value.as_object() {
                     auth_schemes.push(AuthScheme {
                         name: scheme_name.clone(),
-                        kind: str_field(scheme_obj, "type").unwrap_or_default().to_string(),
-                        scheme: str_field(scheme_obj, "scheme").unwrap_or_default().to_string(),
+                        kind: str_field(scheme_obj, "type")
+                            .unwrap_or_default()
+                            .to_string(),
+                        scheme: str_field(scheme_obj, "scheme")
+                            .unwrap_or_default()
+                            .to_string(),
                         bearer_format: str_field(scheme_obj, "bearerFormat")
                             .unwrap_or_default()
                             .to_string(),
@@ -304,7 +366,9 @@ impl AgentCard {
         auth_schemes.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(AgentCard {
             name,
-            description: str_field(obj, "description").unwrap_or_default().to_string(),
+            description: str_field(obj, "description")
+                .unwrap_or_default()
+                .to_string(),
             url,
             version: str_field(obj, "version").unwrap_or_default().to_string(),
             protocol_version: str_field(obj, "protocolVersion")
@@ -385,8 +449,7 @@ impl AgentCard {
     }
     pub fn has_skill(&self, skill: &str) -> bool {
         self.skills.iter().any(|s| {
-            s.id.eq_ignore_ascii_case(skill)
-                || s.tags.iter().any(|t| t.eq_ignore_ascii_case(skill))
+            s.id.eq_ignore_ascii_case(skill) || s.tags.iter().any(|t| t.eq_ignore_ascii_case(skill))
         })
     }
     pub fn requires_auth(&self) -> bool {
@@ -431,18 +494,34 @@ impl AgentCard {
             })
             .collect();
         let slug = slug.trim_matches('-');
-        format!("a2a-{}-{:08x}", if slug.is_empty() { "agent" } else { slug }, fnv1a64(self.url.as_bytes()) as u32)
+        format!(
+            "a2a-{}-{:08x}",
+            if slug.is_empty() { "agent" } else { slug },
+            fnv1a64(self.url.as_bytes()) as u32
+        )
     }
     pub fn summary_line(&self) -> String {
         format!(
             "{} v{} (protocol {}) at {} skills=[{}] streaming={} auth={}",
             self.name,
-            if self.version.is_empty() { "?" } else { &self.version },
-            if self.protocol_version.is_empty() { "undeclared" } else { &self.protocol_version },
+            if self.version.is_empty() {
+                "?"
+            } else {
+                &self.version
+            },
+            if self.protocol_version.is_empty() {
+                "undeclared"
+            } else {
+                &self.protocol_version
+            },
             self.url,
             self.skill_ids().join(","),
             self.capabilities.streaming,
-            if self.requires_auth() { "required" } else { "none" },
+            if self.requires_auth() {
+                "required"
+            } else {
+                "none"
+            },
         )
     }
 }
@@ -483,11 +562,36 @@ pub fn term_ed_agent_card(endpoint: &str, version: &str) -> AgentCard {
         default_input_modes: vec!["text/plain".into(), "application/json".into()],
         default_output_modes: vec!["text/plain".into(), "application/json".into()],
         skills: vec![
-            skill("code-edit", "Code editing", "Edit and refactor code inside an agreed scope", &["code", "edit", "refactor"]),
-            skill("code-review", "Code review", "Adversarial review of a diff with severity findings", &["code", "review", "verify"]),
-            skill("test-verify", "Test and verify", "Run builds/tests and report evidence", &["test", "verify", "build"]),
-            skill("research", "Research", "Search and summarize code and docs", &["search", "read", "summarize"]),
-            skill("delegate", "Delegation", "Accept contracted subtasks and subdelegate within depth/budget limits", &["delegate", "coordinate"]),
+            skill(
+                "code-edit",
+                "Code editing",
+                "Edit and refactor code inside an agreed scope",
+                &["code", "edit", "refactor"],
+            ),
+            skill(
+                "code-review",
+                "Code review",
+                "Adversarial review of a diff with severity findings",
+                &["code", "review", "verify"],
+            ),
+            skill(
+                "test-verify",
+                "Test and verify",
+                "Run builds/tests and report evidence",
+                &["test", "verify", "build"],
+            ),
+            skill(
+                "research",
+                "Research",
+                "Search and summarize code and docs",
+                &["search", "read", "summarize"],
+            ),
+            skill(
+                "delegate",
+                "Delegation",
+                "Accept contracted subtasks and subdelegate within depth/budget limits",
+                &["delegate", "coordinate"],
+            ),
         ],
         auth_schemes: Vec::new(),
         supports_authenticated_extended_card: false,
@@ -501,7 +605,11 @@ pub fn term_ed_agent_card(endpoint: &str, version: &str) -> AgentCard {
 pub enum Part {
     Text(String),
     Data(Value),
-    File { uri: String, name: String, mime_type: String },
+    File {
+        uri: String,
+        name: String,
+        mime_type: String,
+    },
 }
 impl Part {
     pub fn text(text: impl Into<String>) -> Part {
@@ -513,14 +621,18 @@ impl Part {
             Some("text") => Some(Part::Text(
                 str_field(obj, "text").unwrap_or_default().to_string(),
             )),
-            Some("data") => Some(Part::Data(
-                obj.get("data").cloned().unwrap_or(Value::Null),
-            )),
+            Some("data") => Some(Part::Data(obj.get("data").cloned().unwrap_or(Value::Null))),
             Some("file") => {
                 let file = obj.get("file").and_then(Value::as_object);
                 Some(Part::File {
-                    uri: file.and_then(|f| str_field(f, "uri")).unwrap_or_default().to_string(),
-                    name: file.and_then(|f| str_field(f, "name")).unwrap_or_default().to_string(),
+                    uri: file
+                        .and_then(|f| str_field(f, "uri"))
+                        .unwrap_or_default()
+                        .to_string(),
+                    name: file
+                        .and_then(|f| str_field(f, "name"))
+                        .unwrap_or_default()
+                        .to_string(),
                     mime_type: file
                         .and_then(|f| str_field(f, "mimeType"))
                         .unwrap_or_default()
@@ -535,7 +647,11 @@ impl Part {
         match self {
             Part::Text(text) => json!({ "kind": "text", "text": text }),
             Part::Data(data) => json!({ "kind": "data", "data": data }),
-            Part::File { uri, name, mime_type } => json!({
+            Part::File {
+                uri,
+                name,
+                mime_type,
+            } => json!({
                 "kind": "file",
                 "file": { "uri": uri, "name": name, "mimeType": mime_type },
             }),
@@ -673,7 +789,9 @@ impl ArtifactProvenance {
             task_id: str_field(obj, "taskId").unwrap_or_default().to_string(),
             contract_id: str_field(obj, "contractId").unwrap_or_default().to_string(),
             created_unix: obj.get("createdUnix").and_then(Value::as_i64).unwrap_or(0),
-            content_hash: str_field(obj, "contentHash").unwrap_or_default().to_string(),
+            content_hash: str_field(obj, "contentHash")
+                .unwrap_or_default()
+                .to_string(),
             source: str_field(obj, "source").unwrap_or_default().to_string(),
         })
     }
@@ -689,7 +807,11 @@ pub struct Artifact {
     pub metadata: Map<String, Value>,
 }
 impl Artifact {
-    pub fn text(artifact_id: impl Into<String>, name: impl Into<String>, text: impl Into<String>) -> Self {
+    pub fn text(
+        artifact_id: impl Into<String>,
+        name: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
         Artifact {
             artifact_id: artifact_id.into(),
             name: name.into(),
@@ -748,7 +870,9 @@ impl Artifact {
         Some(Artifact {
             artifact_id: str_field(obj, "artifactId").unwrap_or_default().to_string(),
             name: str_field(obj, "name").unwrap_or_default().to_string(),
-            description: str_field(obj, "description").unwrap_or_default().to_string(),
+            description: str_field(obj, "description")
+                .unwrap_or_default()
+                .to_string(),
             parts: parts_from_json(obj.get("parts")),
             provenance,
             metadata,
@@ -851,10 +975,7 @@ impl TaskState {
             ),
             TaskState::InputRequired | TaskState::AuthRequired => matches!(
                 next,
-                TaskState::Working
-                    | TaskState::Completed
-                    | TaskState::Failed
-                    | TaskState::Canceled
+                TaskState::Working | TaskState::Completed | TaskState::Failed | TaskState::Canceled
             ),
             TaskState::Unknown => true,
             _ => false,
@@ -880,7 +1001,9 @@ impl Usage {
     fn from_json(value: &Value) -> Usage {
         let obj = value.as_object();
         let get = |key: &str| {
-            obj.and_then(|o| o.get(key)).and_then(Value::as_u64).unwrap_or(0)
+            obj.and_then(|o| o.get(key))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
         };
         Usage {
             tokens: get("tokens"),
@@ -1068,7 +1191,11 @@ pub struct AcceptanceCriterion {
     pub required: bool,
 }
 impl AcceptanceCriterion {
-    pub fn new(id: impl Into<String>, description: impl Into<String>, evidence_kind: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        description: impl Into<String>,
+        evidence_kind: impl Into<String>,
+    ) -> Self {
         AcceptanceCriterion {
             id: id.into(),
             description: description.into(),
@@ -1090,8 +1217,12 @@ impl AcceptanceCriterion {
         let obj = value.as_object()?;
         Some(AcceptanceCriterion {
             id: str_field(obj, "id")?.to_string(),
-            description: str_field(obj, "description").unwrap_or_default().to_string(),
-            evidence_kind: str_field(obj, "evidenceKind").unwrap_or_default().to_string(),
+            description: str_field(obj, "description")
+                .unwrap_or_default()
+                .to_string(),
+            evidence_kind: str_field(obj, "evidenceKind")
+                .unwrap_or_default()
+                .to_string(),
             required: obj.get("required").and_then(Value::as_bool).unwrap_or(true),
         })
     }
@@ -1107,7 +1238,11 @@ pub struct Evidence {
     pub verified: bool,
 }
 impl Evidence {
-    pub fn verified(criterion_id: impl Into<String>, kind: impl Into<String>, summary: impl Into<String>) -> Self {
+    pub fn verified(
+        criterion_id: impl Into<String>,
+        kind: impl Into<String>,
+        summary: impl Into<String>,
+    ) -> Self {
         Evidence {
             criterion_id: criterion_id.into(),
             kind: kind.into(),
@@ -1179,7 +1314,12 @@ impl DelegationContract {
         self.acceptance_criteria = criteria;
         self
     }
-    pub fn with_budgets(mut self, max_tokens: u64, max_cost_cents: u64, max_tool_calls: u64) -> Self {
+    pub fn with_budgets(
+        mut self,
+        max_tokens: u64,
+        max_cost_cents: u64,
+        max_tool_calls: u64,
+    ) -> Self {
         self.max_tokens = max_tokens;
         self.max_cost_cents = max_cost_cents;
         self.max_tool_calls = max_tool_calls;
@@ -1248,13 +1388,23 @@ impl DelegationContract {
             ("tool_calls", usage.tool_calls, self.max_tool_calls),
         ] {
             if cap > 0 && used > cap {
-                return Err(A2aError::BudgetExhausted { dimension, used, cap });
+                return Err(A2aError::BudgetExhausted {
+                    dimension,
+                    used,
+                    cap,
+                });
             }
         }
         Ok(())
     }
     pub fn remaining(&self, usage: Usage) -> Usage {
-        let left = |used: u64, cap: u64| if cap == 0 { 0 } else { cap.saturating_sub(used) };
+        let left = |used: u64, cap: u64| {
+            if cap == 0 {
+                0
+            } else {
+                cap.saturating_sub(used)
+            }
+        };
         Usage {
             tokens: left(usage.tokens, self.max_tokens),
             cost_cents: left(usage.cost_cents, self.max_cost_cents),
@@ -1265,7 +1415,10 @@ impl DelegationContract {
     /// otherwise exact (case-insensitive) membership.
     pub fn authorize_tool(&self, tool: &str) -> Result<(), A2aError> {
         if self.allowed_tools.is_empty()
-            || self.allowed_tools.iter().any(|t| t.eq_ignore_ascii_case(tool))
+            || self
+                .allowed_tools
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(tool))
         {
             Ok(())
         } else {
@@ -1391,7 +1544,10 @@ impl DelegationContract {
     /// verified evidence of the declared kind (kind match is
     /// skipped when the criterion declares none).
     pub fn evaluate_evidence(&self, evidence: &[Evidence]) -> AcceptanceReport {
-        let mut report = AcceptanceReport { satisfied: Vec::new(), missing: Vec::new() };
+        let mut report = AcceptanceReport {
+            satisfied: Vec::new(),
+            missing: Vec::new(),
+        };
         for criterion in &self.acceptance_criteria {
             let satisfied = evidence.iter().any(|item| {
                 item.verified
@@ -1411,7 +1567,12 @@ impl DelegationContract {
     /// budget/deadline, and carries verified evidence for every
     /// required criterion. This is the delegator-side gate; a
     /// `completed` state alone never implies acceptance.
-    pub fn accept(&self, task: &A2aTask, evidence: &[Evidence], now_unix: i64) -> Result<AcceptanceReport, A2aError> {
+    pub fn accept(
+        &self,
+        task: &A2aTask,
+        evidence: &[Evidence],
+        now_unix: i64,
+    ) -> Result<AcceptanceReport, A2aError> {
         if task.state != TaskState::Completed {
             return Err(A2aError::ContractViolation(format!(
                 "task {} is {}, not completed",
@@ -1425,7 +1586,9 @@ impl DelegationContract {
         if report.accepted() {
             Ok(report)
         } else {
-            Err(A2aError::EvidenceMissing { criteria: report.missing.clone() })
+            Err(A2aError::EvidenceMissing {
+                criteria: report.missing.clone(),
+            })
         }
     }
     pub fn to_metadata(&self) -> Value {
@@ -1453,7 +1616,14 @@ impl DelegationContract {
             .as_object()
             .ok_or_else(|| A2aError::Protocol("delegation metadata is not an object".into()))?;
         if let Some(found) = str_field(obj, "protocolVersion") {
-            let major = |v: &str| v.trim().trim_start_matches('v').split('.').next().unwrap_or("").to_string();
+            let major = |v: &str| {
+                v.trim()
+                    .trim_start_matches('v')
+                    .split('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
             if !found.trim().is_empty() && major(found) != major(PROTOCOL_VERSION) {
                 return Err(A2aError::SchemaVersionMismatch {
                     expected: PROTOCOL_VERSION.to_string(),
@@ -1470,13 +1640,20 @@ impl DelegationContract {
             acceptance_criteria: obj
                 .get("acceptanceCriteria")
                 .and_then(Value::as_array)
-                .map(|items| items.iter().filter_map(AcceptanceCriterion::from_json).collect())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(AcceptanceCriterion::from_json)
+                        .collect()
+                })
                 .unwrap_or_default(),
             max_tokens: get_u64("maxTokens"),
             max_cost_cents: get_u64("maxCostCents"),
             max_tool_calls: get_u64("maxToolCalls"),
             deadline_unix: obj.get("deadlineUnix").and_then(Value::as_i64),
-            idempotency_key: str_field(obj, "idempotencyKey").unwrap_or_default().to_string(),
+            idempotency_key: str_field(obj, "idempotencyKey")
+                .unwrap_or_default()
+                .to_string(),
             depth: get_u64("depth") as u32,
             max_subdelegation_depth: obj
                 .get("maxSubdelegationDepth")
@@ -1549,7 +1726,9 @@ pub fn evaluate_task_health(
     }
     let silent = now_unix.saturating_sub(task.updated_unix);
     if stall_threshold_secs > 0 && silent > stall_threshold_secs {
-        return TaskHealth::Stalled { silent_secs: silent };
+        return TaskHealth::Stalled {
+            silent_secs: silent,
+        };
     }
     TaskHealth::Ok
 }
@@ -1606,7 +1785,10 @@ pub enum StreamEvent {
         append: bool,
         last_chunk: bool,
     },
-    RpcError { code: i64, message: String },
+    RpcError {
+        code: i64,
+        message: String,
+    },
 }
 impl StreamEvent {
     pub fn is_final(&self) -> bool {
@@ -1665,7 +1847,12 @@ impl StreamEvent {
         match self {
             StreamEvent::Task(task) => task.to_json(),
             StreamEvent::Message(message) => message.to_json(),
-            StreamEvent::StatusUpdate { task_id, state, message, final_ } => {
+            StreamEvent::StatusUpdate {
+                task_id,
+                state,
+                message,
+                final_,
+            } => {
                 let mut status = Map::new();
                 status.insert("state".into(), json!(state.wire()));
                 if let Some(message) = message {
@@ -1676,7 +1863,12 @@ impl StreamEvent {
                     "status": Value::Object(status), "final": final_,
                 })
             }
-            StreamEvent::ArtifactUpdate { task_id, artifact, append, last_chunk } => json!({
+            StreamEvent::ArtifactUpdate {
+                task_id,
+                artifact,
+                append,
+                last_chunk,
+            } => json!({
                 "kind": "artifact-update", "taskId": task_id,
                 "artifact": artifact.to_json(), "append": append, "lastChunk": last_chunk,
             }),
@@ -1763,14 +1955,20 @@ pub fn apply_stream_event(
                     incoming.id, task.id
                 )));
             }
-            let changed = task.transition(incoming.state, incoming.status_message.clone(), now_unix)?;
+            let changed =
+                task.transition(incoming.state, incoming.status_message.clone(), now_unix)?;
             for artifact in &incoming.artifacts {
                 task.upsert_artifact(artifact.clone(), false);
             }
             task.usage = incoming.usage;
             Ok(changed)
         }
-        StreamEvent::StatusUpdate { task_id, state, message, .. } => {
+        StreamEvent::StatusUpdate {
+            task_id,
+            state,
+            message,
+            ..
+        } => {
             if !task_id.is_empty() && task_id != &task.id {
                 return Err(A2aError::Protocol(format!(
                     "status update for {task_id}, tracking {}",
@@ -1779,7 +1977,9 @@ pub fn apply_stream_event(
             }
             task.transition(*state, message.clone(), now_unix)
         }
-        StreamEvent::ArtifactUpdate { artifact, append, .. } => {
+        StreamEvent::ArtifactUpdate {
+            artifact, append, ..
+        } => {
             task.updated_unix = now_unix;
             Ok(task.upsert_artifact(artifact.clone(), *append))
         }
@@ -1859,9 +2059,9 @@ impl A2aClient {
     /// endpoint replaces the discovery base for later calls.
     pub fn discover(&mut self) -> Result<AgentCard, A2aError> {
         let primary = discovery_url(&self.endpoint);
-        let (status, body) = self
-            .transport
-            .request("GET", &primary, &self.headers("application/json"), "")?;
+        let (status, body) =
+            self.transport
+                .request("GET", &primary, &self.headers("application/json"), "")?;
         let (status, body) = if status == 404 && !primary.ends_with(LEGACY_AGENT_CARD_PATH) {
             let legacy = format!(
                 "{}{}",
@@ -1900,14 +2100,15 @@ impl A2aClient {
             &request.to_string(),
         )?;
         if status == 401 || status == 403 {
-            return Err(A2aError::AuthRequired(format!("{method} returned HTTP {status}")));
+            return Err(A2aError::AuthRequired(format!(
+                "{method} returned HTTP {status}"
+            )));
         }
         if !(200..300).contains(&status) {
             return Err(A2aError::Http { status, body });
         }
-        let value: Value = serde_json::from_str(&body).map_err(|e| {
-            A2aError::Protocol(format!("{method} response is not JSON: {e}"))
-        })?;
+        let value: Value = serde_json::from_str(&body)
+            .map_err(|e| A2aError::Protocol(format!("{method} response is not JSON: {e}")))?;
         if let Some(error) = value.get("error").and_then(Value::as_object) {
             let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
             let message = str_field(error, "message").unwrap_or_default().to_string();
@@ -2022,7 +2223,9 @@ impl A2aClient {
             &request.to_string(),
         )?;
         if status == 401 || status == 403 {
-            return Err(A2aError::AuthRequired(format!("message/stream returned HTTP {status}")));
+            return Err(A2aError::AuthRequired(format!(
+                "message/stream returned HTTP {status}"
+            )));
         }
         if !(200..300).contains(&status) {
             return Err(A2aError::Http { status, body });
@@ -2053,9 +2256,8 @@ impl A2aClient {
                 }
             }
         }
-        let mut task = task.ok_or_else(|| {
-            A2aError::Protocol("message/stream never delivered a task".into())
-        })?;
+        let mut task =
+            task.ok_or_else(|| A2aError::Protocol("message/stream never delivered a task".into()))?;
         if let Some(contract) = contract {
             task.parent_task_id = contract.parent_task_id.clone();
             task.metadata
@@ -2211,11 +2413,26 @@ pub struct ServerTaskRequest {
 /// over-budget completion becomes a terminal budget failure.
 #[derive(Debug, Clone)]
 pub enum ServerOutcome {
-    Completed { artifacts: Vec<Artifact>, message: Option<String>, usage: Usage },
-    InputRequired { message: String, usage: Usage },
-    AuthRequired { message: String },
-    Failed { reason: String, usage: Usage },
-    Working { message: Option<String>, usage: Usage },
+    Completed {
+        artifacts: Vec<Artifact>,
+        message: Option<String>,
+        usage: Usage,
+    },
+    InputRequired {
+        message: String,
+        usage: Usage,
+    },
+    AuthRequired {
+        message: String,
+    },
+    Failed {
+        reason: String,
+        usage: Usage,
+    },
+    Working {
+        message: Option<String>,
+        usage: Usage,
+    },
 }
 /// The work itself, supplied by the surface (builtin agent, a
 /// scripted peer in tests, ...). The protocol core owns lifecycle,
@@ -2236,7 +2453,11 @@ impl TaskHandler for EchoHandler {
                 request.message.text_content(),
             )],
             message: Some("echoed".into()),
-            usage: Usage { tokens: 1, cost_cents: 0, tool_calls: 0 },
+            usage: Usage {
+                tokens: 1,
+                cost_cents: 0,
+                tool_calls: 0,
+            },
         }
     }
 }
@@ -2345,7 +2566,14 @@ impl A2aServer {
         };
         // Schema version: params-level protocolVersion, when sent.
         if let Some(found) = params.get("protocolVersion").and_then(Value::as_str) {
-            let major = |v: &str| v.trim().trim_start_matches('v').split('.').next().unwrap_or("").to_string();
+            let major = |v: &str| {
+                v.trim()
+                    .trim_start_matches('v')
+                    .split('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
             if !found.trim().is_empty() && major(found) != major(PROTOCOL_VERSION) {
                 return rpc_error(
                     id,
@@ -2360,7 +2588,9 @@ impl A2aServer {
                 return rpc_error(
                     id,
                     ERR_SCHEMA_VERSION_MISMATCH,
-                    &format!("delegation metadata speaks {found}, this agent speaks {PROTOCOL_VERSION}"),
+                    &format!(
+                        "delegation metadata speaks {found}, this agent speaks {PROTOCOL_VERSION}"
+                    ),
                 );
             }
             Err(error) => return rpc_error(id, ERR_INVALID_PARAMS, &error.to_string()),
@@ -2425,7 +2655,11 @@ impl A2aServer {
         let agent_id = self.card.roster_id();
         let contract_id = contract.map(|c| c.id.as_str()).unwrap_or("");
         let (state, text, usage) = match outcome {
-            ServerOutcome::Completed { artifacts, message, usage } => {
+            ServerOutcome::Completed {
+                artifacts,
+                message,
+                usage,
+            } => {
                 for artifact in artifacts {
                     let stamped = if artifact.provenance.is_none() {
                         artifact.stamp_provenance(
@@ -2448,12 +2682,8 @@ impl A2aServer {
             ServerOutcome::AuthRequired { message } => {
                 (TaskState::AuthRequired, Some(message), Usage::default())
             }
-            ServerOutcome::Failed { reason, usage } => {
-                (TaskState::Failed, Some(reason), usage)
-            }
-            ServerOutcome::Working { message, usage } => {
-                (TaskState::Working, message, usage)
-            }
+            ServerOutcome::Failed { reason, usage } => (TaskState::Failed, Some(reason), usage),
+            ServerOutcome::Working { message, usage } => (TaskState::Working, message, usage),
         };
         task.usage.add(usage);
         // Budget exhaustion is a terminal failure even when the
@@ -2632,7 +2862,10 @@ pub fn register_card(
     Ok(agent_id)
 }
 /// Route a skill to the best external agent (health, then latency).
-pub fn route_by_skill<'a>(external: &'a ExternalRoster, skill: &str) -> Option<&'a ExternalAgentEntry> {
+pub fn route_by_skill<'a>(
+    external: &'a ExternalRoster,
+    skill: &str,
+) -> Option<&'a ExternalAgentEntry> {
     external.route(skill)
 }
 /// Discover a peer over HTTP and register it in both rosters in one
@@ -2728,7 +2961,10 @@ mod tests {
         assert!(card.capabilities.streaming && card.requires_auth());
         assert!(card.auth_schemes[0].is_bearer());
         assert!(card.has_skill("CODE-REVIEW") && card.has_skill("review"));
-        assert_eq!(card.capability_tags(), vec!["code".to_string(), "review".to_string()]);
+        assert_eq!(
+            card.capability_tags(),
+            vec!["code".to_string(), "review".to_string()]
+        );
         card.check_compatible().expect("compatible");
         let future = AgentCard::from_json_text(&peer_card_json("2.0.0")).expect("future card");
         assert!(matches!(
@@ -2761,17 +2997,25 @@ mod tests {
         assert!(TaskState::Completed.can_transition_to(TaskState::Completed));
         assert_eq!(TaskState::from_wire("cancelled"), TaskState::Canceled);
         let mut task = A2aTask::new("t1", "ctx", 100);
-        assert!(task.transition(TaskState::Working, None, 101).expect("working"));
-        assert!(!task.transition(TaskState::Working, None, 102).expect("dupe"));
-        let artifact = Artifact::text("a1", "out", "hello")
-            .stamp_provenance("peer", "t1", "c1", 103, "test");
+        assert!(
+            task.transition(TaskState::Working, None, 101)
+                .expect("working")
+        );
+        assert!(
+            !task
+                .transition(TaskState::Working, None, 102)
+                .expect("dupe")
+        );
+        let artifact =
+            Artifact::text("a1", "out", "hello").stamp_provenance("peer", "t1", "c1", 103, "test");
         assert!(artifact.provenance_intact());
         assert!(task.upsert_artifact(artifact.clone(), false));
         assert!(!task.upsert_artifact(artifact.clone(), false)); // duplicate delivery
         assert!(task.upsert_artifact(Artifact::text("a1", "out", " world"), true));
         assert_eq!(task.artifacts.len(), 1);
         assert_eq!(task.artifacts[0].text_content(), "hello\n world");
-        task.transition(TaskState::Completed, None, 104).expect("complete");
+        task.transition(TaskState::Completed, None, 104)
+            .expect("complete");
         assert!(matches!(
             task.transition(TaskState::Working, None, 105),
             Err(A2aError::InvalidTransition { .. })
@@ -2789,8 +3033,15 @@ mod tests {
             Err(A2aError::DeadlineExceeded { .. })
         ));
         assert!(matches!(
-            terms.check_usage(Usage { tokens: 10_001, cost_cents: 0, tool_calls: 0 }),
-            Err(A2aError::BudgetExhausted { dimension: "tokens", .. })
+            terms.check_usage(Usage {
+                tokens: 10_001,
+                cost_cents: 0,
+                tool_calls: 0
+            }),
+            Err(A2aError::BudgetExhausted {
+                dimension: "tokens",
+                ..
+            })
         ));
         assert!(terms.authorize_tool("anything").is_ok());
         let scoped = contract().with_allowed_tools(vec!["read".into()]);
@@ -2803,12 +3054,26 @@ mod tests {
         ));
         let child = gated
             .approve()
-            .child_contract("c2", "sub", "idem-2", Usage { tokens: 4_000, cost_cents: 100, tool_calls: 5 })
+            .child_contract(
+                "c2",
+                "sub",
+                "idem-2",
+                Usage {
+                    tokens: 4_000,
+                    cost_cents: 100,
+                    tool_calls: 5,
+                },
+            )
             .expect("child");
         assert!(child.approval_required && child.approved);
-        assert_eq!((child.depth, child.max_tokens, child.max_tool_calls), (1, 6_000, 15));
+        assert_eq!(
+            (child.depth, child.max_tokens, child.max_tool_calls),
+            (1, 6_000, 15)
+        );
         assert_eq!(child.deadline_unix, Some(2_000));
-        let grandchild = child.child_contract("c3", "sub2", "idem-3", Usage::default()).expect("gc");
+        let grandchild = child
+            .child_contract("c3", "sub2", "idem-3", Usage::default())
+            .expect("gc");
         assert!(matches!(
             grandchild.child_contract("c4", "sub3", "idem-4", Usage::default()),
             Err(A2aError::DepthExceeded { .. })
@@ -2820,7 +3085,11 @@ mod tests {
             .with_max_depth(9);
         let narrowed = terms.narrow(&greedy);
         assert_eq!(
-            (narrowed.max_tokens, narrowed.max_cost_cents, narrowed.deadline_unix),
+            (
+                narrowed.max_tokens,
+                narrowed.max_cost_cents,
+                narrowed.deadline_unix
+            ),
             (10_000, 500, Some(2_000))
         );
         assert_eq!(narrowed.max_subdelegation_depth, 2);
@@ -2839,7 +3108,11 @@ mod tests {
         let terms = contract();
         let mut task = A2aTask::new("t1", "ctx", 100);
         task.state = TaskState::Completed;
-        task.usage = Usage { tokens: 100, cost_cents: 10, tool_calls: 2 };
+        task.usage = Usage {
+            tokens: 100,
+            cost_cents: 10,
+            tool_calls: 2,
+        };
         assert!(matches!(
             terms.accept(&task, &[], 1_000),
             Err(A2aError::EvidenceMissing { .. })
@@ -2852,9 +3125,17 @@ mod tests {
             verified: false,
         }];
         assert!(terms.accept(&task, &unverified, 1_000).is_err());
-        let wrong_kind = vec![Evidence::verified("tests-green", "screenshot", "looks green")];
+        let wrong_kind = vec![Evidence::verified(
+            "tests-green",
+            "screenshot",
+            "looks green",
+        )];
         assert!(terms.accept(&task, &wrong_kind, 1_000).is_err());
-        let good = vec![Evidence::verified("tests-green", "test-report", "42 passed")];
+        let good = vec![Evidence::verified(
+            "tests-green",
+            "test-report",
+            "42 passed",
+        )];
         let report = terms.accept(&task, &good, 1_000).expect("accepted");
         assert!(report.accepted() && report.satisfied == vec!["tests-green".to_string()]);
         task.state = TaskState::Working;
@@ -2875,8 +3156,14 @@ mod tests {
         });
         let (transport, calls) = FakeTransport::new(vec![
             (200, peer_card_json("0.3.0")),
-            (200, json!({ "jsonrpc": "2.0", "id": 1, "result": task_json }).to_string()),
-            (200, json!({ "jsonrpc": "2.0", "id": 2, "result": done_json }).to_string()),
+            (
+                200,
+                json!({ "jsonrpc": "2.0", "id": 1, "result": task_json }).to_string(),
+            ),
+            (
+                200,
+                json!({ "jsonrpc": "2.0", "id": 2, "result": done_json }).to_string(),
+            ),
         ]);
         let mut client = A2aClient::with_transport("https://review.example", Box::new(transport))
             .with_bearer_token("secret");
@@ -2885,10 +3172,14 @@ mod tests {
         assert_eq!(card.name, "Review Bot");
         let terms = contract();
         let message = A2aMessage::text("m1", MessageRole::User, "review this");
-        let submitted = client.submit(message.clone(), Some(&terms), false, 1_000).expect("submit");
+        let submitted = client
+            .submit(message.clone(), Some(&terms), false, 1_000)
+            .expect("submit");
         assert_eq!(submitted.state, TaskState::Working);
         // Duplicate submission: same idempotency key, no wire call.
-        let again = client.submit(message, Some(&terms), false, 1_001).expect("dedupe");
+        let again = client
+            .submit(message, Some(&terms), false, 1_001)
+            .expect("dedupe");
         assert_eq!(again.id, "task-1");
         assert_eq!(calls.borrow().len(), 2);
         assert!(calls.borrow()[1].2.contains("term-ed/delegation"));
@@ -2896,7 +3187,9 @@ mod tests {
         assert_eq!(fetched.state, TaskState::Completed);
         assert_eq!(fetched.artifacts.len(), 1);
         // Terminal cancel is idempotent, no wire call.
-        let canceled = client.cancel_task("task-1", 1_003).expect("cancel terminal");
+        let canceled = client
+            .cancel_task("task-1", 1_003)
+            .expect("cancel terminal");
         assert_eq!(canceled.state, TaskState::Completed);
         assert_eq!(calls.borrow().len(), 3);
         // Unapproved contract never reaches the wire.
@@ -2904,7 +3197,12 @@ mod tests {
         let mut gated = gated;
         gated.idempotency_key = "idem-gated".into();
         assert!(matches!(
-            client.submit(A2aMessage::text("m2", MessageRole::User, "x"), Some(&gated), false, 1_000),
+            client.submit(
+                A2aMessage::text("m2", MessageRole::User, "x"),
+                Some(&gated),
+                false,
+                1_000
+            ),
             Err(A2aError::ApprovalRequired { .. })
         ));
         assert_eq!(calls.borrow().len(), 3);
@@ -2963,7 +3261,14 @@ mod tests {
     #[test]
     fn server_send_dedupe_get_cancel_propagation() {
         let runs = Rc::new(RefCell::new(0usize));
-        let handler = CountingHandler { runs: runs.clone(), usage: Usage { tokens: 10, cost_cents: 1, tool_calls: 1 } };
+        let handler = CountingHandler {
+            runs: runs.clone(),
+            usage: Usage {
+                tokens: 10,
+                cost_cents: 1,
+                tool_calls: 1,
+            },
+        };
         let mut server = A2aServer::new(
             term_ed_agent_card("https://me.example/a2a", "0.1.0"),
             Box::new(handler),
@@ -2975,7 +3280,10 @@ mod tests {
         assert_eq!(server.handle_http("GET", "/nope", "", 1_000).0, 404);
         let terms = contract();
         let response = server.handle_jsonrpc(&send_request(&terms, "do it"), 1_000);
-        let parent_id = response["result"]["id"].as_str().expect("task id").to_string();
+        let parent_id = response["result"]["id"]
+            .as_str()
+            .expect("task id")
+            .to_string();
         assert_eq!(response["result"]["status"]["state"], json!("completed"));
         let artifact = &response["result"]["artifacts"][0];
         assert_eq!(
@@ -2992,7 +3300,10 @@ mod tests {
             .expect("child terms");
         child_terms.parent_task_id = Some(parent_id.clone());
         let child = server.handle_jsonrpc(&send_request(&child_terms, "subtask"), 1_002);
-        let child_id = child["result"]["id"].as_str().expect("child id").to_string();
+        let child_id = child["result"]["id"]
+            .as_str()
+            .expect("child id")
+            .to_string();
         // Both already completed: cancel reports terminal state.
         let canceled = server.handle_jsonrpc(
             &json!({ "jsonrpc": "2.0", "id": 8, "method": "tasks/cancel",
@@ -3021,7 +3332,10 @@ mod tests {
         let mut versioned = send_request(&contract(), "hi");
         versioned["params"]["protocolVersion"] = json!("2.0.0");
         let mismatch = server.handle_jsonrpc(&versioned, 1_005);
-        assert_eq!(mismatch["error"]["code"], json!(ERR_SCHEMA_VERSION_MISMATCH));
+        assert_eq!(
+            mismatch["error"]["code"],
+            json!(ERR_SCHEMA_VERSION_MISMATCH)
+        );
         // Unapproved contract is refused server-side too.
         let gated = contract().requiring_approval();
         let mut gated = gated;
@@ -3034,7 +3348,10 @@ mod tests {
         struct WorkingHandler;
         impl TaskHandler for WorkingHandler {
             fn handle(&mut self, _request: &ServerTaskRequest, _now: i64) -> ServerOutcome {
-                ServerOutcome::Working { message: Some("on it".into()), usage: Usage::default() }
+                ServerOutcome::Working {
+                    message: Some("on it".into()),
+                    usage: Usage::default(),
+                }
             }
         }
         let mut server = A2aServer::new(
@@ -3064,7 +3381,11 @@ mod tests {
         let runs = Rc::new(RefCell::new(0usize));
         let greedy = CountingHandler {
             runs,
-            usage: Usage { tokens: 999_999, cost_cents: 0, tool_calls: 0 },
+            usage: Usage {
+                tokens: 999_999,
+                cost_cents: 0,
+                tool_calls: 0,
+            },
         };
         let mut server = A2aServer::new(
             term_ed_agent_card("https://me.example/a2a", "0.1.0"),
@@ -3079,13 +3400,19 @@ mod tests {
         // Health evaluation: stall + deadline + budget + terminal.
         let mut task = A2aTask::new("t", "ctx", 100);
         task.state = TaskState::Working;
-        assert_eq!(evaluate_task_health(&task, None, 200, 50), TaskHealth::Stalled { silent_secs: 100 });
+        assert_eq!(
+            evaluate_task_health(&task, None, 200, 50),
+            TaskHealth::Stalled { silent_secs: 100 }
+        );
         assert_eq!(
             evaluate_task_health(&task, Some(&contract()), 3_000, 0),
             TaskHealth::DeadlineExceeded
         );
         task.state = TaskState::Failed;
-        assert_eq!(evaluate_task_health(&task, None, 3_000, 0), TaskHealth::Terminal);
+        assert_eq!(
+            evaluate_task_health(&task, None, 3_000, 0),
+            TaskHealth::Terminal
+        );
     }
     #[test]
     fn roster_registration_and_skill_routing() {
@@ -3099,8 +3426,15 @@ mod tests {
                 AgentRole::Root,
             ))
             .expect("root");
-        let agent_id = register_card(&card, &mut external, &mut roster, Some("root"), Some(120), 1_000)
-            .expect("register");
+        let agent_id = register_card(
+            &card,
+            &mut external,
+            &mut roster,
+            Some("root"),
+            Some(120),
+            1_000,
+        )
+        .expect("register");
         assert!(agent_id.starts_with("a2a-review-bot-"));
         assert!(roster.contains(&agent_id));
         let routed = route_by_skill(&external, "code-review").expect("route");
@@ -3110,5 +3444,669 @@ mod tests {
         let node = roster.get(&agent_id).expect("node");
         assert_eq!(node.parent.as_deref(), Some("root"));
         assert!(node.permissions.contains(&"review".to_string()));
+    }
+}
+
+// ---------------------------------------------------------------------
+// UE-391: task streaming event reducer
+// ---------------------------------------------------------------------
+/// Folded view of one task's event stream: the state both surfaces
+/// render while a delegation runs. `progress_percent` is a high-water
+/// mark — it never moves backwards, even when events arrive out of
+/// order or a task pauses for input after making progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskStreamReport {
+    pub task_id: String,
+    pub state: TaskState,
+    pub progress_percent: u8,
+    pub events_applied: usize,
+    pub duplicates_ignored: usize,
+    pub out_of_order_ignored: usize,
+    pub foreign_ignored: usize,
+    pub artifact_count: usize,
+    pub artifact_chunks: usize,
+    pub needs_input: bool,
+    pub terminal: bool,
+    pub last_error: Option<String>,
+}
+impl TaskStreamReport {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "task {} [{}] {}% artifacts={} chunks={} applied={} duplicates={} out-of-order={} foreign={}",
+            self.task_id,
+            self.state.wire(),
+            self.progress_percent,
+            self.artifact_count,
+            self.artifact_chunks,
+            self.events_applied,
+            self.duplicates_ignored,
+            self.out_of_order_ignored,
+            self.foreign_ignored,
+        )];
+        if self.needs_input {
+            lines.push("  waiting: input required from delegator".to_string());
+        }
+        if let Some(error) = &self.last_error {
+            lines.push(format!("  stream error (task not failed by it): {error}"));
+        }
+        lines
+    }
+}
+
+/// Reducer that folds a `message/stream` event sequence into one
+/// tracked task, tolerating the realities of SSE delivery: exact
+/// duplicates (deduped by canonical-JSON fingerprint), out-of-order
+/// status updates (a regression — e.g. `submitted` after `working`,
+/// or anything non-terminal after a terminal state — is ignored and
+/// counted, never applied), events for other tasks (ignored), and
+/// artifact chunks arriving in any order relative to status. Unlike
+/// [`apply_stream_event`] this never errors mid-stream: a bad event
+/// is counted in the report, so one malformed frame cannot kill the
+/// fold. `working` after `input-required`/`auth-required` is a legal
+/// resume, not a regression.
+#[derive(Debug, Clone)]
+pub struct TaskStreamReducer {
+    task: A2aTask,
+    seen: Vec<String>,
+    progress_percent: u8,
+    events_applied: usize,
+    duplicates_ignored: usize,
+    out_of_order_ignored: usize,
+    foreign_ignored: usize,
+    artifact_chunks: usize,
+    last_error: Option<String>,
+}
+impl TaskStreamReducer {
+    pub fn new(task: A2aTask) -> Self {
+        let mut reducer = TaskStreamReducer {
+            task,
+            seen: Vec::new(),
+            progress_percent: 0,
+            events_applied: 0,
+            duplicates_ignored: 0,
+            out_of_order_ignored: 0,
+            foreign_ignored: 0,
+            artifact_chunks: 0,
+            last_error: None,
+        };
+        reducer.raise_progress();
+        reducer
+    }
+    pub fn task(&self) -> &A2aTask {
+        &self.task
+    }
+    pub fn into_task(self) -> A2aTask {
+        self.task
+    }
+    pub fn progress_percent(&self) -> u8 {
+        self.progress_percent
+    }
+    pub fn report(&self) -> TaskStreamReport {
+        TaskStreamReport {
+            task_id: self.task.id.clone(),
+            state: self.task.state,
+            progress_percent: self.progress_percent,
+            events_applied: self.events_applied,
+            duplicates_ignored: self.duplicates_ignored,
+            out_of_order_ignored: self.out_of_order_ignored,
+            foreign_ignored: self.foreign_ignored,
+            artifact_count: self.task.artifacts.len(),
+            artifact_chunks: self.artifact_chunks,
+            needs_input: self.task.state.needs_input(),
+            terminal: self.task.is_terminal(),
+            last_error: self.last_error.clone(),
+        }
+    }
+    /// Fold a whole batch, returning the report after the last event.
+    pub fn fold(&mut self, events: &[StreamEvent], now_unix: i64) -> TaskStreamReport {
+        for event in events {
+            self.ingest(event, now_unix);
+        }
+        self.report()
+    }
+    /// Ingest one event. Returns `true` when it changed the folded
+    /// state; duplicates, regressions, and foreign events return
+    /// `false` and are counted in [`TaskStreamReducer::report`].
+    pub fn ingest(&mut self, event: &StreamEvent, now_unix: i64) -> bool {
+        let fingerprint = event.to_json().to_string();
+        if self.seen.contains(&fingerprint) {
+            self.duplicates_ignored += 1;
+            return false;
+        }
+        self.seen.push(fingerprint);
+        let applied = match event {
+            StreamEvent::Task(incoming) => {
+                if incoming.id != self.task.id {
+                    self.foreign_ignored += 1;
+                    return false;
+                }
+                let mut changed = self.apply_state(incoming.state, incoming.status_message.clone());
+                for artifact in &incoming.artifacts {
+                    if self.task.upsert_artifact(artifact.clone(), false) {
+                        self.artifact_chunks += 1;
+                        changed = true;
+                    }
+                }
+                // Usage only ever grows; a stale snapshot must not
+                // rewind the meter the budget gate reads.
+                let merged = Usage {
+                    tokens: self.task.usage.tokens.max(incoming.usage.tokens),
+                    cost_cents: self.task.usage.cost_cents.max(incoming.usage.cost_cents),
+                    tool_calls: self.task.usage.tool_calls.max(incoming.usage.tool_calls),
+                };
+                if merged != self.task.usage {
+                    self.task.usage = merged;
+                    changed = true;
+                }
+                changed
+            }
+            StreamEvent::StatusUpdate {
+                task_id,
+                state,
+                message,
+                ..
+            } => {
+                if !task_id.is_empty() && task_id != &self.task.id {
+                    self.foreign_ignored += 1;
+                    return false;
+                }
+                self.apply_state(*state, message.clone())
+            }
+            StreamEvent::ArtifactUpdate {
+                task_id,
+                artifact,
+                append,
+                ..
+            } => {
+                if !task_id.is_empty() && task_id != &self.task.id {
+                    self.foreign_ignored += 1;
+                    return false;
+                }
+                // Artifact data is accepted even after a terminal
+                // status (final chunk racing the completion frame);
+                // only status regressions are out-of-order.
+                let changed = self.task.upsert_artifact(artifact.clone(), *append);
+                if changed {
+                    self.artifact_chunks += 1;
+                }
+                changed
+            }
+            StreamEvent::Message(message) => {
+                if let Some(task_id) = &message.task_id {
+                    if !task_id.is_empty() && task_id != &self.task.id {
+                        self.foreign_ignored += 1;
+                        return false;
+                    }
+                }
+                self.task.history.push(message.clone());
+                true
+            }
+            StreamEvent::RpcError { code, message } => {
+                // A stream-level error is evidence, not a verdict:
+                // the task keeps its last known state.
+                self.last_error = Some(format!("json-rpc {code}: {message}"));
+                false
+            }
+        };
+        if applied {
+            self.events_applied += 1;
+            self.task.updated_unix = now_unix;
+            self.raise_progress();
+        }
+        applied
+    }
+    /// Apply a status if it is a legal forward move (or same-state
+    /// refresh). Regressions and post-terminal flips are counted as
+    /// out-of-order and dropped.
+    fn apply_state(&mut self, next: TaskState, message: Option<A2aMessage>) -> bool {
+        if next == TaskState::Unknown {
+            self.out_of_order_ignored += 1;
+            return false;
+        }
+        if self.task.state.is_terminal() && next != self.task.state {
+            self.out_of_order_ignored += 1;
+            return false;
+        }
+        if !self.task.state.can_transition_to(next) {
+            self.out_of_order_ignored += 1;
+            return false;
+        }
+        let changed = self.task.state != next;
+        self.task.state = next;
+        if message.is_some() {
+            self.task.status_message = message;
+        }
+        changed
+    }
+    /// Monotonic progress: state floor plus artifact evidence while
+    /// working; only `completed` reaches 100 — a failed/canceled task
+    /// reports how far it actually got.
+    fn raise_progress(&mut self) {
+        let floor = match self.task.state {
+            TaskState::Submitted => 5,
+            TaskState::AuthRequired => 10,
+            TaskState::Working => 20,
+            TaskState::InputRequired => 40,
+            TaskState::Completed => 100,
+            TaskState::Failed | TaskState::Canceled | TaskState::Rejected => self.progress_percent,
+            TaskState::Unknown => 0,
+        };
+        let artifact_bonus = if self.task.state == TaskState::Working {
+            (self.artifact_chunks.saturating_mul(10)).min(70) as u8
+        } else {
+            0
+        };
+        let candidate = floor.saturating_add(artifact_bonus).min(100);
+        self.progress_percent = self.progress_percent.max(candidate);
+        if self.task.state == TaskState::Completed {
+            self.progress_percent = 100;
+        }
+    }
+}
+/// One-call fold: reduce `events` over `task`, returning both.
+pub fn reduce_task_stream(
+    task: A2aTask,
+    events: &[StreamEvent],
+    now_unix: i64,
+) -> (A2aTask, TaskStreamReport) {
+    let mut reducer = TaskStreamReducer::new(task);
+    let report = reducer.fold(events, now_unix);
+    (reducer.into_task(), report)
+}
+
+// ---------------------------------------------------------------------
+// UE-392: delegation failure-injection verdicts
+// ---------------------------------------------------------------------
+/// A failure injected against a delegation contract in simulation.
+/// Each verdict proves (or honestly fails to prove) one guarantee
+/// before Michael trusts the contract with real work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DelegationFault {
+    DuplicateDelivery,
+    CrashMidTask,
+    Cancellation,
+    BudgetExhaustion,
+    EvidenceGate,
+}
+impl DelegationFault {
+    pub const ALL: [DelegationFault; 5] = [
+        DelegationFault::DuplicateDelivery,
+        DelegationFault::CrashMidTask,
+        DelegationFault::Cancellation,
+        DelegationFault::BudgetExhaustion,
+        DelegationFault::EvidenceGate,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            DelegationFault::DuplicateDelivery => "duplicate delivery",
+            DelegationFault::CrashMidTask => "crash mid-task",
+            DelegationFault::Cancellation => "cancellation",
+            DelegationFault::BudgetExhaustion => "budget exhaustion",
+            DelegationFault::EvidenceGate => "evidence gate",
+        }
+    }
+    pub fn guarantee(self) -> &'static str {
+        match self {
+            DelegationFault::DuplicateDelivery => {
+                "idempotency: re-delivery changes nothing twice"
+            }
+            DelegationFault::CrashMidTask => {
+                "rollback: a crashed task is never accepted; partial artifacts are discarded unaccepted"
+            }
+            DelegationFault::Cancellation => {
+                "rollback: a canceled task cannot later complete or be accepted"
+            }
+            DelegationFault::BudgetExhaustion => {
+                "budget: over-cap usage blocks acceptance even with verified evidence"
+            }
+            DelegationFault::EvidenceGate => {
+                "evidence-before-accept: completed without verified evidence is not accepted"
+            }
+        }
+    }
+}
+/// Outcome of one injected fault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FaultVerdict {
+    pub fault: DelegationFault,
+    pub passed: bool,
+    pub detail: String,
+}
+impl FaultVerdict {
+    pub fn line(&self) -> String {
+        format!(
+            "[{}] {} — {} ({})",
+            if self.passed { "PASS" } else { "FAIL" },
+            self.fault.title(),
+            self.fault.guarantee(),
+            self.detail
+        )
+    }
+}
+/// All fault verdicts for one contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureInjectionReport {
+    pub contract_id: String,
+    pub verdicts: Vec<FaultVerdict>,
+}
+impl FailureInjectionReport {
+    pub fn all_passed(&self) -> bool {
+        !self.verdicts.is_empty() && self.verdicts.iter().all(|v| v.passed)
+    }
+    pub fn lines(&self) -> Vec<String> {
+        let passed = self.verdicts.iter().filter(|v| v.passed).count();
+        let mut lines = vec![format!(
+            "failure injection for contract {}: {passed}/{} guarantees proven",
+            self.contract_id,
+            self.verdicts.len()
+        )];
+        lines.extend(self.verdicts.iter().map(FaultVerdict::line));
+        lines
+    }
+}
+/// Simulate the five delegation failures against `contract` using the
+/// real state machine, stream reducer, health check, and acceptance
+/// gate — no wire, no model. A verdict FAILs honestly when the
+/// contract itself cannot prove the guarantee (empty idempotency
+/// key, no budget cap, no required criterion), so the report doubles
+/// as a contract-hardening checklist.
+pub fn run_delegation_failure_injection(
+    contract: &DelegationContract,
+    now_unix: i64,
+) -> FailureInjectionReport {
+    let verified_evidence: Vec<Evidence> = contract
+        .acceptance_criteria
+        .iter()
+        .map(|c| Evidence::verified(c.id.clone(), c.evidence_kind.clone(), "simulated"))
+        .collect();
+    let mut verdicts = Vec::new();
+
+    // Duplicate delivery: same completion + artifact delivered twice
+    // must fold to exactly one artifact and one terminal state.
+    {
+        let artifact = Artifact::text("sim-artifact", "result", "payload");
+        let events = vec![
+            StreamEvent::StatusUpdate {
+                task_id: "sim-task".into(),
+                state: TaskState::Working,
+                message: None,
+                final_: false,
+            },
+            StreamEvent::ArtifactUpdate {
+                task_id: "sim-task".into(),
+                artifact: artifact.clone(),
+                append: false,
+                last_chunk: true,
+            },
+            StreamEvent::StatusUpdate {
+                task_id: "sim-task".into(),
+                state: TaskState::Completed,
+                message: None,
+                final_: true,
+            },
+        ];
+        let mut doubled = events.clone();
+        doubled.extend(events.iter().cloned());
+        let (task, report) = reduce_task_stream(
+            A2aTask::new("sim-task", "sim-context", now_unix),
+            &doubled,
+            now_unix,
+        );
+        let key_ok = !contract.idempotency_key.trim().is_empty();
+        let passed = key_ok
+            && task.state == TaskState::Completed
+            && task.artifacts.len() == 1
+            && report.duplicates_ignored == events.len();
+        verdicts.push(FaultVerdict {
+            fault: DelegationFault::DuplicateDelivery,
+            passed,
+            detail: if key_ok {
+                format!(
+                    "idempotency key {:?}; {} duplicate events ignored, {} artifact(s) kept",
+                    contract.idempotency_key,
+                    report.duplicates_ignored,
+                    task.artifacts.len()
+                )
+            } else {
+                "contract has no idempotency key; duplicate submission cannot dedupe".into()
+            },
+        });
+    }
+
+    // Crash mid-task: working, then silence. Health must call it
+    // stalled and the acceptance gate must refuse the partial work.
+    {
+        let mut task = A2aTask::new("sim-task", "sim-context", now_unix);
+        let _ = task.transition(TaskState::Working, None, now_unix);
+        task.upsert_artifact(Artifact::text("partial", "partial", "half-done"), false);
+        let health = evaluate_task_health(&task, Some(contract), now_unix + 3_600, 300);
+        let accepted = contract.accept(&task, &verified_evidence, now_unix).is_ok();
+        let stalled = matches!(health, TaskHealth::Stalled { .. } | TaskHealth::DeadlineExceeded);
+        verdicts.push(FaultVerdict {
+            fault: DelegationFault::CrashMidTask,
+            passed: stalled && !accepted,
+            detail: format!(
+                "health after 3600s silence: {health:?}; partial artifact accepted={accepted} (rollback = discard unaccepted)"
+            ),
+        });
+    }
+
+    // Cancellation: canceled is terminal; a late completion frame is
+    // out-of-order and acceptance stays refused.
+    {
+        let events = vec![
+            StreamEvent::StatusUpdate {
+                task_id: "sim-task".into(),
+                state: TaskState::Working,
+                message: None,
+                final_: false,
+            },
+            StreamEvent::StatusUpdate {
+                task_id: "sim-task".into(),
+                state: TaskState::Canceled,
+                message: None,
+                final_: true,
+            },
+            StreamEvent::StatusUpdate {
+                task_id: "sim-task".into(),
+                state: TaskState::Completed,
+                message: None,
+                final_: true,
+            },
+        ];
+        let (task, report) = reduce_task_stream(
+            A2aTask::new("sim-task", "sim-context", now_unix),
+            &events,
+            now_unix,
+        );
+        let accepted = contract.accept(&task, &verified_evidence, now_unix).is_ok();
+        verdicts.push(FaultVerdict {
+            fault: DelegationFault::Cancellation,
+            passed: task.state == TaskState::Canceled
+                && report.out_of_order_ignored == 1
+                && !accepted,
+            detail: format!(
+                "final state {}; late completion ignored; accepted={accepted}",
+                task.state.wire()
+            ),
+        });
+    }
+
+    // Budget exhaustion: completed + verified evidence + usage one
+    // unit over the first capped dimension must still be refused.
+    {
+        let capped = [
+            ("tokens", contract.max_tokens),
+            ("cost_cents", contract.max_cost_cents),
+            ("tool_calls", contract.max_tool_calls),
+        ]
+        .into_iter()
+        .find(|(_, cap)| *cap > 0);
+        match capped {
+            Some((dimension, cap)) => {
+                let mut task = A2aTask::new("sim-task", "sim-context", now_unix);
+                let _ = task.transition(TaskState::Completed, None, now_unix);
+                task.usage = match dimension {
+                    "tokens" => Usage { tokens: cap + 1, ..Usage::default() },
+                    "cost_cents" => Usage { cost_cents: cap + 1, ..Usage::default() },
+                    _ => Usage { tool_calls: cap + 1, ..Usage::default() },
+                };
+                let refused = matches!(
+                    contract.accept(&task, &verified_evidence, now_unix),
+                    Err(A2aError::BudgetExhausted { .. })
+                );
+                verdicts.push(FaultVerdict {
+                    fault: DelegationFault::BudgetExhaustion,
+                    passed: refused,
+                    detail: format!("{dimension} used {} over cap {cap}; acceptance refused={refused}", cap + 1),
+                });
+            }
+            None => verdicts.push(FaultVerdict {
+                fault: DelegationFault::BudgetExhaustion,
+                passed: false,
+                detail: "contract caps no budget dimension (all zero = uncapped); exhaustion cannot be proven".into(),
+            }),
+        }
+    }
+
+    // Evidence gate: completed with no evidence (and with unverified
+    // say-so) must be refused for every required criterion.
+    {
+        let required = contract
+            .acceptance_criteria
+            .iter()
+            .filter(|c| c.required)
+            .count();
+        if required == 0 {
+            verdicts.push(FaultVerdict {
+                fault: DelegationFault::EvidenceGate,
+                passed: false,
+                detail: "contract declares no required acceptance criterion; completed would be accepted on say-so".into(),
+            });
+        } else {
+            let mut task = A2aTask::new("sim-task", "sim-context", now_unix);
+            let _ = task.transition(TaskState::Completed, None, now_unix);
+            let no_evidence_refused = contract.accept(&task, &[], now_unix).is_err();
+            let say_so: Vec<Evidence> = contract
+                .acceptance_criteria
+                .iter()
+                .map(|c| Evidence {
+                    criterion_id: c.id.clone(),
+                    kind: c.evidence_kind.clone(),
+                    summary: "trust me".into(),
+                    artifact_id: None,
+                    verified: false,
+                })
+                .collect();
+            let say_so_refused = contract.accept(&task, &say_so, now_unix).is_err();
+            verdicts.push(FaultVerdict {
+                fault: DelegationFault::EvidenceGate,
+                passed: no_evidence_refused && say_so_refused,
+                detail: format!(
+                    "{required} required criteria; no-evidence refused={no_evidence_refused}, unverified say-so refused={say_so_refused}"
+                ),
+            });
+        }
+    }
+
+    FailureInjectionReport {
+        contract_id: contract.id.clone(),
+        verdicts,
+    }
+}
+
+#[cfg(test)]
+mod ue391_392_tests {
+    use super::*;
+
+    fn status(state: TaskState) -> StreamEvent {
+        StreamEvent::StatusUpdate {
+            task_id: "t1".into(),
+            state,
+            message: None,
+            final_: state.is_terminal(),
+        }
+    }
+
+    #[test]
+    fn reducer_tolerates_duplicates_out_of_order_and_foreign_events() {
+        let chunk = StreamEvent::ArtifactUpdate {
+            task_id: "t1".into(),
+            artifact: Artifact::text("a1", "out", "hello"),
+            append: false,
+            last_chunk: false,
+        };
+        let foreign = StreamEvent::StatusUpdate {
+            task_id: "other".into(),
+            state: TaskState::Completed,
+            message: None,
+            final_: true,
+        };
+        let events = vec![
+            status(TaskState::Working),
+            status(TaskState::Submitted), // regression: ignored
+            chunk.clone(),
+            chunk, // duplicate: ignored
+            status(TaskState::InputRequired),
+            status(TaskState::Working), // legal resume
+            foreign,
+            status(TaskState::Completed),
+            status(TaskState::Working), // post-terminal: ignored
+        ];
+        let (task, report) =
+            reduce_task_stream(A2aTask::new("t1", "ctx", 100), &events, 200);
+        assert_eq!(task.state, TaskState::Completed);
+        assert_eq!(task.artifacts.len(), 1);
+        assert_eq!(report.progress_percent, 100);
+        assert_eq!(report.duplicates_ignored, 1);
+        assert_eq!(report.out_of_order_ignored, 2);
+        assert_eq!(report.foreign_ignored, 1);
+        assert!(report.terminal && !report.needs_input);
+        assert!(report.lines()[0].contains("100%"));
+    }
+
+    #[test]
+    fn reducer_progress_is_monotonic_and_failure_is_not_100() {
+        let mut reducer = TaskStreamReducer::new(A2aTask::new("t1", "ctx", 0));
+        reducer.ingest(&status(TaskState::Working), 1);
+        let working_pct = reducer.progress_percent();
+        reducer.ingest(&status(TaskState::InputRequired), 2);
+        assert!(reducer.progress_percent() >= working_pct);
+        assert!(reducer.report().needs_input);
+        reducer.ingest(&status(TaskState::Failed), 3);
+        assert!(reducer.progress_percent() < 100);
+        // Stream error records evidence without failing the task.
+        let mut reducer = TaskStreamReducer::new(A2aTask::new("t1", "ctx", 0));
+        reducer.ingest(&status(TaskState::Working), 1);
+        assert!(!reducer.ingest(
+            &StreamEvent::RpcError { code: -32000, message: "boom".into() },
+            2
+        ));
+        assert_eq!(reducer.task().state, TaskState::Working);
+        assert!(reducer.report().last_error.is_some());
+    }
+
+    #[test]
+    fn failure_injection_proves_hardened_contract_and_flags_soft_one() {
+        let hardened = DelegationContract::new("c1", "root", "coder", "idem-1")
+            .with_criteria(vec![AcceptanceCriterion::new("tests", "tests pass", "test-run")])
+            .with_budgets(10_000, 500, 50);
+        let report = run_delegation_failure_injection(&hardened, 1_000);
+        assert_eq!(report.verdicts.len(), DelegationFault::ALL.len());
+        assert!(report.all_passed(), "{:?}", report.lines());
+        assert!(report.lines()[0].contains("5/5"));
+
+        let soft = DelegationContract::new("c2", "root", "coder", "");
+        let report = run_delegation_failure_injection(&soft, 1_000);
+        assert!(!report.all_passed());
+        let failed: Vec<&str> = report
+            .verdicts
+            .iter()
+            .filter(|v| !v.passed)
+            .map(|v| v.fault.title())
+            .collect();
+        assert!(failed.contains(&"duplicate delivery"));
+        assert!(failed.contains(&"budget exhaustion"));
+        assert!(failed.contains(&"evidence gate"));
     }
 }

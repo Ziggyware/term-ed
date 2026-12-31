@@ -1928,3 +1928,49 @@ New backlog candidates: verification-gate execution marking PatchProof
 results; economics fed by provider usage; RepoContext prompt
 injection from app layer; transaction mark-applied on agent edit
 events; MCP sampling request routing through authority lattice.
+
+## UE round 20 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; research programs RP-01/02/03/05/06/07/08,
+MCP authority/roots/server/health, A2A stream/failure-injection, live roster,
+edit plans, memory consolidation, four virtuoso spine kinds, invented-menu
+enrichment live path. 405 commands (20 new). Tests written in-file, not run
+per Michael's cadence; release build after check-in. Pre-existing rustfmt
+reflow from prior round preserved in this commit.
+
+- UE-381 [RP-03] Verification-gate execution state machine (hard-fail abort,
+  PatchProof ingestion, never faked results).
+- UE-382 [RP-03] Evidence portfolio: weighted confidence, false-acceptance
+  risk, remediation ordered by weight.
+- UE-383 [economics] Provider-usage ledger: per-model cost-per-accepted,
+  budget burn forecast, watermarked ingestion.
+- UE-384 [RP-01] Routing regret learning + calibration recommendations.
+- UE-385 [RP-02] Branchable RepoContext: fork/merge conflicts, staleness sweep.
+- UE-386 [RP-05] Trajectory intervention planner with budget guards.
+- UE-387 [MCP RP-06] Sampling routed through AuthorityLattice (typed denies,
+  decision log) wired into ProviderHost.
+- UE-388 [MCP] Roots surface with provenance + elicitation form model/validation.
+- UE-389 [MCP] Server-mode tool catalog + scoped token issue/rotate/expire.
+- UE-390 [MCP] Reconnect backoff + circuit breaker + health score.
+- UE-391 [A2A] Task stream reducer: dedupe, out-of-order, monotonic progress.
+- UE-392 [A2A RP-07] Delegation failure-injection verdicts.
+- UE-393 [A2A] Live agent registration, heartbeats, expiry, eligibility.
+- UE-394 [A2A RP-08] Edit apply/rollback execution plans with blockers.
+- UE-395 [A2A] Agent-memory consolidation proposals (never deletes).
+- UE-396 [AI] Cross-language transpilation spine kind (differential proof).
+- UE-397 [AI] Natural-language programming spine kind (verified, style-fit).
+- UE-398 [AI] Whole-program refactoring spine kind (one transaction).
+- UE-399 [AI] Semantic merge resolution spine kind (intent + history).
+- UE-400 [AI] Invented-menu enrichment live path: fingerprint, stale-context
+  discard, risk gating, dedupe, caps.
+
+Partials (honest): UE-381 gate steps record when execution wiring runs them
+(panel seeds static from diagnostics); UE-383/384 ledgers fill as provider
+usage/route outcomes are threaded from turns; UE-391 reducer panel is zero
+state until a peer stream is attached; UE-393 live roster registers seeded
+agents (external sub-agent processes not yet self-registering); UE-400
+request builder/applier live, model call itself rides the agent path.
+
+New backlog candidates: gate step execution via jobs runner; provider usage
+threading from builtin_agent turns; route outcome closing on turn end;
+peer stream attach for reducer; sampling elicitation UI form rendering.

@@ -20,11 +20,12 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
+use crate::core::mcp_hub::{AuthorityLevel, classify_tool_authority};
 use crate::mcp::client::PROTOCOL_VERSION;
 use crate::mcp::tools::standard_mcp_tools;
 use crate::mcp::types::{McpContent, McpTool, McpToolResult};
@@ -68,7 +69,10 @@ pub fn handle_message(
     state: &mut ServerState,
     msg: &Value,
 ) -> Option<Value> {
-    let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
+    let method = msg
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let id = msg.get("id").cloned();
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     if id.is_none() {
@@ -107,8 +111,14 @@ pub fn handle_message(
             })).collect::<Vec<_>>()
         })),
         "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             state.calls += 1;
             match executor.call(name, &arguments) {
                 Ok(content) => reply(json!({ "content": content, "isError": false })),
@@ -125,7 +135,10 @@ pub fn handle_message(
         "resources/list" => reply(json!({ "resources": executor.resources() })),
         "resources/templates/list" => reply(json!({ "resourceTemplates": [] })),
         "resources/read" => {
-            let uri = params.get("uri").and_then(Value::as_str).unwrap_or_default();
+            let uri = params
+                .get("uri")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             match executor.read_resource(uri) {
                 Ok(contents) => reply(json!({ "contents": contents })),
                 Err(message) => error(-32002, message),
@@ -133,8 +146,14 @@ pub fn handle_message(
         }
         "prompts/list" => reply(json!({ "prompts": executor.prompts() })),
         "prompts/get" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match executor.get_prompt(name, &arguments) {
                 Ok(result) => reply(result),
                 Err(message) => error(-32602, message),
@@ -241,11 +260,12 @@ impl ToolExecutor for WorkspaceExecutor {
                 let path = self.jailed(arg("path").ok_or("path required")?)?;
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| format!("read {}: {e}", self.rel_display(&path)))?;
-                let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
-                let limit = args
-                    .get("limit")
+                let offset = args
+                    .get("offset")
                     .and_then(Value::as_u64)
-                    .unwrap_or(2000) as usize;
+                    .unwrap_or(1)
+                    .max(1) as usize;
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(2000) as usize;
                 let slice: Vec<&str> = text
                     .lines()
                     .skip(offset - 1)
@@ -255,8 +275,8 @@ impl ToolExecutor for WorkspaceExecutor {
             }
             "search" => {
                 let pattern = arg("pattern").ok_or("pattern required")?;
-                let regex = regex::Regex::new(pattern)
-                    .map_err(|e| format!("invalid regex: {e}"))?;
+                let regex =
+                    regex::Regex::new(pattern).map_err(|e| format!("invalid regex: {e}"))?;
                 let dir = self.jailed(arg("path").unwrap_or("."))?;
                 let mut files = Vec::new();
                 collect_files(&dir, &self.root, 0, &mut files);
@@ -301,8 +321,7 @@ impl ToolExecutor for WorkspaceExecutor {
                     if text.matches(old).count() != 1 {
                         return Err("old_text must match exactly once".into());
                     }
-                    std::fs::write(&path, text.replacen(old, new, 1))
-                        .map_err(|e| e.to_string())?;
+                    std::fs::write(&path, text.replacen(old, new, 1)).map_err(|e| e.to_string())?;
                     Ok(text_content(format!("edited {}", self.rel_display(&path))))
                 }
             }
@@ -364,7 +383,9 @@ fn collect_files(dir: &Path, root: &Path, depth: usize, out: &mut Vec<String>) {
     if depth > 12 || out.len() > 5000 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -401,7 +422,9 @@ pub fn generate_token() -> String {
 }
 
 fn token_matches(expected: &str, presented: Option<&str>) -> bool {
-    let Some(presented) = presented else { return false };
+    let Some(presented) = presented else {
+        return false;
+    };
     let presented = presented
         .strip_prefix("Bearer ")
         .or_else(|| presented.strip_prefix("bearer "))
@@ -423,7 +446,11 @@ pub fn spawn_loopback_http(
     mut executor: Box<dyn ToolExecutor>,
     port: u16,
     token: String,
-) -> std::io::Result<(std::net::SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>)> {
+) -> std::io::Result<(
+    std::net::SocketAddr,
+    Arc<AtomicBool>,
+    std::thread::JoinHandle<()>,
+)> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     listener.set_nonblocking(true)?;
     let address = listener.local_addr()?;
@@ -501,7 +528,12 @@ fn handle_http_connection(
     }
     if method != "POST" {
         // No standalone SSE stream (honest partial).
-        respond(&mut stream, 405, "", r#"{"error":"POST only; no SSE stream"}"#);
+        respond(
+            &mut stream,
+            405,
+            "",
+            r#"{"error":"POST only; no SSE stream"}"#,
+        );
         return Ok(());
     }
     let mut body = vec![0u8; content_length.min(16 * 1024 * 1024)];
@@ -609,9 +641,12 @@ pub fn merge_registration(
     let container = root
         .entry(target.container_key().to_string())
         .or_insert_with(|| json!({}));
-    let container = container
-        .as_object_mut()
-        .ok_or_else(|| format!("{} is not an object; refusing to modify", target.container_key()))?;
+    let container = container.as_object_mut().ok_or_else(|| {
+        format!(
+            "{} is not an object; refusing to modify",
+            target.container_key()
+        )
+    })?;
     container.insert("term-ed".to_string(), entry);
     Ok(config)
 }
@@ -650,9 +685,411 @@ pub fn register_in_file(
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
-    std::fs::write(path, format!("{text}\n")).map_err(|e| format!("write {}: {e}", path.display()))?;
+    std::fs::write(path, format!("{text}\n"))
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(backup)
 }
+
+
+// ---------- UE-389: server-mode tool catalog + scoped tokens ----------
+
+/// One exposed editor tool in the server-mode catalog: what external
+/// agents may call, its authority class, and whether this launch
+/// actually enables it (writes/exec stay off unless opted in).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerToolCatalogEntry {
+    pub name: String,
+    pub description: String,
+    pub authority: AuthorityLevel,
+    pub requires_policy: bool,
+    pub enabled: bool,
+    pub required_args: Vec<String>,
+}
+
+impl ServerToolCatalogEntry {
+    pub fn line(&self) -> String {
+        format!(
+            "{} [{}]{} {}{}",
+            self.name,
+            self.authority.label(),
+            if self.requires_policy { " policy" } else { "" },
+            if self.enabled { "enabled" } else { "disabled" },
+            if self.required_args.is_empty() {
+                String::new()
+            } else {
+                format!(" (requires {})", self.required_args.join(", "))
+            }
+        )
+    }
+}
+
+/// The catalog of tools term-ed exposes as an MCP server, classified
+/// with the same authority heuristics the client side applies to other
+/// servers — external agents get no unclassified surface.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerToolCatalog {
+    pub entries: Vec<ServerToolCatalogEntry>,
+}
+
+impl ServerToolCatalog {
+    /// Catalog from any executor's tool list (all listed = enabled).
+    pub fn from_tools(tools: &[McpTool]) -> Self {
+        Self {
+            entries: tools
+                .iter()
+                .map(|tool| Self::entry(tool, true))
+                .collect(),
+        }
+    }
+
+    /// The standard workspace tool set with the launch's write/exec
+    /// opt-ins reflected as disabled entries (visible, not callable),
+    /// mirroring [`WorkspaceExecutor::tools`] filtering.
+    pub fn standard(allow_write: bool, allow_exec: bool) -> Self {
+        Self {
+            entries: standard_mcp_tools()
+                .iter()
+                .map(|tool| {
+                    let enabled = match tool.name.as_str() {
+                        "edit_file" | "write_file" => allow_write,
+                        "run_command" => allow_exec,
+                        _ => true,
+                    };
+                    Self::entry(tool, enabled)
+                })
+                .collect(),
+        }
+    }
+
+    fn entry(tool: &McpTool, enabled: bool) -> ServerToolCatalogEntry {
+        let authority = classify_tool_authority(&tool.name, &tool.description, None, None);
+        ServerToolCatalogEntry {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            authority,
+            requires_policy: authority.requires_policy(),
+            enabled,
+            required_args: tool
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ServerToolCatalogEntry> {
+        self.entries.iter().find(|e| e.name == name)
+    }
+    pub fn enabled_names(&self) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| e.name.as_str())
+            .collect()
+    }
+    /// `(authority, enabled count)` per class present, in lattice order.
+    pub fn counts_by_authority(&self) -> Vec<(AuthorityLevel, usize)> {
+        [
+            AuthorityLevel::Read,
+            AuthorityLevel::Draft,
+            AuthorityLevel::Write,
+            AuthorityLevel::Execute,
+            AuthorityLevel::Delegate,
+            AuthorityLevel::Payment,
+        ]
+        .into_iter()
+        .filter_map(|level| {
+            let count = self
+                .entries
+                .iter()
+                .filter(|e| e.enabled && e.authority == level)
+                .count();
+            (count > 0).then_some((level, count))
+        })
+        .collect()
+    }
+
+    /// May `token` call `tool` at `now_unix`? Checks expiry, scope
+    /// (allowlist + authority ceiling), and the launch's enabled set.
+    /// Secret comparison is the caller's `matches_secret` step; this
+    /// never sees or logs a secret value.
+    pub fn authorize_call(
+        &self,
+        tool: &str,
+        token: &ScopedToken,
+        now_unix: u64,
+    ) -> Result<&ServerToolCatalogEntry, TokenDenyReason> {
+        let entry = self
+            .get(tool)
+            .ok_or_else(|| TokenDenyReason::UnknownTool {
+                tool: tool.to_string(),
+            })?;
+        if token.is_expired(now_unix) {
+            return Err(TokenDenyReason::Expired {
+                token_id: token.id.clone(),
+            });
+        }
+        if !entry.enabled {
+            return Err(TokenDenyReason::ToolDisabled {
+                tool: tool.to_string(),
+            });
+        }
+        if !token.scope.tools.is_empty() && !token.scope.tools.iter().any(|t| t == tool) {
+            return Err(TokenDenyReason::ToolNotInScope {
+                tool: tool.to_string(),
+            });
+        }
+        if entry.authority > token.scope.max_authority {
+            return Err(TokenDenyReason::ScopeExceeded {
+                tool: tool.to_string(),
+                required: entry.authority,
+                max: token.scope.max_authority,
+            });
+        }
+        Ok(entry)
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "term-ed MCP server catalog: {} tools ({} enabled)",
+            self.entries.len(),
+            self.enabled_names().len()
+        )];
+        lines.extend(self.entries.iter().map(|e| format!("  {}", e.line())));
+        lines
+    }
+    pub fn report(&self) -> String {
+        self.lines().join("\n")
+    }
+}
+
+/// What a scoped token may reach: an optional tool allowlist (empty =
+/// every enabled tool at or below the authority ceiling) plus whether
+/// resources/prompts are in scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenScope {
+    pub tools: Vec<String>,
+    pub max_authority: AuthorityLevel,
+    pub allow_resources: bool,
+    pub allow_prompts: bool,
+}
+
+impl TokenScope {
+    pub fn read_only() -> Self {
+        Self {
+            tools: Vec::new(),
+            max_authority: AuthorityLevel::Read,
+            allow_resources: true,
+            allow_prompts: true,
+        }
+    }
+    pub fn label(&self) -> String {
+        format!(
+            "max {} · tools {} · resources {} · prompts {}",
+            self.max_authority.label(),
+            if self.tools.is_empty() {
+                "all enabled".to_string()
+            } else {
+                self.tools.join(",")
+            },
+            if self.allow_resources { "yes" } else { "no" },
+            if self.allow_prompts { "yes" } else { "no" }
+        )
+    }
+}
+
+/// Why a scoped-token call was refused, typed for surface rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenDenyReason {
+    UnknownTool { tool: String },
+    ToolDisabled { tool: String },
+    ToolNotInScope { tool: String },
+    ScopeExceeded {
+        tool: String,
+        required: AuthorityLevel,
+        max: AuthorityLevel,
+    },
+    Expired { token_id: String },
+    SecretMismatch,
+}
+
+impl TokenDenyReason {
+    pub fn label(&self) -> String {
+        match self {
+            Self::UnknownTool { tool } => format!("unknown tool {tool}"),
+            Self::ToolDisabled { tool } => {
+                format!("tool {tool} is disabled in this server launch")
+            }
+            Self::ToolNotInScope { tool } => format!("tool {tool} is outside the token scope"),
+            Self::ScopeExceeded {
+                tool,
+                required,
+                max,
+            } => format!(
+                "tool {tool} needs {} authority, token ceiling is {}",
+                required.label(),
+                max.label()
+            ),
+            Self::Expired { token_id } => format!("token {token_id} has expired"),
+            Self::SecretMismatch => "token secret does not match".into(),
+        }
+    }
+}
+
+/// Non-secret fingerprint of a token secret (FNV-1a hex). The secret
+/// itself is never stored in this model, so reports/logs built from it
+/// cannot leak it.
+fn token_fingerprint(secret: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in secret.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// A scoped, expiring server-mode token. Holds only a fingerprint of
+/// the secret; rotation issues a successor linked to its predecessor so
+/// surfaces can show lineage without any secret value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedToken {
+    pub id: String,
+    pub scope: TokenScope,
+    pub issued_unix: u64,
+    pub expires_unix: Option<u64>,
+    pub rotated_from: Option<String>,
+    fingerprint: String,
+}
+
+impl ScopedToken {
+    /// Issue a token for `secret` (fingerprinted, never retained).
+    /// `ttl_secs: None` = no expiry (rotation still applies).
+    pub fn issue(
+        id: impl Into<String>,
+        secret: &str,
+        scope: TokenScope,
+        issued_unix: u64,
+        ttl_secs: Option<u64>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            scope,
+            issued_unix,
+            expires_unix: ttl_secs.map(|ttl| issued_unix.saturating_add(ttl)),
+            rotated_from: None,
+            fingerprint: token_fingerprint(secret),
+        }
+    }
+
+    /// Constant-time secret check against the stored fingerprint.
+    pub fn matches_secret(&self, presented: &str) -> bool {
+        token_matches(&self.fingerprint, Some(&token_fingerprint(presented)))
+    }
+
+    pub fn is_expired(&self, now_unix: u64) -> bool {
+        self.expires_unix.is_some_and(|expiry| now_unix >= expiry)
+    }
+
+    /// Rotation is due when expired, or when the token's age reaches
+    /// `max_age_secs` (whichever the caller's policy hits first).
+    pub fn needs_rotation(&self, now_unix: u64, max_age_secs: u64) -> bool {
+        self.is_expired(now_unix)
+            || now_unix.saturating_sub(self.issued_unix) >= max_age_secs
+    }
+
+    /// Issue the successor token (same scope, fresh secret/expiry),
+    /// recording this token as its predecessor.
+    pub fn rotate(
+        &self,
+        new_id: impl Into<String>,
+        new_secret: &str,
+        now_unix: u64,
+        ttl_secs: Option<u64>,
+    ) -> Self {
+        let mut next = Self::issue(new_id, new_secret, self.scope.clone(), now_unix, ttl_secs);
+        next.rotated_from = Some(self.id.clone());
+        next
+    }
+
+    pub fn line(&self, now_unix: u64) -> String {
+        format!(
+            "token {} · {} · issued {} · {}{}",
+            self.id,
+            self.scope.label(),
+            self.issued_unix,
+            match self.expires_unix {
+                Some(expiry) if self.is_expired(now_unix) => format!("expired at {expiry}"),
+                Some(expiry) => format!("expires {expiry}"),
+                None => "no expiry".to_string(),
+            },
+            match &self.rotated_from {
+                Some(prev) => format!(" · rotated from {prev}"),
+                None => String::new(),
+            }
+        )
+    }
+    pub fn lines(&self, now_unix: u64) -> Vec<String> {
+        vec![self.line(now_unix)]
+    }
+    pub fn report(&self, now_unix: u64) -> String {
+        self.line(now_unix)
+    }
+}
+
+/// Human-readable registration plan: exactly which client config files
+/// would be touched, in what transport form, exposing which catalog
+/// under which token scope. Contains the token *id* only — never a
+/// secret or fingerprint — so the plan is safe to show/log before the
+/// user approves registration.
+pub fn registration_plan_lines(
+    targets: &[RegistrationTarget],
+    home: &Path,
+    command: &str,
+    workspace: &Path,
+    http_url: Option<&str>,
+    catalog: &ServerToolCatalog,
+    token: &ScopedToken,
+    now_unix: u64,
+) -> Vec<String> {
+    let counts: Vec<String> = catalog
+        .counts_by_authority()
+        .iter()
+        .map(|(level, count)| format!("{} {count}", level.label()))
+        .collect();
+    let mut lines = vec![
+        format!(
+            "register term-ed MCP server ({command}) for workspace {}",
+            workspace.display()
+        ),
+        format!(
+            "  exposes {} enabled tools ({})",
+            catalog.enabled_names().len(),
+            counts.join(", ")
+        ),
+        format!("  {}", token.line(now_unix)),
+    ];
+    for target in targets {
+        let transport = match http_url {
+            Some(url) if *target != RegistrationTarget::Zed => {
+                format!("http {url} (bearer token id {})", token.id)
+            }
+            _ => "stdio (--mcp-server)".to_string(),
+        };
+        lines.push(format!(
+            "  {:?}: merge 'term-ed' into {} via {transport}; other servers preserved, backup written first",
+            target,
+            target.default_path(home, workspace).display()
+        ));
+    }
+    lines
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -681,7 +1118,10 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(replies.len(), 5);
-        assert_eq!(replies[2]["result"]["content"][0]["text"], json!("hello\nworld"));
+        assert_eq!(
+            replies[2]["result"]["content"][0]["text"],
+            json!("hello\nworld")
+        );
         assert_eq!(replies[3]["result"]["isError"], json!(true)); // jail
         assert_eq!(replies[4]["result"]["isError"], json!(true)); // writes off
         let names: Vec<&str> = replies[1]["result"]["tools"]
@@ -709,12 +1149,20 @@ mod tests {
         let merged = merge_registration(existing, RegistrationTarget::Claude, entry).unwrap();
         assert_eq!(merged["mcpServers"]["other"]["command"], json!("npx"));
         assert_eq!(merged["unrelated"], json!(true));
-        assert_eq!(merged["mcpServers"]["term-ed"]["command"], json!("/usr/bin/termed"));
+        assert_eq!(
+            merged["mcpServers"]["term-ed"]["command"],
+            json!("/usr/bin/termed")
+        );
         // VS Code container + Zed shape.
         let merged = merge_registration(
             json!({}),
             RegistrationTarget::VsCode,
-            registration_entry(RegistrationTarget::VsCode, "termed", Path::new("/p"), Some(("http://127.0.0.1:9/mcp", "tok"))),
+            registration_entry(
+                RegistrationTarget::VsCode,
+                "termed",
+                Path::new("/p"),
+                Some(("http://127.0.0.1:9/mcp", "tok")),
+            ),
         )
         .unwrap();
         assert_eq!(merged["servers"]["term-ed"]["type"], json!("http"));
@@ -729,5 +1177,52 @@ mod tests {
         assert!(!token_matches("abc", Some("Bearer abd")));
         assert!(!token_matches("abc", None));
         assert_eq!(generate_token().len(), 48);
+    }
+
+    #[test]
+    fn catalog_classifies_and_token_scope_gates() {
+        let catalog = ServerToolCatalog::standard(false, false);
+        assert_eq!(
+            catalog.get("read_file").unwrap().authority,
+            AuthorityLevel::Read
+        );
+        assert!(!catalog.get("write_file").unwrap().enabled);
+        assert!(catalog.report().contains("catalog"));
+        let token = ScopedToken::issue(
+            "tok-1",
+            "s3cret-value",
+            TokenScope::read_only(),
+            1000,
+            Some(3600),
+        );
+        assert!(token.matches_secret("s3cret-value"));
+        assert!(!token.matches_secret("wrong"));
+        assert!(catalog.authorize_call("read_file", &token, 2000).is_ok());
+        assert!(matches!(
+            catalog.authorize_call("write_file", &token, 2000),
+            Err(TokenDenyReason::ToolDisabled { .. })
+        ));
+        // Expired token refused; rotation links lineage, no secret in lines.
+        assert!(matches!(
+            catalog.authorize_call("read_file", &token, 9999),
+            Err(TokenDenyReason::Expired { .. })
+        ));
+        assert!(token.needs_rotation(9999, 86_400));
+        let next = token.rotate("tok-2", "new-secret", 9999, Some(3600));
+        assert_eq!(next.rotated_from.as_deref(), Some("tok-1"));
+        assert!(!next.line(9999).contains("new-secret"));
+        let plan = registration_plan_lines(
+            &[RegistrationTarget::Claude, RegistrationTarget::Zed],
+            Path::new("/home/u"),
+            "termed",
+            Path::new("/home/u/proj"),
+            Some("http://127.0.0.1:9/mcp"),
+            &catalog,
+            &next,
+            9999,
+        );
+        let plan = plan.join("\n");
+        assert!(plan.contains("tok-2") && !plan.contains("new-secret"));
+        assert!(plan.contains("stdio")); // Zed falls back to stdio
     }
 }
