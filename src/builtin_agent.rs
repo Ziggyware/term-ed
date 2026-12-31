@@ -780,6 +780,10 @@ struct Worker {
     /// Modern agentic runtime controls: scoped capabilities, replay
     /// protection, audit telemetry, and failure containment.
     runtime: crate::ai::Runtime,
+    /// Connected MCP servers autodiscovered on this machine, lazily
+    /// connected on first tool-schema build. Their tools join the agent
+    /// surface namespaced `server__tool`, permission-gated per call.
+    mcp: Option<crate::mcp::McpHub>,
 }
 
 enum Step {
@@ -830,6 +834,7 @@ impl Worker {
             retrieval_cache: None,
             stashed: HashMap::new(),
             runtime: crate::ai::Runtime::new(false),
+            mcp: None,
         }
     }
 
@@ -1269,7 +1274,36 @@ impl Worker {
     /// The effective tool schemas (built-in + host bridge + toolkit, plus
     /// generated functions when enabled), rebuilt only when their
     /// fingerprint changes.
+    /// Connect autodiscovered MCP servers once. Failures are notices,
+    /// never fatal: the agent works without them.
+    fn ensure_mcp(&mut self) {
+        if self.mcp.is_some() {
+            return;
+        }
+        let discovery = crate::autodiscover::cached(&self.cwd);
+        if discovery.mcp_servers.is_empty() {
+            self.mcp = Some(crate::mcp::McpHub::connect_discovered(
+                &[],
+                &self.cwd,
+                &mut crate::mcp::NullHost,
+            ));
+            return;
+        }
+        let cwd = self.cwd.clone();
+        let hub = crate::mcp::McpHub::connect_discovered(
+            &discovery.mcp_servers,
+            &cwd,
+            &mut crate::mcp::NullHost,
+        );
+        if !hub.clients.is_empty() || !hub.errors.is_empty() {
+            self.notice(&format!("MCP servers:\n{}", hub.summary()), false);
+        }
+        self.mcp = Some(hub);
+        self.tools_schema_cache = None;
+    }
+
     fn cached_tools_schema(&mut self) -> Arc<Vec<Value>> {
+        self.ensure_mcp();
         let key = self.tools_schema_key();
         if let Some((cached_key, schema)) = &self.tools_schema_cache
             && cached_key == &key
@@ -1282,6 +1316,15 @@ impl Worker {
             .unwrap_or_default();
         if self.options.generated_tools {
             schemas.extend(self.dynamic_tools.iter().cloned());
+        }
+        if let Some(hub) = &self.mcp {
+            schemas.extend(hub.agent_tools().into_iter().map(|t| {
+                json!({"type":"function","function":{
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.input_schema
+                }})
+            }));
         }
         schemas.sort_by(|a, b| {
             let an = a
@@ -2780,6 +2823,14 @@ impl Worker {
             "ai_compact" => self.ai_compact(id, a),
             "ai_evaluate" => self.ai_evaluate(id, a),
             "ai_cognition" => self.ai_cognition(id, a),
+            mcp_tool
+                if self
+                    .mcp
+                    .as_ref()
+                    .is_some_and(|hub| hub.is_mcp_tool(mcp_tool)) =>
+            {
+                self.mcp_tool(id, mcp_tool, a)
+            }
             host if self
                 .cached_tools_schema()
                 .iter()
@@ -2804,6 +2855,22 @@ impl Worker {
                 format!("Error: {e}")
             }
         }
+    }
+
+    /// Call a connected MCP server's tool. External code, external
+    /// effects: permission-gated like a command, every call.
+    fn mcp_tool(&mut self, id: &str, name: &str, arguments: &Value) -> Result<String, String> {
+        self.tool_start(id, &format!("MCP {name}"), "other", None);
+        if self.options.read_only {
+            return Err("Denied: this agent is read-only; MCP tools may have side effects.".into());
+        }
+        if !self.permission(id, &format!("Call MCP tool {name}")) {
+            return Err(format!("Denied: MCP tool {name} was not approved."));
+        }
+        let Some(hub) = &mut self.mcp else {
+            return Err("MCP hub not connected".into());
+        };
+        hub.call(name, arguments.clone(), &mut crate::mcp::NullHost)
     }
 
     fn host_tool(&mut self, id: &str, name: &str, arguments: &Value) -> Result<String, String> {
