@@ -251,6 +251,23 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | CollabSync
         | HttpDiff
         | TaskWatchToggle
+        | AiSemanticDiff
+        | AiSelfHealingBuild
+        | AiIntentArchaeology
+        | AiCounterfactual
+        | AgentRoster
+        | AgentContracts
+        | AgentAdversarialReview
+        | AgentTrace
+        | McpHubPanel
+        | McpPrompts
+        | McpResources
+        | McpSampling
+        | RemoteSaveBack
+        | ExtensionThemeApply
+        | TaskOutputPanel
+        | DataGridPanel
+        | DebugPanel
         | ExplorerDelete
         | ScmStatus
         | ScmCommit

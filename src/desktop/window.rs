@@ -20,6 +20,10 @@ enum Activity {
     Search,
     Scm,
     Tests,
+    // UE-345..347: data grid, debugger, task output panels.
+    Data,
+    Debug,
+    Output,
 }
 
 pub struct DesktopApp {
@@ -602,6 +606,9 @@ impl DesktopApp {
                         // UE-328/329: source control + test explorer.
                         ("⎇", Activity::Scm, "Source control"),
                         ("✓", Activity::Tests, "Tests"),
+                        ("▦", Activity::Data, "Data table grid"),
+                        ("⬤", Activity::Debug, "Debugger"),
+                        ("☰", Activity::Output, "Task output"),
                     ] {
                         if chip(ui, &pal, icon, self.activity == act)
                             .on_hover_text(hint)
@@ -617,7 +624,11 @@ impl DesktopApp {
                                 }
                                 // Snapshot panels: switching only; the
                                 // snapshot already carries scm/tests.
-                                Activity::Scm | Activity::Tests => {
+                                Activity::Scm
+                                | Activity::Tests
+                                | Activity::Data
+                                | Activity::Debug
+                                | Activity::Output => {
                                     self.activity = act;
                                 }
                             }
@@ -648,7 +659,14 @@ impl DesktopApp {
             });
         let show_left = view.search.visible
             || view.show_sidebar
-            || matches!(self.activity, Activity::Scm | Activity::Tests);
+            || matches!(
+                self.activity,
+                Activity::Scm
+                    | Activity::Tests
+                    | Activity::Data
+                    | Activity::Debug
+                    | Activity::Output
+            );
         if show_left {
             egui::SidePanel::left("side")
                 .resizable(true)
@@ -660,6 +678,9 @@ impl DesktopApp {
                     Activity::Search => self.search_panel(ui, view),
                     Activity::Scm => self.scm_panel(ui, view, &pal),
                     Activity::Tests => self.tests_panel(ui, view, &pal),
+                    Activity::Data => self.data_panel(ui, view, &pal),
+                    Activity::Debug => self.debug_panel(ui, view, &pal),
+                    Activity::Output => self.output_panel(ui, view, &pal),
                 });
         }
         if view.agent.visible {
@@ -960,6 +981,219 @@ impl DesktopApp {
         if clicked {
             self.app.run(Command::TestExplorer);
         }
+    }
+
+    /// UE-345: data-table grid panel (snapshot-only painting).
+    fn data_panel(&mut self, ui: &mut egui::Ui, view: &SessionView, pal: &Palette) {
+        let grid = &view.data_grid;
+        ui.label(
+            egui::RichText::new("DATA")
+                .color(col(pal.sidebar_dim))
+                .size(11.0)
+                .strong(),
+        );
+        if grid.headers.is_empty() {
+            ui.label(
+                egui::RichText::new(
+                    "No table loaded. Open a CSV/TSV/JSONL and run Data: Table Grid Panel.",
+                )
+                .color(col(pal.sidebar_dim))
+                .size(12.0),
+            );
+            if chip(ui, pal, "Load table", false).clicked() {
+                self.app.run(Command::DataGridPanel);
+            }
+            return;
+        }
+        ui.label(
+            egui::RichText::new(format!("{} · {} rows", grid.source, grid.total_rows))
+                .color(col(pal.accent))
+                .size(12.0)
+                .strong(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if chip(ui, pal, "Sort / columns", false).clicked() {
+                self.app.run(Command::DataTableSort);
+            }
+            if chip(ui, pal, "Query (SQL)", false).clicked() {
+                self.app.run(Command::DataTableQuery);
+            }
+            if chip(ui, pal, "Export", false).clicked() {
+                self.app.run(Command::DataTableExport);
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::both().show(ui, |ui| {
+            egui::Grid::new("data-grid")
+                .striped(true)
+                .spacing([14.0, 3.0])
+                .show(ui, |ui| {
+                    for h in &grid.headers {
+                        ui.label(
+                            egui::RichText::new(h)
+                                .color(col(pal.accent))
+                                .size(12.0)
+                                .strong(),
+                        );
+                    }
+                    ui.end_row();
+                    for row in &grid.rows {
+                        for cell in row {
+                            ui.label(
+                                egui::RichText::new(cell)
+                                    .color(col(pal.sidebar_fg))
+                                    .size(12.0),
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
+            if grid.total_rows > grid.rows.len() {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "… {} more rows (snapshot cap)",
+                        grid.total_rows - grid.rows.len()
+                    ))
+                    .color(col(pal.sidebar_dim))
+                    .size(11.0),
+                );
+            }
+        });
+    }
+
+    /// UE-346: debugger panel — session, stopped line, breakpoints, watch.
+    fn debug_panel(&mut self, ui: &mut egui::Ui, view: &SessionView, pal: &Palette) {
+        let dbg = &view.debug;
+        ui.label(
+            egui::RichText::new("RUN AND DEBUG")
+                .color(col(pal.sidebar_dim))
+                .size(11.0)
+                .strong(),
+        );
+        ui.label(
+            egui::RichText::new(format!("Session: {}", dbg.session_label))
+                .color(col(pal.accent))
+                .size(12.0)
+                .strong(),
+        );
+        if let Some(stopped) = &dbg.stopped {
+            ui.label(
+                egui::RichText::new(format!("⬤ stopped at {stopped}"))
+                    .color(col(pal.warning))
+                    .size(12.0),
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            if chip(ui, pal, "Launch live", false).clicked() {
+                self.app.run(Command::DebugLaunchLive);
+            }
+            if chip(ui, pal, "Continue", false).clicked() {
+                self.app.run(Command::DebugContinue);
+            }
+            if chip(ui, pal, "Step over", false).clicked() {
+                self.app.run(Command::DebugStepOver);
+            }
+            if chip(ui, pal, "Step in", false).clicked() {
+                self.app.run(Command::DebugStepIn);
+            }
+            if chip(ui, pal, "Step out", false).clicked() {
+                self.app.run(Command::DebugStepOut);
+            }
+            if chip(ui, pal, "Stop", false).clicked() {
+                self.app.run(Command::DebugStop);
+            }
+        });
+        ui.separator();
+        ui.label(
+            egui::RichText::new(format!("BREAKPOINTS ({})", dbg.breakpoints.len()))
+                .color(col(pal.sidebar_dim))
+                .size(11.0)
+                .strong(),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("dbg-bps")
+            .max_height(220.0)
+            .show(ui, |ui| {
+                if dbg.breakpoints.is_empty() {
+                    ui.label(
+                        egui::RichText::new("None. Toggle one at the caret.")
+                            .color(col(pal.sidebar_dim))
+                            .size(12.0),
+                    );
+                }
+                for bp in &dbg.breakpoints {
+                    ui.label(
+                        egui::RichText::new(format!("⬤ {bp}"))
+                            .color(col(pal.error))
+                            .size(12.0),
+                    );
+                }
+            });
+        ui.separator();
+        ui.label(
+            egui::RichText::new(format!("WATCH ({})", dbg.watches.len()))
+                .color(col(pal.sidebar_dim))
+                .size(11.0)
+                .strong(),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("dbg-watch")
+            .show(ui, |ui| {
+                if dbg.watches.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No watch expressions.")
+                            .color(col(pal.sidebar_dim))
+                            .size(12.0),
+                    );
+                }
+                for w in &dbg.watches {
+                    ui.label(
+                        egui::RichText::new(w)
+                            .color(col(pal.sidebar_fg))
+                            .size(12.0)
+                            .monospace(),
+                    );
+                }
+            });
+    }
+
+    /// UE-347: task output channel panel.
+    fn output_panel(&mut self, ui: &mut egui::Ui, view: &SessionView, pal: &Palette) {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("TASK OUTPUT")
+                    .color(col(pal.sidebar_dim))
+                    .size(11.0)
+                    .strong(),
+            );
+            if chip(ui, pal, "Problems", false).clicked() {
+                self.app.run(Command::TaskProblems);
+            }
+            if chip(ui, pal, "Watch", false).clicked() {
+                self.app.run(Command::TaskWatchToggle);
+            }
+        });
+        ui.separator();
+        if view.task_output.is_empty() {
+            ui.label(
+                egui::RichText::new("No task output yet. Run a task to populate the channel.")
+                    .color(col(pal.sidebar_dim))
+                    .size(12.0),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for line in &view.task_output {
+                    ui.label(
+                        egui::RichText::new(line)
+                            .color(col(pal.sidebar_fg))
+                            .size(11.5)
+                            .monospace(),
+                    );
+                }
+            });
     }
 
     fn explorer_panel(&mut self, ui: &mut egui::Ui, view: &SessionView) {

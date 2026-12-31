@@ -1722,3 +1722,92 @@ save-back + remote explorer root; collab socket transport;
 prepareRename prompt; task output panel; notebook rich MIME +
 cell-op surface (insert/delete/move from list); data-table desktop
 grid panel; debug desktop panel; extension marketplace.
+
+## UE round 18 — 20 features (2026-12-31): purge/overhaul half + AI/A2A/MCP flagships
+
+Selection: Michael's ultra-powerful-only, desktop-overhaul/slop-purge
+half-round, grandeur, AI-empowered (≥5, ≥3 A2A), MCP (≥2) orders.
+Ten purge/overhaul (UE-341..350), ten AI/A2A/MCP (UE-351..360).
+365 commands (17 new). Four new shared-core modules
+(`ai_spine/agent_roster/mcp_hub/agent_trace`). Tests written in-file,
+not run per Michael's cadence; release build after check-in.
+
+- UE-341 [purge] Registry ranking wired: `registry::search`
+  (slug+title+category) re-orders command-palette rows on both
+  surfaces; invented-AI/plugin rows keep fuzzy order. Last unused
+  registry API now live.
+- UE-342 [purge] Index build + test discovery off the UI thread via
+  `core::jobs` (results installed in poll_jobs; toast on ready).
+- UE-343 [purge] AI-menu git changed-count from the async SCM cache;
+  menu open never shells out.
+- UE-344 [purge] 25 dead slop-helper methods deleted from app.rs
+  (594 lines: copy-as/wrap/extract/sort/case leftovers of round 16).
+- UE-345 [overhaul: desktop] Data-table grid panel: activity icon,
+  snapshot grid (headers/rows/total), sort/SQL/export actions; TUI
+  list twin via Data: Table Grid Panel.
+- UE-346 [overhaul: desktop] Debugger panel: session state, stopped
+  location, breakpoint + watch lists, launch/continue/step/stop
+  actions; TUI list twin.
+- UE-347 [overhaul: desktop+TUI] Task output channel: every task run
+  recorded (ring, 1000 lines), refreshed from terminal tail, desktop
+  Output panel + TUI list. UE-340 output-channel partial closed.
+- UE-348 [overhaul] Contributed extension theme colors painted onto
+  the live palette (16 workbench keys mapped, both surfaces).
+  UE-334 theme-painting partial closed.
+- UE-349 [overhaul: LSP] prepareRename wired: server placeholder
+  prefills the rename prompt; null result reports not-renameable.
+  UE-339 partial closed.
+- UE-350 [flagship: remote] Remote save-back: origin tracked on
+  open, save-then-scp upload via job runner. UE-335 partial closed.
+- UE-351 [flagship: AI spine] Context-pack builder (symbol/refs/
+  tests/history/diagnostics/diff, budgeted), structured-output
+  prompt contract + parser, verification gate (AI proposes,
+  machinery verifies, apply only when gate passes), blast-radius
+  estimator — `core::ai_spine`, reused by every AI task below.
+- UE-352 [flagship: AI] Semantic diff review + adversarial review
+  commands: diff+branch+recent commits pack → agent through the
+  normal permission flow, verification plan armed.
+- UE-353 [flagship: AI] Self-healing build diagnosis (diagnostics +
+  diff + terminal tail), intent archaeology and counterfactual
+  blast-radius simulation for the symbol under the caret.
+- UE-354 [flagship: A2A] Agent roster + delegation graph: roles,
+  budgets, scoped tools with inheritance, tree rendering, seeded
+  root/planner/coder/reviewer/tester/researcher/adversary roster.
+- UE-355 [flagship: A2A] Agent contracts: plan/scope/budget/
+  verification criteria, propose→approve in the list surface,
+  breach detection (scope creep, budget burn).
+- UE-356 [flagship: A2A] Adversarial verification model: findings
+  parser, severity gating, merge gate (survived + build + tests +
+  zero critical/high) in core; adversarial review command live.
+- UE-357 [flagship: MCP] MCP hub panel: autodiscovered servers,
+  transport/status/env-key names (never values), tool browser with
+  enable/disable per server and per tool, health summary.
+- UE-358 [flagship: MCP] MCP prompts as commands (slash entries
+  staged into agent input) + resources as @-mentions list.
+- UE-359 [flagship: MCP] Sampling policy gate: per-server budget,
+  approval requirement, model allowlist, remaining-budget surface.
+- UE-360 [flagship: A2A] Agent observability: trace ring (turns,
+  tool calls, permissions, delegations, cost/latency), turn
+  summaries, slowest tools, capability routing with rejection
+  rationale, model comparison — spine tasks record trace events.
+
+Partials (honest): UE-342 index stamps not carried across the job
+boundary (first incremental refresh rescans); UE-348 syntax token
+colors not yet painted (workbench palette only); UE-354 roster is
+seeded/model-level — live sub-agent processes do not yet register
+themselves; UE-357 hub view shows configured servers, live
+tool/resource/prompt inventory joins when the built-in agent's MCP
+client connects (inventory fields preserved across refresh);
+UE-359 sampling gate is policy + surface, server-initiated sampling
+requests not yet routed through it. Still partial from before:
+UE-228 live AI-menu enrichment streaming, UE-231 wrap scroll-follow,
+UE-232/233 preview gestures, explorer drag-drop, UE-331 inactive
+split spans, UE-333 Python-only kernel, UE-336 directory transport.
+
+New backlog candidates: live MCP inventory into hub view + test-call
+surface; sampling request routing; roster live registration from
+sub-agent spawns + contract enforcement in Overwatch; verification
+gate execution (run plan steps, mark pass/fail, gate apply);
+AI output parse-back into review list; collab socket transport;
+notebook rich MIME + cell-op surface; extension marketplace;
+contributed syntax token painting.

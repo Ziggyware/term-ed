@@ -350,6 +350,30 @@ pub struct SessionView {
     pub tests: TestsView,
     /// UE-330: split panes (empty for a single editor group).
     pub splits: Vec<SplitPaneView>,
+    /// UE-345: data-table grid snapshot (empty headers = no table).
+    pub data_grid: DataGridView,
+    /// UE-346: debugger panel snapshot.
+    pub debug: DebugView,
+    /// UE-347: task output channel snapshot.
+    pub task_output: Vec<String>,
+}
+
+/// UE-345: parsed table for the desktop grid panel.
+#[derive(Clone, Debug, Default)]
+pub struct DataGridView {
+    pub source: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+}
+
+/// UE-346: live debug session + breakpoints + watches for the panel.
+#[derive(Clone, Debug, Default)]
+pub struct DebugView {
+    pub session_label: String,
+    pub stopped: Option<String>,
+    pub breakpoints: Vec<String>,
+    pub watches: Vec<String>,
 }
 
 fn palette_title(mode: PaletteMode, list_kind: crate::app::ListKind) -> &'static str {
@@ -927,6 +951,9 @@ pub fn snapshot(app: &App) -> SessionView {
         scm: scm_view(app),
         tests: tests_view(app),
         splits: splits_view(app),
+        data_grid: data_grid_view(app),
+        debug: debug_view(app),
+        task_output: app.task_output_lines.clone(),
     }
 }
 
@@ -1365,5 +1392,46 @@ mod tests {
         assert_eq!(view.theme_name, app.theme.name);
         assert_eq!(view.status.theme, app.theme.name);
         assert!(view.palette.is_none());
+    }
+}
+
+/// UE-345: cap grid rows in the snapshot; total stays exact.
+fn data_grid_view(app: &App) -> DataGridView {
+    match &app.data_table {
+        Some(table) => DataGridView {
+            source: app.data_table_source.clone(),
+            headers: table.headers.clone(),
+            rows: table.rows.iter().take(200).cloned().collect(),
+            total_rows: table.rows.len(),
+        },
+        None => DataGridView::default(),
+    }
+}
+
+/// UE-346: session state label, stopped location, breakpoint labels
+/// and watch displays — snapshot only, no DAP calls per frame.
+fn debug_view(app: &App) -> DebugView {
+    DebugView {
+        session_label: match &app.dap_session {
+            Some(session) => format!("{:?}", session.state()),
+            None => "no session".to_string(),
+        },
+        stopped: app
+            .dap_stopped
+            .as_ref()
+            .map(|(path, line)| format!("{path}:{}", line + 1)),
+        breakpoints: app
+            .breakpoints
+            .breakpoints
+            .iter()
+            .map(|b| b.label())
+            .collect(),
+        watches: app
+            .debug_console
+            .watches
+            .watches()
+            .iter()
+            .map(|w| w.display())
+            .collect(),
     }
 }

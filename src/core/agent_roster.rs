@@ -1,0 +1,1705 @@
+//! A2A agent roster, delegation graph, contracts, and adversarial
+//! verification model (UE-354..UE-356), shared by TUI and desktop.
+//! The deterministic spine of agent-native editing: who the agents
+//! are, who delegated to whom, what each agent contractually agreed
+//! to do, and whether a diff survived adversarial review. No
+//! transport, model calls, clock, filesystem, or rendering here —
+//! both surfaces paint the same state and every rule is testable.
+//! Money is integer cents; a budget cap of `0` means uncapped.
+use std::collections::HashSet;
+use std::fmt;
+/// Roster/contract/persistence failures; parse errors carry a 1-based line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RosterError {
+    EmptyId,
+    DuplicateId(String),
+    DuplicateContractId(String),
+    UnknownAgent(String),
+    UnknownParent {
+        agent_id: String,
+        parent_id: String,
+    },
+    CycleDetected(String),
+    InvalidTransition {
+        contract_id: String,
+        from: String,
+        action: String,
+    },
+    Parse {
+        line: usize,
+        message: String,
+    },
+}
+impl fmt::Display for RosterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RosterError::EmptyId => write!(f, "id must not be empty"),
+            RosterError::DuplicateId(id) => write!(f, "duplicate agent id: {id}"),
+            RosterError::DuplicateContractId(id) => write!(f, "duplicate contract id: {id}"),
+            RosterError::UnknownAgent(id) => write!(f, "unknown agent: {id}"),
+            RosterError::UnknownParent {
+                agent_id,
+                parent_id,
+            } => {
+                write!(f, "agent {agent_id} has unknown parent {parent_id}")
+            }
+            RosterError::CycleDetected(id) => write!(f, "delegation cycle involving agent {id}"),
+            RosterError::InvalidTransition {
+                contract_id,
+                from,
+                action,
+            } => {
+                write!(
+                    f,
+                    "contract {contract_id}: cannot {action} from state {from}"
+                )
+            }
+            RosterError::Parse { line, message } => write!(f, "line {line}: {message}"),
+        }
+    }
+}
+impl std::error::Error for RosterError {}
+fn parse_error(line: usize, message: impl Into<String>) -> RosterError {
+    RosterError::Parse {
+        line,
+        message: message.into(),
+    }
+}
+/// Agent role in the delegation graph, with default capabilities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentRole {
+    Planner,
+    Coder,
+    Reviewer,
+    Tester,
+    Researcher,
+    Adversary,
+    Root,
+}
+impl AgentRole {
+    pub fn title(self) -> &'static str {
+        match self {
+            AgentRole::Planner => "Planner",
+            AgentRole::Coder => "Coder",
+            AgentRole::Reviewer => "Reviewer",
+            AgentRole::Tester => "Tester",
+            AgentRole::Researcher => "Researcher",
+            AgentRole::Adversary => "Adversary",
+            AgentRole::Root => "Root",
+        }
+    }
+    pub fn slug(self) -> &'static str {
+        match self {
+            AgentRole::Planner => "planner",
+            AgentRole::Coder => "coder",
+            AgentRole::Reviewer => "reviewer",
+            AgentRole::Tester => "tester",
+            AgentRole::Researcher => "researcher",
+            AgentRole::Adversary => "adversary",
+            AgentRole::Root => "root",
+        }
+    }
+    pub fn from_slug(slug: &str) -> Option<AgentRole> {
+        match slug {
+            "planner" => Some(AgentRole::Planner),
+            "coder" => Some(AgentRole::Coder),
+            "reviewer" => Some(AgentRole::Reviewer),
+            "tester" => Some(AgentRole::Tester),
+            "researcher" => Some(AgentRole::Researcher),
+            "adversary" => Some(AgentRole::Adversary),
+            "root" => Some(AgentRole::Root),
+            _ => None,
+        }
+    }
+    pub fn default_capabilities(self) -> &'static [&'static str] {
+        match self {
+            AgentRole::Planner => &["plan", "decompose", "delegate", "estimate"],
+            AgentRole::Coder => &["edit", "refactor", "build"],
+            AgentRole::Reviewer => &["review", "diff-analysis"],
+            AgentRole::Tester => &["test", "verify", "benchmark"],
+            AgentRole::Researcher => &["search", "read", "summarize"],
+            AgentRole::Adversary => &["attack", "fuzz", "red-team", "verify"],
+            AgentRole::Root => &["coordinate", "delegate", "approve", "merge"],
+        }
+    }
+    pub fn can_delegate(self) -> bool {
+        matches!(self, AgentRole::Root | AgentRole::Planner)
+    }
+}
+/// Agent lifecycle; `Blocked`/`Failed` carry the reason.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AgentStatus {
+    #[default]
+    Idle,
+    Working,
+    Blocked(String),
+    Done,
+    Failed(String),
+}
+impl AgentStatus {
+    pub fn title(&self) -> String {
+        match self {
+            AgentStatus::Idle => "idle".to_string(),
+            AgentStatus::Working => "working".to_string(),
+            AgentStatus::Blocked(reason) => format!("blocked: {reason}"),
+            AgentStatus::Done => "done".to_string(),
+            AgentStatus::Failed(reason) => format!("failed: {reason}"),
+        }
+    }
+    pub fn is_active(&self) -> bool {
+        matches!(self, AgentStatus::Working | AgentStatus::Blocked(_))
+    }
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, AgentStatus::Done | AgentStatus::Failed(_))
+    }
+    fn kind(&self) -> &'static str {
+        match self {
+            AgentStatus::Idle => "idle",
+            AgentStatus::Working => "working",
+            AgentStatus::Blocked(_) => "blocked",
+            AgentStatus::Done => "done",
+            AgentStatus::Failed(_) => "failed",
+        }
+    }
+    fn detail(&self) -> &str {
+        match self {
+            AgentStatus::Blocked(reason) | AgentStatus::Failed(reason) => reason,
+            _ => "",
+        }
+    }
+    fn from_kind(kind: &str, detail: &str) -> Option<AgentStatus> {
+        match kind {
+            "idle" => Some(AgentStatus::Idle),
+            "working" => Some(AgentStatus::Working),
+            "blocked" => Some(AgentStatus::Blocked(detail.to_string())),
+            "done" => Some(AgentStatus::Done),
+            "failed" => Some(AgentStatus::Failed(detail.to_string())),
+            _ => None,
+        }
+    }
+}
+/// Token/money budget; cap `0` = uncapped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgentBudget {
+    pub max_tokens: u64,
+    pub used_tokens: u64,
+    pub max_cost_cents: u64,
+    pub used_cost_cents: u64,
+}
+impl AgentBudget {
+    pub fn new(max_tokens: u64, max_cost_cents: u64) -> Self {
+        AgentBudget {
+            max_tokens,
+            used_tokens: 0,
+            max_cost_cents,
+            used_cost_cents: 0,
+        }
+    }
+    /// Fraction of tightest capped dimension consumed (`0.0..=1.0`).
+    pub fn fraction(&self) -> f64 {
+        let tokens = if self.max_tokens > 0 {
+            self.used_tokens as f64 / self.max_tokens as f64
+        } else {
+            0.0
+        };
+        let cost = if self.max_cost_cents > 0 {
+            self.used_cost_cents as f64 / self.max_cost_cents as f64
+        } else {
+            0.0
+        };
+        tokens.max(cost).clamp(0.0, 1.0)
+    }
+    pub fn over_budget(&self) -> bool {
+        (self.max_tokens > 0 && self.used_tokens > self.max_tokens)
+            || (self.max_cost_cents > 0 && self.used_cost_cents > self.max_cost_cents)
+    }
+    pub fn remaining_tokens(&self) -> Option<u64> {
+        (self.max_tokens > 0).then(|| self.max_tokens.saturating_sub(self.used_tokens))
+    }
+    pub fn remaining_cost_cents(&self) -> Option<u64> {
+        (self.max_cost_cents > 0).then(|| self.max_cost_cents.saturating_sub(self.used_cost_cents))
+    }
+    fn record(&mut self, tokens: u64, cost_cents: u64) {
+        self.used_tokens = self.used_tokens.saturating_add(tokens);
+        self.used_cost_cents = self.used_cost_cents.saturating_add(cost_cents);
+    }
+    fn saturating_add(&self, other: &AgentBudget) -> AgentBudget {
+        AgentBudget {
+            max_tokens: self.max_tokens.saturating_add(other.max_tokens),
+            used_tokens: self.used_tokens.saturating_add(other.used_tokens),
+            max_cost_cents: self.max_cost_cents.saturating_add(other.max_cost_cents),
+            used_cost_cents: self.used_cost_cents.saturating_add(other.used_cost_cents),
+        }
+    }
+    pub fn bar(&self) -> String {
+        let filled = ((self.fraction() * 10.0).round() as usize).min(10);
+        let mut bar = String::with_capacity(12);
+        bar.push('[');
+        for cell in 0..10 {
+            bar.push(if cell < filled { '#' } else { '-' });
+        }
+        bar.push(']');
+        bar
+    }
+}
+/// One agent. `parent` is the delegator's id (`None` for roots);
+/// empty `scoped_tools` inherits the parent chain's scope unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentNode {
+    pub id: String,
+    pub name: String,
+    pub role: AgentRole,
+    pub model_hint: String,
+    pub parent: Option<String>,
+    pub status: AgentStatus,
+    pub budget: AgentBudget,
+    pub permissions: Vec<String>,
+    pub scoped_tools: Vec<String>,
+}
+impl AgentNode {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, role: AgentRole) -> Self {
+        AgentNode {
+            id: id.into(),
+            name: name.into(),
+            role,
+            model_hint: String::new(),
+            parent: None,
+            status: AgentStatus::Idle,
+            budget: AgentBudget::default(),
+            permissions: Vec::new(),
+            scoped_tools: Vec::new(),
+        }
+    }
+    pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
+        self.parent = Some(parent.into());
+        self
+    }
+    pub fn with_model_hint(mut self, hint: impl Into<String>) -> Self {
+        self.model_hint = hint.into();
+        self
+    }
+    pub fn with_budget(mut self, budget: AgentBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+    pub fn with_permissions(mut self, permissions: Vec<String>) -> Self {
+        self.permissions = permissions;
+        self
+    }
+    pub fn with_scoped_tools(mut self, tools: Vec<String>) -> Self {
+        self.scoped_tools = tools;
+        self
+    }
+    pub fn budget_fraction(&self) -> f64 {
+        self.budget.fraction()
+    }
+    pub fn over_budget(&self) -> bool {
+        self.budget.over_budget()
+    }
+}
+/// The delegation graph in insertion order; parents always precede
+/// children ([`Roster::add`] enforces it), so this is topological.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Roster {
+    pub nodes: Vec<AgentNode>,
+}
+impl Roster {
+    pub fn new() -> Self {
+        Roster { nodes: Vec::new() }
+    }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+    pub fn contains(&self, id: &str) -> bool {
+        self.nodes.iter().any(|n| n.id == id)
+    }
+    pub fn get(&self, id: &str) -> Option<&AgentNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut AgentNode> {
+        self.nodes.iter_mut().find(|n| n.id == id)
+    }
+    /// Add, rejecting empty/duplicate ids, unknown parents, cycles.
+    pub fn add(&mut self, node: AgentNode) -> Result<(), RosterError> {
+        if node.id.trim().is_empty() {
+            return Err(RosterError::EmptyId);
+        }
+        if self.contains(&node.id) {
+            return Err(RosterError::DuplicateId(node.id.clone()));
+        }
+        if let Some(parent_id) = &node.parent {
+            if parent_id == &node.id {
+                return Err(RosterError::CycleDetected(node.id.clone()));
+            }
+            if !self.contains(parent_id) {
+                return Err(RosterError::UnknownParent {
+                    agent_id: node.id.clone(),
+                    parent_id: parent_id.clone(),
+                });
+            }
+            let mut cursor = Some(parent_id.as_str());
+            let mut steps = 0usize;
+            while let Some(current) = cursor {
+                if current == node.id {
+                    return Err(RosterError::CycleDetected(node.id.clone()));
+                }
+                steps += 1;
+                if steps > self.nodes.len() + 1 {
+                    return Err(RosterError::CycleDetected(node.id.clone()));
+                }
+                cursor = self.get(current).and_then(|a| a.parent.as_deref());
+            }
+        }
+        self.nodes.push(node);
+        Ok(())
+    }
+    pub fn children_of(&self, id: &str) -> Vec<&AgentNode> {
+        self.nodes
+            .iter()
+            .filter(|n| n.parent.as_deref() == Some(id))
+            .collect()
+    }
+    /// Ancestors of `id`, root first; cycle-safe under direct mutation.
+    fn ancestors_of(&self, id: &str) -> Vec<&AgentNode> {
+        let mut chain: Vec<&AgentNode> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        seen.insert(id);
+        let mut cursor = self.get(id).and_then(|n| n.parent.as_deref());
+        while let Some(current) = cursor {
+            if !seen.insert(current) {
+                break;
+            }
+            match self.get(current) {
+                Some(ancestor) => {
+                    chain.push(ancestor);
+                    cursor = ancestor.parent.as_deref();
+                }
+                None => break,
+            }
+        }
+        chain.reverse();
+        chain
+    }
+    /// Indented delegation tree; orphaned/cyclic nodes shown as roots.
+    pub fn delegation_tree_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut visited: HashSet<&str> = HashSet::new();
+        for node in &self.nodes {
+            let is_root = match &node.parent {
+                None => true,
+                Some(parent_id) => !self.contains(parent_id),
+            };
+            if is_root {
+                self.push_tree_lines(node, 0, &mut visited, &mut lines);
+            }
+        }
+        for node in &self.nodes {
+            if !visited.contains(node.id.as_str()) {
+                self.push_tree_lines(node, 0, &mut visited, &mut lines);
+            }
+        }
+        lines
+    }
+    fn push_tree_lines<'a>(
+        &'a self,
+        node: &'a AgentNode,
+        depth: usize,
+        visited: &mut HashSet<&'a str>,
+        lines: &mut Vec<String>,
+    ) {
+        if !visited.insert(node.id.as_str()) {
+            return;
+        }
+        let indent = "  ".repeat(depth);
+        let percent = (node.budget_fraction() * 100.0).round() as u64;
+        let model = if node.model_hint.is_empty() {
+            String::new()
+        } else {
+            format!(" <{}>", node.model_hint)
+        };
+        lines.push(format!(
+            "{indent}{} [{}]{model} {} {} {percent}% tokens {}/{} cost {}c/{}c ({})",
+            node.name,
+            node.role.title(),
+            node.status.title(),
+            node.budget.bar(),
+            node.budget.used_tokens,
+            node.budget.max_tokens,
+            node.budget.used_cost_cents,
+            node.budget.max_cost_cents,
+            node.id,
+        ));
+        for child in self.children_of(&node.id) {
+            self.push_tree_lines(child, depth + 1, visited, lines);
+        }
+    }
+    pub fn total_budget(&self) -> AgentBudget {
+        self.nodes
+            .iter()
+            .fold(AgentBudget::default(), |t, n| t.saturating_add(&n.budget))
+    }
+    pub fn active_count(&self) -> usize {
+        self.nodes.iter().filter(|n| n.status.is_active()).count()
+    }
+    /// Remove `id` plus subtree; returns count removed (0 if unknown).
+    pub fn remove_subtree(&mut self, id: &str) -> usize {
+        if !self.contains(id) {
+            return 0;
+        }
+        let mut doomed: HashSet<String> = HashSet::new();
+        let mut stack: Vec<String> = vec![id.to_string()];
+        while let Some(current) = stack.pop() {
+            if doomed.insert(current.clone()) {
+                for child in self.children_of(&current) {
+                    stack.push(child.id.clone());
+                }
+            }
+        }
+        let before = self.nodes.len();
+        self.nodes.retain(|node| !doomed.contains(&node.id));
+        before - self.nodes.len()
+    }
+    pub fn set_status(&mut self, id: &str, status: AgentStatus) -> Result<(), RosterError> {
+        match self.get_mut(id) {
+            Some(node) => {
+                node.status = status;
+                Ok(())
+            }
+            None => Err(RosterError::UnknownAgent(id.to_string())),
+        }
+    }
+    /// Charge usage (saturating); over-budget is Overwatch's call.
+    pub fn record_usage(&mut self, id: &str, tokens: u64, cents: u64) -> Result<(), RosterError> {
+        match self.get_mut(id) {
+            Some(node) => {
+                node.budget.record(tokens, cents);
+                Ok(())
+            }
+            None => Err(RosterError::UnknownAgent(id.to_string())),
+        }
+    }
+    /// Effective tool scope: parent-chain scope intersected per level.
+    pub fn scoped_tools_for(&self, id: &str) -> Vec<String> {
+        let Some(node) = self.get(id) else {
+            return Vec::new();
+        };
+        let mut effective: Option<Vec<String>> = None;
+        for ancestor in self.ancestors_of(id) {
+            effective = narrow_scope(effective, &ancestor.scoped_tools);
+        }
+        narrow_scope(effective, &node.scoped_tools).unwrap_or_default()
+    }
+    /// Whole-graph check for state built by direct `nodes` mutation:
+    /// duplicate ids, unknown parents, cycles.
+    pub fn validate(&self) -> Result<(), RosterError> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for node in &self.nodes {
+            if node.id.trim().is_empty() {
+                return Err(RosterError::EmptyId);
+            }
+            if !seen.insert(node.id.as_str()) {
+                return Err(RosterError::DuplicateId(node.id.clone()));
+            }
+        }
+        for node in &self.nodes {
+            if let Some(parent_id) = &node.parent {
+                if !self.contains(parent_id) {
+                    return Err(RosterError::UnknownParent {
+                        agent_id: node.id.clone(),
+                        parent_id: parent_id.clone(),
+                    });
+                }
+            }
+            let mut chain_seen: HashSet<&str> = HashSet::new();
+            let mut cursor = Some(node.id.as_str());
+            while let Some(current) = cursor {
+                if !chain_seen.insert(current) {
+                    return Err(RosterError::CycleDetected(node.id.clone()));
+                }
+                cursor = self.get(current).and_then(|a| a.parent.as_deref());
+            }
+        }
+        Ok(())
+    }
+}
+/// Intersect inherited scope (`None` = unrestricted) with one level's
+/// declared scope; empty declared inherits unchanged.
+fn narrow_scope(inherited: Option<Vec<String>>, declared: &[String]) -> Option<Vec<String>> {
+    if declared.is_empty() {
+        return inherited;
+    }
+    match inherited {
+        None => Some(declared.to_vec()),
+        Some(current) => Some(
+            current
+                .into_iter()
+                .filter(|tool| declared.iter().any(|allowed| allowed == tool))
+                .collect(),
+        ),
+    }
+}
+/// Contract lifecycle; `Rejected`/`Breached` carry the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContractState {
+    Proposed,
+    Approved,
+    Rejected(String),
+    Executing,
+    Verifying,
+    Fulfilled,
+    Breached(String),
+}
+impl ContractState {
+    pub fn title(&self) -> String {
+        match self {
+            ContractState::Proposed => "proposed".to_string(),
+            ContractState::Approved => "approved".to_string(),
+            ContractState::Rejected(reason) => format!("rejected: {reason}"),
+            ContractState::Executing => "executing".to_string(),
+            ContractState::Verifying => "verifying".to_string(),
+            ContractState::Fulfilled => "fulfilled".to_string(),
+            ContractState::Breached(reason) => format!("breached: {reason}"),
+        }
+    }
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            ContractState::Rejected(_) | ContractState::Fulfilled | ContractState::Breached(_)
+        )
+    }
+    fn kind(&self) -> &'static str {
+        match self {
+            ContractState::Proposed => "proposed",
+            ContractState::Approved => "approved",
+            ContractState::Rejected(_) => "rejected",
+            ContractState::Executing => "executing",
+            ContractState::Verifying => "verifying",
+            ContractState::Fulfilled => "fulfilled",
+            ContractState::Breached(_) => "breached",
+        }
+    }
+    fn detail(&self) -> &str {
+        match self {
+            ContractState::Rejected(reason) | ContractState::Breached(reason) => reason,
+            _ => "",
+        }
+    }
+    fn from_kind(kind: &str, detail: &str) -> Option<ContractState> {
+        match kind {
+            "proposed" => Some(ContractState::Proposed),
+            "approved" => Some(ContractState::Approved),
+            "rejected" => Some(ContractState::Rejected(detail.to_string())),
+            "executing" => Some(ContractState::Executing),
+            "verifying" => Some(ContractState::Verifying),
+            "fulfilled" => Some(ContractState::Fulfilled),
+            "breached" => Some(ContractState::Breached(detail.to_string())),
+            _ => None,
+        }
+    }
+}
+/// Pre-work agreement: plan, scope, budget, verification criteria.
+/// Michael approves/rejects; Overwatch enforces it deterministically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentContract {
+    pub id: String,
+    pub agent_id: String,
+    pub title: String,
+    pub plan_steps: Vec<String>,
+    pub scope_paths: Vec<String>,
+    pub budget: AgentBudget,
+    pub verification_criteria: Vec<String>,
+    pub state: ContractState,
+}
+impl AgentContract {
+    pub fn new(
+        id: impl Into<String>,
+        agent_id: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Self {
+        AgentContract {
+            id: id.into(),
+            agent_id: agent_id.into(),
+            title: title.into(),
+            plan_steps: Vec::new(),
+            scope_paths: Vec::new(),
+            budget: AgentBudget::default(),
+            verification_criteria: Vec::new(),
+            state: ContractState::Proposed,
+        }
+    }
+    pub fn with_plan_steps(mut self, steps: Vec<String>) -> Self {
+        self.plan_steps = steps;
+        self
+    }
+    pub fn with_scope_paths(mut self, paths: Vec<String>) -> Self {
+        self.scope_paths = paths;
+        self
+    }
+    pub fn with_budget(mut self, budget: AgentBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+    pub fn with_verification_criteria(mut self, criteria: Vec<String>) -> Self {
+        self.verification_criteria = criteria;
+        self
+    }
+    fn transition(
+        &mut self,
+        allowed: bool,
+        next: ContractState,
+        action: &str,
+    ) -> Result<(), RosterError> {
+        if allowed {
+            self.state = next;
+            Ok(())
+        } else {
+            Err(RosterError::InvalidTransition {
+                contract_id: self.id.clone(),
+                from: self.state.title(),
+                action: action.to_string(),
+            })
+        }
+    }
+    /// (Re-)propose: valid from `Proposed` (idempotent submission)
+    /// and `Rejected` (resubmission after addressing the objection).
+    pub fn propose(&mut self) -> Result<(), RosterError> {
+        let allowed = matches!(
+            self.state,
+            ContractState::Proposed | ContractState::Rejected(_)
+        );
+        self.transition(allowed, ContractState::Proposed, "propose")
+    }
+    pub fn approve(&mut self) -> Result<(), RosterError> {
+        let allowed = matches!(self.state, ContractState::Proposed);
+        self.transition(allowed, ContractState::Approved, "approve")
+    }
+    pub fn reject(&mut self, reason: impl Into<String>) -> Result<(), RosterError> {
+        let allowed = matches!(
+            self.state,
+            ContractState::Proposed | ContractState::Approved
+        );
+        self.transition(allowed, ContractState::Rejected(reason.into()), "reject")
+    }
+    pub fn begin_execution(&mut self) -> Result<(), RosterError> {
+        let allowed = matches!(self.state, ContractState::Approved);
+        self.transition(allowed, ContractState::Executing, "begin execution")
+    }
+    pub fn begin_verification(&mut self) -> Result<(), RosterError> {
+        let allowed = matches!(self.state, ContractState::Executing);
+        self.transition(allowed, ContractState::Verifying, "begin verification")
+    }
+    pub fn fulfill(&mut self) -> Result<(), RosterError> {
+        let allowed = matches!(
+            self.state,
+            ContractState::Executing | ContractState::Verifying
+        );
+        self.transition(allowed, ContractState::Fulfilled, "fulfill")
+    }
+    pub fn breach(&mut self, reason: impl Into<String>) -> Result<(), RosterError> {
+        let allowed = matches!(
+            self.state,
+            ContractState::Approved | ContractState::Executing | ContractState::Verifying
+        );
+        self.transition(allowed, ContractState::Breached(reason.into()), "breach")
+    }
+    /// Segment-prefix scope check: `src/core` allows `src/core/mod.rs`,
+    /// not `src/core2/mod.rs`; `..` refused, empty scope fails closed.
+    pub fn scope_allows(&self, path: &str) -> bool {
+        let normalized = normalize_path(path);
+        if normalized.is_empty() || has_parent_component(&normalized) {
+            return false;
+        }
+        self.scope_paths.iter().any(|scope| {
+            let scope = scope.trim();
+            if scope == "*" {
+                return true;
+            }
+            if scope == "." || scope == "./" {
+                return !normalized.starts_with('/');
+            }
+            let scope = normalize_path(scope);
+            if scope.is_empty() || has_parent_component(&scope) {
+                return false;
+            }
+            normalized == scope
+                || normalized
+                    .strip_prefix(&scope)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+    /// Deterministic breach detection: token-cap burn and/or touched
+    /// paths outside scope. Returns all violations joined, or `None`.
+    pub fn check_breach(&self, used_tokens: u64, touched_paths: &[String]) -> Option<String> {
+        let mut violations: Vec<String> = Vec::new();
+        if self.budget.max_tokens > 0 && used_tokens > self.budget.max_tokens {
+            violations.push(format!(
+                "budget burn: used {used_tokens} tokens over cap {}",
+                self.budget.max_tokens
+            ));
+        }
+        for path in touched_paths {
+            if !self.scope_allows(path) {
+                violations.push(format!("scope creep: touched {path} outside scope"));
+            }
+        }
+        if violations.is_empty() {
+            None
+        } else {
+            Some(violations.join("; "))
+        }
+    }
+    pub fn summary_lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Contract {} [{}] agent {}: {}",
+            self.id,
+            self.state.title(),
+            self.agent_id,
+            self.title
+        )];
+        if self.plan_steps.is_empty() {
+            lines.push("  plan: (none stated)".into());
+        } else {
+            lines.push("  plan:".to_string());
+            for (index, step) in self.plan_steps.iter().enumerate() {
+                lines.push(format!("    {}. {step}", index + 1));
+            }
+        }
+        if self.scope_paths.is_empty() {
+            lines.push("  scope: (nothing — fail closed)".into());
+        } else {
+            lines.push(format!("  scope: {}", self.scope_paths.join(", ")));
+        }
+        lines.push(format!(
+            "  budget: {} tokens {}/{} cost {}c/{}c",
+            self.budget.bar(),
+            self.budget.used_tokens,
+            self.budget.max_tokens,
+            self.budget.used_cost_cents,
+            self.budget.max_cost_cents
+        ));
+        if self.verification_criteria.is_empty() {
+            lines.push("  verification: (none stated)".into());
+        } else {
+            lines.push("  verification:".to_string());
+            for criterion in &self.verification_criteria {
+                lines.push(format!("    - {criterion}"));
+            }
+        }
+        lines
+    }
+}
+/// Forward slashes, no leading `./`, no trailing slash (root kept).
+fn normalize_path(path: &str) -> String {
+    let mut normalized = path.trim().replace('\\', "/");
+    while let Some(rest) = normalized.strip_prefix("./") {
+        normalized = rest.to_string();
+    }
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        normalized.pop();
+    }
+    normalized
+}
+fn has_parent_component(path: &str) -> bool {
+    path.split('/').any(|c| c == "..")
+}
+/// Finding severity; `Critical`/`High` block the merge gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Info,
+}
+impl Severity {
+    pub fn title(self) -> &'static str {
+        match self {
+            Severity::Critical => "CRITICAL",
+            Severity::High => "HIGH",
+            Severity::Medium => "MEDIUM",
+            Severity::Low => "LOW",
+            Severity::Info => "INFO",
+        }
+    }
+    pub fn rank(self) -> u8 {
+        match self {
+            Severity::Critical => 0,
+            Severity::High => 1,
+            Severity::Medium => 2,
+            Severity::Low => 3,
+            Severity::Info => 4,
+        }
+    }
+    pub fn is_blocking(self) -> bool {
+        matches!(self, Severity::Critical | Severity::High)
+    }
+}
+/// One thing the adversary found trying to break a diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub severity: Severity,
+    pub title: String,
+    pub detail: String,
+    pub file: Option<String>,
+    pub line: Option<usize>,
+}
+impl Finding {
+    pub fn new(severity: Severity, title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Finding {
+            severity,
+            title: title.into(),
+            detail: detail.into(),
+            file: None,
+            line: None,
+        }
+    }
+    pub fn summary_line(&self) -> String {
+        let location = match (&self.file, self.line) {
+            (Some(file), Some(line)) => format!(" ({file}:{line})"),
+            (Some(file), None) => format!(" ({file})"),
+            _ => String::new(),
+        };
+        if self.detail.is_empty() {
+            format!("{}: {}{location}", self.severity.title(), self.title)
+        } else {
+            format!(
+                "{}: {} — {}{location}",
+                self.severity.title(),
+                self.title,
+                self.detail
+            )
+        }
+    }
+}
+/// The adversary's overall judgement of a diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verdict {
+    Survived,
+    SurvivedWithFixes,
+    Broken,
+}
+impl Verdict {
+    pub fn title(self) -> &'static str {
+        match self {
+            Verdict::Survived => "survived",
+            Verdict::SurvivedWithFixes => "survived with fixes",
+            Verdict::Broken => "broken",
+        }
+    }
+}
+/// A completed adversarial review of one target by one reviewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdversarialReview {
+    pub target_summary: String,
+    pub reviewer_id: String,
+    pub findings: Vec<Finding>,
+    pub verdict: Option<Verdict>,
+}
+impl AdversarialReview {
+    pub fn new(target_summary: impl Into<String>, reviewer_id: impl Into<String>) -> Self {
+        AdversarialReview {
+            target_summary: target_summary.into(),
+            reviewer_id: reviewer_id.into(),
+            findings: Vec::new(),
+            verdict: None,
+        }
+    }
+    /// Parse an adversary's free-text report, tolerantly (models do
+    /// not emit schemas reliably):
+    /// ```text
+    /// TARGET: refactor parser
+    /// CRITICAL: unchecked index — panics on empty input (src/parse.rs:42)
+    /// - [HIGH] missing test — no coverage for the error path
+    /// VERDICT: broken
+    /// ```
+    pub fn parse_findings(text: &str) -> AdversarialReview {
+        let mut review = AdversarialReview::new("", "");
+        review.ingest_findings(text);
+        review
+    }
+    /// Merge a streamed chunk: findings append, verdict replaces,
+    /// target/reviewer fill only when empty.
+    pub fn ingest_findings(&mut self, text: &str) {
+        for raw_line in text.lines() {
+            let line = strip_list_prefix(raw_line.trim());
+            if line.is_empty() {
+                continue;
+            }
+            let upper = line.to_ascii_uppercase();
+            if let Some(rest) = strip_keyword(&upper, line, "TARGET") {
+                if self.target_summary.is_empty() {
+                    self.target_summary = rest.trim().to_string();
+                }
+            } else if let Some(rest) = strip_keyword(&upper, line, "REVIEWER") {
+                if self.reviewer_id.is_empty() {
+                    self.reviewer_id = rest.trim().to_string();
+                }
+            } else if let Some(rest) = strip_keyword(&upper, line, "VERDICT") {
+                if let Some(verdict) = parse_verdict(rest) {
+                    self.verdict = Some(verdict);
+                }
+            } else if let Some((severity, rest)) = parse_severity_prefix(line) {
+                self.findings.push(parse_finding_body(severity, rest));
+            }
+        }
+    }
+    pub fn blocking_count(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity.is_blocking())
+            .count()
+    }
+    pub fn count_by_severity(&self, severity: Severity) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == severity)
+            .count()
+    }
+    /// Merge gate: survived verdict + green build + green tests +
+    /// zero blocking findings. A missing verdict never passes.
+    pub fn merge_gate_passed(&self, build_ok: bool, tests_ok: bool) -> bool {
+        matches!(
+            self.verdict,
+            Some(Verdict::Survived) | Some(Verdict::SurvivedWithFixes)
+        ) && build_ok
+            && tests_ok
+            && self.blocking_count() == 0
+    }
+    pub fn summary_lines(&self) -> Vec<String> {
+        let verdict = self.verdict.map(|v| v.title()).unwrap_or("no verdict yet");
+        let target = if self.target_summary.is_empty() {
+            "(unnamed target)"
+        } else {
+            &self.target_summary
+        };
+        let reviewer = if self.reviewer_id.is_empty() {
+            "(unknown reviewer)"
+        } else {
+            &self.reviewer_id
+        };
+        let mut lines = vec![format!(
+            "Adversarial review of {target} by {reviewer}: {verdict} ({} findings, {} blocking)",
+            self.findings.len(),
+            self.blocking_count()
+        )];
+        let mut sorted: Vec<&Finding> = self.findings.iter().collect();
+        sorted.sort_by_key(|finding| finding.severity.rank());
+        for finding in sorted {
+            lines.push(format!("  {}", finding.summary_line()));
+        }
+        lines
+    }
+}
+/// Strip a leading `- `, `* `, `• `, or `1. ` / `1) ` list marker.
+fn strip_list_prefix(line: &str) -> &str {
+    let line = line.trim_start();
+    for marker in ["- ", "* ", "• "] {
+        if let Some(rest) = line.strip_prefix(marker) {
+            return rest.trim_start();
+        }
+    }
+    let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 {
+        let rest = &line[digits..];
+        if let Some(rest) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+            return rest.trim_start();
+        }
+    }
+    line
+}
+/// If `line` starts with `KEYWORD` + `:`/`-`/`—`, return the rest of
+/// the original line. `upper` is its ASCII-uppercased twin.
+fn strip_keyword<'a>(upper: &str, line: &'a str, keyword: &str) -> Option<&'a str> {
+    let separator = upper.strip_prefix(keyword)?.chars().next()?;
+    if !matches!(separator, ':' | '-' | '—' | '–') {
+        return None;
+    }
+    Some(line[keyword.len() + separator.len_utf8()..].trim_start())
+}
+fn parse_verdict(text: &str) -> Option<Verdict> {
+    let normalized = text.trim().to_ascii_lowercase().replace('_', "-");
+    if normalized.contains("survived with fixes")
+        || normalized.contains("survived-with-fixes")
+        || normalized.contains("survive with fixes")
+    {
+        Some(Verdict::SurvivedWithFixes)
+    } else if normalized.contains("surviv") || normalized.starts_with("pass") {
+        Some(Verdict::Survived)
+    } else if normalized.contains("broken")
+        || normalized.contains("broke")
+        || normalized.starts_with("fail")
+        || normalized.contains("rejected")
+    {
+        Some(Verdict::Broken)
+    } else {
+        None
+    }
+}
+/// Recognize a severity prefix (`CRITICAL:`, `[HIGH]`, `Warning -`,
+/// synonyms included); returns severity plus the remaining text.
+fn parse_severity_prefix(line: &str) -> Option<(Severity, &str)> {
+    const TOKENS: &[(&str, Severity)] = &[
+        ("CRITICAL", Severity::Critical),
+        ("BLOCKER", Severity::Critical),
+        ("HIGH", Severity::High),
+        ("MAJOR", Severity::High),
+        ("ERROR", Severity::High),
+        ("MEDIUM", Severity::Medium),
+        ("MODERATE", Severity::Medium),
+        ("WARNING", Severity::Medium),
+        ("WARN", Severity::Medium),
+        ("LOW", Severity::Low),
+        ("MINOR", Severity::Low),
+        ("INFO", Severity::Info),
+        ("NOTE", Severity::Info),
+    ];
+    let unbracketed = line.strip_prefix('[').unwrap_or(line);
+    let upper = unbracketed.to_ascii_uppercase();
+    for (token, severity) in TOKENS {
+        let Some(rest_upper) = upper.strip_prefix(token) else {
+            continue;
+        };
+        // Word boundary required so "Highlight:" is not HIGH.
+        if !matches!(
+            rest_upper.chars().next(),
+            Some(':' | '-' | ']' | ')' | ' ' | '\t' | '—' | '–')
+        ) {
+            continue;
+        }
+        let rest = unbracketed[token.len()..]
+            .trim_start_matches([':', '-', ']', ')', ' ', '\t', '—', '–']);
+        return Some((*severity, rest.trim_start()));
+    }
+    None
+}
+fn parse_finding_body(severity: Severity, body: &str) -> Finding {
+    let (body, file, line) = extract_location(body.trim());
+    let (title, detail) = split_title_detail(&body);
+    Finding {
+        severity,
+        title,
+        detail,
+        file,
+        line,
+    }
+}
+fn split_title_detail(body: &str) -> (String, String) {
+    for separator in [" — ", " – ", " -- ", " - "] {
+        if let Some((title, detail)) = body.split_once(separator) {
+            return (title.trim().to_string(), detail.trim().to_string());
+        }
+    }
+    (body.trim().to_string(), String::new())
+}
+/// Pull a trailing `(path:line)` / `at path:line` off a finding body;
+/// only path-shaped tokens qualify, so prose stays in the text.
+fn extract_location(body: &str) -> (String, Option<String>, Option<usize>) {
+    if body.ends_with(')') {
+        if let Some(open) = body.rfind('(') {
+            let inside = body[open + 1..body.len() - 1].trim();
+            if let Some((file, line)) = parse_location_token(inside) {
+                return (body[..open].trim_end().to_string(), Some(file), line);
+            }
+        }
+    }
+    if let Some(at) = body.rfind(" at ") {
+        let tail = body[at + 4..].trim().trim_end_matches(['.', ',']);
+        if let Some((file, line)) = parse_location_token(tail) {
+            return (body[..at].trim_end().to_string(), Some(file), line);
+        }
+    }
+    (body.to_string(), None, None)
+}
+fn parse_location_token(token: &str) -> Option<(String, Option<usize>)> {
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return None;
+    }
+    if let Some((file, line_text)) = token.rsplit_once(':') {
+        if !line_text.is_empty()
+            && line_text.chars().all(|c| c.is_ascii_digit())
+            && (file.contains('/') || file.contains('.'))
+        {
+            return Some((file.to_string(), line_text.parse::<usize>().ok()));
+        }
+    }
+    if token.contains('/') || token.contains('.') {
+        return Some((token.to_string(), None));
+    }
+    None
+}
+pub const ROSTER_FORMAT_HEADER: &str = "term-ed-agent-roster v1";
+/// Roster plus contracts: the unit that persists across sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RosterSnapshot {
+    pub roster: Roster,
+    pub contracts: Vec<AgentContract>,
+}
+impl RosterSnapshot {
+    pub fn new(roster: Roster, contracts: Vec<AgentContract>) -> Self {
+        RosterSnapshot { roster, contracts }
+    }
+    pub fn contract(&self, id: &str) -> Option<&AgentContract> {
+        self.contracts.iter().find(|c| c.id == id)
+    }
+    pub fn contract_mut(&mut self, id: &str) -> Option<&mut AgentContract> {
+        self.contracts.iter_mut().find(|c| c.id == id)
+    }
+    pub fn contracts_for(&self, agent_id: &str) -> Vec<&AgentContract> {
+        self.contracts
+            .iter()
+            .filter(|c| c.agent_id == agent_id)
+            .collect()
+    }
+    /// Tab-separated records with `\`, tab, newline, CR escaped, so
+    /// arbitrary names/reasons/plan steps round-trip exactly.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        out.push_str(ROSTER_FORMAT_HEADER);
+        out.push('\n');
+        for node in &self.roster.nodes {
+            out.push_str(&join_fields(&[
+                "node",
+                &node.id,
+                &node.name,
+                node.role.slug(),
+                &node.model_hint,
+                node.parent.as_deref().unwrap_or(""),
+                node.status.kind(),
+                node.status.detail(),
+                &node.budget.max_tokens.to_string(),
+                &node.budget.used_tokens.to_string(),
+                &node.budget.max_cost_cents.to_string(),
+                &node.budget.used_cost_cents.to_string(),
+            ]));
+            for permission in &node.permissions {
+                out.push_str(&join_fields(&["perm", &node.id, permission]));
+            }
+            for tool in &node.scoped_tools {
+                out.push_str(&join_fields(&["tool", &node.id, tool]));
+            }
+        }
+        for contract in &self.contracts {
+            out.push_str(&join_fields(&[
+                "contract",
+                &contract.id,
+                &contract.agent_id,
+                &contract.title,
+                contract.state.kind(),
+                contract.state.detail(),
+                &contract.budget.max_tokens.to_string(),
+                &contract.budget.used_tokens.to_string(),
+                &contract.budget.max_cost_cents.to_string(),
+                &contract.budget.used_cost_cents.to_string(),
+            ]));
+            for step in &contract.plan_steps {
+                out.push_str(&join_fields(&["plan", &contract.id, step]));
+            }
+            for scope in &contract.scope_paths {
+                out.push_str(&join_fields(&["scope", &contract.id, scope]));
+            }
+            for criterion in &contract.verification_criteria {
+                out.push_str(&join_fields(&["criterion", &contract.id, criterion]));
+            }
+        }
+        out.push_str("end\n");
+        out
+    }
+    /// Parse the line format; corruption errors with the 1-based line
+    /// number — never a panic, never a silent partial load.
+    pub fn from_text(text: &str) -> Result<RosterSnapshot, RosterError> {
+        let mut snapshot = RosterSnapshot::default();
+        let (mut saw_header, mut saw_end, mut last_line) = (false, false, 0usize);
+        for (index, raw_line) in text.lines().enumerate() {
+            let line_number = index + 1;
+            last_line = line_number;
+            let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if !saw_header {
+                if raw_line.trim().is_empty() {
+                    continue;
+                }
+                if raw_line != ROSTER_FORMAT_HEADER {
+                    return Err(parse_error(
+                        line_number,
+                        format!("expected header {ROSTER_FORMAT_HEADER:?}"),
+                    ));
+                }
+                saw_header = true;
+                continue;
+            }
+            if saw_end {
+                if raw_line.trim().is_empty() {
+                    continue;
+                }
+                return Err(parse_error(line_number, "content after end record"));
+            }
+            if raw_line == "end" {
+                saw_end = true;
+                continue;
+            }
+            if raw_line.trim().is_empty() {
+                continue;
+            }
+            let fields = split_fields(raw_line, line_number)?;
+            let kind = fields.first().map(String::as_str).unwrap_or("");
+            match kind {
+                "node" => {
+                    expect_fields(&fields, 12, line_number, kind)?;
+                    let role = AgentRole::from_slug(&fields[3]).ok_or_else(|| {
+                        parse_error(line_number, format!("unknown role {:?}", fields[3]))
+                    })?;
+                    let status =
+                        AgentStatus::from_kind(&fields[6], &fields[7]).ok_or_else(|| {
+                            parse_error(line_number, format!("unknown status {:?}", fields[6]))
+                        })?;
+                    let node = AgentNode {
+                        id: fields[1].clone(),
+                        name: fields[2].clone(),
+                        role,
+                        model_hint: fields[4].clone(),
+                        parent: if fields[5].is_empty() {
+                            None
+                        } else {
+                            Some(fields[5].clone())
+                        },
+                        status,
+                        budget: parse_budget(&fields[8..12], line_number)?,
+                        permissions: Vec::new(),
+                        scoped_tools: Vec::new(),
+                    };
+                    snapshot
+                        .roster
+                        .add(node)
+                        .map_err(|e| parse_error(line_number, e.to_string()))?;
+                }
+                "perm" | "tool" => {
+                    expect_fields(&fields, 3, line_number, kind)?;
+                    let node = snapshot.roster.get_mut(&fields[1]).ok_or_else(|| {
+                        parse_error(
+                            line_number,
+                            format!("{kind} for unknown agent {:?}", fields[1]),
+                        )
+                    })?;
+                    if kind == "perm" {
+                        node.permissions.push(fields[2].clone());
+                    } else {
+                        node.scoped_tools.push(fields[2].clone());
+                    }
+                }
+                "contract" => {
+                    expect_fields(&fields, 10, line_number, kind)?;
+                    if fields[1].trim().is_empty() {
+                        return Err(parse_error(line_number, "contract id is empty"));
+                    }
+                    if snapshot.contract(&fields[1]).is_some() {
+                        return Err(parse_error(
+                            line_number,
+                            RosterError::DuplicateContractId(fields[1].clone()).to_string(),
+                        ));
+                    }
+                    if !snapshot.roster.contains(&fields[2]) {
+                        return Err(parse_error(
+                            line_number,
+                            format!("contract for unknown agent {:?}", fields[2]),
+                        ));
+                    }
+                    let state =
+                        ContractState::from_kind(&fields[4], &fields[5]).ok_or_else(|| {
+                            parse_error(
+                                line_number,
+                                format!("unknown contract state {:?}", fields[4]),
+                            )
+                        })?;
+                    snapshot.contracts.push(AgentContract {
+                        id: fields[1].clone(),
+                        agent_id: fields[2].clone(),
+                        title: fields[3].clone(),
+                        plan_steps: Vec::new(),
+                        scope_paths: Vec::new(),
+                        budget: parse_budget(&fields[6..10], line_number)?,
+                        verification_criteria: Vec::new(),
+                        state,
+                    });
+                }
+                "plan" | "scope" | "criterion" => {
+                    expect_fields(&fields, 3, line_number, kind)?;
+                    let contract = snapshot.contract_mut(&fields[1]).ok_or_else(|| {
+                        parse_error(
+                            line_number,
+                            format!("{kind} for unknown contract {:?}", fields[1]),
+                        )
+                    })?;
+                    match kind {
+                        "plan" => contract.plan_steps.push(fields[2].clone()),
+                        "scope" => contract.scope_paths.push(fields[2].clone()),
+                        _ => contract.verification_criteria.push(fields[2].clone()),
+                    }
+                }
+                other => {
+                    return Err(parse_error(
+                        line_number,
+                        format!("unknown record kind {other:?}"),
+                    ));
+                }
+            }
+        }
+        if !saw_header {
+            return Err(parse_error(1, "missing header"));
+        }
+        if !saw_end {
+            return Err(parse_error(
+                last_line.max(1),
+                "missing end record (truncated file?)",
+            ));
+        }
+        snapshot
+            .roster
+            .validate()
+            .map_err(|e| parse_error(last_line.max(1), e.to_string()))?;
+        Ok(snapshot)
+    }
+}
+impl Roster {
+    pub fn to_text(&self) -> String {
+        RosterSnapshot::new(self.clone(), Vec::new()).to_text()
+    }
+    /// Parse a roster-only document; documents carrying contracts are
+    /// rejected rather than silently dropping them.
+    pub fn from_text(text: &str) -> Result<Roster, RosterError> {
+        let snapshot = RosterSnapshot::from_text(text)?;
+        if !snapshot.contracts.is_empty() {
+            return Err(parse_error(
+                1,
+                "document contains contracts; use RosterSnapshot::from_text",
+            ));
+        }
+        Ok(snapshot.roster)
+    }
+}
+fn expect_fields(
+    fields: &[String],
+    expected: usize,
+    line: usize,
+    kind: &str,
+) -> Result<(), RosterError> {
+    if fields.len() == expected {
+        Ok(())
+    } else {
+        Err(parse_error(
+            line,
+            format!(
+                "{kind} record needs {expected} fields, found {}",
+                fields.len()
+            ),
+        ))
+    }
+}
+fn parse_budget(fields: &[String], line: usize) -> Result<AgentBudget, RosterError> {
+    let mut numbers = [0u64; 4];
+    for (slot, field) in numbers.iter_mut().zip(fields.iter()) {
+        *slot = field.parse::<u64>().map_err(|_| {
+            parse_error(line, format!("expected unsigned integer, found {field:?}"))
+        })?;
+    }
+    Ok(AgentBudget {
+        max_tokens: numbers[0],
+        used_tokens: numbers[1],
+        max_cost_cents: numbers[2],
+        used_cost_cents: numbers[3],
+    })
+}
+fn escape_field(field: &str) -> String {
+    let mut escaped = String::with_capacity(field.len());
+    for ch in field.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+fn unescape_field(field: &str, line: usize) -> Result<String, RosterError> {
+    let mut unescaped = String::with_capacity(field.len());
+    let mut chars = field.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            unescaped.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => unescaped.push('\\'),
+            Some('t') => unescaped.push('\t'),
+            Some('n') => unescaped.push('\n'),
+            Some('r') => unescaped.push('\r'),
+            Some(other) => {
+                return Err(parse_error(
+                    line,
+                    format!("unknown escape sequence \\{other}"),
+                ));
+            }
+            None => return Err(parse_error(line, "trailing backslash in field")),
+        }
+    }
+    Ok(unescaped)
+}
+fn join_fields(fields: &[&str]) -> String {
+    let mut line = fields
+        .iter()
+        .map(|f| escape_field(f))
+        .collect::<Vec<String>>()
+        .join("\t");
+    line.push('\n');
+    line
+}
+fn split_fields(line: &str, line_number: usize) -> Result<Vec<String>, RosterError> {
+    line.split('\t')
+        .map(|f| unescape_field(f, line_number))
+        .collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample_roster() -> Roster {
+        let mut roster = Roster::new();
+        roster
+            .add(
+                AgentNode::new("root", "Root", AgentRole::Root)
+                    .with_model_hint("big-model")
+                    .with_budget(AgentBudget::new(100_000, 5_000))
+                    .with_scoped_tools(vec!["read".into(), "edit".into(), "shell".into()]),
+            )
+            .expect("root");
+        roster
+            .add(
+                AgentNode::new("coder-1", "Coder One", AgentRole::Coder)
+                    .with_parent("root")
+                    .with_budget(AgentBudget::new(10_000, 500))
+                    .with_scoped_tools(vec!["read".into(), "edit".into()]),
+            )
+            .expect("coder");
+        roster
+            .add(AgentNode::new("tester-1", "Tester One", AgentRole::Tester).with_parent("coder-1"))
+            .expect("tester");
+        roster
+    }
+    #[test]
+    fn roles_and_roster_guards() {
+        assert_eq!(AgentRole::Planner.title(), "Planner");
+        assert!(AgentRole::Planner.can_delegate() && AgentRole::Root.can_delegate());
+        assert!(!AgentRole::Coder.can_delegate() && !AgentRole::Adversary.can_delegate());
+        assert!(
+            AgentRole::Adversary
+                .default_capabilities()
+                .contains(&"red-team")
+        );
+        for role in [
+            AgentRole::Planner,
+            AgentRole::Coder,
+            AgentRole::Reviewer,
+            AgentRole::Tester,
+            AgentRole::Researcher,
+            AgentRole::Adversary,
+            AgentRole::Root,
+        ] {
+            assert_eq!(AgentRole::from_slug(role.slug()), Some(role));
+        }
+        assert_eq!(AgentRole::from_slug("overlord"), None);
+        let mut roster = sample_roster();
+        assert_eq!(
+            roster.add(AgentNode::new("root", "Again", AgentRole::Root)),
+            Err(RosterError::DuplicateId("root".into()))
+        );
+        assert!(matches!(
+            roster.add(AgentNode::new("orphan", "O", AgentRole::Coder).with_parent("nobody")),
+            Err(RosterError::UnknownParent { .. })
+        ));
+        assert_eq!(
+            roster.add(AgentNode::new("selfish", "S", AgentRole::Planner).with_parent("selfish")),
+            Err(RosterError::CycleDetected("selfish".into()))
+        );
+        assert_eq!(
+            roster.add(AgentNode::new("  ", "Blank", AgentRole::Coder)),
+            Err(RosterError::EmptyId)
+        );
+        assert_eq!(roster.len(), 3);
+    }
+    #[test]
+    fn scope_narrows_and_usage_tracks() {
+        let mut roster = sample_roster();
+        assert_eq!(
+            roster.scoped_tools_for("root"),
+            vec!["read", "edit", "shell"]
+        );
+        assert_eq!(roster.scoped_tools_for("coder-1"), vec!["read", "edit"]); // shell withheld
+        assert_eq!(roster.scoped_tools_for("tester-1"), vec!["read", "edit"]); // empty = inherit
+        assert!(roster.scoped_tools_for("ghost").is_empty());
+        roster.record_usage("coder-1", 12_000, 100).expect("usage");
+        let coder = roster.get("coder-1").expect("coder");
+        assert!(coder.over_budget() && coder.budget_fraction() == 1.0);
+        assert_eq!(coder.budget.remaining_tokens(), Some(0));
+        assert!(matches!(
+            roster.record_usage("ghost", 1, 1),
+            Err(RosterError::UnknownAgent(_))
+        ));
+        roster
+            .set_status("coder-1", AgentStatus::Working)
+            .expect("status");
+        roster
+            .set_status("tester-1", AgentStatus::Blocked("waiting".into()))
+            .expect("status");
+        assert_eq!(roster.active_count(), 2);
+        assert_eq!(
+            (
+                roster.total_budget().max_tokens,
+                roster.total_budget().used_tokens
+            ),
+            (110_000, 12_000)
+        );
+        assert_eq!(roster.children_of("root").len(), 1);
+        let lines = roster.delegation_tree_lines();
+        assert!(lines[0].starts_with("Root [Root]") && lines[0].contains("[----------] 0%"));
+        assert!(lines[1].starts_with("  Coder One [Coder]"));
+        assert!(lines[2].starts_with("    Tester One [Tester]"));
+        assert_eq!(roster.remove_subtree("coder-1"), 2);
+        assert_eq!((roster.len(), roster.remove_subtree("coder-1")), (1, 0));
+    }
+    #[test]
+    fn contract_lifecycle_scope_and_breach() {
+        let mut contract = AgentContract::new("c1", "coder-1", "Fix parser");
+        assert!(contract.begin_execution().is_err());
+        contract.approve().expect("approve");
+        assert!(contract.approve().is_err());
+        contract.begin_execution().expect("execute");
+        assert!(contract.reject("too late").is_err());
+        contract.begin_verification().expect("verify");
+        contract.fulfill().expect("fulfill");
+        assert!(contract.state.is_terminal() && contract.propose().is_err());
+        let mut rejected = AgentContract::new("c2", "coder-1", "Rewrite all");
+        rejected.reject("scope too broad").expect("reject");
+        rejected.propose().expect("re-propose");
+        assert_eq!(rejected.state, ContractState::Proposed);
+        let scoped = AgentContract::new("c3", "coder-1", "Work")
+            .with_scope_paths(vec!["src/core".into(), "docs".into()])
+            .with_budget(AgentBudget::new(1_000, 0));
+        assert!(scoped.scope_allows("src/core") && scoped.scope_allows("src/core/agent_roster.rs"));
+        assert!(scoped.scope_allows("./src\\core\\mod.rs"));
+        assert!(
+            !scoped.scope_allows("src/core2/mod.rs")
+                && !scoped.scope_allows("src/core/../secret.rs")
+        );
+        assert!(!scoped.scope_allows("Cargo.toml"));
+        assert!(!AgentContract::new("c4", "coder-1", "None").scope_allows("src/core/mod.rs"));
+        let star = AgentContract::new("c5", "coder-1", "All").with_scope_paths(vec!["*".into()]);
+        assert!(star.scope_allows("anything/at/all.rs") && !star.scope_allows("../escape.rs"));
+        assert_eq!(scoped.check_breach(500, &["src/core/mod.rs".into()]), None);
+        let breach = scoped
+            .check_breach(2_000, &["src/main.rs".into()])
+            .expect("breach");
+        assert!(breach.contains("budget burn") && breach.contains("scope creep"));
+        assert!(scoped.summary_lines()[0].contains("Contract c3"));
+    }
+    #[test]
+    fn adversarial_parser_and_merge_gate() {
+        let review = AdversarialReview::parse_findings(
+            "TARGET: parser refactor\nREVIEWER: adversary-1\nSome prose the model added.\n\
+             CRITICAL: unchecked index — panics on empty input (src/parse.rs:42)\n\
+             - [HIGH] missing test - no coverage for the error path\n\
+             2. WARNING: slow path (src/parse.rs)\nHighlight: not a finding\nVERDICT: broken\n",
+        );
+        assert_eq!(
+            (review.target_summary.as_str(), review.reviewer_id.as_str()),
+            ("parser refactor", "adversary-1")
+        );
+        assert_eq!(review.findings.len(), 3);
+        assert_eq!(review.findings[0].severity, Severity::Critical);
+        assert_eq!(
+            (
+                review.findings[0].title.as_str(),
+                review.findings[0].detail.as_str()
+            ),
+            ("unchecked index", "panics on empty input")
+        );
+        assert_eq!(review.findings[0].file.as_deref(), Some("src/parse.rs"));
+        assert_eq!(review.findings[0].line, Some(42));
+        assert_eq!(review.findings[1].severity, Severity::High);
+        assert_eq!(
+            (review.findings[2].severity, review.findings[2].line),
+            (Severity::Medium, None)
+        );
+        assert_eq!(
+            (review.verdict, review.blocking_count()),
+            (Some(Verdict::Broken), 2)
+        );
+        let clean = AdversarialReview::parse_findings(
+            "LOW: naming — could be clearer\nVERDICT: survived with fixes\n",
+        );
+        assert!(clean.merge_gate_passed(true, true));
+        assert!(!clean.merge_gate_passed(false, true) && !clean.merge_gate_passed(true, false));
+        let blocked = AdversarialReview::parse_findings(
+            "HIGH: race — two writers, one buffer\nVERDICT: survived\n",
+        );
+        assert!(!blocked.merge_gate_passed(true, true));
+        let silent = AdversarialReview::parse_findings("looks fine to me");
+        assert_eq!(silent.verdict, None);
+        assert!(!silent.merge_gate_passed(true, true));
+    }
+    #[test]
+    fn persistence_round_trip_and_corruption() {
+        let mut roster = sample_roster();
+        roster
+            .set_status(
+                "tester-1",
+                AgentStatus::Blocked("waiting on\tbuild\n42".into()),
+            )
+            .expect("status");
+        if let Some(coder) = roster.get_mut("coder-1") {
+            coder.permissions = vec!["edit:src".into(), "run:tests".into()];
+        }
+        let mut contract = AgentContract::new("c1", "coder-1", "Fix \\ parser")
+            .with_plan_steps(vec!["read code".into(), "patch\tit".into()])
+            .with_scope_paths(vec!["src/core".into()])
+            .with_budget(AgentBudget::new(10_000, 500))
+            .with_verification_criteria(vec!["build green".into()]);
+        contract.approve().expect("approve");
+        contract.begin_execution().expect("execute");
+        let snapshot = RosterSnapshot::new(roster, vec![contract]);
+        let text = snapshot.to_text();
+        assert_eq!(
+            RosterSnapshot::from_text(&text).expect("round-trip"),
+            snapshot
+        );
+        assert_eq!(snapshot.contracts_for("coder-1").len(), 1);
+        assert_eq!(
+            Roster::from_text(&snapshot.roster.to_text()).expect("roster"),
+            snapshot.roster
+        );
+        assert!(Roster::from_text(&text).is_err()); // never silently drop contracts
+        assert!(matches!(
+            RosterSnapshot::from_text(""),
+            Err(RosterError::Parse { line: 1, .. })
+        ));
+        for corrupt in [
+            "term-ed-agent-roster v1\nnode\tonly\nend\n",
+            "term-ed-agent-roster v1\nbogus\tx\nend\n",
+            "term-ed-agent-roster v1\nperm\tghost\tedit\nend\n",
+            "term-ed-agent-roster v1\nnode\ta\\q\tA\troot\t\t\tidle\t\t0\t0\t0\t0\nend\n",
+        ] {
+            assert!(
+                matches!(
+                    RosterSnapshot::from_text(corrupt),
+                    Err(RosterError::Parse { line: 2, .. })
+                ),
+                "{corrupt:?}"
+            );
+        }
+        assert!(matches!(
+            RosterSnapshot::from_text("term-ed-agent-roster v1\n"),
+            Err(RosterError::Parse { .. })
+        ));
+    }
+}

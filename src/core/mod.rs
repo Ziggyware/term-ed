@@ -47,3 +47,8 @@ pub mod remote;
 pub mod transform;
 // UE-327: blocking IO off the UI thread.
 pub mod jobs;
+// UE round 18: AI spine, A2A roster/contracts, MCP hub, agent trace.
+pub mod agent_roster;
+pub mod agent_trace;
+pub mod ai_spine;
+pub mod mcp_hub;

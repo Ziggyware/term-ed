@@ -70,6 +70,10 @@ enum Pending {
         word: String,
     },
     Rename,
+    /// UE-349: prepareRename in flight; placeholder prefills prompt.
+    PrepareRename {
+        word: String,
+    },
     CodeActions,
     Format {
         path: PathBuf,
@@ -1022,6 +1026,31 @@ impl App {
         true
     }
 
+    /// UE-349: ask the server to prepare a rename; the placeholder
+    /// (when the server returns one) prefills the already-open prompt,
+    /// and a null result reports the symbol as not renameable.
+    pub(crate) fn lsp_prepare_rename(&mut self, word: &str) {
+        let Some((client, path, _)) = self.lsp_client_for_active() else {
+            return;
+        };
+        if !client.supports_prepare_rename() {
+            return;
+        }
+        self.lsp_did_open(&path);
+        self.lsp_flush_change(&path, true);
+        let Some(params) = self.lsp_position_params(&path, &client) else {
+            return;
+        };
+        let tag = self.lsp.next_tag("prepare-rename");
+        self.lsp.pending.insert(
+            tag.clone(),
+            Pending::PrepareRename {
+                word: word.to_string(),
+            },
+        );
+        client.request_async(&tag, "textDocument/prepareRename", params);
+    }
+
     pub(crate) fn lsp_code_actions(&mut self) {
         let Some((client, path, _)) = self.lsp_client_for_active() else {
             self.toast("No language server for code actions", ToastKind::Info);
@@ -1487,6 +1516,25 @@ impl App {
                 }
                 Err(e) => self.toast(format!("Rename failed: {e}"), ToastKind::Error),
             },
+            Pending::PrepareRename { word } => {
+                match result
+                    .ok()
+                    .and_then(|v| crate::lsp::parse_prepare_rename(&v))
+                {
+                    Some(prepared) => {
+                        if let Some(placeholder) = prepared.placeholder
+                            && !placeholder.is_empty()
+                            && let Some(edit) = self.management.edit.as_mut()
+                        {
+                            edit.value = placeholder;
+                        }
+                    }
+                    None => self.toast(
+                        format!("`{word}` is not renameable here (prepareRename)"),
+                        ToastKind::Error,
+                    ),
+                }
+            }
             Pending::CodeActions => {
                 let Ok(value) = result else { return };
                 // A resolved single action or command result.

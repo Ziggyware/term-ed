@@ -1161,6 +1161,13 @@ pub fn log(root: &Path, n: usize) -> Result<Vec<String>, String> {
 /// Returns an empty string when there is nothing to diff. Untracked files
 /// never appear in a diff, staged or not — surfaces pair this with the
 /// untracked count from [`ScmStatus`] for the full picture.
+/// UE-352: full unified diff text (staged + unstaged when `staged`
+/// is false via HEAD), capped by the caller. Empty when clean.
+pub fn diff_text(root: &Path) -> Result<String, String> {
+    let text = git_stdout(root, &["diff", "HEAD"])?;
+    Ok(text)
+}
+
 pub fn diff_stat(root: &Path, staged: bool) -> Result<String, String> {
     let mut args: Vec<&str> = vec!["diff", "--stat"];
     if staged {

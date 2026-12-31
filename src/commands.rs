@@ -444,6 +444,24 @@ command_table! {
     CollabSync, "collab.sync", "Collaboration: Sync Presence and Threads", "";
     HttpDiff, "api.http-diff", "API: Diff Last Two Responses", "";
     TaskWatchToggle, "tasks.watch", "Tasks: Toggle Watch Mode", "";
+    // UE round 18: AI spine, A2A roster/contracts, MCP hub, desktop panels.
+    AiSemanticDiff, "ai.semantic-diff", "AI: Semantic Diff Review of Working Tree", "";
+    AiSelfHealingBuild, "ai.self-healing-build", "AI: Self-Healing Build Diagnosis", "";
+    AiIntentArchaeology, "ai.intent-archaeology", "AI: Intent Archaeology for Symbol", "";
+    AiCounterfactual, "ai.counterfactual", "AI: Counterfactual Blast-Radius Simulation", "";
+    AgentRoster, "agent.roster", "Agents: Roster and Delegation Graph", "";
+    AgentContracts, "agent.contracts", "Agents: Contracts and Breach Check", "";
+    AgentAdversarialReview, "agent.adversarial-review", "Agents: Adversarial Review of Diff", "";
+    AgentTrace, "agent.trace", "Agents: Observability Trace and Routing", "";
+    McpHubPanel, "mcp.hub", "MCP: Servers, Tools and Health", "";
+    McpPrompts, "mcp.prompts", "MCP: Server Prompts as Commands", "";
+    McpResources, "mcp.resources", "MCP: Resources and @-Mentions", "";
+    McpSampling, "mcp.sampling", "MCP: Sampling Budget and Approval Policy", "";
+    RemoteSaveBack, "remote.save-back", "Remote: Upload Current File to SSH Host", "";
+    ExtensionThemeApply, "extensions.theme-apply", "Extensions: Apply Contributed Theme Colors", "";
+    TaskOutputPanel, "tasks.output", "Tasks: Output Channel", "";
+    DataGridPanel, "data.grid", "Data: Table Grid Panel", "";
+    DebugPanel, "debug.panel", "Debug: Session, Breakpoints and Watch Panel", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

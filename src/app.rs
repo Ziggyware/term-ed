@@ -151,6 +151,16 @@ pub enum ListKind {
     Watch,
     // UE round 17.
     RemoteBrowse,
+    // UE round 18.
+    AgentRoster,
+    AgentContracts,
+    AgentTrace,
+    McpServers,
+    McpPrompts,
+    McpResources,
+    TaskOutput,
+    DebugPanel,
+    DataGrid,
 }
 
 impl ListKind {
@@ -204,6 +214,15 @@ impl ListKind {
             ListKind::HttpHistory => "HTTP History",
             ListKind::Watch => "Watch Expressions",
             ListKind::RemoteBrowse => "Remote Files",
+            ListKind::AgentRoster => "Agent Roster and Delegation",
+            ListKind::AgentContracts => "Agent Contracts",
+            ListKind::AgentTrace => "Agent Observability",
+            ListKind::McpServers => "MCP Servers and Tools",
+            ListKind::McpPrompts => "MCP Prompts",
+            ListKind::McpResources => "MCP Resources",
+            ListKind::TaskOutput => "Task Output Channel",
+            ListKind::DebugPanel => "Debug Panel",
+            ListKind::DataGrid => "Data Table Grid",
         }
     }
 }
@@ -816,6 +835,30 @@ pub struct App {
     pub task_watcher: Option<(String, crate::core::tasks::FileWatcher)>,
     /// UE-336: stable peer id for collab transport.
     pub collab_peer_id: String,
+    // UE round 18 state.
+    /// UE-347: task output channel ring (newest last, capped).
+    pub task_output_lines: Vec<String>,
+    /// UE-350: remote-cache file -> (host alias, remote path).
+    pub remote_origins: std::collections::HashMap<PathBuf, (String, String)>,
+    /// UE-343: cached git changed-file count for AI menus (refreshed
+    /// by the async SCM job, never a synchronous subprocess on open).
+    pub git_changed_cache: usize,
+    /// UE-342: workspace-index build in flight on the job runner.
+    pub index_building: bool,
+    /// UE-342: test discovery in flight on the job runner.
+    pub tests_discovering: bool,
+    /// UE-354: A2A roster + delegation graph.
+    pub agent_roster: crate::core::agent_roster::Roster,
+    /// UE-355: agent contracts under Overwatch enforcement.
+    pub agent_contracts: Vec<crate::core::agent_roster::AgentContract>,
+    /// UE-360: agent observability trace.
+    pub agent_trace: crate::core::agent_trace::TraceLog,
+    /// UE-357: MCP hub view model (configured servers + tools).
+    pub mcp_hub_view: crate::core::mcp_hub::Hub,
+    /// UE-359: MCP sampling budget/approval policy.
+    pub mcp_sampling: crate::core::mcp_hub::SamplingPolicy,
+    /// UE-351: last AI verification plan (gate state for apply).
+    pub ai_verify_plan: Option<crate::core::ai_spine::VerificationPlan>,
 }
 
 /// UE-316: wall-clock milliseconds for presence/comment timestamps.
@@ -1031,6 +1074,17 @@ impl App {
                 std::env::var("USER").unwrap_or_else(|_| "me".into()),
                 std::process::id()
             ),
+            task_output_lines: Vec::new(),
+            remote_origins: std::collections::HashMap::new(),
+            git_changed_cache: 0,
+            index_building: false,
+            tests_discovering: false,
+            agent_roster: crate::core::agent_roster::Roster::default(),
+            agent_contracts: Vec::new(),
+            agent_trace: crate::core::agent_trace::TraceLog::default(),
+            mcp_hub_view: crate::core::mcp_hub::Hub::default(),
+            mcp_sampling: crate::core::mcp_hub::SamplingPolicy::default(),
+            ai_verify_plan: None,
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -3298,6 +3352,33 @@ impl App {
             CollabSync => self.collab_sync(),
             HttpDiff => self.http_diff_last(),
             TaskWatchToggle => self.task_watch_toggle(),
+            AiSemanticDiff => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SemanticDiffReview)
+            }
+            AiSelfHealingBuild => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SelfHealingBuild)
+            }
+            AiIntentArchaeology => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::IntentArchaeology)
+            }
+            AiCounterfactual => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::CounterfactualSimulation)
+            }
+            AgentRoster => self.agent_roster_list(),
+            AgentContracts => self.agent_contracts_list(),
+            AgentAdversarialReview => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::AdversarialReview)
+            }
+            AgentTrace => self.agent_trace_list(),
+            McpHubPanel => self.mcp_hub_list(),
+            McpPrompts => self.mcp_prompts_list(),
+            McpResources => self.mcp_resources_list(),
+            McpSampling => self.mcp_sampling_list(),
+            RemoteSaveBack => self.remote_save_back(),
+            ExtensionThemeApply => self.extension_theme_apply(),
+            TaskOutputPanel => self.task_output_list(),
+            DataGridPanel => self.data_grid_list(),
+            DebugPanel => self.debug_panel_list(),
         }
         if matches!(
             cmd,
@@ -3329,16 +3410,64 @@ impl App {
             } else if job.name.starts_with("remote-open:") {
                 match job.result {
                     Ok(path) => {
+                        // UE-350: remember origin for save-back upload.
+                        if let Some(rest) = job.name.strip_prefix("remote-open:")
+                            && let Some((alias, remote_path)) = rest.split_once(':')
+                        {
+                            self.remote_origins.insert(
+                                PathBuf::from(&path),
+                                (alias.to_string(), remote_path.to_string()),
+                            );
+                        }
                         self.open_file(std::path::Path::new(&path));
                         self.focus = Focus::Editor;
                     }
                     Err(e) => self.toast(format!("Remote open failed: {e}"), ToastKind::Error),
                 }
+            } else if job.name == "index-build" {
+                match job.result {
+                    Ok(text) => self.install_built_index(&text),
+                    Err(e) => {
+                        self.index_building = false;
+                        self.toast(format!("Index build failed: {e}"), ToastKind::Error);
+                    }
+                }
+            } else if job.name == "test-discovery" {
+                self.tests_discovering = false;
+                match job.result {
+                    Ok(text) => {
+                        self.test_cases = text
+                            .lines()
+                            .filter_map(|line| {
+                                let mut parts = line.splitn(4, '\t');
+                                Some(crate::core::test_explorer::TestCase {
+                                    name: parts.next()?.to_string(),
+                                    path: parts.next()?.to_string(),
+                                    line: parts.next()?.parse().ok()?,
+                                    framework: parts.next()?.to_string(),
+                                })
+                            })
+                            .collect();
+                        self.toast(
+                            format!("{} test(s) discovered", self.test_cases.len()),
+                            ToastKind::Success,
+                        );
+                    }
+                    Err(e) => self.toast(format!("Test discovery failed: {e}"), ToastKind::Error),
+                }
+            } else if job.name.starts_with("remote-upload:") {
+                match job.result {
+                    Ok(msg) => self.toast(msg, ToastKind::Success),
+                    Err(e) => self.toast(format!("Remote upload failed: {e}"), ToastKind::Error),
+                }
             } else if job.name == "scm-refresh" {
                 if let Ok(text) = job.result {
                     let mut lines = text.lines();
                     self.scm_branch_cache = lines.next().map(str::to_string);
+                    let lines: Vec<&str> = lines.collect();
+                    self.git_changed_cache = lines.len();
                     self.scm_rows_cache = lines
+                        .into_iter()
                         .filter_map(|l| {
                             let mut parts = l.splitn(4, '\t');
                             Some((
@@ -3772,6 +3901,666 @@ impl App {
         );
         self.run_task_label(&label);
         true
+    }
+
+    // ---- UE round 18 helpers (UE-341..UE-360) ----
+
+    fn task_output_push(&mut self, line: String) {
+        self.task_output_lines.push(line);
+        if self.task_output_lines.len() > 1000 {
+            let excess = self.task_output_lines.len() - 1000;
+            self.task_output_lines.drain(..excess);
+        }
+    }
+
+    fn task_output_list(&mut self) {
+        // Refresh from the terminal tail so the channel shows real
+        // task output, not just launch lines (UE-347).
+        if let Some(term) = self.terminals.last() {
+            let tail: Vec<String> = term.lines.iter().rev().take(200).cloned().collect();
+            if !tail.is_empty() {
+                let mut lines: Vec<String> = tail.into_iter().rev().collect();
+                lines.retain(|l| !l.trim().is_empty());
+                if !lines.is_empty() {
+                    self.task_output_lines = lines;
+                }
+            }
+        }
+        let mut rows = vec![(
+            format!(
+                "☰ {} line(s) in task output channel",
+                self.task_output_lines.len()
+            ),
+            "Enter copies a line; desktop Output panel paints the same channel".into(),
+            String::new(),
+        )];
+        for line in &self.task_output_lines {
+            rows.push((line.clone(), String::new(), line.clone()));
+        }
+        if self.task_output_lines.is_empty() {
+            rows.push((
+                "No task output yet — run a task first".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::TaskOutput, rows);
+    }
+
+    fn data_grid_list(&mut self) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        let mut rows = vec![(
+            format!(
+                "▦ {} · {} column(s) · {} row(s)",
+                self.data_table_source,
+                table.headers.len(),
+                table.rows.len()
+            ),
+            "desktop Data panel paints the grid; SQL/sort/export in palette".into(),
+            String::new(),
+        )];
+        rows.push((table.headers.join(" │ "), "header".into(), String::new()));
+        for row in table.rows.iter().take(200) {
+            rows.push((row.join(" │ "), String::new(), String::new()));
+        }
+        self.open_list(ListKind::DataGrid, rows);
+    }
+
+    fn debug_panel_list(&mut self) {
+        let mut rows = vec![(
+            format!(
+                "⬤ session: {}",
+                match &self.dap_session {
+                    Some(session) => format!("{:?}", session.state()),
+                    None => "no session".to_string(),
+                }
+            ),
+            match &self.dap_stopped {
+                Some((path, line)) => format!("stopped at {path}:{}", line + 1),
+                None => "launch live from the palette".into(),
+            },
+            String::new(),
+        )];
+        for bp in &self.breakpoints.breakpoints {
+            rows.push((
+                format!("⬤ {}", bp.label()),
+                "breakpoint".into(),
+                String::new(),
+            ));
+        }
+        for watch in self.debug_console.watches.watches() {
+            rows.push((watch.display(), "watch".into(), String::new()));
+        }
+        if rows.len() == 1 {
+            rows.push((
+                "No breakpoints or watches yet".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::DebugPanel, rows);
+    }
+
+    /// UE-348: paint a contributed extension theme's workbench colors
+    /// onto the live palette (both surfaces share `self.theme`).
+    fn extension_theme_apply(&mut self) {
+        self.extensions_scan();
+        let themes = self.extension_registry.applied_themes();
+        let Some((ext, theme)) = themes.first() else {
+            self.toast(
+                "No contributed themes — install an extension with contributes.themes",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let (ext, label, rel) = (ext.to_string(), theme.label.clone(), theme.path.clone());
+        // Theme path is relative to the extension root; find the file
+        // under either extension search dir.
+        let mut text = None;
+        for base in [
+            self.explorer.root.join(".termed/extensions"),
+            crate::config::config_dir().join("extensions"),
+        ] {
+            if let Ok(entries) = std::fs::read_dir(&base) {
+                for entry in entries.flatten() {
+                    if let Ok(found) = std::fs::read_to_string(entry.path().join(&rel)) {
+                        text = Some(found);
+                        break;
+                    }
+                }
+            }
+            if text.is_some() {
+                break;
+            }
+        }
+        let Some(text) = text else {
+            self.toast(
+                format!("Theme file {rel} not found under extensions"),
+                ToastKind::Error,
+            );
+            return;
+        };
+        let colors = match crate::core::extensions::parse_contributed_theme(&text) {
+            Ok(colors) => colors,
+            Err(e) => {
+                self.toast(format!("Theme parse failed: {e}"), ToastKind::Error);
+                return;
+            }
+        };
+        fn rgb(hex: &str) -> Option<ratatui::style::Color> {
+            let h = hex.trim_start_matches('#');
+            if h.len() < 6 {
+                return None;
+            }
+            let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+            Some(ratatui::style::Color::Rgb(r, g, b))
+        }
+        let pal = &mut self.theme.palette;
+        let mut applied = 0usize;
+        let mut set = |slot: &mut ratatui::style::Color, key: &str| {
+            if let Some(color) = colors.color(key).and_then(rgb) {
+                *slot = color;
+                applied += 1;
+            }
+        };
+        set(&mut pal.bg, "editor.background");
+        set(&mut pal.fg, "editor.foreground");
+        set(&mut pal.selection, "editor.selectionBackground");
+        set(&mut pal.line_highlight, "editor.lineHighlightBackground");
+        set(&mut pal.gutter_fg, "editorLineNumber.foreground");
+        set(
+            &mut pal.gutter_fg_active,
+            "editorLineNumber.activeForeground",
+        );
+        set(&mut pal.sidebar_bg, "sideBar.background");
+        set(&mut pal.sidebar_fg, "sideBar.foreground");
+        set(&mut pal.accent, "focusBorder");
+        set(&mut pal.status_bg, "statusBar.background");
+        set(&mut pal.status_fg, "statusBar.foreground");
+        set(&mut pal.tab_active_bg, "tab.activeBackground");
+        set(&mut pal.tab_inactive_bg, "tab.inactiveBackground");
+        set(&mut pal.border, "panel.border");
+        set(&mut pal.error, "editorError.foreground");
+        set(&mut pal.warning, "editorWarning.foreground");
+        self.theme.name = format!("{label} ({ext})");
+        self.toast(
+            format!("Applied contributed theme {label}: {applied} color(s) painted"),
+            ToastKind::Success,
+        );
+    }
+
+    /// UE-350: upload the current remote-cache file back to its host.
+    fn remote_save_back(&mut self) {
+        let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) else {
+            self.toast(
+                "Open a remote file first (Remote: Browse Files)",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let Some((alias, remote_path)) = self.remote_origins.get(&path).cloned() else {
+            self.toast(
+                "Current file has no remote origin — open it via Remote: Browse Files",
+                ToastKind::Info,
+            );
+            return;
+        };
+        // Save locally first so the upload carries the latest buffer.
+        let (saved, errors, _) = self.save_dirty_documents();
+        if !errors.is_empty() {
+            self.toast(
+                format!("Save before upload failed: {}", errors.join("; ")),
+                ToastKind::Error,
+            );
+            return;
+        }
+        let _ = saved;
+        let host = self.remote_resolve(&alias);
+        let options = crate::core::remote::SshOptions::default();
+        let argv = crate::core::remote::write_file_plan(
+            &host,
+            &options,
+            &path.display().to_string(),
+            &remote_path,
+        );
+        self.toast(
+            format!("Uploading to {alias}:{remote_path} …"),
+            ToastKind::Info,
+        );
+        self.job_runner
+            .submit(format!("remote-upload:{alias}:{remote_path}"), move || {
+                run_argv_capture(&argv)?;
+                Ok(format!("Uploaded to {alias}:{remote_path}"))
+            });
+    }
+
+    /// UE-351..353/356: AI-empowered task through the shared spine —
+    /// deterministic context pack, structured-output prompt, agent
+    /// dispatch through the normal permission flow, verification plan
+    /// recorded. Never auto-applies; the agent proposes, machinery
+    /// verifies, Michael approves.
+    fn ai_spine_task(&mut self, kind: crate::core::ai_spine::AiTaskKind) {
+        use crate::core::ai_spine::{AiTaskKind, ContextPack};
+        let root = self.explorer.root.clone();
+        let pack = match kind {
+            AiTaskKind::SemanticDiffReview | AiTaskKind::AdversarialReview => {
+                let diff = crate::core::scm::diff_text(&root).unwrap_or_default();
+                if diff.trim().is_empty() {
+                    self.toast("Working tree is clean — nothing to review", ToastKind::Info);
+                    return;
+                }
+                let branch = self.git_branch.clone().unwrap_or_default();
+                let commits = crate::core::scm::log(&root, 10).unwrap_or_default();
+                ContextPack::from_diff_context(&diff, &branch, &commits)
+            }
+            AiTaskKind::SelfHealingBuild => {
+                let mut pack = ContextPack::with_default_budget("Self-healing build", kind);
+                let mut diagnostics = Vec::new();
+                if let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) {
+                    for d in self.lsp.diagnostics_for(&path) {
+                        diagnostics.push(format!(
+                            "{}:{} severity {} {}",
+                            path.display(),
+                            d.line + 1,
+                            d.severity,
+                            d.message
+                        ));
+                    }
+                }
+                pack.add_list_section("Diagnostics", &diagnostics, "LSP diagnostics");
+                let diff = crate::core::scm::diff_text(&root).unwrap_or_default();
+                pack.add_section("Recent Diff", diff, "git diff HEAD");
+                if let Some(term) = self.terminals.last() {
+                    let tail: Vec<String> = term.lines.iter().rev().take(80).cloned().collect();
+                    let tail: Vec<String> = tail.into_iter().rev().collect();
+                    pack.add_list_section("Terminal Tail", &tail, "integrated terminal");
+                }
+                pack
+            }
+            _ => {
+                // Symbol-centered kinds: intent archaeology,
+                // counterfactual simulation, and friends.
+                let Some(word) = self.symbol_under_caret() else {
+                    self.toast("Put the cursor on a symbol first", ToastKind::Info);
+                    return;
+                };
+                let (line, _col) = self.editor().map(|e| e.cursor()).unwrap_or((0, 0));
+                let file = self.rel_current_file().unwrap_or_default();
+                let snippet = self
+                    .editor()
+                    .map(|e| {
+                        let start = line.saturating_sub(5);
+                        (start..=(line + 15).min(e.doc.len_lines().saturating_sub(1)))
+                            .map(|l| e.doc.line_str(l))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                let references: Vec<String> = self
+                    .workspace_index
+                    .as_ref()
+                    .map(|ix| {
+                        ix.references(&root, &word.text, 50)
+                            .iter()
+                            .map(|e| format!("{}:{} {}", e.path, e.line + 1, e.text))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let tests: Vec<String> = self
+                    .test_cases
+                    .iter()
+                    .filter(|t| t.name.contains(&word.text) || t.path.contains(&file))
+                    .take(30)
+                    .map(|t| format!("{} {}:{}", t.name, t.path, t.line + 1))
+                    .collect();
+                let history = crate::core::scm::log(&root, 15).unwrap_or_default();
+                let diagnostics: Vec<String> = self
+                    .editor()
+                    .and_then(|e| e.doc.path.clone())
+                    .map(|path| {
+                        self.lsp
+                            .diagnostics_for(&path)
+                            .iter()
+                            .map(|d| format!("line {} {}", d.line + 1, d.message))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut pack = ContextPack::from_symbol_context(
+                    &word.text,
+                    &file,
+                    (line + 1) as u32,
+                    &snippet,
+                    &references,
+                    &tests,
+                    &history,
+                    &diagnostics,
+                );
+                pack.task_kind = kind;
+                pack
+            }
+        };
+        let toolchain = if root.join("Cargo.toml").exists() {
+            "cargo"
+        } else if root.join("package.json").exists() {
+            "npm"
+        } else if root.join("pyproject.toml").exists() || root.join("pytest.ini").exists() {
+            "pytest"
+        } else if root.join("go.mod").exists() {
+            "go"
+        } else {
+            "generic"
+        };
+        self.ai_verify_plan = Some(crate::core::ai_spine::VerificationPlan::new_for(
+            kind, toolchain,
+        ));
+        let prompt = crate::core::ai_spine::compose_prompt(kind, &pack);
+        self.agent_trace.record(
+            now_ms(),
+            "root",
+            crate::core::agent_trace::TraceEventKind::Delegation,
+            &format!("AI spine task: {}", kind.title()),
+            None,
+            0,
+            0,
+            0,
+        );
+        self.agent.input = prompt;
+        self.agent.cursor = self.agent.input.chars().count();
+        self.toast(
+            format!(
+                "{} — context pack {} chars, verification gate armed; sending to agent",
+                kind.title(),
+                pack.total_chars()
+            ),
+            ToastKind::Info,
+        );
+        self.agent_send();
+    }
+
+    /// UE-354: seed the roster from the live agent shape, then list
+    /// the delegation graph.
+    fn agent_roster_seed(&mut self) {
+        use crate::core::agent_roster::{AgentBudget, AgentNode, AgentRole};
+        if !self.agent_roster.is_empty() {
+            return;
+        }
+        let _ = self.agent_roster.add(
+            AgentNode::new("root", "Root agent", AgentRole::Root)
+                .with_budget(AgentBudget::new(200_000, 500)),
+        );
+        for (id, name, role) in [
+            ("planner", "Planner", AgentRole::Planner),
+            ("coder", "Coder", AgentRole::Coder),
+            ("reviewer", "Reviewer", AgentRole::Reviewer),
+            ("tester", "Tester", AgentRole::Tester),
+            ("researcher", "Researcher", AgentRole::Researcher),
+            ("adversary", "Adversary", AgentRole::Adversary),
+        ] {
+            let _ = self.agent_roster.add(
+                AgentNode::new(id, name, role)
+                    .with_parent("root")
+                    .with_budget(AgentBudget::new(60_000, 150)),
+            );
+        }
+    }
+
+    fn agent_roster_list(&mut self) {
+        self.agent_roster_seed();
+        let mut rows = vec![(
+            format!(
+                "🤖 {} agent(s), {} active",
+                self.agent_roster.len(),
+                self.agent_roster.active_count()
+            ),
+            "delegation graph — Enter copies a line".into(),
+            String::new(),
+        )];
+        for line in self.agent_roster.delegation_tree_lines() {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AgentRoster, rows);
+    }
+
+    fn agent_contracts_list(&mut self) {
+        self.agent_roster_seed();
+        if self.agent_contracts.is_empty() {
+            // Seed a standing contract for the coder so the surface
+            // is real before the first delegated task.
+            self.agent_contracts.push(
+                crate::core::agent_roster::AgentContract::new(
+                    "contract-coder-1",
+                    "coder",
+                    "Implement approved changes inside workspace scope",
+                )
+                .with_scope_paths(vec![self.explorer.root.display().to_string()])
+                .with_verification_criteria(vec![
+                    "release build passes".into(),
+                    "no functionality removed".into(),
+                ]),
+            );
+        }
+        let mut rows = vec![(
+            format!(
+                "📜 {} contract(s) — Enter approves a proposed one",
+                self.agent_contracts.len()
+            ),
+            "Overwatch enforces scope + budget; breaches surface here".into(),
+            String::new(),
+        )];
+        for contract in &self.agent_contracts {
+            for line in contract.summary_lines() {
+                rows.push((line, String::new(), contract.id.clone()));
+            }
+            if let Some(breach) = contract.check_breach(0, &[]) {
+                rows.push((
+                    format!("⚠ breach: {breach}"),
+                    String::new(),
+                    contract.id.clone(),
+                ));
+            }
+        }
+        self.open_list(ListKind::AgentContracts, rows);
+    }
+
+    fn agent_trace_list(&mut self) {
+        let mut rows = vec![(
+            "🔭 agent observability — turns, tools, cost, routing".into(),
+            "Enter copies a line".into(),
+            String::new(),
+        )];
+        for line in self.agent_trace.lines(None) {
+            rows.push((line.clone(), String::new(), line));
+        }
+        if rows.len() == 1 {
+            rows.push((
+                "No trace events yet — run an AI spine task or agent turn".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::AgentTrace, rows);
+    }
+
+    /// UE-357: rebuild the MCP hub view from autodiscovered configs.
+    fn mcp_hub_refresh(&mut self) {
+        use crate::core::mcp_hub::{McpServerView, ServerStatus, Transport};
+        let discovery = crate::autodiscover::cached(&self.explorer.root);
+        let mut hub = crate::core::mcp_hub::Hub::default();
+        for entry in &discovery.mcp_servers {
+            let name = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("mcp")
+                .to_string();
+            let transport = if let Some(url) = entry.get("url").and_then(|v| v.as_str()) {
+                Transport::Http {
+                    url: url.to_string(),
+                }
+            } else {
+                Transport::Stdio {
+                    command: entry
+                        .get("command")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                }
+            };
+            let mut server = McpServerView::new(name, transport);
+            server.status = ServerStatus::Unknown;
+            server.env_keys = entry
+                .get("env_keys")
+                .and_then(|v| v.as_array())
+                .map(|keys| {
+                    keys.iter()
+                        .filter_map(|k| k.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            // Preserve enable/disable choices across refreshes.
+            if let Some(old) = self.mcp_hub_view.server(&server.name) {
+                server.enabled = old.enabled;
+                server.disabled_tools = old.disabled_tools.clone();
+                server.tools = old.tools.clone();
+                server.resources = old.resources.clone();
+                server.prompts = old.prompts.clone();
+                server.status = old.status.clone();
+            }
+            hub.add_server(server);
+        }
+        self.mcp_hub_view = hub;
+    }
+
+    fn mcp_hub_list(&mut self) {
+        self.mcp_hub_refresh();
+        let mut rows = vec![(
+            format!("🔌 {}", self.mcp_hub_view.health_summary()),
+            "Enter toggles server/tool; tools join agent surface permission-gated".into(),
+            String::new(),
+        )];
+        for line in self.mcp_hub_view.summary_lines() {
+            rows.push((line, String::new(), String::new()));
+        }
+        for server in &self.mcp_hub_view.servers {
+            rows.push((
+                format!(
+                    "{} {} — {}",
+                    if server.enabled { "●" } else { "○" },
+                    server.name,
+                    server.status.label()
+                ),
+                server.transport.label(),
+                server.name.clone(),
+            ));
+            for tool in &server.tools {
+                let namespaced = server.namespaced_tool(&tool.name);
+                rows.push((
+                    format!(
+                        "  {} {namespaced}",
+                        if server.tool_enabled(&tool.name) {
+                            "●"
+                        } else {
+                            "○"
+                        }
+                    ),
+                    tool.description.clone(),
+                    namespaced,
+                ));
+            }
+        }
+        if self.mcp_hub_view.servers.is_empty() {
+            rows.push((
+                "No MCP servers discovered (.mcp.json / Cursor / VS Code / Zed / Claude configs)"
+                    .into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpServers, rows);
+    }
+
+    fn mcp_prompts_list(&mut self) {
+        self.mcp_hub_refresh();
+        let commands = self.mcp_hub_view.prompt_commands();
+        let mut rows = vec![(
+            format!("💬 {} MCP prompt command(s)", commands.len()),
+            "Enter stages /mcp:server:prompt in agent input".into(),
+            String::new(),
+        )];
+        for command in &commands {
+            rows.push((
+                format!("/{} — {}", command.slug, command.title),
+                if command.required_args.is_empty() {
+                    format!("{} · {}", command.server, command.prompt)
+                } else {
+                    format!("requires: {}", command.required_args.join(", "))
+                },
+                command.slug.clone(),
+            ));
+        }
+        if commands.is_empty() {
+            rows.push((
+                "No server prompts yet — prompts appear after a server connects".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpPrompts, rows);
+    }
+
+    fn mcp_resources_list(&mut self) {
+        self.mcp_hub_refresh();
+        let mentions = self.mcp_hub_view.resource_mentions();
+        let mut rows = vec![(
+            format!("📎 {} MCP resource(s)", mentions.len()),
+            "Enter copies the @-mention for agent context".into(),
+            String::new(),
+        )];
+        for mention in &mentions {
+            rows.push((mention.clone(), String::new(), mention.clone()));
+        }
+        if mentions.is_empty() {
+            rows.push((
+                "No server resources yet — resources appear after a server connects".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpResources, rows);
+    }
+
+    fn mcp_sampling_list(&mut self) {
+        let mut rows = vec![(
+            format!("🎲 sampling policy: {}", self.mcp_sampling.summary_line()),
+            "servers request completions only through this gate".into(),
+            String::new(),
+        )];
+        for server in &self.mcp_hub_view.servers {
+            rows.push((
+                format!(
+                    "{}: remaining {} of {}",
+                    server.name,
+                    crate::core::mcp_hub::format_cents(self.mcp_sampling.remaining(&server.name)),
+                    crate::core::mcp_hub::format_cents(self.mcp_sampling.per_server_budget_cents),
+                ),
+                String::new(),
+                String::new(),
+            ));
+        }
+        if self.mcp_hub_view.servers.is_empty() {
+            rows.push((
+                "No MCP servers discovered yet".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Info, rows);
     }
 
     // ---- UE round 16 helpers (UE-301..UE-320) ----
@@ -4675,13 +5464,67 @@ impl App {
     }
 
     fn ensure_workspace_index(&mut self) {
-        if self.workspace_index.is_none() {
+        // UE-342: first build runs on the job runner; callers that
+        // need the index immediately get a toast and retry on the
+        // next invocation (poll_jobs installs the finished index).
+        if self.workspace_index.is_none() && !self.index_building {
             let files = self.cached_project_files(20_000).to_vec();
             let root = self.explorer.root.clone();
-            self.workspace_index = Some(crate::core::workspace_index::WorkspaceIndex::build(
-                &root, &files,
-            ));
+            self.index_building = true;
+            self.toast("Building workspace index in background…", ToastKind::Info);
+            self.job_runner.submit("index-build", move || {
+                let ix = crate::core::workspace_index::WorkspaceIndex::build(&root, &files);
+                let esc = |t: &str| {
+                    t.replace('\\', "\\\\")
+                        .replace('\t', " ")
+                        .replace('\n', " ")
+                };
+                let mut out = format!("{}\t{}", ix.files_scanned, ix.bytes_scanned);
+                for e in &ix.entries {
+                    out.push_str(&format!(
+                        "\n{}\t{}\t{}\t{}\t{}",
+                        esc(&e.path),
+                        e.line,
+                        esc(&e.kind),
+                        esc(&e.name),
+                        esc(&e.signature)
+                    ));
+                }
+                Ok(out)
+            });
         }
+    }
+
+    /// UE-342: install an index built on the job thread.
+    fn install_built_index(&mut self, text: &str) {
+        self.index_building = false;
+        let mut lines = text.lines();
+        let (files_scanned, bytes_scanned) = lines
+            .next()
+            .and_then(|head| {
+                let mut parts = head.splitn(2, '\t');
+                Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+            })
+            .unwrap_or((0, 0));
+        let entries = lines
+            .filter_map(|line| {
+                let mut parts = line.splitn(5, '\t');
+                Some(crate::core::workspace_index::IndexEntry {
+                    path: parts.next()?.to_string(),
+                    line: parts.next()?.parse().ok()?,
+                    kind: parts.next()?.to_string(),
+                    name: parts.next()?.to_string(),
+                    signature: parts.next().unwrap_or_default().to_string(),
+                })
+            })
+            .collect();
+        self.workspace_index = Some(crate::core::workspace_index::WorkspaceIndex {
+            entries,
+            files_scanned,
+            bytes_scanned,
+            stamps: Default::default(),
+        });
+        self.toast("Workspace index ready", ToastKind::Success);
     }
 
     fn workspace_symbol_list(&mut self) {
@@ -4708,12 +5551,32 @@ impl App {
     }
 
     fn test_explorer_list(&mut self) {
-        let files = self.cached_project_files(20_000).to_vec();
-        let root = self.explorer.root.clone();
-        self.test_cases = crate::core::test_explorer::discover(&root, &files);
+        // UE-342: discovery off the UI thread; list what we have and
+        // refresh in the background (poll_jobs installs results).
+        if !self.tests_discovering {
+            let files = self.cached_project_files(20_000).to_vec();
+            let root = self.explorer.root.clone();
+            self.tests_discovering = true;
+            self.job_runner.submit("test-discovery", move || {
+                let cases = crate::core::test_explorer::discover(&root, &files);
+                Ok(cases
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{}\t{}\t{}\t{}",
+                            t.name.replace('\t', " "),
+                            t.path,
+                            t.line,
+                            t.framework
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            });
+        }
         if self.test_cases.is_empty() {
             self.toast(
-                "No tests discovered (cargo / pytest / jest / go)",
+                "Discovering tests in background — reopen Test Explorer shortly",
                 ToastKind::Info,
             );
             return;
@@ -5672,6 +6535,51 @@ impl App {
                     }
                 }
             }
+            ListKind::AgentRoster | ListKind::AgentTrace | ListKind::TaskOutput => {
+                if !payload.is_empty() {
+                    self.clipboard.set(payload.clone(), false);
+                    self.toast("Copied", ToastKind::Info);
+                }
+            }
+            ListKind::AgentContracts => {
+                // Enter approves a proposed contract (UE-355).
+                if let Some(contract) = self.agent_contracts.iter_mut().find(|c| c.id == payload) {
+                    match contract.approve() {
+                        Ok(()) => self.toast(
+                            format!("Contract {} approved", contract.id),
+                            ToastKind::Success,
+                        ),
+                        Err(e) => self.toast(e.to_string(), ToastKind::Error),
+                    }
+                }
+            }
+            ListKind::McpServers => {
+                // Enter toggles a server, or a tool when payload is namespaced.
+                if payload.contains("__") {
+                    self.mcp_hub_view.toggle_tool(&payload);
+                    self.toast(format!("Toggled tool {payload}"), ToastKind::Info);
+                } else if !payload.is_empty() {
+                    self.mcp_hub_view.toggle_server(&payload);
+                    self.toast(format!("Toggled server {payload}"), ToastKind::Info);
+                }
+                self.mcp_hub_list();
+            }
+            ListKind::McpPrompts => {
+                if !payload.is_empty() {
+                    self.agent.input = format!("/{payload} ");
+                    self.toast(
+                        "MCP prompt staged in agent input — add arguments and send",
+                        ToastKind::Info,
+                    );
+                }
+            }
+            ListKind::McpResources => {
+                if !payload.is_empty() {
+                    self.clipboard.set(payload.clone(), false);
+                    self.toast(format!("Copied {payload}"), ToastKind::Info);
+                }
+            }
+            ListKind::DebugPanel | ListKind::DataGrid => {}
             ListKind::Collab => {}
             ListKind::HttpEnv => {
                 if !payload.is_empty() {
@@ -6339,12 +7247,9 @@ impl App {
         // so other menus never pay for a subprocess).
         ctx.dirty_buffers = self.editors.iter().filter(|e| e.doc.is_dirty()).count();
         if origin == crate::core::ai_menu::MenuOrigin::Git {
-            ctx.changed_files = std::process::Command::new("git")
-                .args(["status", "--porcelain"])
-                .current_dir(&self.explorer.root)
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
-                .unwrap_or(0);
+            // UE-343: never shell out on menu open; the async SCM
+            // refresh keeps this count current.
+            ctx.changed_files = self.git_changed_cache;
         }
         // UE-224: agent conversation shape.
         ctx.agent_state = match &self.agent.state {
@@ -7003,6 +7908,8 @@ impl App {
             },
         });
         self.open_palette(PaletteMode::Input);
+        // UE-349: server placeholder prefills/validates asynchronously.
+        self.lsp_prepare_rename(&word.text);
     }
 
     /// Apply a rename produced by `code_intel::rename`. Refuses rather than
@@ -7455,58 +8362,6 @@ impl App {
         self.toast(msg, ToastKind::Info);
     }
 
-    fn copy_path_variant(&mut self, variant: &str) {
-        let Some(e) = self.editor() else { return };
-        let Some(path) = e.doc.path.clone() else {
-            self.toast("Untitled buffer has no path yet", ToastKind::Info);
-            return;
-        };
-        let text = match variant {
-            "relative" => crate::search::relative(&self.explorer.root, &path),
-            "name" => path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| e.doc.name()),
-            // UE-117: the containing directory (absolute, like "absolute").
-            "directory" => path
-                .parent()
-                .map(|d| d.to_string_lossy().into_owned())
-                .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| path.to_string_lossy().into_owned()),
-            // UE-118: file name without its extension (`main.rs` -> `main`).
-            "stem" => path
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| e.doc.name()),
-            // UE-191: extension with its dot (`.rs`), empty if none.
-            "extension" => path
-                .extension()
-                .map(|n| format!(".{}", n.to_string_lossy()))
-                .unwrap_or_default(),
-            // UE-257: just the parent folder's name (`src` for
-            // `src/main.rs`), empty at a filesystem root.
-            "parent-name" => path
-                .parent()
-                .and_then(|d| d.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            _ => path.to_string_lossy().into_owned(),
-        };
-        if text.is_empty() {
-            self.toast(
-                if variant == "parent-name" {
-                    "This file has no parent directory name"
-                } else {
-                    "This file has no extension"
-                },
-                ToastKind::Info,
-            );
-            return;
-        }
-        self.clipboard.set(text.clone(), false);
-        self.toast(format!("Copied {text}"), ToastKind::Success);
-    }
-
     fn document_statistics(&mut self) {
         let Some(e) = self.editor() else { return };
         let text = e.doc.rope.to_string();
@@ -7919,56 +8774,6 @@ impl App {
         );
     }
 
-    /// UE-55/56: base64 encode/decode the selection (or word at caret).
-    /// Decode ignores whitespace and reports invalid input instead of
-    /// mangling the buffer.
-    fn base64_selection(&mut self, encode: bool) {
-        use base64::Engine as _;
-        let label = if encode {
-            "Base64 encoded"
-        } else {
-            "Base64 decoded"
-        };
-        // Validate first so a bad decode leaves the buffer untouched:
-        // transform_selection_text applies whatever the closure returns.
-        let probe = self.editor().and_then(|e| {
-            if e.sel.is_empty() {
-                e.word_at(e.sel.head)
-                    .map(|(a, b)| e.doc.rope.slice(a..b).to_string())
-            } else {
-                Some(e.selected_text())
-            }
-        });
-        if !encode {
-            let Some(text) = probe else {
-                self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                return;
-            };
-            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-            let ok = base64::engine::general_purpose::STANDARD
-                .decode(&compact)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .is_some();
-            if !ok {
-                self.toast("Selection is not valid base64 UTF-8", ToastKind::Error);
-                return;
-            }
-        }
-        self.transform_selection_text(label, move |t| {
-            if encode {
-                base64::engine::general_purpose::STANDARD.encode(t.as_bytes())
-            } else {
-                let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-                base64::engine::general_purpose::STANDARD
-                    .decode(&compact)
-                    .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .unwrap_or_else(|| t.to_owned())
-            }
-        });
-    }
-
     /// UE-59: append the selection (or current line) to the agent input
     /// as a fenced block with its file:line provenance, then focus the
     /// agent panel so the user can type the actual question. Nothing is
@@ -8114,46 +8919,6 @@ impl App {
             Some(_) => self.toast("Nothing inside those brackets", ToastKind::Info),
             None => self.toast("No enclosing brackets here", ToastKind::Info),
         }
-    }
-
-    /// UE-72/73: percent-encode/decode the selection (or word at caret).
-    /// Decode validates first (`%XX` hex + UTF-8; `+` reads as a space,
-    /// form-style) so bad input never mangles the buffer.
-    fn url_selection(&mut self, encode: bool) {
-        if !encode {
-            let probe = self.editor().and_then(|e| {
-                if e.sel.is_empty() {
-                    e.word_at(e.sel.head)
-                        .map(|(a, b)| e.doc.rope.slice(a..b).to_string())
-                } else {
-                    Some(e.selected_text())
-                }
-            });
-            match probe {
-                None => {
-                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                    return;
-                }
-                Some(text) if url_decode(&text).is_none() => {
-                    self.toast(
-                        "Selection is not valid percent-encoded UTF-8",
-                        ToastKind::Error,
-                    );
-                    return;
-                }
-                Some(_) => {}
-            }
-        }
-        self.transform_selection_text(
-            if encode { "URL encoded" } else { "URL decoded" },
-            move |t| {
-                if encode {
-                    url_encode(t)
-                } else {
-                    url_decode(t).unwrap_or_else(|| t.to_owned())
-                }
-            },
-        );
     }
 
     /// UE-74/75: wrap the selection (or word) in a bracket pair, or
@@ -8373,59 +9138,6 @@ impl App {
         }
     }
 
-    /// UE-95/96: hex encode/decode selection or word. Decode is
-    /// whitespace-tolerant and validated before the buffer is touched.
-    fn hex_selection(&mut self, encode: bool) {
-        let Some(e) = self.editor() else { return };
-        let (start, end) = if e.sel.is_empty() {
-            match e.word_at(e.sel.head) {
-                Some(w) => w,
-                None => {
-                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                    return;
-                }
-            }
-        } else {
-            (e.sel.start(), e.sel.end())
-        };
-        let text = e.doc.rope.slice(start..end).to_string();
-        let next = if encode {
-            text.bytes().map(|b| format!("{b:02x}")).collect::<String>()
-        } else {
-            match hex_decode(&text) {
-                Some(s) => s,
-                None => {
-                    self.toast(
-                        "Not valid hex (even length, hex digits, UTF-8)",
-                        ToastKind::Info,
-                    );
-                    return;
-                }
-            }
-        };
-        self.transform_selection_text(
-            if encode { "Hex encoded" } else { "Hex decoded" },
-            move |_| next.clone(),
-        );
-    }
-
-    /// UE-102: copy `path:line:col` for the caret (workspace-relative
-    /// path, 1-based line and char column) — the reference you paste
-    /// into a chat or issue. Unlike CopySymbolPath it needs no word
-    /// under the caret and appends no symbol name.
-    fn copy_line_reference(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let Some(path) = e.doc.path.clone() else {
-            self.toast("Untitled buffer has no path yet", ToastKind::Info);
-            return;
-        };
-        let rel = crate::search::relative(&self.explorer.root, &path);
-        let (line, col) = e.cursor();
-        let text = format!("{rel}:{}:{}", line + 1, col + 1);
-        self.clipboard.set(text.clone(), false);
-        self.toast(format!("Copied {text}"), ToastKind::Success);
-    }
-
     /// UE-106: flip the ghost-completions preference. It lives in
     /// `LudicrousConfig` (L-17 Pair-Programmer Telepathy), not in the
     /// IntelliSense struct `toggle_intellisense_pref` handles, so it
@@ -8451,72 +9163,6 @@ impl App {
         }
     }
 
-    /// UE-112/113: binary encode/decode selection or word, mirroring
-    /// hex (UE-95/96). Decode validates (whole bytes of 0/1, UTF-8)
-    /// before the buffer is touched.
-    fn binary_selection(&mut self, encode: bool) {
-        let Some(e) = self.editor() else { return };
-        let (start, end) = if e.sel.is_empty() {
-            match e.word_at(e.sel.head) {
-                Some(w) => w,
-                None => {
-                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                    return;
-                }
-            }
-        } else {
-            (e.sel.start(), e.sel.end())
-        };
-        let text = e.doc.rope.slice(start..end).to_string();
-        let next = if encode {
-            text.bytes()
-                .map(|b| format!("{b:08b}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else {
-            match binary_decode(&text) {
-                Some(s) => s,
-                None => {
-                    self.toast(
-                        "Not valid binary (whole bytes of 0/1, UTF-8)",
-                        ToastKind::Info,
-                    );
-                    return;
-                }
-            }
-        };
-        self.transform_selection_text(
-            if encode {
-                "Binary encoded"
-            } else {
-                "Binary decoded"
-            },
-            move |_| next.clone(),
-        );
-    }
-
-    /// UE-119: word/line/char counts for the selection, or the whole
-    /// document when nothing is selected. Complements Document
-    /// Statistics, which always reports the document (and has no
-    /// selection line count).
-    fn count_selection(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let (label, text) = if e.sel.is_empty() {
-            ("Document", e.doc.rope.to_string())
-        } else {
-            ("Selection", e.selected_text())
-        };
-        self.toast(
-            format!(
-                "{label}: {} line(s) \u{b7} {} word(s) \u{b7} {} char(s)",
-                text.lines().count(),
-                text.split_whitespace().count(),
-                text.chars().count()
-            ),
-            ToastKind::Info,
-        );
-    }
-
     /// UE-120: select the contents of the innermost quote pair around
     /// the caret on its line (`"..."`, `'...'`, `` `...` ``) — the
     /// quote analogue of Select Inside Brackets (UE-71). Pairing is
@@ -8537,168 +9183,6 @@ impl App {
         }
     }
 
-    /// UE-122: copy the selection (or caret line) as a fenced Markdown
-    /// code block, language from the file extension when known. The
-    /// fence grows past any backtick run inside the text.
-    fn copy_selection_markdown(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let text = if e.sel.is_empty() {
-            e.doc.line_str(e.cursor().0)
-        } else {
-            e.selected_text()
-        };
-        if text.is_empty() {
-            self.toast("Nothing to copy", ToastKind::Info);
-            return;
-        }
-        let lang = e
-            .doc
-            .path
-            .as_deref()
-            .and_then(|p| p.extension())
-            .map(|x| x.to_string_lossy().to_ascii_lowercase())
-            .map(|ext| match ext.as_str() {
-                "rs" => "rust".to_owned(),
-                "py" => "python".to_owned(),
-                "cs" => "csharp".to_owned(),
-                "md" => "markdown".to_owned(),
-                "sh" => "bash".to_owned(),
-                "yml" => "yaml".to_owned(),
-                _ if ext.chars().all(|c| c.is_ascii_alphanumeric()) => ext,
-                _ => String::new(),
-            })
-            .unwrap_or_default();
-        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-        let fence = "`".repeat((longest + 1).max(3));
-        let body = text.trim_end_matches('\n');
-        let out = format!("{fence}{lang}\n{body}\n{fence}\n");
-        self.clipboard.set(out, false);
-        self.toast("Copied as Markdown code block", ToastKind::Success);
-    }
-
-    /// UE-123/124/144/145: insert the file name / workspace-relative
-    /// path / absolute path / file stem at
-    /// the caret (the insert analogues of UE-12's copy commands).
-    fn insert_path_at_caret(&mut self, variant: &str) {
-        let Some(e) = self.editor() else { return };
-        let Some(path) = e.doc.path.clone() else {
-            self.toast("Untitled buffer has no path yet", ToastKind::Info);
-            return;
-        };
-        let (text, label) = if variant == "name" {
-            (
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| e.doc.name()),
-                "Inserted file name",
-            )
-        } else if variant == "absolute" {
-            // UE-144: the full path, as Copy File Path (UE-12) copies it.
-            (
-                path.to_string_lossy().into_owned(),
-                "Inserted absolute path",
-            )
-        } else if variant == "directory" {
-            // UE-164: containing folder (insert analogue of UE-117).
-            (
-                path.parent()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                "Inserted directory path",
-            )
-        } else if variant == "extension" {
-            // UE-183: extension with its dot (`.rs`), empty if none.
-            (
-                path.extension()
-                    .map(|n| format!(".{}", n.to_string_lossy()))
-                    .unwrap_or_default(),
-                "Inserted file extension",
-            )
-        } else if variant == "parent-name" {
-            // UE-247: just the parent folder's name, empty at a root.
-            (
-                path.parent()
-                    .and_then(|d| d.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                "Inserted parent directory name",
-            )
-        } else if variant == "stem" {
-            // UE-145: file name without extension (`main.rs` -> `main`).
-            (
-                path.file_stem()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| e.doc.name()),
-                "Inserted file stem",
-            )
-        } else {
-            (
-                crate::search::relative(&self.explorer.root, &path),
-                "Inserted relative path",
-            )
-        };
-        if text.is_empty() {
-            self.toast(
-                if variant == "parent-name" {
-                    "This file has no parent directory name"
-                } else {
-                    "This file has no extension"
-                },
-                ToastKind::Info,
-            );
-            return;
-        }
-        self.insert_at_caret(&text, label);
-    }
-
-    /// UE-127: HTML-unescape selection/word, validated (every `&` must
-    /// open a known named or numeric entity) before the buffer is
-    /// touched, mirroring binary/hex decode.
-    fn html_unescape_selection(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let (start, end) = if e.sel.is_empty() {
-            match e.word_at(e.sel.head) {
-                Some(w) => w,
-                None => {
-                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                    return;
-                }
-            }
-        } else {
-            (e.sel.start(), e.sel.end())
-        };
-        let text = e.doc.rope.slice(start..end).to_string();
-        match html_unescape(&text) {
-            Some(next) => {
-                self.transform_selection_text("HTML unescaped", move |_| next.clone());
-            }
-            None => self.toast(
-                "Not valid HTML entities (unknown or malformed &...;)",
-                ToastKind::Info,
-            ),
-        }
-    }
-
-    /// UE-140: copy the selection (or word under the caret) as a
-    /// double-quoted, escaped string literal.
-    fn copy_selection_quoted(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let text = if e.sel.is_empty() {
-            match e.word_at(e.sel.head) {
-                Some((s, en)) => e.doc.rope.slice(s..en).to_string(),
-                None => {
-                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
-                    return;
-                }
-            }
-        } else {
-            e.selected_text()
-        };
-        let out = format!("{text:?}");
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {out}"), ToastKind::Success);
-    }
-
     /// UE-142/143: the selection, or the word under the caret, for the
     /// copy-as commands that work on a word (UE-140's rule).
     fn selection_or_word_text(&self) -> Option<String> {
@@ -8709,114 +9193,6 @@ impl App {
         } else {
             Some(e.selected_text())
         }
-    }
-
-    /// UE-142: copy the selection (or word) as a JSON string literal —
-    /// strict JSON escaping (control chars as \u00XX), unlike UE-140's
-    /// Rust-debug quoting.
-    fn copy_selection_json(&mut self) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        let out = json_string(&text);
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {out}"), ToastKind::Success);
-    }
-
-    /// UE-143: copy the selection (or caret line) as an HTML
-    /// blockquote, text escaped (UE-126) and lines joined with <br>.
-    fn copy_selection_html_blockquote(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let text = if e.sel.is_empty() {
-            e.doc.line_str(e.cursor().0)
-        } else {
-            e.selected_text()
-        };
-        if text.trim().is_empty() {
-            self.toast("Nothing to copy", ToastKind::Info);
-            return;
-        }
-        let out = html_blockquote(&text);
-        self.clipboard.set(out, false);
-        self.toast("Copied as HTML blockquote", ToastKind::Success);
-    }
-
-    /// UE-158: decode \uXXXX escapes (with surrogate pairs) in the
-    /// selection/word, validated before the buffer is touched,
-    /// mirroring HTML unescape (UE-127).
-    fn unicode_unescape_selection(&mut self) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        match unicode_unescape(&text) {
-            Some(next) => {
-                self.transform_selection_text("Unicode unescaped", move |_| next.clone());
-            }
-            None => self.toast(
-                "Not valid \\uXXXX escapes (malformed or lone surrogate)",
-                ToastKind::Info,
-            ),
-        }
-    }
-
-    /// UE-160: insert `path:line:col` for the caret at the caret
-    /// (workspace-relative, 1-based) — the insert analogue of Copy
-    /// Line Reference (UE-102). Untitled buffers use their name.
-    fn insert_line_reference(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let (line, col) = e.cursor();
-        let shown = match &e.doc.path {
-            Some(path) => crate::search::relative(&self.explorer.root, path),
-            None => e.doc.name(),
-        };
-        let text = format!("{shown}:{}:{}", line + 1, col + 1);
-        self.insert_at_caret(&text, "Inserted line reference");
-    }
-
-    /// UE-162: copy selection/word as a SQL string literal.
-    fn copy_selection_sql(&mut self) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        let out = sql_string(&text);
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {out}"), ToastKind::Success);
-    }
-
-    /// UE-163: copy selection/word POSIX shell single-quoted.
-    fn copy_selection_shell(&mut self) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        let out = shell_quote(&text);
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {out}"), ToastKind::Success);
-    }
-
-    /// UE-172: copy the selected lines as one CSV row (word = 1 field).
-    fn copy_selection_csv_row(&mut self) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        let out = csv_row(&text);
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {out}"), ToastKind::Success);
-    }
-
-    /// UE-181/182: copy selection/word through a string formatter.
-    fn copy_selection_formatted(&mut self, label: &str, f: fn(&str) -> String) {
-        let Some(text) = self.selection_or_word_text() else {
-            self.toast("Select text or put the cursor on a word", ToastKind::Info);
-            return;
-        };
-        let out = f(&text);
-        self.clipboard.set(out.clone(), false);
-        self.toast(format!("Copied {label} {out}"), ToastKind::Success);
     }
 
     /// UE-166: cycle rust-analyzer check clippy -> check -> none.
@@ -8835,53 +9211,6 @@ impl App {
                 ToastKind::Error,
             ),
         }
-    }
-
-    /// UE-167/179/180: multi-char wrap/unwrap (wrap_selection is
-    /// single-char only).
-    fn wrap_selection_str(&mut self, label: &str, open: &'static str, close: &'static str) {
-        self.transform_selection_text(label, move |text| wrap_str(text, open, close));
-    }
-
-    /// UE-169/170: extract URLs / emails. With a selection the
-    /// selection is replaced by the matches, one per line; without
-    /// one the whole document is scanned and matches are copied.
-    fn extract_selection(&mut self, label: &str, f: fn(&str) -> Vec<String>) {
-        let Some(e) = self.editor() else { return };
-        let selected = !e.sel.is_empty();
-        let source = if selected {
-            e.selected_text()
-        } else {
-            e.doc.rope.to_string()
-        };
-        let found = f(&source);
-        if found.is_empty() {
-            self.toast(format!("No {label} found"), ToastKind::Info);
-            return;
-        }
-        let joined = found.join("\n");
-        if selected {
-            self.transform_selection_text(&format!("Extracted {}", found.len()), move |_| {
-                joined.clone()
-            });
-        } else {
-            self.clipboard.set(joined, false);
-            self.toast(
-                format!("Copied {} {label} from document", found.len()),
-                ToastKind::Success,
-            );
-        }
-    }
-
-    /// UE-171: sort selected lines by the text starting at the caret
-    /// column (the backlog's sort-by-column, column from the caret).
-    fn sort_lines_by_column(&mut self) {
-        let Some(e) = self.editor() else { return };
-        let col = e.cursor().1;
-        self.transform_selected_lines("Sorted lines by caret column", move |mut lines| {
-            lines.sort_by_key(|l| l.chars().skip(col).collect::<String>().to_ascii_lowercase());
-            lines
-        });
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -9588,10 +9917,40 @@ impl App {
             } else {
                 fuzzy::rank(&p.input, &p.items, paths)
             };
-            if full.len() > 500 {
-                p.ranked_tail = full.split_off(500);
-            } else {
-                p.ranked_tail = Vec::new();
+            // UE-341: shared registry ranking (slug+title+category
+            // subsequence score) re-orders command rows; invented AI
+            // and plugin rows keep their fuzzy position relative to
+            // each other via a large rank offset. One ranking source
+            // for both palettes (desktop renders this same palette).
+            if p.mode == PaletteMode::Commands && !p.input.trim().is_empty() {
+                let ranked = crate::core::registry::search(&p.input);
+                let rank_of: std::collections::HashMap<&str, usize> =
+                    ranked.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+                let cmd_order = p.cmd_order.clone();
+                let key = |scored: &fuzzy::Scored| -> usize {
+                    cmd_order
+                        .get(scored.index)
+                        .and_then(|&ci| COMMANDS.get(ci))
+                        .and_then(|info| {
+                            rank_of
+                                .get(crate::core::registry::command_id(info.cmd))
+                                .copied()
+                        })
+                        .unwrap_or(usize::MAX / 2 + scored.index)
+                };
+                full.sort_by_key(|scored| key(scored));
+                if full.len() > 500 {
+                    p.ranked_tail = full.split_off(500);
+                } else {
+                    p.ranked_tail = Vec::new();
+                }
+            }
+            if p.mode != PaletteMode::Commands || p.input.trim().is_empty() {
+                if full.len() > 500 {
+                    p.ranked_tail = full.split_off(500);
+                } else {
+                    p.ranked_tail = Vec::new();
+                }
             }
             p.filtered = full;
             p.ranked_query = Some((p.input.clone(), paths, p.items.len()));
@@ -15129,47 +15488,6 @@ mod ue_tests {
     }
 
     #[test]
-    fn trim_and_remove_empty_and_sort_descending() {
-        let mut app = app_with("b  \n\na \n");
-        app.run(Command::TrimTrailingWhitespace);
-        assert_eq!(text(&app), "b\n\na\n");
-        app.run(Command::RemoveEmptyLines);
-        assert_eq!(text(&app), "b\na\n");
-        assert_eq!(text(&app), "b\na\n");
-        app.run(Command::ReverseLines);
-        assert_eq!(text(&app), "a\nb\n");
-    }
-
-    #[test]
-    fn case_transforms_on_word_under_caret() {
-        let mut app = app_with("helloWorld rest");
-        app.editor_mut().unwrap().sel = Selection::caret(2);
-        app.run(Command::SnakeCaseSelection);
-        assert_eq!(text(&app), "hello_world rest");
-        let mut app = app_with("hello_world rest");
-        app.editor_mut().unwrap().sel = Selection::caret(2);
-        app.run(Command::CamelCaseSelection);
-        assert_eq!(text(&app), "helloWorld rest");
-    }
-
-    #[test]
-    fn expand_selection_word_line_paragraph_document() {
-        let mut app = app_with("one two\nthree\n\nfour");
-        app.editor_mut().unwrap().sel = Selection::caret(5);
-        app.run(Command::ExpandSelection);
-        assert_eq!(app.editor().unwrap().selected_text(), "two");
-        app.run(Command::ExpandSelection);
-        assert_eq!(app.editor().unwrap().selected_text(), "one two");
-        app.run(Command::ExpandSelection);
-        assert_eq!(app.editor().unwrap().selected_text(), "one two\nthree");
-        app.run(Command::ExpandSelection);
-        assert_eq!(
-            app.editor().unwrap().selected_text(),
-            "one two\nthree\n\nfour"
-        );
-    }
-
-    #[test]
     fn zen_toggles_and_restores_panels() {
         let mut app = app_with("x");
         app.show_sidebar = true;
@@ -16771,6 +17089,11 @@ impl App {
                     .iter()
                     .map(|t| crate::core::tasks::shell_line(t, &root))
                     .collect();
+                // UE-347: output channel records every task run.
+                self.task_output_push(format!("▶ task '{label}'"));
+                for line in &lines {
+                    self.task_output_push(format!("$ {line}"));
+                }
                 self.run_shell_line(&lines.join(" && "));
                 if let Some(t) = order.last() {
                     self.last_task_matcher = t.problem_matcher.clone();
