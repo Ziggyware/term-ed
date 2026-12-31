@@ -1076,10 +1076,6 @@ pub struct Reference {
     pub is_definition: bool,
 }
 
-fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// Every whole-word occurrence of `name` in `text` as (line, char col).
 pub fn word_occurrences(text: &str, name: &str) -> Vec<(usize, usize)> {
     if name.is_empty() {

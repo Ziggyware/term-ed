@@ -224,12 +224,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
             let mut active_rect = editor;
             for (group, r) in &rects {
                 let pane = Rect::new(r.x, r.y, r.w, r.h);
-                app.split_pane_rects.push((*group, crate::core::splits::Rect {
-                    x: pane.x,
-                    y: pane.y,
-                    w: pane.width,
-                    h: pane.height,
-                }));
+                app.split_pane_rects.push((*group, pane));
                 if *group == app.split_layout.active_group {
                     active_rect = pane;
                 } else {

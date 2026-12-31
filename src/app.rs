@@ -3275,7 +3275,7 @@ impl App {
                         "Rename Across Workspace",
                         "New name; a preview list opens before anything is written",
                         &word.text,
-                        crate::management::EditTarget::WorkspaceRename { old: word.text },
+                        crate::management::EditTarget::WorkspaceRename { old: word.text.clone() },
                     );
                 } else {
                     self.toast("Put the cursor on a name first", ToastKind::Info);
@@ -15516,12 +15516,12 @@ impl App {
             }
             return;
         }
-        if let Some(ix) = &mut self.workspace_index {
+        let refreshed = self.workspace_index.as_mut().map(|ix| {
             let report = ix.refresh_incremental(&root, &files);
-            self.toast(
-                format!("{} — {}", report.summary(), ix.summary()),
-                ToastKind::Success,
-            );
+            format!("{} — {}", report.summary(), ix.summary())
+        });
+        if let Some(message) = refreshed {
+            self.toast(message, ToastKind::Success);
         }
     }
 
@@ -16437,7 +16437,7 @@ impl App {
         let hit = self
             .split_pane_rects
             .iter()
-            .find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            .find(|(_, r)| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
             .map(|(g, _)| *g);
         let Some(group) = hit else { return false };
         if group == self.split_layout.active_group {
