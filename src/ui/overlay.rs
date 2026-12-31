@@ -93,7 +93,8 @@ pub fn render_palette(
     let p = app.palette.as_mut()?;
     let managed = matches!(
         p.mode,
-        PaletteMode::ContextMenu
+        PaletteMode::AiMenu
+            | PaletteMode::ContextMenu
             | PaletteMode::Locations
             | PaletteMode::Inspect
             | PaletteMode::Review
@@ -184,6 +185,7 @@ pub fn render_palette(
         PaletteMode::Keybindings => "Keyboard Shortcuts · Enter runs the command",
         PaletteMode::Bookmarks => "Bookmarks · Enter jumps",
         PaletteMode::OpenEditors => "Open Editors · Enter switches",
+        PaletteMode::AiMenu => "Invented AI Actions · Enter runs via agent",
     };
     panel(buf, r, pal.accent, pal.popup_bg, Some(title));
 
@@ -199,6 +201,7 @@ pub fn render_palette(
         PaletteMode::SaveAs => ("⤓", "path/relative/to/project"),
         PaletteMode::Input => ("›", "Enter a value; empty restores the default"),
         PaletteMode::ContextMenu => ("»", "Filter actions · Enter to run · Esc to close"),
+        PaletteMode::AiMenu => ("✦", "Filter invented actions · Enter to run · Esc to close"),
         PaletteMode::Locations => ("≡", "Filter references · Enter to jump"),
         PaletteMode::Inspect => ("?", "Enter to close"),
         PaletteMode::Backends => ("⚙", "Enter to change · Esc to close"),

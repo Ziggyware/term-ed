@@ -375,6 +375,9 @@ pub const ALL_COMMANDS: &[Command] = &[
     Command::InsertUnixTimestamp,
     Command::LowercaseLines,
     Command::UppercaseLines,
+    Command::OpenAiMenu,
+    Command::ToggleAiMenus,
+    Command::CycleAiMenuCap,
 ];
 
 /// Stable slug id for a command. Exhaustive on purpose: a new variant
@@ -706,6 +709,9 @@ pub fn command_id(cmd: Command) -> &'static str {
         Command::InsertUnixTimestamp => "insert-unix-timestamp",
         Command::LowercaseLines => "lowercase-lines",
         Command::UppercaseLines => "uppercase-lines",
+        Command::OpenAiMenu => "open-ai-menu",
+        Command::ToggleAiMenus => "toggle-ai-menus",
+        Command::CycleAiMenuCap => "cycle-ai-menu-cap",
     }
 }
 
@@ -868,7 +874,8 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         }
         QuickOpen | CommandPalette | SelectTheme | SelectLanguage | GotoLine | Settings
         | AgentSettings | AgentModel | AgentPick | Problems | DocumentSymbols
-        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu => {
+        | WorkspaceSymbols | FindReferences | CodeActions | SaveAs | ContextMenu
+        | OpenAiMenu => {
             DesktopEffect::Palette
         }
         _ => DesktopEffect::Painted,

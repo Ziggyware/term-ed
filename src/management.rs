@@ -621,6 +621,8 @@ pub(crate) enum GlobalField {
     RestoreSession,
     AutosaveFocusLoss,
     MouseWheelLines,
+    AiMenus,
+    AiMenuCap,
     LudicrousEnabled,
     LudicrousDisabled,
     LudicrousRouting,
@@ -836,6 +838,16 @@ const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         "editor.mouse_wheel_lines",
     ),
     (
+        GlobalField::AiMenus,
+        "Invented AI menu entries",
+        "editor.ai_menus",
+    ),
+    (
+        GlobalField::AiMenuCap,
+        "Invented AI entries per menu",
+        "editor.ai_menu_cap",
+    ),
+    (
         GlobalField::LudicrousEnabled,
         "Ludicrous AI features (L-01..L-20)",
         "ludicrous.enabled",
@@ -990,6 +1002,8 @@ fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::RestoreSession => on(prefs.editor.restore_session).into(),
         GlobalField::AutosaveFocusLoss => on(prefs.editor.autosave_on_focus_loss).into(),
         GlobalField::MouseWheelLines => prefs.editor.mouse_wheel_lines.to_string(),
+        GlobalField::AiMenus => on(prefs.editor.ai_menus).into(),
+        GlobalField::AiMenuCap => prefs.editor.ai_menu_cap.to_string(),
         GlobalField::LudicrousEnabled => on(prefs.ludicrous.enabled).into(),
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled.join(", "),
         GlobalField::LudicrousRouting => prefs.ludicrous.routing.clone(),
@@ -1088,6 +1102,8 @@ fn global_hint(field: GlobalField) -> &'static str {
         }
         GlobalField::AutosaveFocusLoss => "Save dirty files when the terminal window loses focus",
         GlobalField::MouseWheelLines => "Lines scrolled per mouse-wheel notch, e.g. 3",
+        GlobalField::AiMenus => "Invent context-aware AI actions in the palette and context menus",
+        GlobalField::AiMenuCap => "Most invented AI entries shown per menu, 1 to 24",
         GlobalField::LudicrousEnabled => {
             "Master switch for the twenty ludicrous AI commands (docs/ludicrous-ai.md)"
         }
@@ -1198,6 +1214,11 @@ fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) ->
             prefs.editor.mouse_wheel_lines = input
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter wheel lines from 1 to 20"))?
+        }
+        GlobalField::AiMenuCap => {
+            prefs.editor.ai_menu_cap = input
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter an entry cap from 1 to 24"))?
         }
         GlobalField::IntelCargoTtl => {
             prefs.intellisense.cargo_index_ttl_hours = input
@@ -2229,6 +2250,7 @@ impl App {
                 | GlobalField::IntelCargoCompletion
                 | GlobalField::RestoreSession
                 | GlobalField::AutosaveFocusLoss
+                | GlobalField::AiMenus
                 | GlobalField::LudicrousEnabled
                 | GlobalField::LudicrousGhost
                 | GlobalField::LudicrousSovereigntyLog
@@ -2308,6 +2330,7 @@ impl App {
                 GlobalField::AutosaveFocusLoss => {
                     prefs.editor.autosave_on_focus_loss = !prefs.editor.autosave_on_focus_loss
                 }
+                GlobalField::AiMenus => prefs.editor.ai_menus = !prefs.editor.ai_menus,
                 GlobalField::LudicrousEnabled => prefs.ludicrous.enabled = !prefs.ludicrous.enabled,
                 GlobalField::LudicrousGhost => {
                     prefs.ludicrous.ghost_completions = !prefs.ludicrous.ghost_completions
@@ -3956,6 +3979,13 @@ fn global_kind(field: GlobalField) -> FieldKind {
         GlobalField::MouseWheelLines => FieldKind::Number {
             min: 1.0,
             max: 20.0,
+            step: 1.0,
+            float: false,
+        },
+        GlobalField::AiMenus => FieldKind::Bool,
+        GlobalField::AiMenuCap => FieldKind::Number {
+            min: 1.0,
+            max: 24.0,
             step: 1.0,
             float: false,
         },

@@ -1091,6 +1091,10 @@ pub struct EditorConfig {
     pub autosave_on_focus_loss: bool,
     /// Lines scrolled per mouse-wheel notch.
     pub mouse_wheel_lines: u16,
+    /// Invent context-aware AI entries in menus (UE-201..UE-220).
+    pub ai_menus: bool,
+    /// Most invented AI entries shown per menu (1-24).
+    pub ai_menu_cap: u16,
 }
 
 impl Default for EditorConfig {
@@ -1112,6 +1116,8 @@ impl Default for EditorConfig {
             restore_session: true,
             autosave_on_focus_loss: false,
             mouse_wheel_lines: 3,
+            ai_menus: true,
+            ai_menu_cap: 8,
         }
     }
 }
@@ -1435,6 +1441,9 @@ impl Preferences {
         }
         if !self.editor.theme.is_empty() && crate::theme::load(&self.editor.theme).is_none() {
             bail!("Unknown color theme");
+        }
+        if !(1..=24).contains(&self.editor.ai_menu_cap) {
+            bail!("Editor ai_menu_cap must be between 1 and 24");
         }
         if !(1..=20).contains(&self.editor.mouse_wheel_lines) {
             bail!("Editor mouse_wheel_lines must be between 1 and 20");

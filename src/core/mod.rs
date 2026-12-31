@@ -13,6 +13,7 @@
 //! both surfaces (palette at minimum) with only thin per-surface
 //! rendering left to write.
 
+pub mod ai_menu;
 pub mod input;
 pub mod registry;
 pub mod session;

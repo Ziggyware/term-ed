@@ -316,6 +316,7 @@ fn palette_title(mode: PaletteMode) -> &'static str {
         PaletteMode::Keybindings => "Keyboard Shortcuts",
         PaletteMode::Bookmarks => "Bookmarks",
         PaletteMode::OpenEditors => "Open Editors",
+        PaletteMode::AiMenu => "Invented AI Actions",
     }
 }
 
@@ -421,6 +422,7 @@ fn palette_placeholder(mode: PaletteMode) -> &'static str {
         PaletteMode::SaveAs => "path/relative/to/project",
         PaletteMode::Input => "Enter a value; empty restores the default",
         PaletteMode::ContextMenu => "Filter actions",
+        PaletteMode::AiMenu => "Filter invented AI actions",
         PaletteMode::Locations => "Filter references",
         PaletteMode::Inspect => "Enter to close",
         PaletteMode::Backends => "Enter to change",
@@ -442,6 +444,7 @@ fn palette_managed(mode: PaletteMode) -> bool {
             | PaletteMode::SkillActions
             | PaletteMode::PluginActions
             | PaletteMode::Plugins
+            | PaletteMode::AiMenu
             | PaletteMode::ContextMenu
             | PaletteMode::Locations
             | PaletteMode::Inspect

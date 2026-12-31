@@ -91,6 +91,8 @@ pub enum PaletteMode {
     Bookmarks,
     /// Open-editor list (UE-42); Enter switches to that tab.
     OpenEditors,
+    /// Invented AI actions only (UE-218); Enter runs one via the agent.
+    AiMenu,
 }
 
 #[derive(Default)]
@@ -117,6 +119,11 @@ pub struct Palette {
     /// Commands mode: item index -> COMMANDS index (frecency order),
     /// or COMMANDS.len() + plugin index. Empty = identity order.
     pub cmd_order: Vec<usize>,
+    /// Invented AI entries in this palette (UE-201..UE-220), invented at
+    /// open time from the editor context; `ai_rows` maps item index ->
+    /// index into this vec for rows that are invented entries.
+    pub ai_entries: Vec<crate::core::ai_menu::InventedEntry>,
+    pub ai_rows: Vec<Option<usize>>,
 }
 
 /// A sticky modifier for touch screens: soft keyboards cannot hold Ctrl,
@@ -2766,6 +2773,10 @@ impl App {
             UppercaseLines => self.transform_selected_lines("Uppercased lines", |lines| {
                 lines.into_iter().map(|l| l.to_uppercase()).collect()
             }),
+            // ---- UE round 11 (UE-201..UE-220): invented AI menus ----
+            OpenAiMenu => self.open_ai_menu(),
+            ToggleAiMenus => self.toggle_ai_menus(),
+            CycleAiMenuCap => self.cycle_ai_menu_cap(),
         }
         if matches!(
             cmd,
@@ -3272,23 +3283,289 @@ impl App {
                 &mut runnable,
             );
         }
+        // UE-205: invented AI section, generated from this exact context
+        // (symbol/selection/diagnostics/git) at menu-open time.
+        let ai_entries = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+        let mut ai_rows: Vec<Option<usize>> = vec![None; items.len()];
+        for (i, entry) in ai_entries.iter().enumerate() {
+            items.push(entry.title.clone());
+            hints.push(entry.hint());
+            ai_rows.push(Some(i));
+        }
         self.management.context_commands = runnable;
         self.palette = Some(Palette {
             mode: PaletteMode::ContextMenu,
-            items,
-            hints,
-            filtered: (0..self.management.context_commands.len())
+            filtered: (0..items.len())
                 .map(|index| crate::fuzzy::Scored {
                     index,
                     score: 0,
                     positions: Vec::new(),
                 })
                 .collect(),
+            items,
+            hints,
+            ai_entries,
+            ai_rows,
             ..Palette::default()
         });
         // Remember the subject so the palette title can name it.
         self.management.context_title = context;
         self.focus = Focus::Palette;
+    }
+
+    // ================================================= invented AI menus
+    // UE-201..UE-220: menu entries invented on the fly from the current
+    // context (core::ai_menu). Generation is local heuristics, so menus
+    // open instantly; selecting an entry runs its composed prompt through
+    // the existing agent and its permission flow — never auto-applies.
+
+    /// UE-219: never invent entries (or prompt excerpts) for secret-bearing
+    /// files: credentials, .env, keys, seed phrases.
+    fn ai_menu_path_is_secret(path: &Path) -> bool {
+        if crate::credentials::is_private_path(path) {
+            return true;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        name == ".env"
+            || name.starts_with(".env.")
+            || name.starts_with("id_rsa")
+            || name.starts_with("id_ed25519")
+            || name.contains("credential")
+            || name.contains("secret")
+            || name.contains("seed")
+            || name.ends_with(".pem")
+            || name.ends_with(".key")
+            || name.ends_with(".p12")
+            || name.ends_with(".pfx")
+    }
+
+    /// UE-202: snapshot the live editor context for the generator.
+    /// `None` when invented menus are disabled or the file is secret.
+    fn ai_menu_context(
+        &self,
+        origin: crate::core::ai_menu::MenuOrigin,
+    ) -> Option<crate::core::ai_menu::MenuContext> {
+        use crate::core::ai_menu::{DiagSummary, MenuContext};
+        if !self.preferences.editor.ai_menus {
+            return None;
+        }
+        let mut ctx = MenuContext {
+            origin,
+            git_branch: self.git_branch.clone(),
+            ..Default::default()
+        };
+        if let Some(e) = self.editor() {
+            if let Some(path) = &e.doc.path {
+                if Self::ai_menu_path_is_secret(path) {
+                    return None;
+                }
+                ctx.rel_path = crate::search::relative(&self.explorer.root, path);
+                ctx.diagnostics = self
+                    .lsp
+                    .diagnostics_for(path)
+                    .iter()
+                    .map(|d| DiagSummary {
+                        line: d.line,
+                        severity: d.severity,
+                        message: d.message.clone(),
+                        source: d.source.clone(),
+                    })
+                    .collect();
+            }
+            ctx.file_name = e.doc.name();
+            if ctx.rel_path.is_empty() {
+                ctx.rel_path = ctx.file_name.clone();
+            }
+            ctx.language = e.language().to_string();
+            let (line, _) = e.cursor();
+            ctx.caret_line = line;
+            ctx.caret_line_text = e.doc.line_str(line);
+            ctx.dirty = e.doc.is_dirty();
+            if !e.sel.is_empty() {
+                // Cap what leaves the buffer; the generator caps again
+                // before anything reaches a prompt.
+                ctx.selection = e.selected_text().chars().take(4_000).collect();
+            }
+            if let Some(word) = self.symbol_under_caret() {
+                ctx.symbol = Some((word.text, word.kind.label().to_string()));
+            }
+        }
+        Some(ctx)
+    }
+
+    /// Invented entries for the active editor context (UE-203).
+    pub fn invented_ai_entries(
+        &self,
+        origin: crate::core::ai_menu::MenuOrigin,
+    ) -> Vec<crate::core::ai_menu::InventedEntry> {
+        match self.ai_menu_context(origin) {
+            Some(ctx) => crate::core::ai_menu::generate(
+                &ctx,
+                usize::from(self.preferences.editor.ai_menu_cap),
+            ),
+            None => Vec::new(),
+        }
+    }
+
+    /// UE-215/216: invented entries for a file picked in the desktop
+    /// explorer or tab bar (file-level, not caret-level).
+    pub fn ai_entries_for_file(
+        &self,
+        path: &Path,
+        origin: crate::core::ai_menu::MenuOrigin,
+    ) -> Vec<crate::core::ai_menu::InventedEntry> {
+        use crate::core::ai_menu::{DiagSummary, MenuContext};
+        if !self.preferences.editor.ai_menus || Self::ai_menu_path_is_secret(path) {
+            return Vec::new();
+        }
+        let ctx = MenuContext {
+            origin,
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            rel_path: crate::search::relative(&self.explorer.root, path),
+            diagnostics: self
+                .lsp
+                .diagnostics_for(path)
+                .iter()
+                .map(|d| DiagSummary {
+                    line: d.line,
+                    severity: d.severity,
+                    message: d.message.clone(),
+                    source: d.source.clone(),
+                })
+                .collect(),
+            git_branch: self.git_branch.clone(),
+            dirty: self
+                .editors
+                .iter()
+                .any(|e| e.doc.path.as_deref() == Some(path) && e.doc.is_dirty()),
+            ..Default::default()
+        };
+        crate::core::ai_menu::generate(&ctx, usize::from(self.preferences.editor.ai_menu_cap))
+    }
+
+    /// UE-217: invented entries for a desktop search-result row.
+    pub fn ai_entries_for_search(
+        &self,
+        path: &Path,
+        query: &str,
+        line: usize,
+        text: &str,
+    ) -> Vec<crate::core::ai_menu::InventedEntry> {
+        use crate::core::ai_menu::{MenuContext, MenuOrigin};
+        if !self.preferences.editor.ai_menus || Self::ai_menu_path_is_secret(path) {
+            return Vec::new();
+        }
+        let ctx = MenuContext {
+            origin: MenuOrigin::Search,
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            rel_path: crate::search::relative(&self.explorer.root, path),
+            caret_line: line,
+            caret_line_text: text.to_string(),
+            query: Some(query.to_string()),
+            git_branch: self.git_branch.clone(),
+            ..Default::default()
+        };
+        crate::core::ai_menu::generate(&ctx, usize::from(self.preferences.editor.ai_menu_cap))
+    }
+
+    /// UE-206: run an invented entry through the existing agent. The
+    /// composed prompt goes into the agent input (appended, never
+    /// clobbering what the user typed) and `agent_send` applies the
+    /// normal save/permission flow; if a turn is already running the
+    /// prompt stays in the input box instead of being lost.
+    pub fn run_invented_ai(&mut self, entry: &crate::core::ai_menu::InventedEntry) {
+        if !self.agent.input.trim().is_empty() && !self.agent.input.ends_with('\n') {
+            self.agent.input.push_str("\n\n");
+        }
+        self.agent.input.push_str(&entry.prompt);
+        self.agent.cursor = self.agent.input.chars().count();
+        self.show_agent = true;
+        self.agent_expanded = false;
+        self.focus = Focus::Agent;
+        self.agent_send();
+    }
+
+    /// UE-218: a palette of only the invented entries for this context.
+    fn open_ai_menu(&mut self) {
+        let entries = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+        if entries.is_empty() {
+            self.toast(
+                if self.preferences.editor.ai_menus {
+                    "No invented AI actions for this file"
+                } else {
+                    "Invented AI menus are off (AI: Toggle Invented AI Menu Entries)"
+                },
+                ToastKind::Info,
+            );
+            return;
+        }
+        let items: Vec<String> = entries.iter().map(|e| e.title.clone()).collect();
+        let hints: Vec<String> = entries.iter().map(|e| e.hint()).collect();
+        let ai_rows: Vec<Option<usize>> = (0..entries.len()).map(Some).collect();
+        self.palette = Some(Palette {
+            mode: PaletteMode::AiMenu,
+            filtered: (0..items.len())
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
+                .collect(),
+            items,
+            hints,
+            ai_entries: entries,
+            ai_rows,
+            ..Palette::default()
+        });
+        self.focus = Focus::Palette;
+    }
+
+    /// UE-207: settings toggle for invented AI menus, persisted.
+    fn toggle_ai_menus(&mut self) {
+        self.preferences.editor.ai_menus = !self.preferences.editor.ai_menus;
+        let on = self.preferences.editor.ai_menus;
+        let prefs = self.preferences.clone();
+        match self.save_preferences(prefs) {
+            Ok(()) => self.toast(
+                format!("Invented AI menu entries {}", if on { "on" } else { "off" }),
+                ToastKind::Info,
+            ),
+            Err(e) => self.toast(
+                format!(
+                    "Invented AI menu entries {} (not saved: {e:#})",
+                    if on { "on" } else { "off" }
+                ),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// UE-208: cycle the per-menu invented-entry cap, persisted.
+    fn cycle_ai_menu_cap(&mut self) {
+        let caps = [4u16, 8, 12, 16, 24];
+        let cur = self.preferences.editor.ai_menu_cap;
+        let next = caps.iter().copied().find(|&c| c > cur).unwrap_or(caps[0]);
+        self.preferences.editor.ai_menu_cap = next;
+        let prefs = self.preferences.clone();
+        match self.save_preferences(prefs) {
+            Ok(()) => self.toast(
+                format!("Invented AI menu cap: {next} entries per menu"),
+                ToastKind::Info,
+            ),
+            Err(e) => self.toast(
+                format!("Invented AI menu cap {next} (not saved: {e:#})"),
+                ToastKind::Error,
+            ),
+        }
     }
 
     /// Jump to the definition: language server first, built-in fallback.
@@ -5592,6 +5869,8 @@ impl App {
     pub fn open_palette(&mut self, mode: PaletteMode) {
         let mut plugin_cmds: Vec<(usize, usize)> = Vec::new();
         let mut cmd_order: Vec<usize> = Vec::new();
+        let mut ai_entries: Vec<crate::core::ai_menu::InventedEntry> = Vec::new();
+        let mut ai_rows: Vec<Option<usize>> = Vec::new();
         let (items, hints): (Vec<String>, Vec<String>) = match mode {
             PaletteMode::Commands => {
                 // Frecency (UE-14): most-used commands first; ties keep
@@ -5627,8 +5906,34 @@ impl App {
                     );
                     plugin_cmds.push((pi, ci));
                 }
-                cmd_order = order;
-                (items, hints)
+                // UE-204: invented AI entries first, tailored to the
+                // current context; fuzzy filtering covers them like any
+                // other row. cmd_order placeholders keep indices aligned.
+                ai_entries = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Palette);
+                if !ai_entries.is_empty() {
+                    let mut all_items: Vec<String> =
+                        ai_entries.iter().map(|e| e.title.clone()).collect();
+                    let mut all_hints: Vec<String> = ai_entries.iter().map(|e| e.hint()).collect();
+                    ai_rows = (0..ai_entries.len()).map(Some).collect();
+                    ai_rows.resize(ai_entries.len() + items.len(), None);
+                    let mut all_order = vec![usize::MAX; ai_entries.len()];
+                    all_items.append(&mut items);
+                    all_hints.append(&mut hints);
+                    all_order.append(&mut order);
+                    cmd_order = all_order;
+                    (all_items, all_hints)
+                } else {
+                    cmd_order = order;
+                    (items, hints)
+                }
+            }
+            PaletteMode::AiMenu => {
+                ai_entries = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+                ai_rows = (0..ai_entries.len()).map(Some).collect();
+                (
+                    ai_entries.iter().map(|e| e.title.clone()).collect(),
+                    ai_entries.iter().map(|e| e.hint()).collect(),
+                )
             }
             PaletteMode::Keybindings => {
                 // Real shortcut list (UE-16): every command with its
@@ -5910,6 +6215,8 @@ impl App {
             restore_theme,
             plugin_cmds,
             cmd_order,
+            ai_entries,
+            ai_rows,
         });
         self.refilter();
         if mode == PaletteMode::Themes
@@ -6119,7 +6426,14 @@ impl App {
         let chosen = p.filtered.get(p.selected).map(|s| p.items[s.index].clone());
         match p.mode {
             PaletteMode::Commands => {
-                if let Some(s) = p.filtered.get(p.selected) {
+                if let Some(entry) = p
+                    .filtered
+                    .get(p.selected)
+                    .and_then(|s| p.ai_rows.get(s.index).copied().flatten())
+                    .and_then(|i| p.ai_entries.get(i).cloned())
+                {
+                    self.run_invented_ai(&entry);
+                } else if let Some(s) = p.filtered.get(p.selected) {
                     let mapped = p.cmd_order.get(s.index).copied().unwrap_or(s.index);
                     if let Some(cmd) = COMMANDS.get(mapped) {
                         self.run(cmd.cmd);
@@ -6212,8 +6526,15 @@ impl App {
                     p.input,
                 );
             }
-            PaletteMode::ContextMenu => {
-                if let Some(s) = p.filtered.get(p.selected)
+            PaletteMode::ContextMenu | PaletteMode::AiMenu => {
+                if let Some(entry) = p
+                    .filtered
+                    .get(p.selected)
+                    .and_then(|s| p.ai_rows.get(s.index).copied().flatten())
+                    .and_then(|i| p.ai_entries.get(i).cloned())
+                {
+                    self.run_invented_ai(&entry);
+                } else if let Some(s) = p.filtered.get(p.selected)
                     && let Some(&cmd) = self.management.context_commands.get(s.index)
                 {
                     self.run(cmd);
@@ -11014,6 +11335,8 @@ impl App {
             restore_theme: None,
             plugin_cmds: Vec::new(),
             cmd_order: Vec::new(),
+            ai_entries: Vec::new(),
+            ai_rows: Vec::new(),
         });
         self.lsp.list_actions = vec![crate::intellisense::ListAction::None; 256];
     }
@@ -11892,6 +12215,65 @@ mod ue_tests {
                 .all(|c| c.is_ascii_digit())
         );
         assert!(text(&app).len() > 10);
+    }
+
+    #[test]
+    fn ue_round_11_invented_ai_menus() {
+        // UE-202/203/212: context-shaped entries from live editor state.
+        let mut app = app_with("fn parse_header() { value.unwrap() }");
+        app.editor_mut().unwrap().sel = Selection::caret(4);
+        let entries = app.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+        assert!(!entries.is_empty());
+        assert!(entries.iter().all(|e| e.title.starts_with("✦ AI: ")));
+        assert!(
+            entries.iter().any(|e| e.title.contains("`parse_header`")),
+            "{entries:?}"
+        );
+
+        // UE-218: dedicated AI menu palette.
+        app.run(Command::OpenAiMenu);
+        let palette = app.palette.as_ref().expect("ai menu open");
+        assert_eq!(palette.mode, PaletteMode::AiMenu);
+        assert_eq!(palette.items.len(), palette.ai_entries.len());
+        app.palette = None;
+
+        // UE-204: command palette leads with invented entries.
+        app.open_palette(PaletteMode::Commands);
+        let palette = app.palette.as_ref().expect("palette open");
+        assert!(palette.items[0].starts_with("✦ AI: "));
+        assert_eq!(palette.ai_rows[0], Some(0));
+        app.palette = None;
+
+        // UE-205: editor context menu carries an invented section.
+        app.open_context_menu();
+        let palette = app.palette.as_ref().expect("context menu open");
+        assert!(palette.items.iter().any(|item| item.starts_with("✦ AI: ")));
+        app.palette = None;
+
+        // UE-207: disabling invented menus empties every surface.
+        app.preferences.editor.ai_menus = false;
+        assert!(
+            app.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor)
+                .is_empty()
+        );
+        app.preferences.editor.ai_menus = true;
+
+        // UE-219: secret-bearing files get no invented entries.
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        assert!(
+            app.ai_entries_for_file(
+                &root.join(".env"),
+                crate::core::ai_menu::MenuOrigin::Explorer,
+            )
+            .is_empty()
+        );
+        assert!(
+            !app.ai_entries_for_file(
+                &root.join("main.rs"),
+                crate::core::ai_menu::MenuOrigin::Explorer,
+            )
+            .is_empty()
+        );
     }
 
     #[test]

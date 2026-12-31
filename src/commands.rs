@@ -342,6 +342,11 @@ pub enum Command {
     InsertUnixTimestamp,
     LowercaseLines,
     UppercaseLines,
+    // Ultra-modern round 11 UE-201..UE-220: AI features invented on
+    // the fly in menus (see core::ai_menu).
+    OpenAiMenu,
+    ToggleAiMenus,
+    CycleAiMenuCap,
 }
 
 pub struct CommandInfo {
@@ -672,6 +677,9 @@ cmds! {
     InsertUnixTimestamp, "Edit: Insert Unix Timestamp at Caret", "";
     LowercaseLines, "Edit: Lowercase Lines", "";
     UppercaseLines, "Edit: Uppercase Lines", "";
+    OpenAiMenu, "AI: Invented Actions for This Context...", "";
+    ToggleAiMenus, "AI: Toggle Invented AI Menu Entries", "";
+    CycleAiMenuCap, "AI: Cycle Invented AI Menu Entry Cap", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

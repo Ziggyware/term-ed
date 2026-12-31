@@ -1037,3 +1037,104 @@ done — trailing colon; delete bookmark from list palette;
 sticky scroll (#3); code folding (#2); split editor groups
 (#1); SCM panel (#46); macro record/playback (#71); user
 keybindings file (#70); explorer create/rename/delete.
+
+## UE round 11 — 20 features (2026-12-30): AI features invented on the fly in menus
+
+Selection: Michael's 19:02 CST instruction overrides the usual mix —
+build the invented-on-the-fly AI menu capability first (foundation +
+palette + editor context menu, both surfaces), then expand coverage
+(explorer, tabs, search). Menus no longer offer only fixed lists: at
+menu-open time the shared core snapshots the context (file, language,
+symbol under caret, selection, diagnostics, git branch, dirty state,
+menu origin) and invents entries tailored to it — titles, descriptions
+and prompt payloads composed from the actual code under the cursor.
+Generation is local heuristics, so menu open never waits on a model;
+selecting an entry runs its composed prompt through the existing agent
+with the normal permission/approval flow (never auto-applies). 3 new
+registry commands (328 total); the other 17 items are generator,
+surface and safety features. Tests written, not run (Michael's
+cadence); verification = `cargo build --release` after check-in.
+
+- UE-201 Dynamic menu model in shared core (`core::ai_menu`):
+  `InventedEntry` with title/description/prompt/category/risk,
+  generated per menu-open, not a static list.
+- UE-202 Context snapshot builder: file, relative path, language,
+  caret symbol + kind, selection (capped), caret line, LSP
+  diagnostics, git branch, dirty flag, menu origin.
+- UE-203 Heuristic generator with scoring/ranking, title dedupe and
+  a hard cap; pure and instant, no model call on menu open.
+- UE-204 Command palette invented AI section (both surfaces, since
+  desktop renders the same palette): `✦ AI: …` entries first,
+  fuzzy-searchable, hint carries description + risk.
+- UE-205 Editor context menu invented AI section (both surfaces),
+  appended after the static code-intelligence actions.
+- UE-206 Selecting an invented entry runs it through the existing
+  agent: prompt appended to agent input (never clobbers typed text),
+  `agent_send` save/permission flow governs every edit; if a turn is
+  running the prompt stays in the input box.
+- UE-207 Settings toggle `editor.ai_menus` (default on): settings
+  palette row + `AI: Toggle Invented AI Menu Entries` command,
+  persisted; off empties every invented section.
+- UE-208 Per-menu cap `editor.ai_menu_cap` (default 8, 1–24):
+  settings row + `AI: Cycle Invented AI Menu Entry Cap` command
+  (4/8/12/16/24), persisted and validated.
+- UE-209 Diagnostic-aware entries: fix/explain the error at the caret
+  line (outranks everything), fix all N errors in the file, clean up
+  warnings when there are 3+.
+- UE-210 Symbol-aware entries: generate tests for / explain /
+  document / find code similar to / impact analysis for the symbol
+  under the caret, named in the title.
+- UE-211 Selection-aware entries: explain / refactor / extract
+  function (8+ lines) / generate tests / find bugs in the selection,
+  sized in the title.
+- UE-212 Pattern detectors on selection/caret line invent specific
+  actions: `unwrap()`/`expect()`/`panic!` → error handling, `unsafe`
+  audit, TODO/FIXME implementation, `clone()` check, `println!`
+  logging, async blocking/cancellation review, SQL injection check.
+- UE-213 File-kind entries: test files (untested paths, edge cases),
+  Cargo.toml dependency/feature audit, lockfile summary (never
+  hand-edit), Dockerfile review, Markdown tightening/staleness,
+  config explain/validate, SQL optimisation, HTML/CSS accessibility,
+  shell-script hardening.
+- UE-214 Git/dirty-aware entries: review unsaved changes, draft a
+  commit message for a non-main branch, summarise the working tree.
+- UE-215 Desktop explorer context menu: invented entries for the
+  clicked file (explain/review/test that file).
+- UE-216 Desktop tab context menu: invented entries for the tab's
+  file; desktop menu bar gains a `✦ AI` chip.
+- UE-217 Desktop search-result context menu: invented entries for
+  the match and query (explain matches, refactor matches
+  consistently); menu now exists outside replace mode too.
+- UE-218 Dedicated invented-actions palette (`AI: Invented Actions
+  for This Context...`, `PaletteMode::AiMenu`) on both surfaces,
+  with title/placeholder/hint footer in TUI and desktop.
+- UE-219 Secret-file guard: no invented entries or prompt excerpts
+  for credentials/.env/key/seed-bearing files; selection excerpts in
+  prompts capped (4,000 chars snapshot, 1,500 in the prompt).
+- UE-220 Risk labels + prompt guardrails: read-only entries forbid
+  edits in the prompt, edit entries require diff approval, edit+run
+  entries also run tests; the risk shows in every menu hint. An
+  always-present "invent more actions for this context" entry asks
+  the agent to propose further tailored actions.
+
+Partials (honest): invention is local heuristics only — model
+enrichment/re-ranking of entries (streaming in after menu open) is
+not wired yet; the entry model carries what an enricher needs, and
+UE-220's invent-more entry is the on-demand model path. Desktop
+editor right-click still opens the palette-style context menu (no
+native egui editor context menu yet), so UE-205 on desktop is via
+that palette. Explorer/tab/search invented sections are desktop
+native menus; the TUI has no such native menus, so TUI coverage is
+palette + editor context menu + AI menu. Still partial from before:
+image/archive preview painting, desktop soft-wrap rendering,
+explorer read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: model enrichment/re-ranking of
+invented entries without blocking menu open; invented entries in
+terminal, diagnostics/problems, git/SCM and agent-panel menus;
+native desktop editor right-click menu; keybinding for the AI menu;
+per-origin caps; ranking learned from which invented entries get
+picked; invented entries for multi-cursor/find matches; sticky
+scroll (#3); code folding (#2); split editor groups (#1); SCM
+panel (#46); macro record/playback (#71); user keybindings file
+(#70); explorer create/rename/delete.

@@ -319,6 +319,11 @@ impl DesktopApp {
                             ("Theme", Command::SelectTheme, ""),
                             ("Settings", Command::Settings, "Ctrl+,"),
                             ("Agent", Command::AgentToggle, "Ctrl+K A"),
+                            (
+                                "✦ AI",
+                                Command::OpenAiMenu,
+                                "Invented actions for this context",
+                            ),
                         ] {
                             let selected = (cmd == Command::AgentToggle && view.agent.visible)
                                 || (cmd == Command::FindInFiles && view.search.visible);
@@ -691,6 +696,21 @@ impl DesktopApp {
                         self.app.run(Command::FindInFiles);
                         ui.close();
                     }
+                    // UE-215: invented AI entries for the clicked file.
+                    if !is_dir {
+                        for entry in self
+                            .app
+                            .ai_entries_for_file(&path, crate::core::ai_menu::MenuOrigin::Explorer)
+                        {
+                            if chip(ui, &pal, &entry.title, false)
+                                .on_hover_text(entry.hint())
+                                .clicked()
+                            {
+                                self.app.run_invented_ai(&entry);
+                                ui.close();
+                            }
+                        }
+                    }
                 });
             }
         });
@@ -889,12 +909,31 @@ impl DesktopApp {
                     if resp.clicked() {
                         open_hit = Some((r.file_index, r.match_index));
                     }
-                    if s.replace {
+                    {
                         let (fi, mi) = (r.file_index, r.match_index);
+                        let show_replace = s.replace;
+                        let hit_path = r.path.clone();
+                        let hit_line = r.line;
+                        let hit_text = r.text.clone();
+                        let query = s.query.clone();
                         resp.context_menu(|ui| {
-                            if chip(ui, &pal, "Replace this match", false).clicked() {
+                            if show_replace && chip(ui, &pal, "Replace this match", false).clicked()
+                            {
                                 replace_hit = Some((fi, mi));
                                 ui.close();
+                            }
+                            // UE-217: invented AI entries for this match.
+                            for entry in self
+                                .app
+                                .ai_entries_for_search(&hit_path, &query, hit_line, &hit_text)
+                            {
+                                if chip(ui, &pal, &entry.title, false)
+                                    .on_hover_text(entry.hint())
+                                    .clicked()
+                                {
+                                    self.app.run_invented_ai(&entry);
+                                    ui.close();
+                                }
                             }
                         });
                     }
@@ -1170,6 +1209,7 @@ impl DesktopApp {
                         close = Some(tab.index);
                     }
                     let idx = tab.index;
+                    let tab_path = tab.path.clone();
                     resp.context_menu(|ui| {
                         if chip(ui, &pal, "Close", false).clicked() {
                             close = Some(idx);
@@ -1187,6 +1227,21 @@ impl DesktopApp {
                             activate = Some(idx);
                             self.app.run(Command::RevealInExplorer);
                             ui.close();
+                        }
+                        // UE-216: invented AI entries for this tab's file.
+                        if let Some(path) = &tab_path {
+                            for entry in self
+                                .app
+                                .ai_entries_for_file(path, crate::core::ai_menu::MenuOrigin::Tab)
+                            {
+                                if chip(ui, &pal, &entry.title, false)
+                                    .on_hover_text(entry.hint())
+                                    .clicked()
+                                {
+                                    self.app.run_invented_ai(&entry);
+                                    ui.close();
+                                }
+                            }
                         }
                     });
                     if chip(ui, &pal, "✕", false)
