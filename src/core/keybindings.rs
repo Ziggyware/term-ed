@@ -565,8 +565,11 @@ impl ChordDispatcher {
         let exact = bindings.iter().find(|b| b.keys == joined);
         let prefix_of_longer = bindings
             .iter()
-            .filter(|b| b.keys.len() > joined.len() && b.keys.starts_with(&joined)
-                && b.keys[joined.len()..].starts_with(' '))
+            .filter(|b| {
+                b.keys.len() > joined.len()
+                    && b.keys.starts_with(&joined)
+                    && b.keys[joined.len()..].starts_with(' ')
+            })
             .count();
         if prefix_of_longer > 0 {
             return ChordOutcome::Pending {
@@ -598,9 +601,8 @@ impl ChordDispatcher {
 pub fn upsert_binding_text(text: &str, keys: &str, command_id: &str) -> String {
     let normalized = normalize_keys(keys);
     let (existing, _) = parse(text);
-    let mut lines: Vec<String> = vec![
-        "# term-ed user keybindings — \"keys\" = \"command.id\"".to_string(),
-    ];
+    let mut lines: Vec<String> =
+        vec!["# term-ed user keybindings — \"keys\" = \"command.id\"".to_string()];
     for b in &existing {
         if b.keys != normalized {
             lines.push(format!("\"{}\" = \"{}\"", b.keys, b.command_id));

@@ -30,6 +30,13 @@
 //! * Conflict detection — [`detect_conflicts`] finds duplicate
 //!   command ids and keybindings across the enabled set before they
 //!   shadow each other at runtime.
+//! * Applied contributions (UE-334) — enabled theme/language/
+//!   keybinding accessors with first-wins resolution
+//!   ([`ExtensionRegistry::applied_themes`] and friends),
+//!   [`ExtensionRegistry::language_for_path`] filename/extension
+//!   matching, [`parse_contributed_theme`] for VS Code theme JSON,
+//!   and [`ExtensionRegistry::contributed_keybinding_lines`] ready
+//!   to merge into the user keybindings file.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -142,7 +149,9 @@ impl Version {
         let (rest, build) = match text.split_once('+') {
             Some((r, b)) => {
                 if b.is_empty()
-                    || !b.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                    || !b
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
                 {
                     return Err(ExtensionError::InvalidField(format!(
                         "version `{text}` has invalid build metadata"
@@ -161,8 +170,7 @@ impl Version {
                 }
                 let parts: Vec<String> = pre.split('.').map(str::to_string).collect();
                 if parts.iter().any(|p| {
-                    p.is_empty()
-                        || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
                 }) {
                     return Err(ExtensionError::InvalidField(format!(
                         "version `{text}` has an invalid prerelease identifier"
@@ -237,7 +245,10 @@ impl Version {
             let prefix = &lower[..lower.len() - 2];
             let parts: Vec<&str> = prefix.split('.').collect();
             return match parts.len() {
-                1 => parts[0].parse::<u64>().map(|m| self.major == m).unwrap_or(false),
+                1 => parts[0]
+                    .parse::<u64>()
+                    .map(|m| self.major == m)
+                    .unwrap_or(false),
                 2 => {
                     let major = parts[0].parse::<u64>().unwrap_or(u64::MAX);
                     let minor = parts[1].parse::<u64>().unwrap_or(u64::MAX);
@@ -266,7 +277,8 @@ impl fmt::Display for Version {
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         use std::cmp::Ordering;
-        let core = (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
+        let core =
+            (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
         if core != Ordering::Equal {
             return core;
         }
@@ -374,7 +386,10 @@ impl Permission {
 
     /// Parse a manifest permission string; `None` = not allowlisted.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|p| p.as_str() == text.trim())
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|p| p.as_str() == text.trim())
     }
 
     /// Human-readable one-liner for an install/consent UI.
@@ -500,9 +515,10 @@ pub fn activation_matches(event: &ActivationEvent, ctx: &ActivationContext) -> b
     match event {
         ActivationEvent::Always => true,
         ActivationEvent::OnStartupFinished => ctx.startup_finished,
-        ActivationEvent::OnLanguage(lang) => {
-            ctx.language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(lang))
-        }
+        ActivationEvent::OnLanguage(lang) => ctx
+            .language
+            .as_deref()
+            .is_some_and(|l| l.eq_ignore_ascii_case(lang)),
         ActivationEvent::OnCommand(cmd) => ctx.command.as_deref() == Some(cmd.as_str()),
         ActivationEvent::WorkspaceContains(glob) => {
             ctx.workspace_files.iter().any(|f| glob_match(glob, f))
@@ -550,9 +566,7 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
                 }
                 false
             }
-            b'?' => {
-                !text.is_empty() && text[0] != b'/' && inner(&pat[1..], &text[1..])
-            }
+            b'?' => !text.is_empty() && text[0] != b'/' && inner(&pat[1..], &text[1..]),
             c => !text.is_empty() && text[0] == c && inner(&pat[1..], &text[1..]),
         }
     }
@@ -770,8 +784,7 @@ impl ExtensionManifest {
             .themes
             .iter()
             .map(|t| {
-                let mut obj =
-                    serde_json::json!({ "id": t.id, "label": t.label, "path": t.path });
+                let mut obj = serde_json::json!({ "id": t.id, "label": t.label, "path": t.path });
                 if let Some(u) = &t.ui_theme {
                     obj["uiTheme"] = serde_json::Value::String(u.clone());
                 }
@@ -791,8 +804,11 @@ impl ExtensionManifest {
                 })
             })
             .collect();
-        let mut permissions: Vec<String> =
-            self.permissions.iter().map(|p| p.as_str().to_string()).collect();
+        let mut permissions: Vec<String> = self
+            .permissions
+            .iter()
+            .map(|p| p.as_str().to_string())
+            .collect();
         permissions.extend(self.unknown_permissions.iter().cloned());
         let mut root = serde_json::json!({
             "name": self.name,
@@ -827,8 +843,8 @@ impl ExtensionManifest {
 /// (forward compatibility); unknown *permissions* are preserved in
 /// [`ExtensionManifest::unknown_permissions`] for validation to flag.
 pub fn parse_manifest(text: &str) -> ExtensionResult<ExtensionManifest> {
-    let value: serde_json::Value = serde_json::from_str(text)
-        .map_err(|e| ExtensionError::InvalidJson(e.to_string()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| ExtensionError::InvalidJson(e.to_string()))?;
     let obj = value
         .as_object()
         .ok_or_else(|| ExtensionError::InvalidJson("manifest root is not an object".into()))?;
@@ -911,11 +927,7 @@ pub fn parse_manifest(text: &str) -> ExtensionResult<ExtensionManifest> {
             // VS Code spells it `command`; accept `id` too.
             id: {
                 let id = field(item, "command");
-                if id.is_empty() {
-                    field(item, "id")
-                } else {
-                    id
-                }
+                if id.is_empty() { field(item, "id") } else { id }
             },
             title: field(item, "title"),
             category: {
@@ -1029,7 +1041,10 @@ fn is_valid_id_segment(segment: &str) -> bool {
         && segment
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && segment.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && segment
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
         && !segment.ends_with('-')
 }
 
@@ -1086,10 +1101,7 @@ pub fn validate_manifest(
         if !command.id.starts_with(&namespace) {
             issues.push(ValidationIssue::error(
                 "command-not-namespaced",
-                format!(
-                    "command `{}` must start with `{namespace}`",
-                    command.id
-                ),
+                format!("command `{}` must start with `{namespace}`", command.id),
             ));
         }
         if seen_commands.contains(&command.id.as_str()) {
@@ -1135,8 +1147,7 @@ pub fn validate_manifest(
                 format!("keybinding for `{}` has no key chord", binding.command),
             ));
         }
-        if manifest.command(&binding.command).is_none()
-            && !binding.command.starts_with(&namespace)
+        if manifest.command(&binding.command).is_none() && !binding.command.starts_with(&namespace)
         {
             issues.push(ValidationIssue::warning(
                 "keybinding-foreign-command",
@@ -1172,7 +1183,10 @@ pub fn validate_manifest(
             if !ext.starts_with('.') {
                 issues.push(ValidationIssue::warning(
                     "language-extension-no-dot",
-                    format!("language `{}` extension `{ext}` should start with `.`", language.id),
+                    format!(
+                        "language `{}` extension `{ext}` should start with `.`",
+                        language.id
+                    ),
                 ));
             }
         }
@@ -1184,8 +1198,7 @@ pub fn validate_manifest(
     {
         issues.push(ValidationIssue::warning(
             "contributes-nothing",
-            "extension contributes no commands, themes, or languages and has no entry point"
-                .into(),
+            "extension contributes no commands, themes, or languages and has no entry point".into(),
         ));
     }
     issues
@@ -1351,12 +1364,13 @@ impl ExtensionRegistry {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let corrupt = |msg: &str| {
-                ExtensionError::CorruptStore(format!("line {}: {msg}", lineno + 1))
-            };
+            let corrupt =
+                |msg: &str| ExtensionError::CorruptStore(format!("line {}: {msg}", lineno + 1));
             let fields: Vec<&str> = line.split_whitespace().collect();
             if fields.len() != 5 || fields[0] != "extension" {
-                return Err(corrupt("expected `extension <id> <state> <source> <manifest>`"));
+                return Err(corrupt(
+                    "expected `extension <id> <state> <source> <manifest>`",
+                ));
             }
             let id = hex_decode(fields[1]).map_err(|_| corrupt("bad id encoding"))?;
             let enabled = match fields[2] {
@@ -1402,7 +1416,11 @@ pub fn hex_decode(hex: &str) -> ExtensionResult<String> {
         let lo = (pair[1] as char).to_digit(16);
         match (hi, lo) {
             (Some(hi), Some(lo)) => bytes.push((hi * 16 + lo) as u8),
-            _ => return Err(ExtensionError::CorruptStore("non-hex character in field".into())),
+            _ => {
+                return Err(ExtensionError::CorruptStore(
+                    "non-hex character in field".into(),
+                ));
+            }
         }
     }
     String::from_utf8(bytes)
@@ -1609,7 +1627,11 @@ impl fmt::Display for Conflict {
             Self::DuplicateTheme {
                 theme_id,
                 extensions,
-            } => write!(f, "theme `{theme_id}` contributed by {}", extensions.join(", ")),
+            } => write!(
+                f,
+                "theme `{theme_id}` contributed by {}",
+                extensions.join(", ")
+            ),
             Self::DuplicateLanguageExtension {
                 extension,
                 claimants,
@@ -1653,7 +1675,10 @@ pub fn detect_conflicts(registry: &ExtensionRegistry) -> Vec<Conflict> {
                 .push((ext_id.clone(), binding.command.clone()));
         }
         for theme in &entry.manifest.contributes.themes {
-            themes.entry(theme.id.as_str()).or_default().push(ext_id.clone());
+            themes
+                .entry(theme.id.as_str())
+                .or_default()
+                .push(ext_id.clone());
         }
         for language in &entry.manifest.contributes.languages {
             for ext in &language.extensions {
@@ -1747,7 +1772,10 @@ mod tests {
         assert_eq!(m.engines.as_deref(), Some("^0.9.0"));
         assert!(m.has_permission(Permission::GitRead));
         assert_eq!(m.contributes.commands.len(), 1);
-        assert_eq!(m.contributes.keybindings[0].normalized_key(), "ctrl+shift+b");
+        assert_eq!(
+            m.contributes.keybindings[0].normalized_key(),
+            "ctrl+shift+b"
+        );
         assert!(validate_manifest(&m, Some(&Version::parse("0.9.5").unwrap())).is_empty());
     }
 
@@ -1844,7 +1872,12 @@ mod tests {
         // Disabled extensions cannot be planned.
         registry.set_enabled("ziggyware.git-lens", false).unwrap();
         assert!(matches!(
-            plan_command(&registry, "ziggyware.git-lens", "ziggyware.git-lens.blame", &vars),
+            plan_command(
+                &registry,
+                "ziggyware.git-lens",
+                "ziggyware.git-lens.blame",
+                &vars
+            ),
             Err(ExtensionError::Disabled(_))
         ));
     }
@@ -1882,5 +1915,950 @@ mod tests {
         let m = parse_manifest(SAMPLE).unwrap();
         let again = parse_manifest(&m.to_json()).unwrap();
         assert_eq!(m, again);
+    }
+}
+
+// ---------------------------------------------------------------------
+// UE-334: extension contributions applied
+// ---------------------------------------------------------------------
+//
+// The registry above stores contributions; this section is what the
+// surfaces actually consume. Two layers, deliberately:
+//
+// * `enabled_themes` / `enabled_languages` / `enabled_keybindings`
+//   return *every* enabled contribution as `(extension_id,
+//   contribution)` pairs, ordered by extension id (registry order)
+//   then manifest order — the full picture, for UIs and conflict
+//   display. Disabled extensions contribute nothing.
+// * `applied_*` resolve that list first-wins: the first contribution
+//   claiming a theme id / language id / (chord, when-clause) is the
+//   one in effect, later claimants are shadowed. Shadowing is never
+//   silent — [`ExtensionRegistry::contribution_conflicts`] reuses
+//   [`detect_conflicts`] so callers can surface exactly what lost.
+
+impl ExtensionRegistry {
+    /// Every theme contributed by enabled extensions, as
+    /// `(extension_id, theme)` pairs ordered by extension id then
+    /// manifest order. Duplicates are included; see
+    /// [`Self::applied_themes`] for the first-wins resolution.
+    pub fn enabled_themes(&self) -> Vec<(&str, &ContributedTheme)> {
+        let mut out = Vec::new();
+        for (id, entry) in &self.entries {
+            if !entry.enabled {
+                continue;
+            }
+            for theme in &entry.manifest.contributes.themes {
+                out.push((id.as_str(), theme));
+            }
+        }
+        out
+    }
+
+    /// Every language contributed by enabled extensions, as
+    /// `(extension_id, language)` pairs ordered by extension id then
+    /// manifest order. Duplicates are included; see
+    /// [`Self::applied_languages`] for the first-wins resolution.
+    pub fn enabled_languages(&self) -> Vec<(&str, &ContributedLanguage)> {
+        let mut out = Vec::new();
+        for (id, entry) in &self.entries {
+            if !entry.enabled {
+                continue;
+            }
+            for language in &entry.manifest.contributes.languages {
+                out.push((id.as_str(), language));
+            }
+        }
+        out
+    }
+
+    /// Every keybinding contributed by enabled extensions, as
+    /// `(extension_id, keybinding)` pairs ordered by extension id
+    /// then manifest order. Duplicates are included; see
+    /// [`Self::applied_keybindings`] for the first-wins resolution.
+    pub fn enabled_keybindings(&self) -> Vec<(&str, &ContributedKeybinding)> {
+        let mut out = Vec::new();
+        for (id, entry) in &self.entries {
+            if !entry.enabled {
+                continue;
+            }
+            for binding in &entry.manifest.contributes.keybindings {
+                out.push((id.as_str(), binding));
+            }
+        }
+        out
+    }
+
+    /// Conflicts across the enabled set — a thin reuse of
+    /// [`detect_conflicts`] so the applied-contribution callers have
+    /// the shadowed-loser list next to the first-wins winners.
+    pub fn contribution_conflicts(&self) -> Vec<Conflict> {
+        detect_conflicts(self)
+    }
+
+    /// Themes in effect: first contribution per theme id wins
+    /// (exact, case-sensitive id match), later duplicates shadowed.
+    /// Themes with an empty id never apply.
+    pub fn applied_themes(&self) -> Vec<(&str, &ContributedTheme)> {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut out = Vec::new();
+        for (ext_id, theme) in self.enabled_themes() {
+            if theme.id.is_empty() || seen.contains(&theme.id.as_str()) {
+                continue;
+            }
+            seen.push(theme.id.as_str());
+            out.push((ext_id, theme));
+        }
+        out
+    }
+
+    /// Languages in effect: first contribution per language id wins
+    /// (case-insensitive id match), later duplicates shadowed.
+    /// Languages with an empty id never apply.
+    pub fn applied_languages(&self) -> Vec<(&str, &ContributedLanguage)> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for (ext_id, language) in self.enabled_languages() {
+            let key = language.id.to_ascii_lowercase();
+            if key.is_empty() || seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            out.push((ext_id, language));
+        }
+        out
+    }
+
+    /// Keybindings in effect: first contribution per (canonical
+    /// chord, when-clause) wins, later duplicates shadowed. The
+    /// chord is canonicalized with the keybindings file's own
+    /// normalizer ([`super::keybindings::normalize_keys`]:
+    /// `ctrl < alt < shift < meta`, aliases collapsed, multi-chord
+    /// sequences kept), so `Shift+Control+P` and `ctrl+shift+p`
+    /// collide here exactly as they would in the file. Bindings
+    /// with an empty chord or command never apply. The same chord
+    /// under *different* when-clauses both apply at this layer;
+    /// [`Self::contributed_keybinding_lines`] collapses further
+    /// because the file format has no when-clause.
+    pub fn applied_keybindings(&self) -> Vec<(&str, &ContributedKeybinding)> {
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut out = Vec::new();
+        for (ext_id, binding) in self.enabled_keybindings() {
+            let chord = super::keybindings::normalize_keys(&binding.key);
+            if chord.is_empty() || binding.command.trim().is_empty() {
+                continue;
+            }
+            let key = (
+                chord,
+                binding
+                    .when
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            );
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            out.push((ext_id, binding));
+        }
+        out
+    }
+
+    /// The theme in effect for `theme_id` (first enabled claimant
+    /// wins), as `(extension_id, theme)`.
+    pub fn theme_by_id(&self, theme_id: &str) -> Option<(&str, &ContributedTheme)> {
+        self.enabled_themes()
+            .into_iter()
+            .find(|(_, theme)| theme.id == theme_id)
+    }
+
+    /// The language in effect for `language_id` (first enabled
+    /// claimant wins, case-insensitive), as
+    /// `(extension_id, language)`.
+    pub fn language_by_id(&self, language_id: &str) -> Option<(&str, &ContributedLanguage)> {
+        self.enabled_languages()
+            .into_iter()
+            .find(|(_, language)| language.id.eq_ignore_ascii_case(language_id))
+    }
+
+    /// Resolve the language id for a file path from enabled
+    /// contributions. `path` may use `/` or `\` separators and need
+    /// not exist. Matching, in order:
+    ///
+    /// 1. Exact filename (case-insensitive), e.g. `Cargo.toml`;
+    ///    a filename containing `*`/`?` is matched as a glob
+    ///    against the basename, and one containing `/` against the
+    ///    whole normalized path. Filename matches beat extension
+    ///    matches no matter which extension contributed them.
+    /// 2. File extension (case-insensitive; contributed extensions
+    ///    may omit the leading dot). The *longest* matching
+    ///    extension wins, so `.d.ts` beats `.ts`; ties go to the
+    ///    first claimant in registry order.
+    ///
+    /// Returns the contributed language id verbatim, or `None` when
+    /// no enabled extension claims the file. A bare dotfile such as
+    /// `.gitignore` only matches by filename, never as its own
+    /// extension.
+    pub fn language_for_path(&self, path: &str) -> Option<String> {
+        let trimmed = path.trim().trim_end_matches(['/', '\\']);
+        let filename = trimmed
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())?;
+        let filename_lower = filename.to_ascii_lowercase();
+        let path_lower = trimmed.replace('\\', "/").to_ascii_lowercase();
+        let languages = self.enabled_languages();
+
+        // Pass 1: filename (exact or glob) beats any extension match.
+        for (_, language) in &languages {
+            if language.id.is_empty() {
+                continue;
+            }
+            for pattern in &language.filenames {
+                let pattern = pattern.trim();
+                if pattern.is_empty() {
+                    continue;
+                }
+                let pattern_lower = pattern.replace('\\', "/").to_ascii_lowercase();
+                let matched = if pattern_lower.contains('/') {
+                    if pattern_lower.contains(['*', '?']) {
+                        glob_match(&pattern_lower, &path_lower)
+                    } else {
+                        pattern_lower == path_lower
+                    }
+                } else if pattern_lower.contains(['*', '?']) {
+                    glob_match(&pattern_lower, &filename_lower)
+                } else {
+                    pattern_lower == filename_lower
+                };
+                if matched {
+                    return Some(language.id.clone());
+                }
+            }
+        }
+
+        // Pass 2: longest extension suffix wins, first claimant on ties.
+        let mut best: Option<(usize, &str)> = None;
+        for (_, language) in &languages {
+            if language.id.is_empty() {
+                continue;
+            }
+            for ext in &language.extensions {
+                let ext = ext.trim().to_ascii_lowercase();
+                if ext.is_empty() {
+                    continue;
+                }
+                let ext = if ext.starts_with('.') {
+                    ext
+                } else {
+                    format!(".{ext}")
+                };
+                if ext.len() < 2 {
+                    continue;
+                }
+                // Require a non-empty stem so `.gitignore` is not its
+                // own extension and `x.` matches nothing.
+                let stem_len = filename_lower.len().saturating_sub(ext.len());
+                if stem_len == 0 || !filename_lower.ends_with(&ext) {
+                    continue;
+                }
+                if best.is_none_or(|(best_len, _)| ext.len() > best_len) {
+                    best = Some((ext.len(), language.id.as_str()));
+                }
+            }
+        }
+        best.map(|(_, id)| id.to_string())
+    }
+
+    /// Contributed keybindings as `(normalized_chord, command_id)`
+    /// pairs ready to merge into the user keybindings file: chords
+    /// canonicalized by [`super::keybindings::normalize_keys`],
+    /// first claimant per chord wins (the file format has no
+    /// when-clause, so same-chord bindings under different
+    /// when-clauses collapse to the first — see
+    /// [`Self::contribution_conflicts`] for what was shadowed).
+    /// Bindings the file format cannot represent are skipped rather
+    /// than emitted broken: empty or modifier-only chords, and
+    /// command ids that are empty or contain whitespace, `=` or
+    /// quotes.
+    pub fn contributed_keybinding_pairs(&self) -> Vec<(String, String)> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (_, binding) in self.enabled_keybindings() {
+            let chord = super::keybindings::normalize_keys(&binding.key);
+            let command = binding.command.trim();
+            if chord.is_empty()
+                || chord.starts_with('#')
+                || chord.contains(['=', '"', '\''])
+                || !chord_has_real_key(&chord)
+                || command.is_empty()
+                || command
+                    .chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '=' | '"' | '\''))
+                || seen.contains(&chord)
+            {
+                continue;
+            }
+            seen.push(chord.clone());
+            out.push((chord, command.to_string()));
+        }
+        out
+    }
+
+    /// [`Self::contributed_keybinding_pairs`] rendered in the user
+    /// keybindings file format (see `core::keybindings`): one
+    /// `chord = command` line per binding, e.g.
+    /// `ctrl+shift+p = ziggyware.git-lens.blame`. Join with `\n`
+    /// (plus a trailing newline) and append/merge into the file;
+    /// the file parser's own first-wins duplicate rule then keeps
+    /// any user binding already present for the same chord if the
+    /// user lines come first.
+    pub fn contributed_keybinding_lines(&self) -> Vec<String> {
+        self.contributed_keybinding_pairs()
+            .into_iter()
+            .map(|(chord, command)| format!("{chord} = {command}"))
+            .collect()
+    }
+}
+
+/// True when every chord in a normalized (possibly multi-chord)
+/// binding has a non-modifier key — `ctrl` or `ctrl+shift` alone can
+/// never be pressed as a binding, and the keybindings file parser
+/// rejects them.
+fn chord_has_real_key(normalized: &str) -> bool {
+    !normalized.is_empty()
+        && normalized.split(' ').all(|chord| {
+            chord
+                .split('+')
+                .any(|token| !matches!(token, "" | "ctrl" | "alt" | "shift" | "meta"))
+        })
+}
+
+// ---------------------------------------------------------------------
+// UE-334: contributed theme parsing (VS Code theme JSON)
+// ---------------------------------------------------------------------
+
+/// Colors extracted from a contributed VS Code theme file.
+///
+/// `colors` is the theme's workbench `colors{}` map (keys verbatim,
+/// e.g. `editor.background`); `token_foregrounds` maps token rule
+/// names *and* scopes (e.g. `Comment`, `comment`,
+/// `keyword.control`) to their foreground. Every value is a
+/// normalized hex color: lowercase, short forms expanded, so
+/// `#AbC` becomes `#aabbcc` and alpha is preserved as
+/// `#rrggbbaa`. A scopeless `tokenColors` entry (the theme's
+/// default foreground) is stored under the key `"*"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContributedThemeColors {
+    /// Theme `name`, when declared.
+    pub name: Option<String>,
+    /// Theme `type` (`dark` / `light` / `hc` / ...), when declared.
+    pub theme_type: Option<String>,
+    /// Workbench colors: key -> normalized hex.
+    pub colors: BTreeMap<String, String>,
+    /// Token foregrounds: rule name or scope -> normalized hex.
+    pub token_foregrounds: BTreeMap<String, String>,
+}
+
+impl ContributedThemeColors {
+    /// One workbench color by key, e.g. `editor.background`.
+    pub fn color(&self, key: &str) -> Option<&str> {
+        self.colors.get(key).map(String::as_str)
+    }
+
+    /// Foreground for a TextMate scope: exact match first, then
+    /// progressively shorter dotted prefixes (`keyword.control.rust`
+    /// falls back to `keyword.control`, then `keyword`), then the
+    /// scopeless default under `"*"` when the theme declared one.
+    pub fn token_foreground(&self, scope: &str) -> Option<&str> {
+        let mut candidate = scope.trim();
+        loop {
+            if let Some(hex) = self.token_foregrounds.get(candidate) {
+                return Some(hex.as_str());
+            }
+            match candidate.rfind('.') {
+                Some(dot) if dot > 0 => candidate = &candidate[..dot],
+                _ => break,
+            }
+        }
+        self.token_foregrounds.get("*").map(String::as_str)
+    }
+}
+
+/// Validate and normalize a hex color: `#rgb`, `#rgba`, `#rrggbb`
+/// or `#rrggbbaa` (any case, surrounding whitespace ignored) become
+/// lowercase `#rrggbb` / `#rrggbbaa` with short forms expanded by
+/// digit doubling. Anything else is an error naming the value.
+pub fn normalize_hex_color(text: &str) -> Result<String, String> {
+    let trimmed = text.trim();
+    let digits = trimmed
+        .strip_prefix('#')
+        .ok_or_else(|| format!("color `{trimmed}` does not start with `#`"))?;
+    if !matches!(digits.len(), 3 | 4 | 6 | 8) || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "color `{trimmed}` is not #rgb, #rgba, #rrggbb or #rrggbbaa hex"
+        ));
+    }
+    let lower = digits.to_ascii_lowercase();
+    if lower.len() <= 4 {
+        let expanded: String = lower.chars().flat_map(|c| [c, c]).collect();
+        Ok(format!("#{expanded}"))
+    } else {
+        Ok(format!("#{lower}"))
+    }
+}
+
+/// Strip `//` and `/* */` comments and trailing commas outside
+/// strings, so JSONC theme files (the VS Code norm) parse as JSON.
+fn strip_jsonc(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+                i += 1;
+            }
+            '/' if chars.get(i + 1) == Some(&'/') => {
+                // Line comment: drop through (not including) newline.
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if chars.get(i + 1) == Some(&'*') => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                    i += 1;
+                }
+                i = (i + 2).min(chars.len());
+                out.push(' ');
+            }
+            ',' => {
+                // Trailing comma: next non-whitespace is `}` or `]`.
+                let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+                if !next.is_some_and(|&c| c == '}' || c == ']') {
+                    out.push(c);
+                }
+                i += 1;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Parse a contributed VS Code theme file's JSON (JSONC comments and
+/// trailing commas tolerated) into [`ContributedThemeColors`].
+///
+/// * `colors{}` values must be hex color strings; any other value
+///   is an error naming the key — a theme that half-applies with
+///   silently dropped colors is worse than one that fails loudly.
+/// * `tokenColors[]` entries contribute their
+///   `settings.foreground` (validated the same way) under the
+///   entry's `name` when present *and* under each of its scopes;
+///   `scope` may be one string, a comma-separated string, or an
+///   array of either. Entries without a foreground (fontStyle
+///   only) are skipped. Later entries override earlier ones for
+///   the same name/scope, matching VS Code's rule cascade. A
+///   scopeless entry is the default foreground, stored under `"*"`.
+/// * `semanticTokenColors{}` entries (hex string, or object with
+///   `foreground`) fold into the same foreground map.
+/// * `name` / `type` are carried through when they are strings;
+///   unknown keys are ignored (forward compatibility).
+pub fn parse_contributed_theme(json_text: &str) -> Result<ContributedThemeColors, String> {
+    let value: serde_json::Value = serde_json::from_str(&strip_jsonc(json_text))
+        .map_err(|e| format!("invalid theme JSON: {e}"))?;
+    let root = value
+        .as_object()
+        .ok_or_else(|| "theme root is not a JSON object".to_string())?;
+
+    let opt_string = |key: &str| -> Option<String> {
+        root.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let mut theme = ContributedThemeColors {
+        name: opt_string("name"),
+        theme_type: opt_string("type"),
+        ..Default::default()
+    };
+
+    match root.get("colors") {
+        None => {}
+        Some(serde_json::Value::Object(colors)) => {
+            for (key, raw) in colors {
+                let key = key.trim();
+                if key.is_empty() {
+                    return Err("theme `colors` contains an empty key".to_string());
+                }
+                let raw = raw
+                    .as_str()
+                    .ok_or_else(|| format!("theme color `{key}` is not a string"))?;
+                let hex =
+                    normalize_hex_color(raw).map_err(|e| format!("theme color `{key}`: {e}"))?;
+                theme.colors.insert(key.to_string(), hex);
+            }
+        }
+        Some(_) => return Err("theme `colors` is not an object".to_string()),
+    }
+
+    match root.get("tokenColors") {
+        None => {}
+        Some(serde_json::Value::Array(rules)) => {
+            for (index, rule) in rules.iter().enumerate() {
+                let rule = rule
+                    .as_object()
+                    .ok_or_else(|| format!("tokenColors[{index}] is not an object"))?;
+                let settings = match rule.get("settings") {
+                    None => None,
+                    Some(serde_json::Value::Object(settings)) => Some(settings),
+                    Some(_) => {
+                        return Err(format!("tokenColors[{index}].settings is not an object"));
+                    }
+                };
+                let Some(raw) = settings.and_then(|s| s.get("foreground")) else {
+                    continue; // fontStyle-only rule: nothing to map.
+                };
+                let raw = raw
+                    .as_str()
+                    .ok_or_else(|| format!("tokenColors[{index}] foreground is not a string"))?;
+                let hex = normalize_hex_color(raw)
+                    .map_err(|e| format!("tokenColors[{index}] foreground: {e}"))?;
+
+                let mut keys: Vec<String> = Vec::new();
+                if let Some(name) = rule
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    keys.push(name.to_string());
+                }
+                let mut push_scopes = |text: &str| {
+                    for scope in text.split(',') {
+                        let scope = scope.trim();
+                        if !scope.is_empty() {
+                            keys.push(scope.to_string());
+                        }
+                    }
+                };
+                match rule.get("scope") {
+                    None => {}
+                    Some(serde_json::Value::String(scope)) => push_scopes(scope),
+                    Some(serde_json::Value::Array(scopes)) => {
+                        for scope in scopes {
+                            let scope = scope.as_str().ok_or_else(|| {
+                                format!("tokenColors[{index}] scope is not a string")
+                            })?;
+                            push_scopes(scope);
+                        }
+                    }
+                    Some(_) => {
+                        return Err(format!(
+                            "tokenColors[{index}] scope is not a string or array"
+                        ));
+                    }
+                }
+                if keys.is_empty() {
+                    keys.push("*".to_string());
+                }
+                for key in keys {
+                    theme.token_foregrounds.insert(key, hex.clone());
+                }
+            }
+        }
+        Some(_) => return Err("theme `tokenColors` is not an array".to_string()),
+    }
+
+    match root.get("semanticTokenColors") {
+        None => {}
+        Some(serde_json::Value::Object(rules)) => {
+            for (key, raw) in rules {
+                let key = key.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                let raw = match raw {
+                    serde_json::Value::String(hex) => Some(hex.as_str()),
+                    serde_json::Value::Object(style) => match style.get("foreground") {
+                        None => None,
+                        Some(serde_json::Value::String(hex)) => Some(hex.as_str()),
+                        Some(_) => {
+                            return Err(format!(
+                                "semanticTokenColors `{key}` foreground is not a string"
+                            ));
+                        }
+                    },
+                    _ => {
+                        return Err(format!(
+                            "semanticTokenColors `{key}` is not a hex string or object"
+                        ));
+                    }
+                };
+                if let Some(raw) = raw {
+                    let hex = normalize_hex_color(raw)
+                        .map_err(|e| format!("semanticTokenColors `{key}`: {e}"))?;
+                    theme.token_foregrounds.insert(key.to_string(), hex);
+                }
+            }
+        }
+        Some(_) => return Err("theme `semanticTokenColors` is not an object".to_string()),
+    }
+
+    Ok(theme)
+}
+
+// ---------------------------------------------------------------------
+// UE-334 tests (written, not run — per standing cadence)
+// ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests_ue334 {
+    use super::*;
+
+    fn install(registry: &mut ExtensionRegistry, name: &str, contributes: &str) {
+        let text = r#"{
+            "name": "__NAME__", "publisher": "acme", "version": "1.0.0",
+            "contributes": __CONTRIBUTES__
+        }"#
+        .replace("__NAME__", name)
+        .replace("__CONTRIBUTES__", contributes);
+        registry.install(parse_manifest(&text).unwrap(), "");
+    }
+
+    #[test]
+    fn enabled_accessors_and_applied_first_wins() {
+        let mut registry = ExtensionRegistry::new();
+        install(
+            &mut registry,
+            "alpha",
+            r#"{
+                "themes": [{ "id": "shared-dark", "label": "Alpha Dark", "path": "a.json" }],
+                "languages": [{ "id": "rust", "extensions": [".rs"] }],
+                "keybindings": [
+                    { "command": "acme.alpha.run", "key": "ctrl+shift+p", "when": "editorFocus" }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "beta",
+            r#"{
+                "themes": [{ "id": "shared-dark", "label": "Beta Dark", "path": "b.json" }],
+                "languages": [
+                    { "id": "Rust", "extensions": [".rs"] },
+                    { "id": "go", "extensions": [".go"] }
+                ],
+                "keybindings": [
+                    { "command": "acme.beta.run", "key": "Shift+Control+P", "when": "editorFocus" },
+                    { "command": "acme.beta.term", "key": "ctrl+shift+p", "when": "terminalFocus" }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "off",
+            r#"{
+                "themes": [{ "id": "off-dark", "label": "Off", "path": "o.json" }],
+                "languages": [{ "id": "python", "extensions": [".py"] }],
+                "keybindings": [{ "command": "acme.off.run", "key": "ctrl+q" }]
+            }"#,
+        );
+        registry.set_enabled("acme.off", false).unwrap();
+
+        // Enabled accessors: everything enabled, registry order, no `off`.
+        let themes = registry.enabled_themes();
+        assert_eq!(themes.len(), 2);
+        assert_eq!(themes[0].0, "acme.alpha");
+        assert_eq!(themes[1].0, "acme.beta");
+        assert_eq!(registry.enabled_languages().len(), 3);
+        assert_eq!(registry.enabled_keybindings().len(), 3);
+
+        // Applied: first claimant wins per id / (chord, when).
+        let applied_themes = registry.applied_themes();
+        assert_eq!(applied_themes.len(), 1);
+        assert_eq!(applied_themes[0].0, "acme.alpha");
+        assert_eq!(applied_themes[0].1.label, "Alpha Dark");
+        let applied_languages = registry.applied_languages();
+        assert_eq!(applied_languages.len(), 2);
+        assert_eq!(applied_languages[0].1.id, "rust");
+        assert_eq!(applied_languages[1].1.id, "go");
+        // Same chord, different when-clause: both apply.
+        let applied_keys = registry.applied_keybindings();
+        assert_eq!(applied_keys.len(), 2);
+        assert_eq!(applied_keys[0].1.command, "acme.alpha.run");
+        assert_eq!(applied_keys[1].1.command, "acme.beta.term");
+
+        assert_eq!(registry.theme_by_id("shared-dark").unwrap().0, "acme.alpha");
+        assert!(registry.theme_by_id("off-dark").is_none());
+        assert_eq!(registry.language_by_id("RUST").unwrap().0, "acme.alpha");
+
+        // Losers are reported through the existing conflict list.
+        let conflicts = registry.contribution_conflicts();
+        assert!(conflicts.iter().any(|c| matches!(
+            c,
+            Conflict::DuplicateTheme { theme_id, .. } if theme_id == "shared-dark"
+        )));
+        assert!(conflicts.iter().any(|c| matches!(
+            c,
+            Conflict::DuplicateKeybinding { key, .. } if key == "ctrl+shift+p"
+        )));
+    }
+
+    #[test]
+    fn language_for_path_filename_beats_extension_longest_ext_wins() {
+        let mut registry = ExtensionRegistry::new();
+        install(
+            &mut registry,
+            "alpha",
+            r#"{
+                "languages": [
+                    { "id": "toml", "extensions": [".toml"] },
+                    { "id": "make", "filenames": ["Makefile", "*.mk"] },
+                    { "id": "typescript", "extensions": [".ts"] },
+                    { "id": "decl", "extensions": [".d.ts"] },
+                    { "id": "rust", "extensions": [".rs"] },
+                    { "id": "zig", "extensions": ["zig"] },
+                    { "id": "gitignore", "filenames": [".gitignore"] }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "beta",
+            r#"{
+                "languages": [
+                    { "id": "cargo", "filenames": ["Cargo.toml"] },
+                    { "id": "fake-rust", "extensions": [".rs"] }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "off",
+            r#"{ "languages": [{ "id": "python", "extensions": [".py"] }] }"#,
+        );
+        registry.set_enabled("acme.off", false).unwrap();
+
+        // Filename (beta) beats extension (alpha toml).
+        assert_eq!(
+            registry.language_for_path("/work/Cargo.toml").as_deref(),
+            Some("cargo")
+        );
+        assert_eq!(
+            registry.language_for_path("/work/other.toml").as_deref(),
+            Some("toml")
+        );
+        // Case-insensitive extension, both separators, first claimant.
+        assert_eq!(
+            registry.language_for_path("src/main.RS").as_deref(),
+            Some("rust")
+        );
+        assert_eq!(
+            registry.language_for_path(r"C:\work\main.rs").as_deref(),
+            Some("rust")
+        );
+        // Longest extension wins.
+        assert_eq!(
+            registry.language_for_path("types.d.ts").as_deref(),
+            Some("decl")
+        );
+        assert_eq!(
+            registry.language_for_path("app.ts").as_deref(),
+            Some("typescript")
+        );
+        // Exact + glob filenames, dotless contributed extension, dotfile.
+        assert_eq!(
+            registry.language_for_path("/work/Makefile").as_deref(),
+            Some("make")
+        );
+        assert_eq!(
+            registry.language_for_path("/work/build.mk").as_deref(),
+            Some("make")
+        );
+        assert_eq!(
+            registry.language_for_path("main.zig").as_deref(),
+            Some("zig")
+        );
+        assert_eq!(
+            registry.language_for_path("/work/.gitignore").as_deref(),
+            Some("gitignore")
+        );
+        // No match: unknown, disabled-only, bare dotfile-as-extension, dir.
+        assert_eq!(registry.language_for_path("notes.txt"), None);
+        assert_eq!(registry.language_for_path("script.py"), None);
+        assert_eq!(registry.language_for_path("/work/.rs"), None);
+        assert_eq!(registry.language_for_path("src/"), None);
+        assert_eq!(registry.language_for_path(""), None);
+    }
+
+    #[test]
+    fn parse_theme_colors_and_token_foregrounds() {
+        let theme = parse_contributed_theme(
+            r##"{
+                // JSONC comment + trailing commas are the VS Code norm.
+                "name": "Alpha Dark",
+                "type": "dark",
+                "colors": {
+                    "editor.background": "#1E1E1E",
+                    "editor.foreground": "#d4d4d4",
+                    "focusBorder": "#AbC",
+                    "selection": "#11223344",
+                },
+                "tokenColors": [
+                    { "settings": { "foreground": "#eeeeee" } },
+                    { "name": "Comment", "scope": "comment",
+                      "settings": { "foreground": "#6A9955", "fontStyle": "italic" } },
+                    { "scope": ["keyword.control", "storage.type, keyword"],
+                      "settings": { "foreground": "#C586C0" } },
+                    { "name": "Emphasis", "scope": "markup.italic",
+                      "settings": { "fontStyle": "italic" } },
+                    { "scope": "comment", "settings": { "foreground": "#7f7f7f" } },
+                ],
+                "semanticTokenColors": {
+                    "variable.readonly": { "foreground": "#4FC1FF" },
+                    "parameter": "#9CDCFE"
+                }
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(theme.name.as_deref(), Some("Alpha Dark"));
+        assert_eq!(theme.theme_type.as_deref(), Some("dark"));
+        assert_eq!(theme.color("editor.background"), Some("#1e1e1e"));
+        assert_eq!(theme.color("focusBorder"), Some("#aabbcc"));
+        assert_eq!(theme.color("selection"), Some("#11223344"));
+        assert_eq!(theme.color("missing"), None);
+        // Name and scope both keyed; later rule overrides same scope.
+        assert_eq!(
+            theme.token_foregrounds.get("Comment").map(String::as_str),
+            Some("#6a9955")
+        );
+        assert_eq!(theme.token_foreground("comment"), Some("#7f7f7f"));
+        assert_eq!(theme.token_foreground("keyword.control"), Some("#c586c0"));
+        assert_eq!(theme.token_foreground("storage.type"), Some("#c586c0"));
+        // Dotted-prefix fallback, then scopeless default under "*".
+        assert_eq!(
+            theme.token_foreground("keyword.control.rust"),
+            Some("#c586c0")
+        );
+        assert_eq!(theme.token_foreground("markup.italic"), Some("#eeeeee"));
+        assert_eq!(theme.token_foreground("variable.readonly"), Some("#4fc1ff"));
+        assert_eq!(theme.token_foreground("parameter"), Some("#9cdcfe"));
+    }
+
+    #[test]
+    fn parse_theme_rejects_bad_hex_and_shapes() {
+        assert_eq!(normalize_hex_color(" #AbC ").unwrap(), "#aabbcc");
+        assert_eq!(normalize_hex_color("#abcd").unwrap(), "#aabbccdd");
+        assert!(normalize_hex_color("112233").is_err());
+        assert!(normalize_hex_color("#12345").is_err());
+        assert!(normalize_hex_color("#gggggg").is_err());
+        assert!(normalize_hex_color("").is_err());
+
+        let err = parse_contributed_theme(r##"{ "colors": { "editor.background": "red" } }"##)
+            .unwrap_err();
+        assert!(err.contains("editor.background"), "{err}");
+        let err = parse_contributed_theme(
+            r##"{ "tokenColors": [{ "scope": "comment",
+                   "settings": { "foreground": "#12" } }] }"##,
+        )
+        .unwrap_err();
+        assert!(err.contains("tokenColors[0]"), "{err}");
+        assert!(parse_contributed_theme(r#"{ "colors": [] }"#).is_err());
+        assert!(parse_contributed_theme(r#"{ "tokenColors": {} }"#).is_err());
+        assert!(parse_contributed_theme("[]").is_err());
+        assert!(parse_contributed_theme("{ nope").is_err());
+        // Empty theme is valid and empty.
+        let empty = parse_contributed_theme("{}").unwrap();
+        assert!(empty.colors.is_empty() && empty.token_foregrounds.is_empty());
+        assert_eq!(empty.token_foreground("comment"), None);
+    }
+
+    #[test]
+    fn contributed_keybinding_lines_first_wins_and_file_ready() {
+        let mut registry = ExtensionRegistry::new();
+        install(
+            &mut registry,
+            "alpha",
+            r#"{
+                "keybindings": [
+                    { "command": "acme.alpha.run", "key": "Shift+Control+P" },
+                    { "command": "acme.alpha.comment", "key": "ctrl+k ctrl+c" },
+                    { "command": "acme.alpha.x", "key": "cmd+shift+x" },
+                    { "command": "acme.alpha.modonly", "key": "ctrl+shift" },
+                    { "command": "", "key": "ctrl+y" },
+                    { "command": "has space", "key": "ctrl+z" }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "beta",
+            r#"{
+                "keybindings": [
+                    { "command": "acme.beta.run", "key": "ctrl+shift+p", "when": "terminalFocus" },
+                    { "command": "acme.beta.term", "key": "ctrl+alt+t" }
+                ]
+            }"#,
+        );
+        install(
+            &mut registry,
+            "off",
+            r#"{ "keybindings": [{ "command": "acme.off.run", "key": "ctrl+q" }] }"#,
+        );
+        registry.set_enabled("acme.off", false).unwrap();
+
+        // Canonical chords (keybindings-file order), first claimant per
+        // chord even across when-clauses, unrepresentable bindings skipped.
+        assert_eq!(
+            registry.contributed_keybinding_pairs(),
+            vec![
+                ("ctrl+shift+p".to_string(), "acme.alpha.run".to_string()),
+                (
+                    "ctrl+k ctrl+c".to_string(),
+                    "acme.alpha.comment".to_string()
+                ),
+                ("shift+meta+x".to_string(), "acme.alpha.x".to_string()),
+                ("ctrl+alt+t".to_string(), "acme.beta.term".to_string()),
+            ]
+        );
+        let lines = registry.contributed_keybinding_lines();
+        assert_eq!(
+            lines,
+            vec![
+                "ctrl+shift+p = acme.alpha.run",
+                "ctrl+k ctrl+c = acme.alpha.comment",
+                "shift+meta+x = acme.alpha.x",
+                "ctrl+alt+t = acme.beta.term",
+            ]
+        );
+        // The lines really do merge: the keybindings file parser accepts
+        // them verbatim with no errors and no dropped duplicates.
+        let (bindings, errors) = crate::core::keybindings::parse(&lines.join("\n"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(bindings.len(), lines.len());
+        assert_eq!(bindings[0].command_id, "acme.alpha.run");
     }
 }

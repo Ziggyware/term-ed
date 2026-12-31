@@ -259,7 +259,22 @@ fn has_bare_assignment(masked: &str) -> bool {
             b'=' if depth == 0 => {
                 let prev = if i == 0 { b' ' } else { bytes[i - 1] };
                 let next = bytes.get(i + 1).copied().unwrap_or(b' ');
-                if next != b'=' && !matches!(prev, b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^') {
+                if next != b'='
+                    && !matches!(
+                        prev,
+                        b'=' | b'!'
+                            | b'<'
+                            | b'>'
+                            | b'+'
+                            | b'-'
+                            | b'*'
+                            | b'/'
+                            | b'%'
+                            | b'&'
+                            | b'|'
+                            | b'^'
+                    )
+                {
                     return true;
                 }
             }
@@ -270,8 +285,10 @@ fn has_bare_assignment(masked: &str) -> bool {
 }
 
 fn is_literal(expr: &str) -> bool {
-    matches!(expr, "true" | "false" | "null" | "nil" | "None" | "undefined")
-        || (expr.starts_with('"') && expr.ends_with('"') && expr.len() >= 2)
+    matches!(
+        expr,
+        "true" | "false" | "null" | "nil" | "None" | "undefined"
+    ) || (expr.starts_with('"') && expr.ends_with('"') && expr.len() >= 2)
         || (expr.starts_with('\'') && expr.ends_with('\'') && expr.len() >= 2)
         || expr.parse::<f64>().is_ok()
         || expr
@@ -321,7 +338,7 @@ pub fn validate_balanced(expr: &str) -> Result<(), String> {
                             "mismatched {c} at column {} (opened {open} at column {})",
                             i + 1,
                             pos + 1
-                        ))
+                        ));
                     }
                     None => return Err(format!("unmatched {c} at column {}", i + 1)),
                 }
@@ -351,7 +368,9 @@ pub fn validate_watch_expression(expr: &str) -> Result<ExpressionClassification,
 /// treat as always-true/false without the user noticing. Comparisons,
 /// calls, member/index access, identifiers and binary expressions pass;
 /// literals are rejected as almost certainly a mistake.
-pub fn validate_conditional_breakpoint(condition: &str) -> Result<ExpressionClassification, String> {
+pub fn validate_conditional_breakpoint(
+    condition: &str,
+) -> Result<ExpressionClassification, String> {
     let class = validate_watch_expression(condition)?;
     if class.kind == ExpressionKind::Literal {
         return Err("breakpoint condition is a literal; it would always be the same".to_string());
@@ -411,12 +430,18 @@ pub fn extract_logpoint_expressions(message: &str) -> Result<Vec<String>, String
                 i += 1;
             }
             if depth != 0 || i >= chars.len() {
-                return Err(format!("unterminated logpoint placeholder at column {}", start + 1));
+                return Err(format!(
+                    "unterminated logpoint placeholder at column {}",
+                    start + 1
+                ));
             }
             let expr: String = chars[start + 1..i].iter().collect();
             let expr = expr.trim().to_string();
             if expr.is_empty() {
-                return Err(format!("empty logpoint placeholder at column {}", start + 1));
+                return Err(format!(
+                    "empty logpoint placeholder at column {}",
+                    start + 1
+                ));
             }
             validate_watch_expression(&expr)
                 .map_err(|e| format!("logpoint placeholder {{{expr}}}: {e}"))?;
@@ -426,7 +451,10 @@ pub fn extract_logpoint_expressions(message: &str) -> Result<Vec<String>, String
             if chars.get(i + 1) == Some(&'}') {
                 i += 2;
             } else {
-                return Err(format!("unmatched }} in logpoint message at column {}", i + 1));
+                return Err(format!(
+                    "unmatched }} in logpoint message at column {}",
+                    i + 1
+                ));
             }
         } else {
             i += 1;
@@ -479,7 +507,11 @@ pub fn interpolate_logpoint(
                 }
                 i += 1;
             }
-            let expr: String = chars[start + 1..i].iter().collect::<String>().trim().to_string();
+            let expr: String = chars[start + 1..i]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string();
             match resolve(&expr) {
                 Some(value) => out.push_str(&value),
                 None => out.push_str(&format!("{{{expr}}}")),
@@ -971,7 +1003,11 @@ impl VariableInput {
         }
     }
 
-    pub fn typed(name: impl Into<String>, value: impl Into<String>, type_name: impl Into<String>) -> Self {
+    pub fn typed(
+        name: impl Into<String>,
+        value: impl Into<String>,
+        type_name: impl Into<String>,
+    ) -> Self {
         VariableInput {
             name: name.into(),
             value: value.into(),
@@ -1078,18 +1114,17 @@ fn push_variable_rows(
     } else {
         "▸ "
     };
-    let mut display = format!(
-        "{}{disclosure}{} = {value}",
-        "  ".repeat(depth),
-        var.name
-    );
+    let mut display = format!("{}{disclosure}{} = {value}", "  ".repeat(depth), var.name);
     if options.show_types {
         if let Some(type_name) = &var.type_name {
             display.push_str(&format!(" ({type_name})"));
         }
     }
     if has_children && !is_expanded {
-        display.push_str(&format!("  [{} children]", var.children_count.max(var.children.len())));
+        display.push_str(&format!(
+            "  [{} children]",
+            var.children_count.max(var.children.len())
+        ));
     }
     rows.push(VariableRow {
         path: path.to_string(),
@@ -1287,23 +1322,61 @@ mod tests {
     #[test]
     fn classification() {
         assert_eq!(classify_expression("").kind, ExpressionKind::Empty);
-        assert_eq!(classify_expression("count").kind, ExpressionKind::Identifier);
-        assert_eq!(classify_expression("42").kind, ExpressionKind::Literal);
-        assert_eq!(classify_expression("user.name").kind, ExpressionKind::MemberAccess);
-        assert_eq!(classify_expression("items[0]").kind, ExpressionKind::IndexAccess);
-        assert_eq!(classify_expression("len(items)").kind, ExpressionKind::FunctionCall);
-        assert_eq!(classify_expression("x == 1").kind, ExpressionKind::Comparison);
-        assert_eq!(classify_expression("x = 1").kind, ExpressionKind::Assignment);
-        assert_eq!(classify_expression("count += 1").kind, ExpressionKind::Assignment);
-        assert_eq!(classify_expression("i++").kind, ExpressionKind::Mutation);
-        assert_eq!(classify_expression("a + b").kind, ExpressionKind::BinaryExpression);
-        assert_eq!(classify_expression("!ready").kind, ExpressionKind::UnaryExpression);
-        assert_eq!(classify_expression("a ? b : c").kind, ExpressionKind::Conditional);
-        // Operators inside strings and brackets do not leak out.
-        assert_eq!(classify_expression("name == \"a=b\"").kind, ExpressionKind::Comparison);
-        assert_eq!(classify_expression("f(x = 1)").kind, ExpressionKind::FunctionCall);
         assert_eq!(
-            classify_expression("user.address.city").root_identifier.as_deref(),
+            classify_expression("count").kind,
+            ExpressionKind::Identifier
+        );
+        assert_eq!(classify_expression("42").kind, ExpressionKind::Literal);
+        assert_eq!(
+            classify_expression("user.name").kind,
+            ExpressionKind::MemberAccess
+        );
+        assert_eq!(
+            classify_expression("items[0]").kind,
+            ExpressionKind::IndexAccess
+        );
+        assert_eq!(
+            classify_expression("len(items)").kind,
+            ExpressionKind::FunctionCall
+        );
+        assert_eq!(
+            classify_expression("x == 1").kind,
+            ExpressionKind::Comparison
+        );
+        assert_eq!(
+            classify_expression("x = 1").kind,
+            ExpressionKind::Assignment
+        );
+        assert_eq!(
+            classify_expression("count += 1").kind,
+            ExpressionKind::Assignment
+        );
+        assert_eq!(classify_expression("i++").kind, ExpressionKind::Mutation);
+        assert_eq!(
+            classify_expression("a + b").kind,
+            ExpressionKind::BinaryExpression
+        );
+        assert_eq!(
+            classify_expression("!ready").kind,
+            ExpressionKind::UnaryExpression
+        );
+        assert_eq!(
+            classify_expression("a ? b : c").kind,
+            ExpressionKind::Conditional
+        );
+        // Operators inside strings and brackets do not leak out.
+        assert_eq!(
+            classify_expression("name == \"a=b\"").kind,
+            ExpressionKind::Comparison
+        );
+        assert_eq!(
+            classify_expression("f(x = 1)").kind,
+            ExpressionKind::FunctionCall
+        );
+        assert_eq!(
+            classify_expression("user.address.city")
+                .root_identifier
+                .as_deref(),
             Some("user")
         );
         assert!(ExpressionKind::Assignment.is_mutating());

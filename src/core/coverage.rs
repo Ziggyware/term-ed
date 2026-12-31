@@ -262,7 +262,10 @@ impl FileCoverage {
     /// Branch coverage percentage.
     pub fn branch_percent(&self) -> f64 {
         percent(
-            self.branches.iter().filter(|branch| branch.is_covered()).count(),
+            self.branches
+                .iter()
+                .filter(|branch| branch.is_covered())
+                .count(),
             self.branches.len(),
         )
     }
@@ -525,8 +528,7 @@ impl CoverageReport {
                 .partial_cmp(&b.line_percent())
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| {
-                    (b.lines_found() - b.lines_hit())
-                        .cmp(&(a.lines_found() - a.lines_hit()))
+                    (b.lines_found() - b.lines_hit()).cmp(&(a.lines_found() - a.lines_hit()))
                 })
                 .then_with(|| a.path.cmp(&b.path))
         });
@@ -611,7 +613,11 @@ impl CoverageReport {
     /// Merge `other` into this report in place.
     pub fn merge_into(&mut self, other: &CoverageReport) {
         for file in &other.files {
-            match self.files.iter_mut().find(|existing| existing.path == file.path) {
+            match self
+                .files
+                .iter_mut()
+                .find(|existing| existing.path == file.path)
+            {
                 Some(existing) => existing.merge(file),
                 None => self.files.push(file.clone()),
             }
@@ -800,8 +806,12 @@ pub fn parse_lcov(text: &str) -> CoverageReport {
             "DA" => {
                 if let Some(file) = current.as_mut() {
                     let mut parts = value.split(',');
-                    let line_no = parts.next().and_then(|part| part.trim().parse::<u32>().ok());
-                    let hits = parts.next().and_then(|part| part.trim().parse::<u64>().ok());
+                    let line_no = parts
+                        .next()
+                        .and_then(|part| part.trim().parse::<u32>().ok());
+                    let hits = parts
+                        .next()
+                        .and_then(|part| part.trim().parse::<u64>().ok());
                     if let (Some(line_no), Some(hits)) = (line_no, hits) {
                         let checksum = parts
                             .next()
@@ -1264,12 +1274,13 @@ end_of_record
         let main = merged.file("src/main.rs").unwrap();
         assert!(main.lines[&5].is_covered());
         assert!(!main.lines[&6].is_covered());
-        assert!(main
-            .functions
-            .iter()
-            .find(|function| function.name == "helper")
-            .unwrap()
-            .is_covered());
+        assert!(
+            main.functions
+                .iter()
+                .find(|function| function.name == "helper")
+                .unwrap()
+                .is_covered()
+        );
         assert!(merged.file("src/new.rs").is_some());
     }
 

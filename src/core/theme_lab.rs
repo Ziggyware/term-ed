@@ -50,9 +50,8 @@ pub fn parse_hex(s: &str) -> Option<Rgb> {
             Some(((r << 4) | r, (g << 4) | g, (b << 4) | b))
         }
         6 => {
-            let pair = |i: usize| -> Option<u8> {
-                Some((nibble(bytes[i])? << 4) | nibble(bytes[i + 1])?)
-            };
+            let pair =
+                |i: usize| -> Option<u8> { Some((nibble(bytes[i])? << 4) | nibble(bytes[i + 1])?) };
             Some((pair(0)?, pair(2)?, pair(4)?))
         }
         _ => None,
@@ -452,19 +451,11 @@ pub fn distinguishable(a: Rgb, b: Rgb, kind: &str) -> f64 {
 pub fn export_theme_json(name: &str, tokens: &[(String, Rgb)]) -> String {
     let mut colors = serde_json::Map::new();
     for (token, color) in tokens {
-        colors.insert(
-            token.clone(),
-            serde_json::Value::String(to_hex(*color)),
-        );
+        colors.insert(token.clone(), serde_json::Value::String(to_hex(*color)));
     }
     let background = tokens
         .iter()
-        .find(|(token, _)| {
-            matches!(
-                token.as_str(),
-                "editor.background" | "background" | "bg"
-            )
-        })
+        .find(|(token, _)| matches!(token.as_str(), "editor.background" | "background" | "bg"))
         .map(|(_, color)| *color);
     let kind = match background {
         Some(bg) if !is_dark(bg) => "light",
@@ -547,9 +538,9 @@ pub fn parse_theme_json(text: &str) -> Result<Vec<(String, Rgb)>, String> {
                 .ok_or_else(|| format!("theme '{key}' must be an object"))?;
             let mut tokens = Vec::with_capacity(colors.len());
             for (token, raw) in colors {
-                let hex = raw.as_str().ok_or_else(|| {
-                    format!("token '{token}' must be a hex string")
-                })?;
+                let hex = raw
+                    .as_str()
+                    .ok_or_else(|| format!("token '{token}' must be a hex string"))?;
                 let color = parse_hex(hex)
                     .ok_or_else(|| format!("token '{token}' has invalid color '{hex}'"))?;
                 tokens.push((token.clone(), color));
@@ -709,9 +700,7 @@ mod tests {
         assert_eq!(gray.1, gray.2);
         assert_eq!(simulate_color_blindness(red, "bogus"), red);
         // Blue/yellow stays comparatively distinguishable under deuteranopia.
-        assert!(
-            distinguishable((0, 0, 255), (255, 255, 0), "deuteranopia") > deuteranopia
-        );
+        assert!(distinguishable((0, 0, 255), (255, 255, 0), "deuteranopia") > deuteranopia);
     }
 
     #[test]

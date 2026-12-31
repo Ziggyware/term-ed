@@ -18,12 +18,21 @@
 //!   itself (Cargo, npm/pnpm/yarn/bun scripts, Make targets, pytest).
 //! - [`resolve_order`] — `dependsOn` topological ordering with cycle
 //!   detection, so composite tasks run their prerequisites first.
+//! - [`WatchSpec`] / [`FileWatcher`] — watch mode (UE-340): a task may
+//!   declare `watch` globs in tasks.json (or take builtin defaults per
+//!   toolchain); the watcher is a poll-based mtime/size snapshot diff
+//!   with debounce, so surfaces re-run the task when sources change.
+//!   `isBackground` tasks are flagged on [`Task::is_background`].
+//! - [`TaskOutputChannel`] — a bounded ring buffer of one task's output
+//!   lines (streaming-chunk aware) whose problems are parsed on demand
+//!   through the same matchers, for background/watch output panes.
 //!
 //! This module never spawns processes; it describes argv/shell lines and
 //! parses output, leaving execution and permission prompts to the surfaces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One runnable task, normalized from `tasks.json` or builtin detection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,6 +59,16 @@ pub struct Task {
     pub problem_matcher: String,
     /// Labels of tasks that must run before this one (`dependsOn`).
     pub depends_on: Vec<String>,
+    /// `isBackground` in tasks.json: a long-running task (dev server,
+    /// compiler in watch mode) the surface keeps running and reports
+    /// output from instead of waiting for it to exit.
+    pub is_background: bool,
+    /// Watch spec from the tasks.json `watch` field, when declared.
+    /// `None` means "not declared" — surfaces can still watch the task
+    /// via [`Task::effective_watch`], which falls back to builtin
+    /// defaults for the task's toolchain. Builtin tasks always carry
+    /// `Some` defaults.
+    pub watch: Option<WatchSpec>,
 }
 
 impl Task {
@@ -70,6 +89,349 @@ impl Task {
             format!("{} — {}", self.label, self.detail)
         }
     }
+
+    /// True when the task explicitly declares watch globs.
+    pub fn is_watchable(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|spec| !spec.globs.is_empty())
+    }
+
+    /// The watch spec to actually use: the declared one when it has
+    /// globs, otherwise builtin defaults for the task's command /
+    /// problem matcher (keeping a declared debounce when present).
+    /// Always returns a spec with non-empty globs, so any task can be
+    /// put in watch mode.
+    pub fn effective_watch(&self) -> WatchSpec {
+        match &self.watch {
+            Some(spec) if !spec.globs.is_empty() => spec.clone(),
+            Some(spec) => WatchSpec {
+                globs: builtin_watch_spec(&self.command, &self.problem_matcher).globs,
+                debounce_ms: spec.debounce_ms,
+            },
+            None => builtin_watch_spec(&self.command, &self.problem_matcher),
+        }
+    }
+}
+
+/// Default debounce for watch re-runs, in milliseconds.
+pub const DEFAULT_WATCH_DEBOUNCE_MS: u64 = 300;
+/// Upper bound accepted for a declared debounce (one minute).
+pub const MAX_WATCH_DEBOUNCE_MS: u64 = 60_000;
+
+/// What to watch for a task in watch mode: path globs relative to the
+/// workspace root plus the debounce applied between re-runs.
+///
+/// Parsed from the tasks.json `watch` field, which accepts:
+/// - `true` — builtin defaults for the task's toolchain;
+/// - `false` / absent — not declared (`Task::watch == None`);
+/// - `"src/**/*.rs"` or `["src/**/*.rs", "Cargo.toml"]` — globs with
+///   the default debounce;
+/// - `{"globs": [...], "debounceMs": 500}` — explicit form (aliases:
+///   `files`/`include`/`patterns`/`glob`/`paths` for the list,
+///   `debounce_ms`/`debounce`/`delayMs` for the number,
+///   `{"enabled": false}` to opt out). An object with no globs takes
+///   the builtin glob defaults and keeps its debounce.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchSpec {
+    /// Globs relative to the workspace root, e.g. `"src/**/*.rs"`.
+    /// See [`glob_match`] for the supported syntax.
+    pub globs: Vec<String>,
+    /// Minimum milliseconds between watch-triggered re-runs; changes
+    /// inside the window coalesce into one trailing re-run.
+    pub debounce_ms: u64,
+}
+
+impl Default for WatchSpec {
+    fn default() -> Self {
+        WatchSpec {
+            globs: Vec::new(),
+            debounce_ms: DEFAULT_WATCH_DEBOUNCE_MS,
+        }
+    }
+}
+
+impl WatchSpec {
+    /// A spec from globs (trimmed, empties dropped, duplicates removed,
+    /// order preserved) with the default debounce.
+    pub fn new(globs: Vec<String>) -> Self {
+        let mut cleaned: Vec<String> = Vec::new();
+        for glob in globs {
+            let glob = glob.trim().to_string();
+            if !glob.is_empty() && !cleaned.contains(&glob) {
+                cleaned.push(glob);
+            }
+        }
+        WatchSpec {
+            globs: cleaned,
+            debounce_ms: DEFAULT_WATCH_DEBOUNCE_MS,
+        }
+    }
+
+    /// Builder: set the debounce, clamped to
+    /// `0..=MAX_WATCH_DEBOUNCE_MS`.
+    pub fn with_debounce_ms(mut self, debounce_ms: u64) -> Self {
+        self.debounce_ms = debounce_ms.min(MAX_WATCH_DEBOUNCE_MS);
+        self
+    }
+
+    /// True when `rel_path` (relative to the workspace root) matches
+    /// any of this spec's globs.
+    pub fn matches_path(&self, rel_path: &Path) -> bool {
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        self.globs.iter().any(|glob| glob_match(glob, &rel))
+    }
+}
+
+/// Builtin watch defaults for a toolchain, chosen by command first and
+/// problem matcher second: cargo/rustc watches `**/*.rs` + `Cargo.toml`,
+/// node-family and `$tsc` watch TS/JS/CSS/HTML sources + `package.json`,
+/// make/gcc watch C/C++ sources + `Makefile`, python/pytest watch
+/// `**/*.py`, go and dotnet and java/maven/gradle likewise, and
+/// anything else watches `**/*` (the watcher's excluded directories
+/// keep that sane).
+pub fn builtin_watch_spec(command: &str, problem_matcher: &str) -> WatchSpec {
+    let first_token = command.split_whitespace().next().unwrap_or("");
+    let cmd = first_token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let matcher = problem_matcher
+        .trim()
+        .trim_start_matches('$')
+        .to_ascii_lowercase();
+    let globs: &[&str] = match (cmd.as_str(), matcher.as_str()) {
+        ("cargo" | "rustc", _) | (_, "rustc" | "cargo") => &["**/*.rs", "Cargo.toml"],
+        ("npm" | "yarn" | "pnpm" | "bun" | "node" | "deno", _) | (_, "tsc") => &[
+            "**/*.ts",
+            "**/*.tsx",
+            "**/*.js",
+            "**/*.jsx",
+            "**/*.mjs",
+            "**/*.cjs",
+            "**/*.css",
+            "**/*.html",
+            "package.json",
+        ],
+        ("make" | "gmake" | "gcc" | "g++" | "clang" | "clang++" | "cc", _)
+        | (_, "gcc" | "g++" | "clang" | "clang++") => &[
+            "**/*.c", "**/*.h", "**/*.cpp", "**/*.cc", "**/*.cxx", "**/*.hpp", "Makefile",
+        ],
+        ("python" | "python3" | "pytest", _) | (_, "python") => &["**/*.py", "pyproject.toml"],
+        ("go", _) => &["**/*.go", "go.mod"],
+        ("dotnet", _) => &["**/*.cs", "**/*.csproj", "**/*.sln"],
+        ("java" | "mvn" | "gradle" | "gradlew", _) => &["**/*.java", "pom.xml", "build.gradle"],
+        _ => &["**/*"],
+    };
+    WatchSpec::new(globs.iter().map(|g| g.to_string()).collect())
+}
+
+/// Parse the tasks.json `watch` value (see [`WatchSpec`] for the
+/// accepted forms). `command`/`problem_matcher` supply builtin
+/// defaults for `true` and for objects without globs.
+fn parse_watch_spec(
+    value: Option<&serde_json::Value>,
+    command: &str,
+    problem_matcher: &str,
+) -> Option<WatchSpec> {
+    match value {
+        None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(false)) => None,
+        Some(serde_json::Value::Bool(true)) => Some(builtin_watch_spec(command, problem_matcher)),
+        Some(serde_json::Value::String(_)) | Some(serde_json::Value::Array(_)) => {
+            let spec = WatchSpec::new(string_list(value));
+            if spec.globs.is_empty() {
+                None
+            } else {
+                Some(spec)
+            }
+        }
+        Some(serde_json::Value::Object(obj)) => {
+            if obj.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+                return None;
+            }
+            let globs = ["globs", "files", "include", "patterns", "glob", "paths"]
+                .iter()
+                .find_map(|key| obj.get(*key))
+                .map(|v| string_list(Some(v)))
+                .unwrap_or_default();
+            let debounce_ms = ["debounceMs", "debounce_ms", "debounce", "delayMs"]
+                .iter()
+                .find_map(|key| obj.get(*key))
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))
+                });
+            let spec = if globs.is_empty() {
+                builtin_watch_spec(command, problem_matcher)
+            } else {
+                WatchSpec::new(globs)
+            };
+            Some(match debounce_ms {
+                Some(ms) => spec.with_debounce_ms(ms),
+                None => spec,
+            })
+        }
+        Some(_) => None,
+    }
+}
+
+/// Match a workspace-relative `path` against one watch `pattern`.
+///
+/// Supported syntax (paths use `/` separators; `\` is normalized):
+/// - `*` — any run of characters within one path segment;
+/// - `?` — one character within a segment;
+/// - `**` as a whole segment — zero or more whole segments, so
+///   `src/**/*.rs` also matches `src/main.rs`;
+/// - `{rs,toml}` — alternation, expanded before matching;
+/// - a pattern with no `/` (e.g. `*.rs`, `Cargo.toml`, `Makefile`)
+///   matches the file name at any depth, gitignore-style;
+/// - a trailing `/` means everything under that directory (`src/`).
+pub fn glob_match(pattern: &str, path: &str) -> bool {
+    let mut pattern = pattern.trim().replace('\\', "/");
+    if let Some(stripped) = pattern.strip_prefix("./") {
+        pattern = stripped.to_string();
+    }
+    if pattern.ends_with('/') {
+        pattern.push_str("**");
+    }
+    let path = path.replace('\\', "/");
+    let path = path
+        .strip_prefix("./")
+        .unwrap_or(&path)
+        .trim_start_matches('/');
+    if pattern.is_empty() || path.is_empty() {
+        return false;
+    }
+    expand_braces(&pattern)
+        .iter()
+        .any(|expanded| glob_match_expanded(expanded, path))
+}
+
+fn glob_match_expanded(pattern: &str, path: &str) -> bool {
+    let pat_segments: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let path_segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if pat_segments.is_empty() || path_segments.is_empty() {
+        return false;
+    }
+    if pat_segments.len() == 1 {
+        // No slash: match the file name at any depth.
+        let name = path_segments[path_segments.len() - 1];
+        return pat_segments[0] == "**" || segment_match(pat_segments[0], name);
+    }
+    match_segments(&pat_segments, &path_segments)
+}
+
+fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if pattern[0] == "**" {
+        if pattern.len() == 1 {
+            return true;
+        }
+        // `**` consumes zero or more whole segments.
+        return (0..=path.len()).any(|skip| match_segments(&pattern[1..], &path[skip..]));
+    }
+    if path.is_empty() {
+        return false;
+    }
+    segment_match(pattern[0], path[0]) && match_segments(&pattern[1..], &path[1..])
+}
+
+/// Wildcard match within one path segment: `*` any run, `?` one char.
+fn segment_match(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    // dp[i][j]: pat[..i] matches text[..j].
+    let mut dp = vec![vec![false; text.len() + 1]; pat.len() + 1];
+    dp[0][0] = true;
+    for i in 1..=pat.len() {
+        if pat[i - 1] == '*' {
+            dp[i][0] = dp[i - 1][0];
+        }
+    }
+    for i in 1..=pat.len() {
+        for j in 1..=text.len() {
+            dp[i][j] = match pat[i - 1] {
+                '*' => dp[i - 1][j] || dp[i][j - 1],
+                '?' => dp[i - 1][j - 1],
+                c => c == text[j - 1] && dp[i - 1][j - 1],
+            };
+        }
+    }
+    dp[pat.len()][text.len()]
+}
+
+/// Expand `{a,b}` alternations (nesting allowed), capped at 64
+/// expansions so a pathological pattern cannot blow up matching.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let mut out = vec![pattern.to_string()];
+    loop {
+        let mut next: Vec<String> = Vec::new();
+        let mut expanded_any = false;
+        for pat in out {
+            match expand_first_brace(&pat) {
+                Some(expansions) => {
+                    expanded_any = true;
+                    next.extend(expansions);
+                }
+                None => next.push(pat),
+            }
+        }
+        out = next;
+        if !expanded_any || out.len() >= 64 {
+            break;
+        }
+    }
+    out.truncate(64);
+    out
+}
+
+fn expand_first_brace(pattern: &str) -> Option<Vec<String>> {
+    let open = pattern.find('{')?;
+    let mut depth = 0usize;
+    let mut close = None;
+    for (idx, ch) in pattern[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(open + idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let inside = &pattern[open + 1..close];
+    // Split on top-level commas only.
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in inside.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inside[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inside[start..]);
+    if parts.len() < 2 {
+        return None;
+    }
+    Some(
+        parts
+            .iter()
+            .map(|part| format!("{}{}{}", &pattern[..open], part, &pattern[close + 1..]))
+            .collect(),
+    )
 }
 
 /// One problem extracted from task output by a problem matcher.
@@ -383,6 +745,16 @@ fn parse_one_task(v: &serde_json::Value, index: usize) -> Option<Task> {
         _ => String::new(),
     };
 
+    let watch = parse_watch_spec(
+        get("watch").or_else(|| options.and_then(|o| o.get("watch"))),
+        &command,
+        &problem_matcher,
+    );
+    let is_background = get("isBackground")
+        .and_then(|v| v.as_bool())
+        .or_else(|| get("background").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+
     Some(Task {
         label,
         command,
@@ -393,6 +765,8 @@ fn parse_one_task(v: &serde_json::Value, index: usize) -> Option<Task> {
         env,
         problem_matcher,
         depends_on,
+        is_background,
+        watch,
     })
 }
 
@@ -968,6 +1342,7 @@ fn builtin(
         group: group.to_string(),
         detail: detail.to_string(),
         problem_matcher: matcher.to_string(),
+        watch: Some(builtin_watch_spec(command, matcher)),
         ..Task::default()
     }
 }
@@ -1162,6 +1537,467 @@ fn make_targets(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Watch mode: poll-based file watcher (UE-340)
+// ---------------------------------------------------------------------------
+
+/// Pure debounce decision: may a watch re-run fire at `now_ms` given
+/// the previous fire time and the debounce window? No previous fire
+/// always fires (leading edge); a zero debounce always fires; a clock
+/// reading before the last fire (skew) does not.
+pub fn should_fire(last_fire_ms: Option<u64>, now_ms: u64, debounce_ms: u64) -> bool {
+    if debounce_ms == 0 {
+        return true;
+    }
+    match last_fire_ms {
+        None => true,
+        Some(last) => now_ms >= last && now_ms - last >= debounce_ms,
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Directory names never descended into while scanning, unless a glob
+/// explicitly names the directory as a segment (e.g. `target/**`).
+const WATCH_EXCLUDED_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+];
+
+/// Poll-based file watcher for watch-mode tasks: no OS notification
+/// backend, just a snapshot of `(mtime, size)` for every file under
+/// `root` matching the globs, diffed on each [`FileWatcher::poll`].
+///
+/// The surface calls `poll` on its own tick (e.g. every 250–500 ms);
+/// a non-empty return means "re-run the task now". Debounce is
+/// leading+trailing: the first change fires immediately, changes
+/// inside the debounce window coalesce and are returned by the first
+/// poll after the window expires. Created, modified, and deleted
+/// files all count. Symlinked directories are not followed, scanning
+/// is depth-capped, and [`WATCH_EXCLUDED_DIRS`] are skipped unless a
+/// glob names them.
+#[derive(Debug, Clone)]
+pub struct FileWatcher {
+    root: PathBuf,
+    globs: Vec<String>,
+    debounce_ms: u64,
+    snapshot: HashMap<PathBuf, (SystemTime, u64)>,
+    pending: Vec<PathBuf>,
+    last_fire_ms: Option<u64>,
+}
+
+impl FileWatcher {
+    /// Watch `globs` under `root` with the default debounce. The
+    /// initial snapshot is taken now, so the first poll is empty
+    /// unless something already changed. Empty `globs` watches
+    /// nothing.
+    pub fn new(root: impl Into<PathBuf>, globs: Vec<String>) -> Self {
+        let mut watcher = FileWatcher {
+            root: root.into(),
+            globs,
+            debounce_ms: DEFAULT_WATCH_DEBOUNCE_MS,
+            snapshot: HashMap::new(),
+            pending: Vec::new(),
+            last_fire_ms: None,
+        };
+        watcher.snapshot = watcher.scan();
+        watcher
+    }
+
+    /// Watch from a [`WatchSpec`] (globs and debounce).
+    pub fn from_spec(root: impl Into<PathBuf>, spec: &WatchSpec) -> Self {
+        let mut watcher = FileWatcher::new(root, spec.globs.clone());
+        watcher.debounce_ms = spec.debounce_ms.min(MAX_WATCH_DEBOUNCE_MS);
+        watcher
+    }
+
+    /// Watch a task using its [`Task::effective_watch`] spec, so
+    /// tasks without a declared `watch` field still get builtin
+    /// defaults.
+    pub fn for_task(root: impl Into<PathBuf>, task: &Task) -> Self {
+        FileWatcher::from_spec(root, &task.effective_watch())
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn globs(&self) -> &[String] {
+        &self.globs
+    }
+
+    pub fn debounce_ms(&self) -> u64 {
+        self.debounce_ms
+    }
+
+    pub fn set_debounce_ms(&mut self, debounce_ms: u64) {
+        self.debounce_ms = debounce_ms.min(MAX_WATCH_DEBOUNCE_MS);
+    }
+
+    /// Number of files currently in the snapshot.
+    pub fn watched_count(&self) -> usize {
+        self.snapshot.len()
+    }
+
+    /// Changes detected but held back by the debounce window.
+    pub fn pending(&self) -> &[PathBuf] {
+        &self.pending
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// When the last batch was returned, in the same millisecond
+    /// clock [`FileWatcher::poll_at`] takes.
+    pub fn last_fire_ms(&self) -> Option<u64> {
+        self.last_fire_ms
+    }
+
+    /// Diff the tree against the snapshot using the wall clock.
+    /// Returns the changed paths (sorted) when a re-run should fire,
+    /// or an empty vec when nothing changed or the debounce window
+    /// is still holding changes back (see [`FileWatcher::pending`]).
+    pub fn poll(&mut self) -> Vec<PathBuf> {
+        self.poll_at(now_ms())
+    }
+
+    /// [`FileWatcher::poll`] with an explicit millisecond clock, for
+    /// surfaces with their own tick time and for deterministic tests.
+    pub fn poll_at(&mut self, now_ms: u64) -> Vec<PathBuf> {
+        let current = self.scan();
+        let mut changed: Vec<PathBuf> = Vec::new();
+        for (path, stamp) in &current {
+            if self.snapshot.get(path) != Some(stamp) {
+                changed.push(path.clone());
+            }
+        }
+        for path in self.snapshot.keys() {
+            if !current.contains_key(path) {
+                changed.push(path.clone());
+            }
+        }
+        self.snapshot = current;
+        if !changed.is_empty() {
+            self.pending.extend(changed);
+            self.pending.sort();
+            self.pending.dedup();
+        }
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        if should_fire(self.last_fire_ms, now_ms, self.debounce_ms) {
+            self.last_fire_ms = Some(now_ms);
+            std::mem::take(&mut self.pending)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Re-snapshot without firing and forget pending changes and the
+    /// debounce clock (e.g. after the surface re-runs the task for
+    /// another reason).
+    pub fn reset(&mut self) {
+        self.snapshot = self.scan();
+        self.pending.clear();
+        self.last_fire_ms = None;
+    }
+
+    fn scan(&self) -> HashMap<PathBuf, (SystemTime, u64)> {
+        let mut out: HashMap<PathBuf, (SystemTime, u64)> = HashMap::new();
+        if self.globs.is_empty() {
+            return out;
+        }
+        // Iterative walk; symlinked dirs are not followed (DirEntry
+        // file_type does not traverse links), depth is capped.
+        let mut stack: Vec<(PathBuf, usize)> = vec![(self.root.clone(), 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(file_type) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                if file_type.is_dir() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if depth < 32 && !self.is_excluded_dir(&name) {
+                        stack.push((path, depth + 1));
+                    }
+                } else if self.matches(&path) {
+                    if let Ok(metadata) = entry.metadata() {
+                        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+                        out.insert(path, (modified, metadata.len()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn is_excluded_dir(&self, name: &str) -> bool {
+        WATCH_EXCLUDED_DIRS.contains(&name)
+            && !self
+                .globs
+                .iter()
+                .any(|glob| glob.split('/').any(|segment| segment == name))
+    }
+
+    fn matches(&self, path: &Path) -> bool {
+        let rel = path.strip_prefix(&self.root).unwrap_or(path);
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        self.globs.iter().any(|glob| glob_match(glob, &rel))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Task output channel: bounded ring buffer + problems (UE-340)
+// ---------------------------------------------------------------------------
+
+/// Default ring-buffer capacity (lines) for a [`TaskOutputChannel`].
+pub const DEFAULT_TASK_OUTPUT_CAPACITY: usize = 2000;
+
+/// Lifecycle of the task feeding an output channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TaskRunState {
+    #[default]
+    Idle,
+    Running,
+    /// Exited with code 0.
+    Succeeded,
+    /// Exited with a non-zero code.
+    Failed,
+}
+
+/// One task's output pane state: a bounded ring buffer of output
+/// lines plus run state, with problems parsed on demand through the
+/// task's problem matcher ([`match_problems`]).
+///
+/// Feed it either complete lines ([`TaskOutputChannel::push_line`])
+/// or raw streaming chunks ([`TaskOutputChannel::push`], which
+/// buffers a trailing partial line until its newline arrives — the
+/// partial is still shown by [`TaskOutputChannel::lines`] so prompts
+/// without newlines are visible). When the buffer is full the oldest
+/// lines are dropped and counted in
+/// [`TaskOutputChannel::dropped_lines`]. Problems are re-parsed from
+/// the buffered text on each call, so multi-line diagnostics (rustc
+/// header + `-->` location, python tracebacks) pair correctly.
+#[derive(Debug, Clone)]
+pub struct TaskOutputChannel {
+    name: String,
+    problem_matcher: String,
+    capacity: usize,
+    lines: VecDeque<String>,
+    partial: String,
+    total_lines: u64,
+    dropped_lines: u64,
+    state: TaskRunState,
+    exit_code: Option<i32>,
+}
+
+impl TaskOutputChannel {
+    /// A channel named `name` (usually the task label) parsing
+    /// problems with `problem_matcher` (e.g. `"$rustc"`, `""` for
+    /// generic), at the default capacity.
+    pub fn new(name: impl Into<String>, problem_matcher: impl Into<String>) -> Self {
+        TaskOutputChannel::with_capacity(name, problem_matcher, DEFAULT_TASK_OUTPUT_CAPACITY)
+    }
+
+    /// A channel with an explicit line capacity (clamped to at
+    /// least 1).
+    pub fn with_capacity(
+        name: impl Into<String>,
+        problem_matcher: impl Into<String>,
+        capacity: usize,
+    ) -> Self {
+        TaskOutputChannel {
+            name: name.into(),
+            problem_matcher: problem_matcher.into(),
+            capacity: capacity.max(1),
+            lines: VecDeque::new(),
+            partial: String::new(),
+            total_lines: 0,
+            dropped_lines: 0,
+            state: TaskRunState::Idle,
+            exit_code: None,
+        }
+    }
+
+    /// A channel for `task`: its label and problem matcher.
+    pub fn for_task(task: &Task) -> Self {
+        TaskOutputChannel::new(task.label.clone(), task.problem_matcher.clone())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn problem_matcher(&self) -> &str {
+        &self.problem_matcher
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn state(&self) -> TaskRunState {
+        self.state
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.state == TaskRunState::Running
+    }
+
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
+    }
+
+    /// Mark a run as started. Output is kept (call
+    /// [`TaskOutputChannel::clear`] first for a fresh pane, as watch
+    /// re-runs usually do).
+    pub fn mark_started(&mut self) {
+        self.state = TaskRunState::Running;
+        self.exit_code = None;
+    }
+
+    /// Mark the run finished: flushes any partial line, records the
+    /// exit code, and sets the state (`Some(0)` succeeded,
+    /// `Some(non-zero)` failed, `None` — killed/unknown — back to
+    /// idle).
+    pub fn mark_finished(&mut self, exit_code: Option<i32>) {
+        self.flush_partial();
+        self.exit_code = exit_code;
+        self.state = match exit_code {
+            Some(0) => TaskRunState::Succeeded,
+            Some(_) => TaskRunState::Failed,
+            None => TaskRunState::Idle,
+        };
+    }
+
+    /// Append one complete line (a trailing `\n`/`\r\n` is stripped;
+    /// a buffered partial line is prepended).
+    pub fn push_line(&mut self, line: impl AsRef<str>) {
+        let line = line.as_ref();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut full = std::mem::take(&mut self.partial);
+        full.push_str(line);
+        self.store_line(full);
+    }
+
+    /// Append a raw output chunk: complete lines are stored, a
+    /// trailing partial line is buffered until more output (or
+    /// [`TaskOutputChannel::flush_partial`]) completes it.
+    pub fn push(&mut self, chunk: &str) {
+        for piece in chunk.split_inclusive('\n') {
+            if let Some(complete) = piece.strip_suffix('\n') {
+                let complete = complete.strip_suffix('\r').unwrap_or(complete);
+                let mut full = std::mem::take(&mut self.partial);
+                full.push_str(complete);
+                self.store_line(full);
+            } else {
+                self.partial.push_str(piece);
+            }
+        }
+    }
+
+    /// Store any buffered partial line as a complete line.
+    pub fn flush_partial(&mut self) {
+        if !self.partial.is_empty() {
+            let line = std::mem::take(&mut self.partial);
+            self.store_line(line);
+        }
+    }
+
+    fn store_line(&mut self, line: String) {
+        self.total_lines += 1;
+        if self.lines.len() >= self.capacity {
+            self.lines.pop_front();
+            self.dropped_lines += 1;
+        }
+        self.lines.push_back(line);
+    }
+
+    /// Buffered lines, oldest first, including a trailing partial
+    /// line when one is buffered.
+    pub fn lines(&self) -> Vec<&str> {
+        self.lines
+            .iter()
+            .map(|line| line.as_str())
+            .chain((!self.partial.is_empty()).then_some(self.partial.as_str()))
+            .collect()
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.lines.len() + usize::from(!self.partial.is_empty())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.partial.is_empty()
+    }
+
+    /// All buffered output as one string, newline-terminated when
+    /// non-empty.
+    pub fn text(&self) -> String {
+        let lines = self.lines();
+        if lines.is_empty() {
+            String::new()
+        } else {
+            let mut out = lines.join("\n");
+            out.push('\n');
+            out
+        }
+    }
+
+    /// Problems parsed from the buffered output via the channel's
+    /// matcher (see [`match_problems`]).
+    pub fn problems(&self) -> Vec<Problem> {
+        match_problems(&self.problem_matcher, &self.text())
+    }
+
+    pub fn error_count(&self) -> usize {
+        self.problems().iter().filter(|p| p.is_error()).count()
+    }
+
+    pub fn warning_count(&self) -> usize {
+        self.problems()
+            .iter()
+            .filter(|p| p.severity == "warning")
+            .count()
+    }
+
+    /// Lines ever stored, including ones since dropped.
+    pub fn total_lines(&self) -> u64 {
+        self.total_lines
+    }
+
+    /// Lines evicted from the ring buffer because it was full.
+    pub fn dropped_lines(&self) -> u64 {
+        self.dropped_lines
+    }
+
+    /// Drop all buffered output and counters. Run state and exit
+    /// code are kept.
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.partial.clear();
+        self.total_lines = 0;
+        self.dropped_lines = 0;
+    }
 }
 
 #[cfg(test)]
@@ -1474,5 +2310,222 @@ ValueError: boom
         assert_eq!(tasks[0].command, "pnpm");
         assert_eq!(tasks[0].label, "pnpm: build");
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn parses_watch_forms_and_background() {
+        let text = r#"{"tasks":[
+            {"label":"plain","command":"echo"},
+            {"label":"auto","command":"cargo","args":["build"],"watch":true},
+            {"label":"list","command":"make","watch":["src/**/*.c","Makefile"]},
+            {"label":"one","command":"python3","watch":"**/*.py"},
+            {"label":"obj","command":"npm","args":["run","dev"],"isBackground":true,
+             "watch":{"globs":["src/**/*.{ts,tsx}"],"debounceMs":750}},
+            {"label":"obj-defaults","command":"cargo","watch":{"debounce_ms":100}},
+            {"label":"off","command":"cargo","watch":false},
+            {"label":"opted-out","command":"cargo","watch":{"enabled":false}},
+            {"label":"empty","command":"cargo","watch":[]}
+        ]}"#;
+        let tasks = parse_tasks(text).unwrap();
+        let by_label = |label: &str| tasks.iter().find(|t| t.label == label).unwrap();
+
+        assert_eq!(by_label("plain").watch, None);
+        assert!(!by_label("plain").is_background);
+        assert!(!by_label("plain").is_watchable());
+        // Undeclared tasks still get builtin defaults on demand.
+        assert_eq!(by_label("plain").effective_watch().globs, vec!["**/*"]);
+
+        let auto = by_label("auto").watch.as_ref().unwrap();
+        assert_eq!(auto.globs, vec!["**/*.rs", "Cargo.toml"]);
+        assert_eq!(auto.debounce_ms, DEFAULT_WATCH_DEBOUNCE_MS);
+        assert!(by_label("auto").is_watchable());
+
+        assert_eq!(
+            by_label("list").watch.as_ref().unwrap().globs,
+            vec!["src/**/*.c", "Makefile"]
+        );
+        assert_eq!(
+            by_label("one").watch.as_ref().unwrap().globs,
+            vec!["**/*.py"]
+        );
+
+        let obj = by_label("obj");
+        assert!(obj.is_background);
+        let obj_watch = obj.watch.as_ref().unwrap();
+        assert_eq!(obj_watch.globs, vec!["src/**/*.{ts,tsx}"]);
+        assert_eq!(obj_watch.debounce_ms, 750);
+
+        let obj_defaults = by_label("obj-defaults").watch.as_ref().unwrap();
+        assert_eq!(obj_defaults.globs, vec!["**/*.rs", "Cargo.toml"]);
+        assert_eq!(obj_defaults.debounce_ms, 100);
+
+        assert_eq!(by_label("off").watch, None);
+        assert_eq!(by_label("opted-out").watch, None);
+        assert_eq!(by_label("empty").watch, None);
+    }
+
+    #[test]
+    fn glob_matching_rules() {
+        assert!(glob_match("**/*.rs", "src/main.rs"));
+        assert!(glob_match("**/*.rs", "main.rs"));
+        assert!(!glob_match("**/*.rs", "src/main.toml"));
+        assert!(
+            glob_match("src/**/*.rs", "src/main.rs"),
+            "** is zero segments"
+        );
+        assert!(glob_match("src/**/*.rs", "src/a/b/main.rs"));
+        assert!(!glob_match("src/*.rs", "src/a/main.rs"));
+        assert!(glob_match("src/*.rs", "src/main.rs"));
+        assert!(glob_match("*.rs", "deep/nested/main.rs"), "basename rule");
+        assert!(glob_match("Cargo.toml", "crates/app/Cargo.toml"));
+        assert!(glob_match("**/*.{ts,tsx}", "src/app.tsx"));
+        assert!(!glob_match("**/*.{ts,tsx}", "src/app.css"));
+        assert!(glob_match("src/", "src/anything/at/all.txt"));
+        assert!(glob_match("src/**", "src/a/b.txt"));
+        assert!(glob_match("file?.txt", "file1.txt"));
+        assert!(!glob_match("file?.txt", "file12.txt"));
+        assert!(!glob_match("", "src/main.rs"));
+        assert!(glob_match("**/*", "a/b/c"));
+    }
+
+    #[test]
+    fn should_fire_debounce_logic() {
+        assert!(should_fire(None, 0, 300));
+        assert!(should_fire(Some(100), 100, 0), "zero debounce always fires");
+        assert!(!should_fire(Some(100), 399, 300));
+        assert!(should_fire(Some(100), 400, 300));
+        assert!(
+            !should_fire(Some(500), 100, 300),
+            "clock skew does not fire"
+        );
+    }
+
+    #[test]
+    fn file_watcher_detects_changes_with_debounce() {
+        let root = temp_root("watcher");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "hi\n").unwrap();
+        std::fs::write(root.join("target/gen.rs"), "// gen\n").unwrap();
+
+        let spec = WatchSpec::new(vec!["**/*.rs".to_string()]).with_debounce_ms(300);
+        let mut watcher = FileWatcher::from_spec(&root, &spec);
+        assert_eq!(watcher.watched_count(), 1, "target/ is excluded");
+        assert!(
+            watcher.poll_at(1_000).is_empty(),
+            "initial snapshot is quiet"
+        );
+
+        // Non-matching and excluded changes stay quiet.
+        std::fs::write(root.join("notes.txt"), "changed, longer\n").unwrap();
+        std::fs::write(root.join("target/gen.rs"), "// regenerated, longer\n").unwrap();
+        assert!(watcher.poll_at(1_100).is_empty());
+
+        // Modify (size change) + create fire immediately (leading edge).
+        std::fs::write(root.join("src/main.rs"), "fn main() { println!(\"x\"); }\n").unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let changed = watcher.poll_at(2_000);
+        assert_eq!(
+            changed,
+            vec![root.join("src/lib.rs"), root.join("src/main.rs")],
+            "sorted created+modified"
+        );
+        assert_eq!(watcher.last_fire_ms(), Some(2_000));
+
+        // Inside the debounce window changes are held, then coalesce.
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() { g(); }\n").unwrap();
+        assert!(watcher.poll_at(2_100).is_empty());
+        assert!(watcher.has_pending());
+        assert_eq!(watcher.pending().len(), 1);
+        assert_eq!(watcher.pending()[0], root.join("src/lib.rs"));
+        assert_eq!(watcher.poll_at(2_300), vec![root.join("src/lib.rs")]);
+        assert!(!watcher.has_pending());
+
+        // Deletion counts as a change.
+        std::fs::remove_file(root.join("src/lib.rs")).unwrap();
+        assert_eq!(watcher.poll_at(3_000), vec![root.join("src/lib.rs")]);
+
+        // reset() re-snapshots quietly.
+        std::fs::write(root.join("src/main.rs"), "fn main() { other(); }\n").unwrap();
+        watcher.reset();
+        assert!(watcher.poll_at(4_000).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builtin_tasks_carry_watch_defaults() {
+        let root = temp_root("builtin-watch");
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname='x'\n").unwrap();
+        let tasks = builtin_tasks(&root);
+        let build = tasks.iter().find(|t| t.label == "cargo build").unwrap();
+        assert!(build.is_watchable());
+        assert_eq!(
+            build.watch.as_ref().unwrap().globs,
+            vec!["**/*.rs", "Cargo.toml"]
+        );
+        assert!(!build.is_background);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn output_channel_ring_buffer_and_streaming() {
+        let mut channel = TaskOutputChannel::with_capacity("build", "$rustc", 3);
+        assert_eq!(channel.name(), "build");
+        assert_eq!(channel.capacity(), 3);
+        assert!(channel.is_empty());
+
+        channel.mark_started();
+        assert!(channel.is_running());
+        for i in 1..=5 {
+            channel.push_line(format!("line {i}"));
+        }
+        assert_eq!(channel.lines(), vec!["line 3", "line 4", "line 5"]);
+        assert_eq!(channel.total_lines(), 5);
+        assert_eq!(channel.dropped_lines(), 2);
+
+        // Streaming chunks: partial lines buffer, then complete.
+        channel.clear();
+        assert!(channel.is_empty());
+        assert_eq!(channel.total_lines(), 0);
+        channel.push("error[E0308]: mismatched types\n  --> src/main.rs:10:5\nwarn");
+        assert_eq!(channel.line_count(), 3, "partial line is visible");
+        assert_eq!(channel.lines()[2], "warn");
+        channel.push("ing: unused\n");
+        assert_eq!(channel.lines()[2], "warning: unused");
+
+        let problems = channel.problems();
+        assert_eq!(problems.len(), 2);
+        assert_eq!(problems[0].path, "src/main.rs");
+        assert_eq!(channel.error_count(), 1);
+        assert_eq!(channel.warning_count(), 1);
+
+        channel.mark_finished(Some(101));
+        assert_eq!(channel.state(), TaskRunState::Failed);
+        assert_eq!(channel.exit_code(), Some(101));
+        assert!(!channel.is_running());
+
+        channel.mark_started();
+        channel.push("partial without newline");
+        channel.mark_finished(Some(0));
+        assert_eq!(channel.state(), TaskRunState::Succeeded);
+        assert_eq!(
+            channel.lines().last().copied(),
+            Some("partial without newline")
+        );
+    }
+
+    #[test]
+    fn output_channel_for_task() {
+        let task = Task {
+            problem_matcher: "$gcc".to_string(),
+            ..Task::new("make: all", "make")
+        };
+        let mut channel = TaskOutputChannel::for_task(&task);
+        assert_eq!(channel.name(), "make: all");
+        assert_eq!(channel.problem_matcher(), "$gcc");
+        assert_eq!(channel.capacity(), DEFAULT_TASK_OUTPUT_CAPACITY);
+        channel.push_line("src/main.c:10:5: error: boom");
+        assert_eq!(channel.error_count(), 1);
+        assert_eq!(channel.text(), "src/main.c:10:5: error: boom\n");
     }
 }

@@ -149,6 +149,8 @@ pub enum ListKind {
     HttpEnv,
     HttpHistory,
     Watch,
+    // UE round 17.
+    RemoteBrowse,
 }
 
 impl ListKind {
@@ -201,6 +203,7 @@ impl ListKind {
             ListKind::HttpEnv => "HTTP Environments",
             ListKind::HttpHistory => "HTTP History",
             ListKind::Watch => "Watch Expressions",
+            ListKind::RemoteBrowse => "Remote Files",
         }
     }
 }
@@ -795,6 +798,24 @@ pub struct App {
     pub http_env_name: String,
     pub debug_console: crate::core::debug_console::DebugConsole,
     pub coverage_report: Option<crate::core::coverage::CoverageReport>,
+    // UE round 17 state.
+    /// UE-328: last SCM status snapshot for the desktop SCM panel
+    /// (refreshed by the SCM status command, never per frame).
+    pub scm_branch_cache: Option<String>,
+    pub scm_rows_cache: Vec<(String, String, bool, bool)>,
+    /// UE-338: watch expressions awaiting sequential DAP evaluation.
+    pub watch_eval_queue: std::collections::VecDeque<(u64, String)>,
+    pub watch_eval_inflight: Option<u64>,
+    /// UE-333: persistent notebook kernel for the open .ipynb.
+    pub notebook_kernel: Option<crate::core::notebook::KernelSession>,
+    /// UE-327: background jobs (remote browse, SCM refresh) off the UI thread.
+    pub job_runner: crate::core::jobs::JobRunner,
+    /// UE-335: (host alias, remote path) being browsed.
+    pub remote_browse: Option<(String, String)>,
+    /// UE-340: (task label, watcher) when watch mode is on.
+    pub task_watcher: Option<(String, crate::core::tasks::FileWatcher)>,
+    /// UE-336: stable peer id for collab transport.
+    pub collab_peer_id: String,
 }
 
 /// UE-316: wall-clock milliseconds for presence/comment timestamps.
@@ -803,6 +824,24 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// UE-335: run an argv plan and capture stdout (job-thread use).
+fn run_argv_capture(argv: &[String]) -> Result<String, String> {
+    let (program, args) = argv.split_first().ok_or("empty argv")?;
+    let output = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{program} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }
 
 /// UE-315: home directory for ~/.ssh/config (never panics).
@@ -979,6 +1018,19 @@ impl App {
             http_env_name: String::new(),
             debug_console: crate::core::debug_console::DebugConsole::new(),
             coverage_report: None,
+            scm_branch_cache: None,
+            scm_rows_cache: Vec::new(),
+            watch_eval_queue: std::collections::VecDeque::new(),
+            watch_eval_inflight: None,
+            notebook_kernel: None,
+            job_runner: crate::core::jobs::JobRunner::new(),
+            remote_browse: None,
+            task_watcher: None,
+            collab_peer_id: format!(
+                "{}-{}",
+                std::env::var("USER").unwrap_or_else(|_| "me".into()),
+                std::process::id()
+            ),
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -1012,6 +1064,24 @@ impl App {
         app.plugins.warm_up();
         // UE-269: user keybindings active from startup.
         app.keybindings_reload(false);
+        // UE-326: surface quarantined corrupt stores exactly once.
+        for quarantined in [
+            app.macro_store.take_last_quarantine(),
+            app.breakpoints.take_last_quarantine(),
+            app.profile_store.take_last_quarantine(),
+            app.trust_store.take_last_quarantine(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            app.toast(
+                format!(
+                    "Corrupt store quarantined (not overwritten): {}",
+                    quarantined.display()
+                ),
+                ToastKind::Error,
+            );
+        }
         // UE-296: startup trace phases.
         app.startup_trace.mark("config+session");
         app.startup_trace.mark("keybindings");
@@ -1130,16 +1200,20 @@ impl App {
 
     /// Expire old notifications; returns true if anything changed.
     pub fn tick(&mut self) -> bool {
+        // UE-327/335/340: background job results + task watch polling.
+        let jobs_changed = self.poll_jobs();
+        let watch_changed = self.poll_task_watcher();
         // UE-281: live debug session events + UE-293 chord timeout.
-        let dap_changed = self.dap_poll();
+        let dap_changed = self.dap_poll() || jobs_changed || watch_changed;
         if self.chord_dispatcher.is_pending()
             && self
                 .chord_pending_since
                 .is_some_and(|t| t.elapsed() > Duration::from_millis(900))
         {
             self.chord_pending_since = None;
-            if let crate::core::keybindings::ChordOutcome::Fired(id) =
-                self.chord_dispatcher.timeout(&self.user_keybindings.clone())
+            if let crate::core::keybindings::ChordOutcome::Fired(id) = self
+                .chord_dispatcher
+                .timeout(&self.user_keybindings.clone())
                 && let Some(entry) = crate::core::registry::by_id(&id)
             {
                 self.run(entry.cmd);
@@ -3094,7 +3168,9 @@ impl App {
                         "Rename Across Workspace",
                         "New name; a preview list opens before anything is written",
                         &word.text,
-                        crate::management::EditTarget::WorkspaceRename { old: word.text.clone() },
+                        crate::management::EditTarget::WorkspaceRename {
+                            old: word.text.clone(),
+                        },
                     );
                 } else {
                     self.toast("Put the cursor on a name first", ToastKind::Info);
@@ -3123,10 +3199,7 @@ impl App {
             ),
             KeybindingRecord => {
                 self.keybinding_recording = true;
-                self.toast(
-                    "Press the key chord to bind (Esc cancels)",
-                    ToastKind::Info,
-                );
+                self.toast("Press the key chord to bind (Esc cancels)", ToastKind::Info);
             }
             MacroRepeat => self.prompt_edit(
                 "Play Last Macro N Times",
@@ -3219,6 +3292,12 @@ impl App {
             ),
             DebugWatch => self.debug_watch_list(),
             DebugConsole => self.debug_console_list(),
+            NotebookRunAll => self.notebook_run_all(),
+            ExtensionContributions => self.extension_contributions_list(),
+            RemoteBrowse => self.remote_browse_start(),
+            CollabSync => self.collab_sync(),
+            HttpDiff => self.http_diff_last(),
+            TaskWatchToggle => self.task_watch_toggle(),
         }
         if matches!(
             cmd,
@@ -3232,6 +3311,467 @@ impl App {
         ) {
             self.persist_editor_preferences();
         }
+    }
+
+    // ---- UE round 17 integration (UE-327..UE-340) ----
+
+    fn poll_jobs(&mut self) -> bool {
+        let done = self.job_runner.poll();
+        if done.is_empty() {
+            return false;
+        }
+        for job in done {
+            if job.name.starts_with("remote-browse:") {
+                match job.result {
+                    Ok(text) => self.remote_browse_show(&text),
+                    Err(e) => self.toast(format!("Remote browse failed: {e}"), ToastKind::Error),
+                }
+            } else if job.name.starts_with("remote-open:") {
+                match job.result {
+                    Ok(path) => {
+                        self.open_file(std::path::Path::new(&path));
+                        self.focus = Focus::Editor;
+                    }
+                    Err(e) => self.toast(format!("Remote open failed: {e}"), ToastKind::Error),
+                }
+            } else if job.name == "scm-refresh" {
+                if let Ok(text) = job.result {
+                    let mut lines = text.lines();
+                    self.scm_branch_cache = lines.next().map(str::to_string);
+                    self.scm_rows_cache = lines
+                        .filter_map(|l| {
+                            let mut parts = l.splitn(4, '\t');
+                            Some((
+                                parts.next()?.to_string(),
+                                parts.next()?.to_string(),
+                                parts.next()? == "1",
+                                parts.next()? == "1",
+                            ))
+                        })
+                        .collect();
+                }
+            } else if let Err(e) = job.result {
+                self.toast(format!("{}: {e}", job.name), ToastKind::Error);
+            }
+        }
+        true
+    }
+
+    /// UE-327: refresh the desktop SCM cache off the UI thread.
+    pub fn refresh_scm_cache_async(&mut self) {
+        if self.job_runner.running_count() >= self.job_runner.capacity() {
+            return;
+        }
+        let root = self.explorer.root.clone();
+        self.job_runner.submit("scm-refresh", move || {
+            let st = crate::core::scm::status(&root)?;
+            let mut out = st.branch.clone().unwrap_or_default();
+            for e in &st.entries {
+                out.push_str(&format!(
+                    "\n{}\t{}\t{}\t{}",
+                    e.path,
+                    e.label(),
+                    u8::from(e.staged()),
+                    u8::from(e.conflicted())
+                ));
+            }
+            Ok(out)
+        });
+    }
+
+    fn notebook_write_back(&mut self, nb: &crate::core::notebook::Notebook) {
+        let text = nb.to_json_string();
+        if let Some(e) = self.editor_mut() {
+            e.replace_document(&text);
+        }
+    }
+
+    fn notebook_ensure_kernel(
+        &mut self,
+        nb: &crate::core::notebook::Notebook,
+    ) -> Result<(), String> {
+        let alive = self.notebook_kernel.as_mut().is_some_and(|k| k.is_alive());
+        if !alive {
+            let cwd = self
+                .editor()
+                .and_then(|e| e.doc.path.clone())
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| self.explorer.root.clone());
+            self.notebook_kernel = Some(crate::core::notebook::KernelSession::spawn_for_notebook(
+                nb, &cwd,
+            )?);
+        }
+        Ok(())
+    }
+
+    fn notebook_run_cell(&mut self, index: usize) {
+        let Some(mut nb) = self.current_notebook() else {
+            self.toast("Open a .ipynb notebook first", ToastKind::Info);
+            return;
+        };
+        let is_code = nb
+            .cell(index)
+            .is_some_and(|c| c.kind == crate::core::notebook::CellKind::Code);
+        if !is_code {
+            if let Some(cell) = nb.cell(index) {
+                self.clipboard.set(cell.source.clone(), false);
+                self.toast(
+                    format!("Cell {} source copied", index + 1),
+                    ToastKind::Success,
+                );
+            }
+            return;
+        }
+        if let Err(e) = self.notebook_ensure_kernel(&nb) {
+            self.toast(e, ToastKind::Error);
+            return;
+        }
+        let timeout = crate::core::notebook::DEFAULT_KERNEL_TIMEOUT;
+        let result = {
+            let kernel = self.notebook_kernel.as_mut().expect("kernel ensured");
+            crate::core::notebook::run_cell(&mut nb, index, kernel, timeout)
+        };
+        match result {
+            Ok(()) => {
+                self.notebook_write_back(&nb);
+                self.toast(format!("Cell {} executed", index + 1), ToastKind::Success);
+                self.notebook_cells();
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn notebook_run_all(&mut self) {
+        let Some(mut nb) = self.current_notebook() else {
+            self.toast("Open a .ipynb notebook first", ToastKind::Info);
+            return;
+        };
+        if let Err(e) = self.notebook_ensure_kernel(&nb) {
+            self.toast(e, ToastKind::Error);
+            return;
+        }
+        let timeout = crate::core::notebook::DEFAULT_KERNEL_TIMEOUT;
+        let result = {
+            let kernel = self.notebook_kernel.as_mut().expect("kernel ensured");
+            crate::core::notebook::run_all_code_cells(&mut nb, kernel, timeout)
+        };
+        match result {
+            Ok(n) => {
+                self.notebook_write_back(&nb);
+                self.toast(format!("Executed {n} code cell(s)"), ToastKind::Success);
+                self.notebook_cells();
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    /// UE-334: applied extension contributions; keybindings merge into
+    /// the live user keybindings (user bindings win), languages and
+    /// themes are listed with first-wins resolution.
+    fn extension_contributions_list(&mut self) {
+        self.extensions_scan();
+        // Merge contributed keybindings under user bindings.
+        let contributed = self.extension_registry.contributed_keybinding_pairs();
+        let mut merged = 0usize;
+        for (chord, command_id) in &contributed {
+            if !self.user_keybindings.iter().any(|b| &b.keys == chord) {
+                self.user_keybindings
+                    .push(crate::core::keybindings::KeyBinding {
+                        keys: chord.clone(),
+                        command_id: command_id.clone(),
+                        line: 0,
+                    });
+                merged += 1;
+            }
+        }
+        let themes = self.extension_registry.applied_themes();
+        let languages = self.extension_registry.applied_languages();
+        let conflicts = self.extension_registry.contribution_conflicts();
+        let mut rows = vec![(
+            format!(
+                "🧩 {} theme(s) · {} language(s) · {} keybinding(s) applied ({} merged, {} conflict(s))",
+                themes.len(),
+                languages.len(),
+                contributed.len(),
+                merged,
+                conflicts.len()
+            ),
+            "first claimant wins; user keybindings override".to_string(),
+            String::new(),
+        )];
+        for (ext, theme) in &themes {
+            rows.push((
+                format!("🎨 {} ({})", theme.label, theme.id),
+                format!("{ext} · {}", theme.path),
+                String::new(),
+            ));
+        }
+        for (ext, lang) in &languages {
+            rows.push((
+                format!("🗣 {} [{}]", lang.id, lang.extensions.join(" ")),
+                format!("{ext} · aliases: {}", lang.aliases.join(", ")),
+                String::new(),
+            ));
+        }
+        for (chord, command_id) in &contributed {
+            rows.push((
+                format!("⌨ {chord} → {command_id}"),
+                "contributed keybinding (live)".to_string(),
+                String::new(),
+            ));
+        }
+        if themes.is_empty() && languages.is_empty() && contributed.is_empty() {
+            rows.push((
+                "No contributed themes/languages/keybindings".to_string(),
+                "Install an extension with contributes.* in .termed/extensions".to_string(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Info, rows);
+    }
+
+    fn remote_resolve(&self, alias: &str) -> crate::core::remote::ResolvedHost {
+        let config_path = dirs_home().join(".ssh/config");
+        let text = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let config = crate::core::remote::parse_ssh_config(&text).unwrap_or_default();
+        config.resolve(alias)
+    }
+
+    fn remote_browse_start(&mut self) {
+        let Some((host, _)) = self.remote_browse.clone() else {
+            self.toast(
+                "Pick a host first (Remote: SSH Hosts, Enter connects and selects it)",
+                ToastKind::Info,
+            );
+            self.remote_hosts_list();
+            return;
+        };
+        let _ = host;
+        self.remote_browse_fetch();
+    }
+
+    /// UE-335: list a remote directory over SSH, off the UI thread.
+    fn remote_browse_fetch(&mut self) {
+        let Some((alias, path)) = self.remote_browse.clone() else {
+            return;
+        };
+        let host = self.remote_resolve(&alias);
+        let options = crate::core::remote::SshOptions::default();
+        let argv = crate::core::remote::list_dir_argv(&host, &options, &path);
+        self.toast(format!("Listing {alias}:{path} …"), ToastKind::Info);
+        self.job_runner
+            .submit(format!("remote-browse:{alias}:{path}"), move || {
+                run_argv_capture(&argv)
+            });
+    }
+
+    fn remote_browse_show(&mut self, text: &str) {
+        let Some((alias, path)) = self.remote_browse.clone() else {
+            return;
+        };
+        let entries = crate::core::remote::parse_ls_output(text, &path);
+        let mut rows = vec![(
+            format!("🌐 {alias}:{path}"),
+            format!("{} entries — Enter opens / descends", entries.len()),
+            String::new(),
+        )];
+        if path != "~" && path != "/" {
+            let parent =
+                crate::core::remote::remote_parent(&path).unwrap_or_else(|| "~".to_string());
+            rows.push((
+                "📁 ..".to_string(),
+                "parent".to_string(),
+                format!("{parent}/"),
+            ));
+        }
+        for e in &entries {
+            let icon = if e.is_dir {
+                "📁"
+            } else if e.is_symlink {
+                "🔗"
+            } else {
+                "📄"
+            };
+            let hint = match e.size {
+                Some(size) => format!("{size} bytes · {}", e.modified.as_deref().unwrap_or("")),
+                None => e.modified.clone().unwrap_or_default(),
+            };
+            let payload = if e.is_dir {
+                format!("{}/", e.path)
+            } else {
+                e.path.clone()
+            };
+            rows.push((format!("{icon} {}", e.name), hint, payload));
+        }
+        self.open_list(ListKind::RemoteBrowse, rows);
+    }
+
+    fn remote_open_file(&mut self, alias: &str, path: &str) {
+        let host = self.remote_resolve(alias);
+        let options = crate::core::remote::SshOptions::default();
+        let argv = crate::core::remote::read_file_argv(&host, &options, path);
+        // Download into a local cache file via the job runner, then open.
+        let name = crate::core::remote::remote_basename(path);
+        let cache = crate::config::config_dir()
+            .join("remote-cache")
+            .join(alias)
+            .join(&name);
+        self.toast(format!("Fetching {alias}:{path} …"), ToastKind::Info);
+        self.job_runner
+            .submit(format!("remote-open:{alias}:{path}"), move || {
+                let text = run_argv_capture(&argv)?;
+                if let Some(parent) = cache.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&cache, &text).map_err(|e| e.to_string())?;
+                Ok(cache.display().to_string())
+            });
+    }
+
+    /// UE-336: sync presence + comment threads through the shared
+    /// directory transport (.termed/collab in the workspace).
+    fn collab_sync(&mut self) {
+        let dir = self.explorer.root.join(".termed/collab");
+        let transport = crate::core::collab::CollabTransport::new(dir, self.collab_peer_id.clone());
+        let now = now_ms();
+        let (line, col) = self.editor().map(|e| e.cursor()).unwrap_or((0, 0));
+        let me = crate::core::collab::Peer {
+            id: self.collab_peer_id.clone(),
+            name: self.collab_peer_id.clone(),
+            color: crate::core::collab::color_for_id(&self.collab_peer_id),
+            file: self.rel_current_file(),
+            cursor: crate::core::collab::CursorPos { line, col },
+            selection: None,
+            last_seen_ms: now,
+        };
+        let mut notes = Vec::new();
+        if let Err(e) = transport.publish_presence(&me) {
+            notes.push(format!("presence publish: {e}"));
+        }
+        if let Err(e) = transport.publish_threads(&self.collab_threads) {
+            notes.push(format!("threads publish: {e}"));
+        }
+        let peers = transport.poll_presence(now);
+        for peer in &peers {
+            self.collab_presence.upsert(peer.clone());
+        }
+        if self.collab_threads.open_count(None) == 0
+            && let Some(threads) = transport.poll_threads()
+        {
+            self.collab_threads = threads;
+        }
+        if notes.is_empty() {
+            self.toast(
+                format!(
+                    "Collab synced: {} peer(s) online, {} open thread(s)",
+                    peers.len(),
+                    self.collab_threads.open_count(None)
+                ),
+                ToastKind::Success,
+            );
+        } else {
+            self.toast(notes.join("; "), ToastKind::Error);
+        }
+        self.collab_panel();
+    }
+
+    fn http_env_resolver(&self) -> Option<crate::core::http_env::EnvResolver> {
+        if self.http_env_name.is_empty() {
+            return None;
+        }
+        let root = self.explorer.root.clone();
+        for rel in [".env", "http-client.env.json", ".termed/http-env.json"] {
+            let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+                continue;
+            };
+            if rel.ends_with(".json") {
+                if let Ok(envs) = crate::core::http_env::parse_json_envs(&text)
+                    && let Some(env) = envs.into_iter().find(|e| e.name == self.http_env_name)
+                {
+                    return Some(crate::core::http_env::EnvResolver::from_layers(vec![env]));
+                }
+            } else if self.http_env_name == "default"
+                && let Ok(env) = crate::core::http_env::parse_dotenv("default", &text)
+            {
+                return Some(crate::core::http_env::EnvResolver::from_layers(vec![env]));
+            }
+        }
+        None
+    }
+
+    /// UE-337: diff the last two recorded responses.
+    fn http_diff_last(&mut self) {
+        let (Some(newer), Some(older)) = (
+            self.http_history.get_from_newest(0).cloned(),
+            self.http_history.get_from_newest(1).cloned(),
+        ) else {
+            self.toast(
+                "Run two HTTP requests first, then diff them",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let diff = crate::core::http_env::diff_summary(&older, &newer);
+        let mut rows = vec![(
+            format!("🌐 {}", diff.status_line),
+            format!("latency {:+}ms", diff.latency_delta_ms),
+            String::new(),
+        )];
+        for line in diff.render().lines() {
+            rows.push((line.to_string(), String::new(), String::new()));
+        }
+        self.open_list(ListKind::Info, rows);
+    }
+
+    /// UE-340: watch mode — rerun a task when its files change.
+    fn task_watch_toggle(&mut self) {
+        if self.task_watcher.take().is_some() {
+            self.toast("Task watch mode off", ToastKind::Info);
+            return;
+        }
+        if self.workspace_restricted() {
+            self.toast(
+                "Workspace is restricted — trust it before running tasks",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let tasks = self.all_tasks();
+        let Some(task) = tasks
+            .iter()
+            .find(|t| t.is_watchable())
+            .or_else(|| tasks.first())
+            .cloned()
+        else {
+            self.toast("No tasks found to watch", ToastKind::Info);
+            return;
+        };
+        let watcher = crate::core::tasks::FileWatcher::for_task(&self.explorer.root, &task);
+        let label = task.label.clone();
+        self.task_cache = tasks;
+        self.task_watcher = Some((label.clone(), watcher));
+        self.toast(
+            format!("Watching for changes — task '{label}' reruns on save (toggle to stop)"),
+            ToastKind::Success,
+        );
+        self.run_task_label(&label);
+    }
+
+    fn poll_task_watcher(&mut self) -> bool {
+        let Some((label, watcher)) = &mut self.task_watcher else {
+            return false;
+        };
+        let changed = watcher.poll();
+        if changed.is_empty() {
+            return false;
+        }
+        let label = label.clone();
+        self.toast(
+            format!("{} file(s) changed — rerunning '{label}'", changed.len()),
+            ToastKind::Info,
+        );
+        self.run_task_label(&label);
+        true
     }
 
     // ---- UE round 16 helpers (UE-301..UE-320) ----
@@ -3255,10 +3795,7 @@ impl App {
             return;
         };
         use crate::core::transform::TransformKind;
-        let selected = self
-            .editor()
-            .map(|e| e.selected_text())
-            .unwrap_or_default();
+        let selected = self.editor().map(|e| e.selected_text()).unwrap_or_default();
         match info.kind {
             TransformKind::Copy | TransformKind::Extract => {
                 let text = if selected.is_empty() {
@@ -3269,9 +3806,7 @@ impl App {
                     selected
                 };
                 match crate::core::transform::apply(id, &text) {
-                    Ok(out) if out.is_empty() => {
-                        self.toast("Nothing extracted", ToastKind::Info)
-                    }
+                    Ok(out) if out.is_empty() => self.toast("Nothing extracted", ToastKind::Info),
                     Ok(out) => {
                         self.clipboard.set(out, false);
                         self.toast(format!("{} copied", info.title), ToastKind::Success);
@@ -3317,7 +3852,7 @@ impl App {
         for row in nb.render_rows(80) {
             rows.push((
                 row.render_line(),
-                "Enter copies the cell source".to_string(),
+                "Enter runs code cells in the kernel (copies markdown)".to_string(),
                 row.index.to_string(),
             ));
         }
@@ -3417,14 +3952,8 @@ impl App {
         let Some(report) = &self.coverage_report else {
             return;
         };
-        let Some(file) = report
-            .file(&rel)
-            .or_else(|| report.file_by_suffix(&rel))
-        else {
-            self.toast(
-                format!("No coverage data for {rel}"),
-                ToastKind::Info,
-            );
+        let Some(file) = report.file(&rel).or_else(|| report.file_by_suffix(&rel)) else {
+            self.toast(format!("No coverage data for {rel}"), ToastKind::Info);
             return;
         };
         let mut rows = vec![(
@@ -3463,11 +3992,9 @@ impl App {
                 for name in ["extension.json", "package.json"] {
                     let path = entry.path().join(name);
                     if let Ok(text) = std::fs::read_to_string(&path)
-                        && let Ok(manifest) =
-                            crate::core::extensions::parse_manifest(&text)
+                        && let Ok(manifest) = crate::core::extensions::parse_manifest(&text)
                     {
-                        let issues =
-                            crate::core::extensions::validate_manifest(&manifest, None);
+                        let issues = crate::core::extensions::validate_manifest(&manifest, None);
                         if crate::core::extensions::is_installable(&issues) {
                             self.extension_registry
                                 .install(manifest, path.display().to_string());
@@ -3480,8 +4007,7 @@ impl App {
 
     fn extensions_list(&mut self) {
         self.extensions_scan();
-        let conflicts =
-            crate::core::extensions::detect_conflicts(&self.extension_registry);
+        let conflicts = crate::core::extensions::detect_conflicts(&self.extension_registry);
         let mut rows = vec![(
             format!(
                 "🧩 {} extension(s), {} conflict(s)",
@@ -3590,10 +4116,7 @@ impl App {
         };
         let argv = crate::core::remote::ssh_argv(&host, &options, &[]);
         self.run_argv_in_terminal(&argv);
-        self.toast(
-            format!("SSH → {}", host.destination()),
-            ToastKind::Info,
-        );
+        self.toast(format!("SSH → {}", host.destination()), ToastKind::Info);
     }
 
     fn collab_panel(&mut self) {
@@ -3699,10 +4222,8 @@ impl App {
         };
         match crate::core::http_env::parse_assertions(spec) {
             Ok(assertions) => {
-                let results =
-                    crate::core::http_env::evaluate_all(&assertions, &resp);
-                let (passed, total) =
-                    crate::core::http_env::assertion_score(&results);
+                let results = crate::core::http_env::evaluate_all(&assertions, &resp);
+                let (passed, total) = crate::core::http_env::assertion_score(&results);
                 let mut rows = vec![(
                     format!("✓ {passed}/{total} assertions passed"),
                     resp.summary(),
@@ -3710,11 +4231,7 @@ impl App {
                 )];
                 for r in results {
                     rows.push((
-                        format!(
-                            "{} {}",
-                            if r.passed { "✓" } else { "✗" },
-                            r.assertion
-                        ),
+                        format!("{} {}", if r.passed { "✓" } else { "✗" }, r.assertion),
                         r.detail,
                         String::new(),
                     ));
@@ -3727,10 +4244,7 @@ impl App {
 
     fn debug_watch_list(&mut self) {
         let mut rows = vec![(
-            format!(
-                "👁 {} watch expression(s)",
-                self.debug_console.watches.len()
-            ),
+            format!("👁 {} watch expression(s)", self.debug_console.watches.len()),
             "Enter removes; add via prompt row below".to_string(),
             String::new(),
         )];
@@ -3782,10 +4296,8 @@ impl App {
                     self.debug_console
                         .record_notice("sent to debug adapter (repl)");
                 } else {
-                    self.debug_console.record_notice(&format!(
-                        "no live session; classified as {:?}",
-                        class.kind
-                    ));
+                    self.debug_console
+                        .record_notice(&format!("no live session; classified as {:?}", class.kind));
                 }
                 self.debug_console_list();
             }
@@ -3845,6 +4357,12 @@ impl App {
         let root = self.explorer.root.clone();
         match crate::core::scm::status(&root) {
             Ok(st) => {
+                self.scm_branch_cache = st.branch.clone();
+                self.scm_rows_cache = st
+                    .entries
+                    .iter()
+                    .map(|e| (e.path.clone(), e.label(), e.staged(), e.conflicted()))
+                    .collect();
                 let mut rows = vec![(
                     format!("⎇ {}", st.summary()),
                     "Enter on a file stages/unstages it".to_string(),
@@ -4723,8 +5241,13 @@ impl App {
             ListKind::MacroDelete => {
                 if self.macro_store.delete(&payload) {
                     let path = crate::config::config_dir().join("macros.txt");
-                    let _ = self.macro_store.save(&path);
-                    self.toast(format!("Macro `{payload}` deleted"), ToastKind::Info);
+                    match self.macro_store.save(&path) {
+                        Ok(()) => self.toast(format!("Macro `{payload}` deleted"), ToastKind::Info),
+                        Err(e) => self.toast(
+                            format!("Macro deleted in memory but save failed: {e}"),
+                            ToastKind::Error,
+                        ),
+                    }
                 }
             }
             ListKind::Keybindings => {
@@ -4904,8 +5427,7 @@ impl App {
                 let full = self.explorer.root.join(&rel);
                 match std::fs::read_to_string(&full) {
                     Ok(text) => {
-                        match crate::core::diff_hunks::resolve_conflict(&text, index, resolution)
-                        {
+                        match crate::core::diff_hunks::resolve_conflict(&text, index, resolution) {
                             Ok(updated) => match std::fs::write(&full, updated) {
                                 Ok(()) => {
                                     self.toast(
@@ -4955,7 +5477,9 @@ impl App {
                     crate::core::workspace_index::apply_rename_plan(&root, &plans, &old, &new);
                 if errors.is_empty() {
                     self.toast(
-                        format!("Renamed {old} → {new}: {replaced} occurrence(s) in {files} file(s)"),
+                        format!(
+                            "Renamed {old} → {new}: {replaced} occurrence(s) in {files} file(s)"
+                        ),
                         ToastKind::Success,
                     );
                 } else {
@@ -4994,7 +5518,9 @@ impl App {
                 }
             }
             ListKind::DataExport => {
-                let Some(table) = &self.data_table else { return };
+                let Some(table) = &self.data_table else {
+                    return;
+                };
                 let text = match payload.as_str() {
                     "csv" => crate::core::table_query::export_csv(table),
                     "tsv" => crate::core::table_query::export_tsv(table),
@@ -5028,8 +5554,13 @@ impl App {
                     .and_then(|m| m.remove_step(index));
                 if let Some(step) = removed {
                     let path = crate::config::config_dir().join("macros.txt");
-                    let _ = self.macro_store.save(&path);
-                    self.toast(format!("Removed step `{step}`"), ToastKind::Info);
+                    match self.macro_store.save(&path) {
+                        Ok(()) => self.toast(format!("Removed step `{step}`"), ToastKind::Info),
+                        Err(e) => self.toast(
+                            format!("Step removed in memory but save failed: {e}"),
+                            ToastKind::Error,
+                        ),
+                    }
                     self.macro_steps_list(&name);
                 }
             }
@@ -5057,12 +5588,10 @@ impl App {
                 }
             }
             ListKind::Notebook => {
-                if let Ok(i) = payload.parse::<usize>()
-                    && let Some(nb) = self.current_notebook()
-                    && let Some(cell) = nb.cell(i)
-                {
-                    self.clipboard.set(cell.source.clone(), false);
-                    self.toast(format!("Cell {} source copied", i + 1), ToastKind::Success);
+                // UE-333: Enter runs a code cell in the kernel;
+                // markdown/raw cells copy their source.
+                if let Ok(i) = payload.parse::<usize>() {
+                    self.notebook_run_cell(i);
                 }
             }
             ListKind::NotebookExport => {
@@ -5097,9 +5626,7 @@ impl App {
                         .get(&payload)
                         .map(|e| e.enabled)
                         .unwrap_or(false);
-                    let _ = self
-                        .extension_registry
-                        .set_enabled(&payload, !enabled);
+                    let _ = self.extension_registry.set_enabled(&payload, !enabled);
                     self.extensions_list();
                 }
             }
@@ -5128,17 +5655,28 @@ impl App {
             }
             ListKind::Remote => {
                 if !payload.is_empty() {
+                    self.remote_browse = Some((payload.clone(), "~".to_string()));
                     self.remote_connect_target(&payload);
+                }
+            }
+            ListKind::RemoteBrowse => {
+                if let Some((host, _)) = self.remote_browse.clone()
+                    && !payload.is_empty()
+                {
+                    if payload.ends_with('/') {
+                        self.remote_browse =
+                            Some((host, payload.trim_end_matches('/').to_string()));
+                        self.remote_browse_fetch();
+                    } else {
+                        self.remote_open_file(&host, &payload);
+                    }
                 }
             }
             ListKind::Collab => {}
             ListKind::HttpEnv => {
                 if !payload.is_empty() {
                     self.http_env_name = payload.clone();
-                    self.toast(
-                        format!("HTTP environment: {payload}"),
-                        ToastKind::Success,
-                    );
+                    self.toast(format!("HTTP environment: {payload}"), ToastKind::Success);
                 }
             }
             ListKind::HttpHistory => {
@@ -11677,12 +12215,9 @@ impl App {
 
     /// Drain agent messages and act on them. Returns true if anything changed.
     pub fn pump_agent(&mut self) -> bool {
-        if self.automation.busy() {
-            // External ACP agents can wait on MCP children/plugins without
-            // sending transcript updates. Do not replay their prompt while
-            // the live host task is still running; overwatch owns its deadline.
-            self.agent.host_progress();
-        }
+        // UE-324: host-side busyness is not agent progress; Overwatch's
+        // root deadline + waiting exemptions own this case. (Previously
+        // host_progress() here masked real stalls every frame.)
         let (events, changed) = self.agent.poll();
         for event in events {
             self.process_agent_event(Source::Main, event);
@@ -11883,7 +12418,11 @@ impl App {
 
     fn answer_permission(&mut self, entry: usize, option: Option<&str>) {
         self.agent.choose(entry, option);
-        let never = matches!(option, Some("never" | "always"))
+        // UE-324: only an explicit "never" card persists forever;
+        // "always" means always-allow for this session (the agent
+        // enforces that itself) and must not silently become a
+        // permanent saved policy.
+        let never = matches!(option, Some("never"))
             && self.agent.spec.as_ref().is_some_and(|s| s.builtin)
             && self.agent.entries.get(entry).is_some_and(|e| {
                 matches!(e, agent::Entry::Permission(p)
@@ -15645,8 +16184,7 @@ impl App {
         let Some(config) = self.launch_cache.get(index).cloned() else {
             return;
         };
-        let Some(adapter) = crate::core::dap_session::adapter_for_program(&config.program)
-        else {
+        let Some(adapter) = crate::core::dap_session::adapter_for_program(&config.program) else {
             self.toast(
                 format!(
                     "No known debug adapter for {} — running in terminal instead",
@@ -15694,6 +16232,41 @@ impl App {
                 if let Some(s) = &mut self.dap_session {
                     let _ = s.request_stack();
                 }
+                // UE-338: auto-evaluate watch expressions on stop,
+                // sequentially (DAP evaluate has one result slot).
+                self.watch_eval_queue = self
+                    .debug_console
+                    .watches
+                    .pending_evaluations()
+                    .into_iter()
+                    .collect();
+                self.watch_eval_inflight = None;
+            }
+            if (ev.kind == "evaluate" || ev.kind == "error")
+                && let Some(id) = self.watch_eval_inflight.take()
+            {
+                let value = self
+                    .dap_session
+                    .as_ref()
+                    .and_then(|s| s.last_evaluation().map(str::to_string))
+                    .unwrap_or_else(|| ev.summary.clone());
+                if let Some(err) = value.strip_prefix("error: ") {
+                    self.debug_console.watches.record_error(id, err.to_string());
+                } else {
+                    self.debug_console
+                        .watches
+                        .record_value(id, value, None, Some(now_ms()));
+                }
+            }
+        }
+        // UE-338: send the next queued watch evaluation, one at a time.
+        if self.watch_eval_inflight.is_none()
+            && let Some((id, expr)) = self.watch_eval_queue.pop_front()
+        {
+            match self.dap_session.as_mut().map(|s| s.evaluate(&expr)) {
+                Some(Ok(())) => self.watch_eval_inflight = Some(id),
+                Some(Err(e)) => self.debug_console.watches.record_error(id, e),
+                None => self.watch_eval_queue.clear(),
             }
         }
         match state {
@@ -15737,7 +16310,10 @@ impl App {
 
     fn debug_control(&mut self, action: &str) {
         let Some(session) = &mut self.dap_session else {
-            self.toast("No live debug session — Debug: Launch Live Session", ToastKind::Info);
+            self.toast(
+                "No live debug session — Debug: Launch Live Session",
+                ToastKind::Info,
+            );
             return;
         };
         let result = match action {
@@ -15769,7 +16345,12 @@ impl App {
             .iter()
             .map(|f| {
                 (
-                    format!("{}  {}:{}", f.name, f.path.as_deref().unwrap_or("?"), f.line + 1),
+                    format!(
+                        "{}  {}:{}",
+                        f.name,
+                        f.path.as_deref().unwrap_or("?"),
+                        f.line + 1
+                    ),
                     "Enter jumps + loads variables".into(),
                     format!("{}\t{}\t{}", f.path.as_deref().unwrap_or(""), f.line, f.id),
                 )
@@ -15811,7 +16392,10 @@ impl App {
         };
         match session.evaluate(expr.trim()) {
             Ok(()) => self.toast(
-                format!("Evaluating `{}` — result in Debug: Session Output", expr.trim()),
+                format!(
+                    "Evaluating `{}` — result in Debug: Session Output",
+                    expr.trim()
+                ),
                 ToastKind::Info,
             ),
             Err(e) => self.toast(e, ToastKind::Error),
@@ -15960,10 +16544,15 @@ impl App {
         };
         self.ensure_workspace_index();
         let root = self.explorer.root.clone();
-        let Some(ix) = &self.workspace_index else { return };
+        let Some(ix) = &self.workspace_index else {
+            return;
+        };
         let refs = ix.references(&root, &word.text, 2000);
         if refs.is_empty() {
-            self.toast(format!("No indexed references to {}", word.text), ToastKind::Info);
+            self.toast(
+                format!("No indexed references to {}", word.text),
+                ToastKind::Info,
+            );
             return;
         }
         let rows = refs
@@ -15989,11 +16578,14 @@ impl App {
     pub(crate) fn workspace_rename_preview(&mut self, old: &str, new: &str) {
         self.ensure_workspace_index();
         let root = self.explorer.root.clone();
-        let Some(ix) = &self.workspace_index else { return };
+        let Some(ix) = &self.workspace_index else {
+            return;
+        };
         match crate::core::workspace_index::plan_rename(ix, &root, old, new.trim()) {
-            Ok(plans) if plans.is_empty() => {
-                self.toast(format!("No occurrences of {old} in indexed files"), ToastKind::Info)
-            }
+            Ok(plans) if plans.is_empty() => self.toast(
+                format!("No occurrences of {old} in indexed files"),
+                ToastKind::Info,
+            ),
             Ok(plans) => {
                 let total: usize = plans.iter().map(|p| p.occurrences).sum();
                 let mut rows = vec![(
@@ -16077,7 +16669,10 @@ impl App {
 
     fn test_status_list(&mut self) {
         if !self.refresh_test_results() && self.test_results.is_empty() {
-            self.toast("No structured test results yet — run tests first", ToastKind::Info);
+            self.toast(
+                "No structured test results yet — run tests first",
+                ToastKind::Info,
+            );
             return;
         }
         let passed = self
@@ -16091,7 +16686,10 @@ impl App {
             .filter(|r| r.status == crate::core::test_explorer::TestStatus::Failed)
             .count();
         let mut rows = vec![(
-            format!("🧪 {passed} passed, {failed} failed ({} total)", self.test_results.len()),
+            format!(
+                "🧪 {passed} passed, {failed} failed ({} total)",
+                self.test_results.len()
+            ),
             "Enter on a failure copies its detail".into(),
             String::new(),
         )];
@@ -16112,8 +16710,7 @@ impl App {
         } else {
             self.test_framework.clone()
         };
-        let argv =
-            crate::core::test_explorer::rerun_failed_argv(&framework, &self.test_results);
+        let argv = crate::core::test_explorer::rerun_failed_argv(&framework, &self.test_results);
         if argv.is_empty() {
             self.toast("No failed tests to rerun", ToastKind::Info);
             return;
@@ -16136,12 +16733,18 @@ impl App {
 
     fn task_run_list(&mut self) {
         if self.workspace_restricted() {
-            self.toast("Workspace is restricted — trust it before running tasks", ToastKind::Error);
+            self.toast(
+                "Workspace is restricted — trust it before running tasks",
+                ToastKind::Error,
+            );
             return;
         }
         let tasks = self.all_tasks();
         if tasks.is_empty() {
-            self.toast("No tasks found (tasks.json or project markers)", ToastKind::Info);
+            self.toast(
+                "No tasks found (tasks.json or project markers)",
+                ToastKind::Info,
+            );
             return;
         }
         let rows = tasks
@@ -16259,8 +16862,27 @@ impl App {
     }
 
     fn http_execute(&mut self, index: usize) {
-        let Some(req) = self.http_cache.get(index).cloned() else {
+        let Some(raw_req) = self.http_cache.get(index).cloned() else {
             return;
+        };
+        // UE-337: selected environment actually substitutes now.
+        let req = match self.http_env_resolver() {
+            Some(resolver) => {
+                let (resolved, missing) =
+                    crate::core::http_client::apply_environment(&raw_req, &resolver);
+                if !missing.is_empty() {
+                    self.toast(
+                        format!(
+                            "HTTP env '{}' missing: {}",
+                            self.http_env_name,
+                            missing.join(", ")
+                        ),
+                        ToastKind::Error,
+                    );
+                }
+                resolved
+            }
+            None => raw_req,
         };
         self.toast(format!("🌐 {} …", req.display_name()), ToastKind::Info);
         match crate::core::http_client::execute(&req) {
@@ -16293,7 +16915,9 @@ impl App {
         if self.data_table.is_none() && !self.load_data_table() {
             return;
         }
-        let Some(table) = &self.data_table else { return };
+        let Some(table) = &self.data_table else {
+            return;
+        };
         match crate::core::table_query::query(table, sql.trim()) {
             Ok(result) => {
                 let (rows_n, cols_n) = result.shape();
@@ -16333,7 +16957,9 @@ impl App {
         if self.data_table.is_none() && !self.load_data_table() {
             return;
         }
-        let Some(table) = &self.data_table else { return };
+        let Some(table) = &self.data_table else {
+            return;
+        };
         let rows = crate::core::table_query::profile(table)
             .iter()
             .map(|p| (p.summary(), p.inferred_type.clone(), String::new()))
@@ -16347,10 +16973,15 @@ impl App {
         }
         let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
         if parts.len() < 2 {
-            self.toast("Pivot spec: rowColumn, colColumn[, valueColumn]", ToastKind::Error);
+            self.toast(
+                "Pivot spec: rowColumn, colColumn[, valueColumn]",
+                ToastKind::Error,
+            );
             return;
         }
-        let Some(table) = &self.data_table else { return };
+        let Some(table) = &self.data_table else {
+            return;
+        };
         match crate::core::table_query::pivot(table, parts[0], parts[1], parts.get(2).copied()) {
             Ok(result) => {
                 let mut rows = vec![(
@@ -16373,23 +17004,22 @@ impl App {
     pub(crate) fn keybinding_record_bind(&mut self, keys: &str, command_id: &str) {
         let command_id = command_id.trim();
         if crate::core::registry::by_id(command_id).is_none() {
-            self.toast(format!("Unknown command id `{command_id}`"), ToastKind::Error);
+            self.toast(
+                format!("Unknown command id `{command_id}`"),
+                ToastKind::Error,
+            );
             return;
         }
         let path = self.keybindings_path();
         let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let updated =
-            crate::core::keybindings::upsert_binding_text(&existing, keys, command_id);
+        let updated = crate::core::keybindings::upsert_binding_text(&existing, keys, command_id);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         match std::fs::write(&path, updated) {
             Ok(()) => {
                 self.keybindings_reload(false);
-                self.toast(
-                    format!("Bound {keys} → {command_id}"),
-                    ToastKind::Success,
-                );
+                self.toast(format!("Bound {keys} → {command_id}"), ToastKind::Success);
             }
             Err(e) => self.toast(format!("Cannot write keybindings: {e}"), ToastKind::Error),
         }
@@ -16465,8 +17095,13 @@ impl App {
         match self.macro_store.import_json(&text) {
             Ok(name) => {
                 let path = crate::config::config_dir().join("macros.txt");
-                let _ = self.macro_store.save(&path);
-                self.toast(format!("Macro `{name}` imported"), ToastKind::Success);
+                match self.macro_store.save(&path) {
+                    Ok(()) => self.toast(format!("Macro `{name}` imported"), ToastKind::Success),
+                    Err(e) => self.toast(
+                        format!("Macro imported in memory but save failed: {e}"),
+                        ToastKind::Error,
+                    ),
+                }
             }
             Err(e) => self.toast(format!("Macro import failed: {e}"), ToastKind::Error),
         }
@@ -16491,7 +17126,10 @@ impl App {
 
     fn perf_startup(&mut self) {
         let mut rows = vec![(
-            format!("🚀 Startup trace — {:.1}ms total", self.startup_trace.total_ms()),
+            format!(
+                "🚀 Startup trace — {:.1}ms total",
+                self.startup_trace.total_ms()
+            ),
             String::new(),
             String::new(),
         )];
@@ -16517,11 +17155,7 @@ impl App {
         let headers: Vec<usize> = ranges
             .iter()
             .filter(|(h, _)| {
-                let depth = ranges
-                    .iter()
-                    .filter(|(oh, oe)| oh < h && h <= oe)
-                    .count()
-                    + 1;
+                let depth = ranges.iter().filter(|(oh, oe)| oh < h && h <= oe).count() + 1;
                 depth >= level.max(1)
             })
             .map(|(h, _)| *h)
@@ -16622,11 +17256,18 @@ impl App {
         self.clipboard.set(json, false);
         let rows = vec![
             (
-                format!("🎨 {} exported as VS Code theme JSON (copied)", self.theme.name),
+                format!(
+                    "🎨 {} exported as VS Code theme JSON (copied)",
+                    self.theme.name
+                ),
                 String::new(),
                 String::new(),
             ),
-            ("CSS variables below — Enter copies CSS".into(), String::new(), css.clone()),
+            (
+                "CSS variables below — Enter copies CSS".into(),
+                String::new(),
+                css.clone(),
+            ),
         ];
         self.open_list(ListKind::ThemeCss, rows);
         let _ = css;
@@ -16638,9 +17279,21 @@ impl App {
         let audits = crate::core::theme_lab::audit_tokens(&tokens, bg);
         let p = &self.theme.palette;
         let pairs: Vec<(&str, (u8, u8, u8), (u8, u8, u8))> = vec![
-            ("error vs success", theme::rgb(p.error), theme::rgb(p.success)),
-            ("error vs warning", theme::rgb(p.error), theme::rgb(p.warning)),
-            ("diff added vs deleted", theme::rgb(p.diff_added), theme::rgb(p.diff_deleted)),
+            (
+                "error vs success",
+                theme::rgb(p.error),
+                theme::rgb(p.success),
+            ),
+            (
+                "error vs warning",
+                theme::rgb(p.error),
+                theme::rgb(p.warning),
+            ),
+            (
+                "diff added vs deleted",
+                theme::rgb(p.diff_added),
+                theme::rgb(p.diff_deleted),
+            ),
             ("accent vs error", theme::rgb(p.accent), theme::rgb(p.error)),
         ];
         let mut rows = vec![(
@@ -16652,7 +17305,11 @@ impl App {
             String::new(),
         )];
         for a in audits.iter().filter(|a| a.fails_aa()) {
-            rows.push((format!("✗ {}", a.line()), "fails WCAG AA".into(), String::new()));
+            rows.push((
+                format!("✗ {}", a.line()),
+                "fails WCAG AA".into(),
+                String::new(),
+            ));
         }
         for kind in ["protanopia", "deuteranopia", "tritanopia", "achromatopsia"] {
             for (label, a, b) in &pairs {
@@ -16682,8 +17339,7 @@ impl App {
     }
 
     pub fn workspace_restricted(&self) -> bool {
-        self.trust_store.decision(&self.explorer.root)
-            == crate::core::profiles::Trust::Restricted
+        self.trust_store.decision(&self.explorer.root) == crate::core::profiles::Trust::Restricted
     }
 
     fn capture_profile_settings(&self) -> Vec<(String, String)> {
@@ -16700,8 +17356,14 @@ impl App {
             ("ai_menu_cap".into(), e.ai_menu_cap.to_string()),
             ("zoom".into(), format!("{:.2}", self.zoom)),
             ("reduced_motion".into(), self.reduced_motion.to_string()),
-            ("cursor_line_highlight".into(), self.cursor_line_highlight.to_string()),
-            ("relative_line_numbers".into(), self.relative_line_numbers.to_string()),
+            (
+                "cursor_line_highlight".into(),
+                self.cursor_line_highlight.to_string(),
+            ),
+            (
+                "relative_line_numbers".into(),
+                self.relative_line_numbers.to_string(),
+            ),
         ]
     }
 
@@ -16791,15 +17453,27 @@ impl App {
             self.relative_line_numbers = v;
         }
         let _ = self.profile_store.set_active(name);
-        let _ = self.profile_store.save(&self.profiles_path());
+        let saved = self.profile_store.save(&self.profiles_path());
         self.persist_editor_preferences();
-        self.toast(format!("Profile `{name}` applied"), ToastKind::Success);
+        match saved {
+            Ok(()) => self.toast(format!("Profile `{name}` applied"), ToastKind::Success),
+            Err(e) => self.toast(
+                format!("Profile `{name}` applied but save failed: {e}"),
+                ToastKind::Error,
+            ),
+        }
     }
 
     fn trust_set(&mut self, trust: crate::core::profiles::Trust) {
         let root = self.explorer.root.clone();
         self.trust_store.set(&root, trust);
-        let _ = self.trust_store.save(&self.trust_path());
+        if let Err(e) = self.trust_store.save(&self.trust_path()) {
+            self.toast(
+                format!("Trust set in memory but save failed: {e}"),
+                ToastKind::Error,
+            );
+            return;
+        }
         self.toast(
             format!(
                 "Workspace {}: {}",
@@ -16851,7 +17525,9 @@ impl App {
             return;
         };
         let mut lines = text.lines();
-        let Some(serialized) = lines.next() else { return };
+        let Some(serialized) = lines.next() else {
+            return;
+        };
         match crate::core::splits::SplitLayout::deserialize(serialized) {
             Ok(layout) => {
                 self.split_layout = layout;
@@ -16867,7 +17543,10 @@ impl App {
                 self.split_activate_group_editor();
                 self.toast(self.split_summary(), ToastKind::Success);
             }
-            Err(e) => self.toast(format!("Saved split layout is invalid: {e}"), ToastKind::Error),
+            Err(e) => self.toast(
+                format!("Saved split layout is invalid: {e}"),
+                ToastKind::Error,
+            ),
         }
     }
 

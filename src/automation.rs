@@ -124,6 +124,26 @@ impl Automation {
     }
 }
 
+/// Effective idle-stall budget, or None when stall detection is disabled.
+/// stall_timeout_secs == 0 means disabled everywhere (built-in worker
+/// transport, external check_stall, and Overwatch here) — it used to mean
+/// "stall instantly" in Overwatch while meaning "no stall bound" in the
+/// worker. A stall budget longer than the task budget is capped at the
+/// task budget: the absolute deadline would fire first anyway, so the
+/// idle check must not be configured into unreachable dead code.
+fn stall_budget(options: &AgentConfig) -> Option<Duration> {
+    if options.stall_timeout_secs == 0 {
+        return None;
+    }
+    let stall = options.stall_timeout_secs;
+    let capped = if options.task_timeout_secs > 0 {
+        stall.min(options.task_timeout_secs)
+    } else {
+        stall
+    };
+    Some(Duration::from_secs(capped))
+}
+
 /// Length of a JSON value's compact serialization, computed without
 /// materializing it (the old guard built the whole string just to
 /// measure it). The walk stops as soon as the running total passes
@@ -1395,8 +1415,8 @@ impl App {
                 || !self.automation.permissions.is_empty();
             let stalled = self.agent.is_working()
                 && !root_waiting
-                && self.agent.idle_for()
-                    > Duration::from_secs(self.agent.options.stall_timeout_secs);
+                && stall_budget(&self.agent.options)
+                    .is_some_and(|budget| self.agent.idle_for() > budget);
             if expired || stalled || ended {
                 let reason = if expired {
                     "Root turn deadline expired"
@@ -1434,57 +1454,57 @@ impl App {
                 self.automation.overwatch.root_deadline = None;
             }
         }
-        let observations: Vec<_> = self
-            .automation
-            .tasks
-            .iter()
-            .map(|t| {
-                let waiting_child = self.waiting_on_children(t.id);
-                let waiting_permission = t.agent.pending_permission().is_some()
+        let observations: Vec<_> =
+            self.automation
+                .tasks
+                .iter()
+                .map(|t| {
+                    let waiting_child = self.waiting_on_children(t.id);
+                    let waiting_permission = t.agent.pending_permission().is_some()
                     || self.automation.permissions.values().any(
                         |p| matches!(p,PermissionAction::Plugin(p) if p.source==Source::Sub(t.id)),
                     );
-                let waiting_plugin = self
-                    .automation
-                    .plugins
-                    .values()
-                    .any(|p| matches!(&p.reply,Reply::Agent(Source::Sub(id),_) if *id==t.id));
-                let orphan = t
-                    .brief
-                    .parent_id
-                    .is_some_and(|id| !self.automation.tasks.iter().any(|p| p.id == id));
-                let stalled = !waiting_child
-                    && !waiting_permission
-                    && !waiting_plugin
-                    && !t.agent.has_running_tool()
-                    && t.agent.idle_for() > Duration::from_secs(t.agent.options.stall_timeout_secs);
-                let terminal = if now >= t.deadline {
-                    Some((
-                        TaskStatus::TimedOut,
-                        "Inherited absolute task deadline expired",
-                    ))
-                } else if orphan {
-                    Some((TaskStatus::Orphaned, "Parent task is no longer active"))
-                } else if stalled {
-                    Some((TaskStatus::Stalled, "Worker stopped reporting activity"))
-                } else {
-                    None
-                };
-                let phase = if waiting_permission {
-                    TaskStatus::WaitingPermission
-                } else if waiting_child {
-                    TaskStatus::WaitingChild
-                } else {
-                    TaskStatus::Running
-                };
-                (
-                    t.id,
-                    phase,
-                    terminal,
-                    matches!(t.agent.state, State::Ready | State::Failed(_)),
-                )
-            })
-            .collect();
+                    let waiting_plugin =
+                        self.automation.plugins.values().any(
+                            |p| matches!(&p.reply,Reply::Agent(Source::Sub(id),_) if *id==t.id),
+                        );
+                    let orphan = t
+                        .brief
+                        .parent_id
+                        .is_some_and(|id| !self.automation.tasks.iter().any(|p| p.id == id));
+                    let stalled = !waiting_child
+                        && !waiting_permission
+                        && !waiting_plugin
+                        && !t.agent.has_running_tool()
+                        && stall_budget(&t.agent.options)
+                            .is_some_and(|budget| t.agent.idle_for() > budget);
+                    let terminal = if now >= t.deadline {
+                        Some((
+                            TaskStatus::TimedOut,
+                            "Inherited absolute task deadline expired",
+                        ))
+                    } else if orphan {
+                        Some((TaskStatus::Orphaned, "Parent task is no longer active"))
+                    } else if stalled {
+                        Some((TaskStatus::Stalled, "Worker stopped reporting activity"))
+                    } else {
+                        None
+                    };
+                    let phase = if waiting_permission {
+                        TaskStatus::WaitingPermission
+                    } else if waiting_child {
+                        TaskStatus::WaitingChild
+                    } else {
+                        TaskStatus::Running
+                    };
+                    (
+                        t.id,
+                        phase,
+                        terminal,
+                        matches!(t.agent.state, State::Ready | State::Failed(_)),
+                    )
+                })
+                .collect();
         for (id, phase, terminal, ready) in observations {
             if !self.automation.tasks.iter().any(|t| t.id == id) {
                 continue;
@@ -2303,14 +2323,17 @@ mod supervision_tests {
         let mut a = app();
         let (parent, _) = inject(&mut a, Source::Main, "coordinator");
         let (child, rx) = inject(&mut a, Source::Sub(parent), "reviewer");
-        a.automation
-            .tasks
-            .iter_mut()
-            .find(|t| t.id == parent)
-            .unwrap()
-            .agent
-            .options
-            .stall_timeout_secs = 0;
+        {
+            let parent_agent = &mut a
+                .automation
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == parent)
+                .unwrap()
+                .agent;
+            parent_agent.options.stall_timeout_secs = 1;
+            parent_agent.last_activity = Instant::now() - Duration::from_secs(60);
+        }
         a.pump_automation();
         assert_eq!(a.automation.tasks.len(), 2);
         assert_eq!(
@@ -2323,14 +2346,17 @@ mod supervision_tests {
                 .status,
             TaskStatus::WaitingChild
         );
-        a.automation
-            .tasks
-            .iter_mut()
-            .find(|t| t.id == child)
-            .unwrap()
-            .agent
-            .options
-            .stall_timeout_secs = 0;
+        {
+            let child_agent = &mut a
+                .automation
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == child)
+                .unwrap()
+                .agent;
+            child_agent.options.stall_timeout_secs = 1;
+            child_agent.last_activity = Instant::now() - Duration::from_secs(60);
+        }
         a.pump_automation();
         assert!(rx.recv().unwrap().is_err());
         assert_eq!(
@@ -2591,8 +2617,11 @@ mod context_guard_tests {
         std::fs::create_dir_all(&root).unwrap();
         let mut a = App::new(root, vec![], "Visual Studio Dark", false);
         a.agent.state = State::Working;
-        // A deterministic expired idle budget without a 150-second sleep.
-        a.agent.options.stall_timeout_secs = 0;
+        // A deterministic expired idle budget without a 150-second sleep
+        // (stall_timeout_secs == 0 disables stall detection, so use a 1s
+        // budget with backdated activity).
+        a.agent.options.stall_timeout_secs = 1;
+        a.agent.last_activity = Instant::now() - Duration::from_secs(60);
         a.agent.entries.push(Entry::Permission(PermissionCard {
             rpc_id: json!(42),
             title: "Review a command".into(),

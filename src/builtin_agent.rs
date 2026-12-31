@@ -777,6 +777,13 @@ struct Worker {
     retrieval_cache: Option<(u64, std::sync::Arc<crate::embeddings::Index>)>,
     /// Host replies that arrived while a different request was being awaited.
     stashed: HashMap<u64, Value>,
+    /// Absolute end of the current turn's task budget, set when the turn
+    /// starts. Per-call HTTP/host/permission waits cap at the remaining
+    /// budget instead of each getting a fresh task_timeout (which let a
+    /// turn overshoot its deadline by a whole extra timeout per call).
+    /// The inherited root deadline itself is not plumbed into the worker;
+    /// this is turn-start + task_timeout, the closest knowable bound.
+    turn_deadline: Option<Instant>,
     /// Modern agentic runtime controls: scoped capabilities, replay
     /// protection, audit telemetry, and failure containment.
     runtime: crate::ai::Runtime,
@@ -833,6 +840,7 @@ impl Worker {
             local_sticky: false,
             retrieval_cache: None,
             stashed: HashMap::new(),
+            turn_deadline: None,
             runtime: crate::ai::Runtime::new(false),
             mcp: None,
         }
@@ -885,6 +893,31 @@ impl Worker {
 
     fn notice(&self, text: &str, error: bool) {
         self.update(json!({"sessionUpdate":"notice","severity": if error {"error"} else {"info"},"title":text}));
+    }
+
+    /// Periodic "still waiting" notice: display-only heartbeat, never
+    /// progress, so it cannot keep resetting the stall clock.
+    fn heartbeat_notice(&self, text: &str) {
+        self.update(
+            json!({"sessionUpdate":"notice","severity":"info","title":text,"heartbeat":true}),
+        );
+    }
+
+    /// Remaining task budget for this turn: min(task_timeout, time left
+    /// until the turn deadline). Outside a turn (no deadline recorded)
+    /// the plain task timeout applies.
+    fn remaining_budget(&self) -> Duration {
+        let task = Duration::from_secs(self.options.task_timeout_secs.max(1));
+        match self.turn_deadline {
+            Some(deadline) => task.min(deadline.saturating_duration_since(Instant::now())),
+            None => task,
+        }
+    }
+
+    /// Per-call timeout capped at the remaining budget; floored at 1ms so
+    /// an exhausted budget fails fast instead of handing ureq a zero.
+    fn call_timeout(&self) -> Duration {
+        self.remaining_budget().max(Duration::from_millis(1))
     }
 
     fn config_options(&self) -> Value {
@@ -962,7 +995,7 @@ impl Worker {
                                 elapsed.as_secs()
                             );
                             out(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                                "update":{"sessionUpdate":"notice","severity":"info","title":title}}}));
+                                "update":{"sessionUpdate":"notice","severity":"info","title":title,"heartbeat":true}}}));
                         };
                         match crate::local_server::ensure_running(
                             &self.http,
@@ -1471,6 +1504,8 @@ impl Worker {
 
     /// One user turn: loop model → tools until the model stops calling tools.
     fn turn(&mut self, p: &Value) -> &'static str {
+        self.turn_deadline =
+            Some(Instant::now() + Duration::from_secs(self.options.task_timeout_secs.max(1)));
         // Replay protection is scoped to one agent turn.  A later user turn
         // may intentionally repeat a command or write after reviewing it.
         self.runtime.idempotency.clear();
@@ -1898,13 +1933,10 @@ impl Worker {
         };
         self.local_requested_model = requested.clone();
         let waiting = |elapsed: Duration| {
-            self.notice(
-                &format!(
-                    "Waiting for the local ONNX server ({}s); the first run downloads the model.",
-                    elapsed.as_secs()
-                ),
-                false,
-            )
+            self.heartbeat_notice(&format!(
+                "Waiting for the local ONNX server ({}s); the first run downloads the model.",
+                elapsed.as_secs()
+            ))
         };
         match crate::local_server::ensure_running(
             &self.http,
@@ -2010,11 +2042,11 @@ impl Worker {
                 );
                 out(
                     json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                    "update":{"sessionUpdate":"status","text":title}}}),
+                    "update":{"sessionUpdate":"status","text":title,"heartbeat":true}}}),
                 );
                 out(
                     json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                    "update":{"sessionUpdate":"notice","severity":"info","title":title}}}),
+                    "update":{"sessionUpdate":"notice","severity":"info","title":title,"heartbeat":true}}}),
                 );
             };
             let ensured = crate::local_server::ensure_running(
@@ -2176,7 +2208,7 @@ impl Worker {
                         };
                         out(
                             json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                            "update":{"sessionUpdate":"status","text":text}}}),
+                            "update":{"sessionUpdate":"status","text":text,"heartbeat":true}}}),
                         );
                         next += Duration::from_secs(30);
                     }
@@ -2203,7 +2235,7 @@ impl Worker {
             // idle bound. The task budget caps the call. Redirects are never
             // followed with a request body (and never with credentials).
             .timeout_per_read((stall > 0).then(|| Duration::from_secs(stall)))
-            .timeout_per_call(Some(Duration::from_secs(self.options.task_timeout_secs)))
+            .timeout_per_call(Some(self.call_timeout()))
             .max_redirects(0)
             .build()
             .header("Content-Type", "application/json")
@@ -2724,9 +2756,11 @@ impl Worker {
         }
         // Long tools (release builds, test suites, downloads) emit a start
         // card and then silence for minutes. Heartbeat the elapsed time so
-        // the user sees progress and Overwatch's idle clock measures real
-        // silence, not legitimate work. First beat at 15s: fast tools stay
-        // quiet.
+        // the user sees it is still running. The beat is flagged heartbeat:
+        // display only, not progress — the running tool card itself is
+        // what exempts legitimate work from Overwatch's idle-stall check,
+        // and the absolute task deadline still bounds it. First beat at
+        // 15s: fast tools stay quiet.
         let heartbeat_done = Arc::new(AtomicBool::new(false));
         {
             let done = heartbeat_done.clone();
@@ -2744,7 +2778,7 @@ impl Worker {
                         );
                         out(
                             json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                            "update":{"sessionUpdate":"status","text":text}}}),
+                            "update":{"sessionUpdate":"status","text":text,"heartbeat":true}}}),
                         );
                         next += Duration::from_secs(15);
                     }
@@ -2913,7 +2947,9 @@ impl Worker {
         mut pending: HashMap<u64, (T, String, String)>,
     ) -> Vec<(T, String, Result<String, String>)> {
         let mut done = Vec::with_capacity(pending.len());
-        let limit = Duration::from_secs(self.options.task_timeout_secs + 30);
+        // Cap at the remaining turn budget (was task_timeout + 30s from
+        // whenever the wait happened to start, overshooting the deadline).
+        let limit = self.remaining_budget();
         let started = Instant::now();
         while !pending.is_empty() {
             let ready: Vec<u64> = pending
@@ -3640,7 +3676,7 @@ impl Worker {
                 crate::provider::authorization(&self.options, &endpoint)?
             };
             let transport = crate::ai::HttpCognitionModel::new(&self.http, endpoint, model, key)
-                .with_timeout(Duration::from_secs(self.options.task_timeout_secs.max(1)));
+                .with_timeout(self.call_timeout());
             let engine = crate::ai::CognitionEngine::new(transport);
             let response = engine.execute(operation, input)?;
             serde_json::to_value(response)
@@ -3854,8 +3890,21 @@ impl Worker {
                        {"optionId":"always","name":"Always allow","kind":"allow_always"},
                        {"optionId":"no","name":"Reject","kind":"reject_once"}]}}),
         );
+        // A parked approval gets its own deadline — the remaining turn
+        // budget — so it cannot hang the worker forever if nobody answers
+        // (cancel/disconnect were the only exits before). Expiry rejects.
+        let deadline = Instant::now() + self.remaining_budget();
         loop {
             if self.cancel.load(Ordering::SeqCst) {
+                return false;
+            }
+            if Instant::now() >= deadline {
+                self.notice(
+                    &format!(
+                        "Approval for {title} timed out with no answer; treating it as rejected."
+                    ),
+                    true,
+                );
                 return false;
             }
             match self.replies.recv_timeout(Duration::from_millis(200)) {
@@ -4463,13 +4512,10 @@ impl Worker {
                 self.local_requested_model = wait_requested.clone();
                 let cancel = self.cancel.clone();
                 let waiting = |elapsed: Duration| {
-                    self.notice(
-                        &format!(
-                            "Waiting for the local ONNX server ({}s); the first run downloads the model.",
-                            elapsed.as_secs()
-                        ),
-                        false,
-                    )
+                    self.heartbeat_notice(&format!(
+                        "Waiting for the local ONNX server ({}s); the first run downloads the model.",
+                        elapsed.as_secs()
+                    ))
                 };
                 self.notice(
                     "Starting the local ONNX server (the first run downloads the model and can take a few minutes)…",
@@ -4625,6 +4671,28 @@ mod tests {
             rx,
             Arc::new(AtomicBool::new(false)),
         )
+    }
+
+    #[test]
+    fn remaining_budget_caps_calls_and_parked_approval_expires() {
+        let dir =
+            std::env::temp_dir().join(format!("termed-builtin-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = worker(&dir);
+        w.options.task_timeout_secs = 300;
+        // No turn deadline recorded: plain task timeout.
+        assert_eq!(w.remaining_budget(), Duration::from_secs(300));
+        // Mid-turn: only the time left until the deadline, not a fresh
+        // task timeout per call.
+        w.turn_deadline = Some(Instant::now() + Duration::from_secs(5));
+        assert!(w.remaining_budget() <= Duration::from_secs(5));
+        assert!(w.call_timeout() <= Duration::from_secs(5));
+        // Exhausted budget: approval rejects instead of hanging forever,
+        // and the call timeout floors at 1ms rather than zero.
+        w.turn_deadline = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(w.remaining_budget(), Duration::ZERO);
+        assert_eq!(w.call_timeout(), Duration::from_millis(1));
+        assert!(!w.permission("t1", "run something"));
     }
 
     #[test]

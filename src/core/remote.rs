@@ -26,6 +26,10 @@
 //! * Remote path algebra — [`normalize_remote_path`],
 //!   [`join_remote_path`], [`remote_parent`], [`remote_basename`]:
 //!   POSIX semantics regardless of the local OS.
+//! * Remote file browsing — [`list_dir_argv`] / [`parse_ls_output`]
+//!   (one `ls -la` round-trip per folder), [`read_file_argv`]
+//!   (size-capped), [`write_file_plan`] (scp upload), and
+//!   [`remote_breadcrumbs`] for the path bar.
 //! * [`RemoteProfile`] / [`RemoteProfileStore`] — named connection
 //!   profiles (host, user, port, identity, jump host, remote root,
 //!   forwards) with a line-based persistence format that round-trips.
@@ -169,10 +173,7 @@ pub fn host_pattern_matches(pattern: &str, host: &str) -> bool {
         Some(rest) => (true, rest),
         None => (false, pattern),
     };
-    let matched = wildcard_match(
-        &pattern.to_ascii_lowercase(),
-        &host.to_ascii_lowercase(),
-    );
+    let matched = wildcard_match(&pattern.to_ascii_lowercase(), &host.to_ascii_lowercase());
     matched != negated
 }
 
@@ -237,8 +238,7 @@ pub fn parse_ssh_config(text: &str) -> RemoteResult<SshConfig> {
         })?;
         let keyword_lc = keyword.to_ascii_lowercase();
         if keyword_lc == "host" {
-            let patterns: Vec<String> =
-                value.split_whitespace().map(str::to_string).collect();
+            let patterns: Vec<String> = value.split_whitespace().map(str::to_string).collect();
             if patterns.is_empty() {
                 return Err(RemoteError::InvalidTarget(format!(
                     "ssh config line {}: `Host` needs at least one pattern",
@@ -508,9 +508,7 @@ impl RemoteUri {
             None => (rest, ""),
         };
         if authority.is_empty() {
-            return Err(RemoteError::InvalidTarget(
-                "ssh:// URI has no host".into(),
-            ));
+            return Err(RemoteError::InvalidTarget("ssh:// URI has no host".into()));
         }
         let (user, host_port) = split_user_host(authority);
         let (host, port) = match host_port.rsplit_once(':') {
@@ -520,9 +518,7 @@ impl RemoteUri {
             _ => (host_port, None),
         };
         if host.is_empty() {
-            return Err(RemoteError::InvalidTarget(
-                "ssh:// URI has no host".into(),
-            ));
+            return Err(RemoteError::InvalidTarget("ssh:// URI has no host".into()));
         }
         Ok(Self {
             user,
@@ -673,13 +669,8 @@ impl PortForward {
         // Config form: "8080 localhost:80" — normalize the space to
         // a colon so one code path handles both.
         let normalized = rest.replace(char::is_whitespace, ":");
-        let parts: Vec<&str> = normalized
-            .split(':')
-            .filter(|p| !p.is_empty())
-            .collect();
-        let invalid = |msg: &str| {
-            RemoteError::InvalidForward(format!("`{spec}`: {msg}"))
-        };
+        let parts: Vec<&str> = normalized.split(':').filter(|p| !p.is_empty()).collect();
+        let invalid = |msg: &str| RemoteError::InvalidForward(format!("`{spec}`: {msg}"));
         match kind {
             ForwardKind::Dynamic => match parts.len() {
                 1 => Ok(Self {
@@ -732,10 +723,7 @@ impl PortForward {
                     "{addr}:{}:{}:{}",
                     self.bind_port, self.dest_host, self.dest_port
                 ),
-                None => format!(
-                    "{}:{}:{}",
-                    self.bind_port, self.dest_host, self.dest_port
-                ),
+                None => format!("{}:{}:{}", self.bind_port, self.dest_host, self.dest_port),
             },
         }
     }
@@ -747,10 +735,7 @@ impl PortForward {
 
     /// ssh argv fragment: `["-L", "8080:localhost:80"]`.
     pub fn argv_fragment(&self) -> [String; 2] {
-        [
-            format!("-{}", self.kind.flag()),
-            self.spec_string(),
-        ]
+        [format!("-{}", self.kind.flag()), self.spec_string()]
     }
 
     /// True when the listening side binds beyond loopback — worth a
@@ -758,10 +743,7 @@ impl PortForward {
     pub fn binds_publicly(&self) -> bool {
         match &self.bind_address {
             None => false,
-            Some(addr) => !matches!(
-                addr.as_str(),
-                "127.0.0.1" | "localhost" | "::1" | "[::1]"
-            ),
+            Some(addr) => !matches!(addr.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]"),
         }
     }
 }
@@ -1141,6 +1123,334 @@ pub fn argv_to_display(argv: &[String]) -> String {
 }
 
 // ---------------------------------------------------------------------
+// Remote file browsing (list / read / write / breadcrumbs)
+// ---------------------------------------------------------------------
+
+/// Default cap for [`read_file_argv`]: files larger than this are
+/// truncated by the remote `head`, so opening a huge remote file
+/// can never flood the editor. 4 MiB.
+pub const MAX_REMOTE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One entry in a remote directory listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEntry {
+    /// Final path component, e.g. `My Project` (spaces preserved).
+    pub name: String,
+    /// Full remote path: parent joined with `name`
+    /// (see [`join_remote_path`]).
+    pub path: String,
+    /// True for directories. A symlink *to* a directory reports
+    /// `false` here and `true` in `is_symlink` — `ls -la` does not
+    /// reveal the target's type without following it.
+    pub is_dir: bool,
+    /// True for symbolic links (the ` -> target` suffix is stripped
+    /// from `name`).
+    pub is_symlink: bool,
+    /// Size in bytes for regular files; `None` for directories,
+    /// symlinks, and device files, where the `ls` size column is
+    /// meaningless (directory block size, target-path length, or
+    /// `major, minor`).
+    pub size: Option<u64>,
+    /// Modification stamp exactly as `ls` printed it, e.g.
+    /// `Jan 2 15:04` (recent) or `Dec 31 2026` (older). Kept as a
+    /// display string: the long format carries no year/timezone
+    /// pair worth reconstructing, and month names are locale text.
+    pub modified: Option<String>,
+}
+
+/// Quote a remote path for embedding in the single remote-command
+/// string ssh hands to the remote shell.
+///
+/// Like [`shell_quote`], except a leading `~` / `~/` / `~user/` is
+/// left unquoted so the remote shell still expands it to the home
+/// directory: `~/my dir` becomes `~/'my dir'`, not `'~/my dir'`
+/// (which would name a literal `~` folder). Everything after the
+/// tilde prefix is quoted normally, so spaces, quotes, `$()`,
+/// backticks, and `;` in the path are inert data, never syntax.
+pub fn quote_remote_path(path: &str) -> String {
+    if path == "~" {
+        return "~".to_string();
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        return if rest.is_empty() {
+            "~/".to_string()
+        } else {
+            format!("~/{}", shell_quote(rest))
+        };
+    }
+    if let Some(after_tilde) = path.strip_prefix('~') {
+        let (user, rest) = match after_tilde.split_once('/') {
+            Some((user, rest)) => (user, Some(rest)),
+            None => (after_tilde, None),
+        };
+        let user_is_plain = !user.is_empty()
+            && user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if user_is_plain {
+            return match rest {
+                Some(rest) if !rest.is_empty() => {
+                    format!("~{user}/{}", shell_quote(rest))
+                }
+                Some(_) => format!("~{user}/"),
+                None => format!("~{user}"),
+            };
+        }
+    }
+    shell_quote(path)
+}
+
+/// Build the argv that lists one remote directory.
+///
+/// Chosen remote command (the one [`parse_ls_output`] parses):
+///
+/// ```text
+/// ls -la -- <shell-quoted path>
+/// ```
+///
+/// `ls -la` is the portable long format (GNU, BSD/macOS, BusyBox);
+/// `-a` surfaces dotfiles for the explorer to show or filter, and
+/// `--` keeps a path starting with `-` from becoming a flag. An
+/// empty `path` lists the login home (`~`).
+///
+/// The remote command is deliberately ONE argv element: ssh joins
+/// its trailing arguments with spaces for the remote shell, so
+/// splitting the command into words would let the remote shell
+/// re-split a path containing spaces. Safety comes from
+/// [`quote_remote_path`] inside that element — the path is the only
+/// user data in the string and it is always quoted (tilde prefix
+/// aside). A TTY is never allocated, whatever `options` says: a
+/// tty would make `ls` quote/columnize its output.
+pub fn list_dir_argv(host: &ResolvedHost, options: &SshOptions, path: &str) -> Vec<String> {
+    let path = if path.trim().is_empty() { "~" } else { path };
+    let mut options = options.clone();
+    options.allocate_tty = false;
+    ssh_argv(
+        host,
+        &options,
+        &[format!("ls -la -- {}", quote_remote_path(path))],
+    )
+}
+
+/// Parse `ls -la` output (see [`list_dir_argv`]) into entries under
+/// `parent`, sorted directories-first via [`sort_remote_entries`].
+///
+/// Robustness, by construction: each line is split into the fixed
+/// leading fields (`perms links owner group size month day
+/// time-or-year`) and *everything after them* is the name, so names
+/// with spaces survive intact. `.` and `..` are excluded, the
+/// `total N` header and any unrecognized line (error text, blank
+/// lines) are skipped rather than failing the whole listing,
+/// symlink ` -> target` suffixes are stripped (only for symlinks —
+/// a regular file may legitimately be named `a -> b.txt`), ACL
+/// markers (`drwxr-xr-x+`, `-rw-r--r--@`) are tolerated, and
+/// device files (`crw-rw-rw- … 1, 3 …`) parse with `size: None`.
+/// Known `ls` limits remain: a name containing a newline, or
+/// leading/trailing spaces, cannot round-trip through this format.
+pub fn parse_ls_output(text: &str, parent: &str) -> Vec<RemoteEntry> {
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r').trim_end();
+        if line.trim().is_empty() || line.starts_with("total ") {
+            continue;
+        }
+        // Device files print `major, minor` where the size goes,
+        // shifting every later field by one token.
+        let Some((fields, name)) = split_ls_fields(line, 8) else {
+            continue;
+        };
+        let is_device =
+            matches!(fields[0].as_bytes().first(), Some(b'b' | b'c')) && fields[4].ends_with(',');
+        let (fields, name) = if is_device {
+            match split_ls_fields(line, 9) {
+                Some(pair) => pair,
+                None => continue,
+            }
+        } else {
+            (fields, name)
+        };
+        let perms = fields[0];
+        // A real long-format line: 10+ permission chars and a
+        // numeric link count. Anything else is not an entry.
+        if perms.len() < 10 || fields[1].parse::<u64>().is_err() {
+            continue;
+        }
+        let date_at = fields.len() - 3;
+        let is_dir = perms.starts_with('d');
+        let is_symlink = perms.starts_with('l');
+        let name = if is_symlink {
+            name.split_once(" -> ").map_or(name, |(name, _)| name)
+        } else {
+            name
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+        entries.push(RemoteEntry {
+            path: join_remote_path(parent, name),
+            name: name.to_string(),
+            is_dir,
+            is_symlink,
+            size: if perms.starts_with('-') {
+                fields[4].parse::<u64>().ok()
+            } else {
+                None
+            },
+            modified: Some(format!(
+                "{} {} {}",
+                fields[date_at],
+                fields[date_at + 1],
+                fields[date_at + 2]
+            )),
+        });
+    }
+    sort_remote_entries(&mut entries);
+    entries
+}
+
+/// Split an `ls -la` line into its first `count` whitespace-separated
+/// fields plus the untouched remainder (the name, spaces included).
+fn split_ls_fields(line: &str, count: usize) -> Option<(Vec<&str>, &str)> {
+    let mut fields = Vec::with_capacity(count);
+    let mut rest = line;
+    for _ in 0..count {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        fields.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    let name = rest.trim_start();
+    (!name.is_empty()).then_some((fields, name))
+}
+
+/// Sort a listing the way an explorer shows it: directories first,
+/// then case-insensitive name order (exact name as the tiebreak, so
+/// the order is deterministic). Symlinks sort with files, since
+/// their target type is unknown (see [`RemoteEntry::is_dir`]).
+pub fn sort_remote_entries(entries: &mut [RemoteEntry]) {
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+}
+
+/// Build the argv that reads one remote file, capped at
+/// [`MAX_REMOTE_FILE_BYTES`]. See [`read_file_argv_capped`].
+pub fn read_file_argv(host: &ResolvedHost, options: &SshOptions, path: &str) -> Vec<String> {
+    read_file_argv_capped(host, options, path, MAX_REMOTE_FILE_BYTES)
+}
+
+/// Build the argv that reads at most `max_bytes` of one remote file:
+///
+/// ```text
+/// head -c <max_bytes> -- <shell-quoted path>
+/// ```
+///
+/// `head -c` alone (rather than `cat … | head -c …`) so a missing
+/// file or a directory fails with a nonzero exit instead of being
+/// masked by the pipeline's last stage, and so the remote side
+/// stops at the cap instead of streaming the whole file into a
+/// broken pipe. Output of exactly `max_bytes` may be truncated or
+/// may be the whole file — pass `MAX_REMOTE_FILE_BYTES + 1` and
+/// check the length if the caller needs to tell those apart. As
+/// with [`list_dir_argv`], the command is one argv element with the
+/// path quoted inside it, and no TTY is allocated (binary-safe
+/// stdout).
+pub fn read_file_argv_capped(
+    host: &ResolvedHost,
+    options: &SshOptions,
+    path: &str,
+    max_bytes: u64,
+) -> Vec<String> {
+    let mut options = options.clone();
+    options.allocate_tty = false;
+    ssh_argv(
+        host,
+        &options,
+        &[format!(
+            "head -c {max_bytes} -- {}",
+            quote_remote_path(path)
+        )],
+    )
+}
+
+/// Plan saving `local_path` over `remote_path`: an scp upload argv
+/// (see [`scp_argv`]). The remote path travels as one argv element
+/// inside the `user@host:path` spec — modern OpenSSH scp speaks
+/// SFTP, so spaces in either path need no quoting and no shell is
+/// involved on either side. The upload replaces the remote file in
+/// place; it is not atomic, so a caller that needs crash safety
+/// should upload to a temporary sibling and rename over ssh.
+pub fn write_file_plan(
+    host: &ResolvedHost,
+    options: &SshOptions,
+    local_path: &str,
+    remote_path: &str,
+) -> Vec<String> {
+    scp_argv(
+        host,
+        options,
+        TransferDirection::Upload,
+        local_path,
+        remote_path,
+        false,
+    )
+}
+
+/// One clickable segment of a remote path bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBreadcrumb {
+    /// Segment label: `/`, `~`, or one path component.
+    pub label: String,
+    /// Full remote path this segment navigates to.
+    pub path: String,
+}
+
+/// Breadcrumb segments for a remote path, root first:
+/// `/home/me/src` → `/`, `home`, `me`, `src` (paths `/`,
+/// `/home`, `/home/me`, `/home/me/src`); `~/src` → `~`, `src`.
+/// The path is normalized first ([`normalize_remote_path`]), so
+/// `//`, `.`, and `..` never appear as segments — except a leading
+/// `..` in a relative path, which is kept. An empty path has no
+/// breadcrumbs; `/` and `~` each have exactly one.
+pub fn remote_breadcrumbs(path: &str) -> Vec<RemoteBreadcrumb> {
+    let normalized = normalize_remote_path(path);
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    let crumb = |label: &str, path: &str| RemoteBreadcrumb {
+        label: label.to_string(),
+        path: path.to_string(),
+    };
+    if normalized == "/" || normalized == "~" {
+        return vec![crumb(&normalized, &normalized)];
+    }
+    let (mut crumbs, mut current, rest) = if let Some(rest) = normalized.strip_prefix("~/") {
+        (vec![crumb("~", "~")], "~".to_string(), rest.to_string())
+    } else if let Some(rest) = normalized.strip_prefix('/') {
+        (vec![crumb("/", "/")], "/".to_string(), rest.to_string())
+    } else {
+        (Vec::new(), String::new(), normalized.clone())
+    };
+    for segment in rest.split('/').filter(|s| !s.is_empty()) {
+        current = if current.is_empty() {
+            segment.to_string()
+        } else if current.ends_with('/') {
+            format!("{current}{segment}")
+        } else {
+            format!("{current}/{segment}")
+        };
+        crumbs.push(crumb(segment, &current));
+    }
+    crumbs
+}
+
+// ---------------------------------------------------------------------
 // Connection profiles + persistence
 // ---------------------------------------------------------------------
 
@@ -1309,9 +1619,8 @@ impl RemoteProfileStore {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let corrupt = |msg: &str| {
-                RemoteError::CorruptStore(format!("line {}: {msg}", lineno + 1))
-            };
+            let corrupt =
+                |msg: &str| RemoteError::CorruptStore(format!("line {}: {msg}", lineno + 1));
             let fields: Vec<&str> = line.split_whitespace().collect();
             match fields[0] {
                 "profile" => {
@@ -1324,9 +1633,8 @@ impl RemoteProfileStore {
                     if fields.len() != 9 {
                         return Err(corrupt("malformed profile line"));
                     }
-                    let decode = |i: usize| {
-                        hex_decode(fields[i]).map_err(|_| corrupt("bad hex field"))
-                    };
+                    let decode =
+                        |i: usize| hex_decode(fields[i]).map_err(|_| corrupt("bad hex field"));
                     let optional = |i: usize| -> RemoteResult<Option<String>> {
                         let value = decode(i)?;
                         Ok((!value.is_empty()).then_some(value))
@@ -1354,8 +1662,7 @@ impl RemoteProfileStore {
                     if fields.len() != 2 || forwards_left == 0 {
                         return Err(corrupt("unexpected forward line"));
                     }
-                    let spec =
-                        hex_decode(fields[1]).map_err(|_| corrupt("bad hex field"))?;
+                    let spec = hex_decode(fields[1]).map_err(|_| corrupt("bad hex field"))?;
                     let forward = PortForward::parse(&spec)
                         .map_err(|_| corrupt("stored forward does not parse"))?;
                     pending
@@ -1399,7 +1706,7 @@ pub fn hex_decode(hex: &str) -> RemoteResult<String> {
             _ => {
                 return Err(RemoteError::CorruptStore(
                     "non-hex character in field".into(),
-                ))
+                ));
             }
         }
     }
@@ -1490,7 +1797,10 @@ Host *
         assert!(bound.binds_publicly());
         let socks = PortForward::parse("D:1080").unwrap();
         assert_eq!(socks.to_compact_string(), "D:1080");
-        assert_eq!(PortForward::parse(&socks.to_compact_string()).unwrap(), socks);
+        assert_eq!(
+            PortForward::parse(&socks.to_compact_string()).unwrap(),
+            socks
+        );
         assert!(PortForward::parse("0:localhost:80").is_err());
         assert!(PortForward::parse("8080::80").is_err());
         assert!(PortForward::parse("L:99999:localhost:80").is_err());
@@ -1498,11 +1808,17 @@ Host *
 
     #[test]
     fn remote_paths() {
-        assert_eq!(normalize_remote_path("/home//me/./src/../README"), "/home/me/README");
+        assert_eq!(
+            normalize_remote_path("/home//me/./src/../README"),
+            "/home/me/README"
+        );
         assert_eq!(normalize_remote_path("/../../etc"), "/etc");
         assert_eq!(normalize_remote_path("~/a/b/"), "~/a/b");
         assert_eq!(normalize_remote_path("../a"), "../a");
-        assert_eq!(join_remote_path("/home/me", "src/main.rs"), "/home/me/src/main.rs");
+        assert_eq!(
+            join_remote_path("/home/me", "src/main.rs"),
+            "/home/me/src/main.rs"
+        );
         assert_eq!(join_remote_path("/home/me", "/etc/hosts"), "/etc/hosts");
         assert_eq!(remote_parent("/home/me/src"), Some("/home/me".into()));
         assert_eq!(remote_parent("/"), None);
@@ -1514,7 +1830,11 @@ Host *
         let config = parse_ssh_config(CONFIG).unwrap();
         let prod = config.resolve("prod-box");
         let options = SshOptions::default();
-        let argv = ssh_argv(&prod, &options, &["ls".into(), "-la".into(), "/home/me".into()]);
+        let argv = ssh_argv(
+            &prod,
+            &options,
+            &["ls".into(), "-la".into(), "/home/me".into()],
+        );
         assert_eq!(argv[0], "ssh");
         assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
         assert!(argv.windows(2).any(|w| w == ["-J", "bastion"]));
@@ -1529,10 +1849,7 @@ Host *
         );
         assert!(scp.windows(2).any(|w| w == ["-P", "2222"]));
         assert_eq!(scp[scp.len() - 2], "/local/my file.txt");
-        assert_eq!(
-            shell_quote("/local/my file.txt"),
-            "'/local/my file.txt'"
-        );
+        assert_eq!(shell_quote("/local/my file.txt"), "'/local/my file.txt'");
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         let forwards = port_forward_argv(&prod, &options, &prod.forwards).unwrap();
         assert!(forwards.contains(&"-N".to_string()));
@@ -1565,5 +1882,192 @@ Host *
         assert_eq!(resolved.port, 2200);
         assert_eq!(resolved.host_name, "203.0.113.10");
         assert_eq!(profile.to_uri().host, "prod-box");
+    }
+
+    const LS_OUTPUT: &str = "\
+total 48
+drwxr-xr-x  5 michael staff  160 Jan  2 15:04 .
+drwxr-xr-x 20 michael staff  640 Dec 31  2026 ..
+drwxr-xr-x  3 michael staff   96 Feb  3 09:30 My Project
+drwxr-xr-x+ 2 michael staff   64 Apr  5 10:00 acl dir
+-rw-r--r--  1 michael staff 1234 Jan  2 15:04 README.md
+-rw-r--r--  1 michael staff   42 Jan  2 15:05 notes with spaces.txt
+lrwxrwxrwx  1 michael staff   11 Jan  2 15:06 my link -> /opt/some place
+-rwxr-xr-x  1 michael staff 8192 Mar  4  2025 run.sh
+-rw-r--r--  1 michael staff    7 Jan  2 15:07 report -> final.txt
+";
+
+    #[test]
+    fn parse_ls_output_spaces_symlinks_and_sort() {
+        let entries = parse_ls_output(LS_OUTPUT, "/home/me");
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        // `.`/`..`/`total` gone; directories first, then files,
+        // each group case-insensitive by name.
+        assert_eq!(
+            names,
+            vec![
+                "acl dir",
+                "My Project",
+                "my link",
+                "notes with spaces.txt",
+                "README.md",
+                "report -> final.txt",
+                "run.sh",
+            ]
+        );
+        let project = &entries[1];
+        assert!(project.is_dir);
+        assert!(!project.is_symlink);
+        assert_eq!(project.size, None);
+        assert_eq!(project.path, "/home/me/My Project");
+        assert_eq!(project.modified.as_deref(), Some("Feb 3 09:30"));
+        let link = &entries[2];
+        assert!(link.is_symlink);
+        assert!(!link.is_dir);
+        assert_eq!(link.size, None);
+        assert_eq!(link.path, "/home/me/my link");
+        let notes = &entries[3];
+        assert_eq!(notes.size, Some(42));
+        assert_eq!(notes.path, "/home/me/notes with spaces.txt");
+        // The arrow in a regular file's name is part of the name.
+        assert_eq!(entries[5].size, Some(7));
+        assert_eq!(entries[6].modified.as_deref(), Some("Mar 4 2025"));
+    }
+
+    #[test]
+    fn parse_ls_output_devices_garbage_and_home_parent() {
+        let text = "\
+total 0
+crw-rw-rw- 1 root wheel 1, 3 Jan  1  2026 null
+brw-rw---- 1 root disk  8, 0 Jan  1 00:00 sda
+ls: cannot open directory: Permission denied
+
+-rw------- 1 me me 5 Jun  7 08:09 .hidden
+";
+        let entries = parse_ls_output(text, "~");
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec![".hidden", "null", "sda"]);
+        assert_eq!(entries[0].path, "~/.hidden");
+        assert_eq!(entries[0].size, Some(5));
+        // Device `major, minor` must not shift the date/name fields.
+        assert_eq!(entries[1].size, None);
+        assert_eq!(entries[1].modified.as_deref(), Some("Jan 1 2026"));
+        assert_eq!(entries[2].modified.as_deref(), Some("Jan 1 00:00"));
+        assert!(parse_ls_output("", "/").is_empty());
+    }
+
+    #[test]
+    fn sort_remote_entries_dirs_first() {
+        let entry = |name: &str, is_dir: bool| RemoteEntry {
+            name: name.to_string(),
+            path: format!("/{name}"),
+            is_dir,
+            is_symlink: false,
+            size: None,
+            modified: None,
+        };
+        let mut entries = vec![
+            entry("zebra.txt", false),
+            entry("Beta", true),
+            entry("apple.txt", false),
+            entry("alpha", true),
+        ];
+        sort_remote_entries(&mut entries);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "Beta", "apple.txt", "zebra.txt"]);
+    }
+
+    #[test]
+    fn browsing_argv_quotes_paths_and_caps_reads() {
+        let config = parse_ssh_config(CONFIG).unwrap();
+        let prod = config.resolve("prod-box");
+        let options = SshOptions::default();
+
+        let list = list_dir_argv(&prod, &options, "/home/me/My Project's files");
+        assert_eq!(list[0], "ssh");
+        assert_eq!(list[list.len() - 2], "michael@203.0.113.10");
+        // One remote-command element, path shell-quoted inside it.
+        assert_eq!(
+            list.last().unwrap(),
+            r"ls -la -- '/home/me/My Project'\''s files'"
+        );
+        // Injection attempts stay inside the quotes.
+        let hostile = list_dir_argv(&prod, &options, "$(rm -rf /); reboot");
+        assert_eq!(hostile.last().unwrap(), "ls -la -- '$(rm -rf /); reboot'");
+        // Tilde still expands; the rest is quoted.
+        assert_eq!(
+            list_dir_argv(&prod, &options, "~/my dir").last().unwrap(),
+            "ls -la -- ~/'my dir'"
+        );
+        assert_eq!(
+            list_dir_argv(&prod, &options, "").last().unwrap(),
+            "ls -la -- ~"
+        );
+        assert_eq!(quote_remote_path("~other/a b"), "~other/'a b'");
+
+        let read = read_file_argv(&prod, &options, "/home/me/a b.txt");
+        assert_eq!(
+            read.last().unwrap(),
+            &format!("head -c {MAX_REMOTE_FILE_BYTES} -- '/home/me/a b.txt'")
+        );
+        let capped = read_file_argv_capped(&prod, &options, "~/a b.txt", 10);
+        assert_eq!(capped.last().unwrap(), "head -c 10 -- ~/'a b.txt'");
+
+        // A TTY option must not leak into browsing plans.
+        let tty = SshOptions {
+            allocate_tty: true,
+            ..SshOptions::default()
+        };
+        assert!(!list_dir_argv(&prod, &tty, "/").contains(&"-t".to_string()));
+        assert!(!read_file_argv(&prod, &tty, "/x").contains(&"-t".to_string()));
+    }
+
+    #[test]
+    fn write_file_plan_is_scp_upload() {
+        let config = parse_ssh_config(CONFIG).unwrap();
+        let prod = config.resolve("prod-box");
+        let plan = write_file_plan(
+            &prod,
+            &SshOptions::default(),
+            "/local/my file.txt",
+            "/home/me/my file.txt",
+        );
+        assert_eq!(plan[0], "scp");
+        assert!(plan.windows(2).any(|w| w == ["-P", "2222"]));
+        assert_eq!(plan[plan.len() - 2], "/local/my file.txt");
+        assert_eq!(
+            plan.last().unwrap(),
+            "michael@203.0.113.10:/home/me/my file.txt"
+        );
+    }
+
+    #[test]
+    fn breadcrumbs_for_remote_paths() {
+        let crumbs = remote_breadcrumbs("/home/me/src");
+        let pairs: Vec<(&str, &str)> = crumbs
+            .iter()
+            .map(|c| (c.label.as_str(), c.path.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("/", "/"),
+                ("home", "/home"),
+                ("me", "/home/me"),
+                ("src", "/home/me/src"),
+            ]
+        );
+        let home = remote_breadcrumbs("~/src/app");
+        assert_eq!(home[0].label, "~");
+        assert_eq!(home[1].path, "~/src");
+        assert_eq!(home[2].path, "~/src/app");
+        assert_eq!(remote_breadcrumbs("/").len(), 1);
+        assert_eq!(remote_breadcrumbs("~")[0].path, "~");
+        assert!(remote_breadcrumbs("").is_empty());
+        // Normalized before segmenting; relative `..` is kept.
+        assert_eq!(remote_breadcrumbs("/home/../etc")[1].path, "/etc");
+        let relative = remote_breadcrumbs("../a");
+        assert_eq!(relative[0].label, "..");
+        assert_eq!(relative[1].path, "../a");
     }
 }

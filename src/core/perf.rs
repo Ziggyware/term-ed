@@ -310,7 +310,11 @@ impl PerfTracker {
         self.slowest(limit)
             .iter()
             .map(|s| {
-                let mark = if s.p95 > budget_ms { " ⚠ over budget" } else { "" };
+                let mark = if s.p95 > budget_ms {
+                    " ⚠ over budget"
+                } else {
+                    ""
+                };
                 format!(
                     "{:<24} {} p95 {:>7.2}ms max {:>7.2}ms{}",
                     s.name,

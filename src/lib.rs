@@ -1,6 +1,5 @@
 //! termed — a terminal code editor with a Visual Studio-grade look and feel.
 
-pub mod a2a;
 pub mod aep;
 pub mod agent;
 pub mod agui;

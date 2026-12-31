@@ -367,6 +367,208 @@ pub fn parse_workspace_edit(value: &Value) -> Vec<(String, Vec<TextEdit>)> {
     out
 }
 
+/// One text edit flattened with its document URI (UE-339 semantic
+/// rename). Positions are raw LSP positions: zero-based line and a
+/// character offset in the negotiated encoding (`LspClient::encoding`,
+/// utf-8 bytes or utf-16 units) — convert columns with
+/// `lsp_col_to_char` against the target line before applying.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LspTextEdit {
+    pub uri: String,
+    /// (line, character) of the range start.
+    pub start: (u32, u32),
+    /// (line, character) of the range end.
+    pub end: (u32, u32),
+    pub new_text: String,
+}
+
+/// Result of `parse_workspace_edit_flat`: the applicable text edits plus
+/// an explicit account of what was NOT applied, so callers can warn
+/// instead of silently dropping file operations.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceEditParse {
+    pub edits: Vec<LspTextEdit>,
+    /// `documentChanges` entries that were file operations
+    /// (create/rename/delete, or an unknown `kind`) and were skipped.
+    pub skipped_file_ops: usize,
+    /// The `kind` of each skipped operation, in encounter order
+    /// (e.g. "create", "rename", "delete").
+    pub skipped_file_op_kinds: Vec<String>,
+    /// True when `MAX_WORKSPACE_EDITS` cut the edit list short; the
+    /// caller must not present the result as a complete rename.
+    pub truncated: bool,
+}
+
+/// Cap on flattened edits taken from one WorkspaceEdit. Far above
+/// `MAX_ITEMS` (a rename legitimately touches thousands of sites) while
+/// still bounding a hostile/buggy server; hitting it sets
+/// `WorkspaceEditParse::truncated`.
+pub const MAX_WORKSPACE_EDITS: usize = 20_000;
+
+fn lsp_position(value: Option<&Value>) -> (u32, u32) {
+    let field = |name: &str| {
+        value
+            .and_then(|p| p.get(name))
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+            .unwrap_or(0)
+    };
+    (field("line"), field("character"))
+}
+
+fn parse_lsp_text_edit(uri: &str, value: &Value) -> Option<LspTextEdit> {
+    let range = value.get("range")?;
+    // TextEdit / AnnotatedTextEdit carry `newText`; SnippetTextEdit
+    // (LSP 3.18) carries `snippet.value` instead — expand to plain
+    // text since a rename replacement has no tabstops to visit.
+    let new_text = match value.get("newText").and_then(Value::as_str) {
+        Some(text) => cap_text(text),
+        None => {
+            let snippet = value
+                .get("snippet")
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_str)?;
+            cap_text(&expand_snippet(snippet).0)
+        }
+    };
+    Some(LspTextEdit {
+        uri: cap_text(uri),
+        start: lsp_position(range.get("start")),
+        end: lsp_position(range.get("end")),
+        new_text,
+    })
+}
+
+/// Flatten a WorkspaceEdit into `LspTextEdit`s, from both the `changes`
+/// map and the `documentChanges` array. NOTE: this is the flat sibling
+/// of `parse_workspace_edit` (grouped `(uri, Vec<TextEdit>)`, kept for
+/// its existing callers); both shapes in one payload are merged, with
+/// `documentChanges` edits after `changes` edits. File operations in
+/// `documentChanges` are skipped and counted in the result — they are
+/// never applied implicitly.
+pub fn parse_workspace_edit_flat(value: &Value) -> WorkspaceEditParse {
+    let mut out = WorkspaceEditParse::default();
+    let mut push_edits = |out: &mut WorkspaceEditParse, uri: &str, edits: Option<&Value>| {
+        if let Some(items) = edits.and_then(Value::as_array) {
+            for item in items {
+                if out.edits.len() >= MAX_WORKSPACE_EDITS {
+                    out.truncated = true;
+                    return;
+                }
+                if let Some(edit) = parse_lsp_text_edit(uri, item) {
+                    out.edits.push(edit);
+                }
+            }
+        }
+    };
+    if let Some(changes) = value.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in changes {
+            push_edits(&mut out, uri, Some(edits));
+        }
+    }
+    if let Some(docs) = value.get("documentChanges").and_then(Value::as_array) {
+        for doc in docs {
+            match doc.get("kind").and_then(Value::as_str) {
+                // TextDocumentEdit has no `kind`; anything with one is
+                // a resource operation (create/rename/delete).
+                Some(kind) => {
+                    out.skipped_file_ops += 1;
+                    out.skipped_file_op_kinds.push(cap_text(kind));
+                }
+                None => {
+                    if let Some(uri) = doc
+                        .get("textDocument")
+                        .and_then(|t| t.get("uri"))
+                        .and_then(Value::as_str)
+                    {
+                        push_edits(&mut out, uri, doc.get("edits"));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Group flat edits back into the `(uri, Vec<TextEdit>)` shape the
+/// existing preview/apply path consumes, preserving first-seen URI
+/// order and per-file edit order.
+pub fn group_lsp_text_edits(edits: &[LspTextEdit]) -> Vec<(String, Vec<TextEdit>)> {
+    let mut out: Vec<(String, Vec<TextEdit>)> = Vec::new();
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for edit in edits {
+        let slot = *index.entry(edit.uri.as_str()).or_insert_with(|| {
+            out.push((edit.uri.clone(), Vec::new()));
+            out.len() - 1
+        });
+        out[slot].1.push(TextEdit {
+            line: edit.start.0 as usize,
+            col: edit.start.1 as usize,
+            end_line: edit.end.0 as usize,
+            end_col: edit.end.1 as usize,
+            new_text: edit.new_text.clone(),
+        });
+    }
+    out
+}
+
+/// Params for `textDocument/prepareRename`. `character` is already in
+/// the negotiated encoding (see `char_col_to_lsp`).
+pub fn prepare_rename_params(uri: &str, line: u32, character: u32) -> Value {
+    json!({
+        "textDocument": { "uri": uri },
+        "position": { "line": line, "character": character }
+    })
+}
+
+/// Params for `textDocument/rename` (position + newName).
+pub fn rename_params(uri: &str, line: u32, character: u32, new_name: &str) -> Value {
+    json!({
+        "textDocument": { "uri": uri },
+        "position": { "line": line, "character": character },
+        "newName": new_name
+    })
+}
+
+/// Parsed `textDocument/prepareRename` result. Exactly one shape is
+/// present: a range (optionally with a placeholder to prefill the
+/// rename prompt), or `default_behavior` (rename the word at the
+/// position), or neither (`None` from the parser = not renameable).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrepareRename {
+    /// ((start_line, start_char), (end_line, end_char)), LSP positions.
+    pub range: Option<((u32, u32), (u32, u32))>,
+    pub placeholder: Option<String>,
+    pub default_behavior: bool,
+}
+
+pub fn parse_prepare_rename(value: &Value) -> Option<PrepareRename> {
+    if value.is_null() {
+        return None;
+    }
+    if value.get("defaultBehavior").and_then(Value::as_bool) == Some(true) {
+        return Some(PrepareRename {
+            range: None,
+            placeholder: None,
+            default_behavior: true,
+        });
+    }
+    // Either a bare Range or { range, placeholder }.
+    let range = value.get("range").unwrap_or(value);
+    range.get("start")?;
+    Some(PrepareRename {
+        range: Some((
+            lsp_position(range.get("start")),
+            lsp_position(range.get("end")),
+        )),
+        placeholder: value
+            .get("placeholder")
+            .and_then(Value::as_str)
+            .map(cap_text),
+        default_behavior: false,
+    })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Location {
     pub uri: String,
@@ -647,6 +849,10 @@ fn client_capabilities(config: &IntellisenseConfig) -> Value {
         "general": { "positionEncodings": ["utf-8", "utf-16"] },
         "workspace": {
             "applyEdit": true,
+            // TextDocumentEdit entries are parsed/applied; file
+            // create/rename/delete operations are NOT supported and are
+            // reported as skipped (see parse_workspace_edit_flat).
+            "workspaceEdit": { "documentChanges": true, "resourceOperations": [] },
             "configuration": true,
             "workspaceFolders": true,
             "symbol": { "symbolKind": { "valueSet": (1..=26).collect::<Vec<_>>() } },
@@ -900,6 +1106,53 @@ impl LspClient {
         self.notify("$/cancelRequest", json!({"id": id}));
     }
 
+    /// Server advertised `renameProvider` in its capabilities.
+    pub fn supports_rename(&self) -> bool {
+        self.supports("renameProvider")
+    }
+
+    /// Server advertised `renameProvider.prepareProvider`, i.e.
+    /// `textDocument/prepareRename` is worth sending before prompting.
+    pub fn supports_prepare_rename(&self) -> bool {
+        let caps = self.inner.capabilities.lock().unwrap();
+        caps.get("renameProvider")
+            .and_then(|p| p.get("prepareProvider"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+
+    /// Async `textDocument/prepareRename`; the response arrives as
+    /// `LspEvent::Response` with `tag` (parse it with
+    /// `parse_prepare_rename`). `character` is in `self.encoding()`
+    /// units. Returns the request id for cancellation.
+    pub fn request_prepare_rename(&self, tag: &str, uri: &str, line: u32, character: u32) -> i64 {
+        self.request_async(
+            tag,
+            "textDocument/prepareRename",
+            prepare_rename_params(uri, line, character),
+        )
+    }
+
+    /// Async `textDocument/rename`; the response arrives as
+    /// `LspEvent::Response` with `tag` and its result is a
+    /// WorkspaceEdit (parse it with `parse_workspace_edit_flat`).
+    /// `character` is in `self.encoding()` units. Returns the request
+    /// id for cancellation.
+    pub fn request_rename(
+        &self,
+        tag: &str,
+        uri: &str,
+        line: u32,
+        character: u32,
+        new_name: &str,
+    ) -> i64 {
+        self.request_async(
+            tag,
+            "textDocument/rename",
+            rename_params(uri, line, character, new_name),
+        )
+    }
+
     /// Blocking request for worker threads (agent tools, tests).
     pub fn request_blocking(
         &self,
@@ -1151,5 +1404,169 @@ fn answer_server_request(
             Value::Null,
             Some(format!("unsupported client method {other}")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edit(sl: u64, sc: u64, el: u64, ec: u64, text: &str) -> Value {
+        json!({
+            "range": {
+                "start": { "line": sl, "character": sc },
+                "end": { "line": el, "character": ec }
+            },
+            "newText": text
+        })
+    }
+
+    #[test]
+    fn flat_changes_map() {
+        let value = json!({ "changes": {
+            "file:///a.rs": [edit(1, 4, 1, 7, "new_name"), edit(9, 0, 9, 3, "new_name")],
+            "file:///b.rs": [edit(0, 0, 0, 3, "new_name")]
+        }});
+        let parsed = parse_workspace_edit_flat(&value);
+        assert_eq!(parsed.edits.len(), 3);
+        assert_eq!(parsed.skipped_file_ops, 0);
+        assert!(!parsed.truncated);
+        let first = parsed
+            .edits
+            .iter()
+            .find(|e| e.uri == "file:///a.rs" && e.start == (1, 4))
+            .expect("a.rs edit present");
+        assert_eq!(first.end, (1, 7));
+        assert_eq!(first.new_text, "new_name");
+    }
+
+    #[test]
+    fn flat_document_changes_skips_file_ops() {
+        let value = json!({ "documentChanges": [
+            { "kind": "create", "uri": "file:///new.rs" },
+            { "textDocument": { "uri": "file:///a.rs", "version": 3 },
+              "edits": [edit(2, 1, 2, 4, "renamed")] },
+            { "kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///b.rs" },
+            { "kind": "delete", "uri": "file:///old.rs" },
+            // AnnotatedTextEdit: same range/newText plus annotationId.
+            { "textDocument": { "uri": "file:///c.rs", "version": null },
+              "edits": [{
+                  "range": { "start": { "line": 0, "character": 0 },
+                             "end": { "line": 0, "character": 3 } },
+                  "newText": "renamed", "annotationId": "1"
+              }] }
+        ]});
+        let parsed = parse_workspace_edit_flat(&value);
+        assert_eq!(parsed.edits.len(), 2);
+        assert_eq!(parsed.edits[0].uri, "file:///a.rs");
+        assert_eq!(parsed.edits[1].uri, "file:///c.rs");
+        assert_eq!(parsed.skipped_file_ops, 3);
+        assert_eq!(parsed.skipped_file_op_kinds, ["create", "rename", "delete"]);
+    }
+
+    #[test]
+    fn flat_both_shapes_and_snippet_edit() {
+        let value = json!({
+            "changes": { "file:///a.rs": [edit(0, 0, 0, 3, "x")] },
+            "documentChanges": [
+                { "textDocument": { "uri": "file:///b.rs", "version": null },
+                  "edits": [{
+                      "range": { "start": { "line": 5, "character": 2 },
+                                 "end": { "line": 5, "character": 5 } },
+                      "snippet": { "kind": "snippet", "value": "x$0" }
+                  }] }
+            ]
+        });
+        let parsed = parse_workspace_edit_flat(&value);
+        assert_eq!(parsed.edits.len(), 2);
+        assert_eq!(parsed.edits[1].new_text, "x");
+    }
+
+    #[test]
+    fn flat_null_and_malformed_are_empty() {
+        for value in [
+            Value::Null,
+            json!({}),
+            json!({ "changes": [] }),
+            json!("nope"),
+        ] {
+            let parsed = parse_workspace_edit_flat(&value);
+            assert!(parsed.edits.is_empty());
+            assert_eq!(parsed.skipped_file_ops, 0);
+        }
+        // Edits missing range/newText are dropped, not defaulted.
+        let value = json!({ "changes": { "file:///a.rs": [{ "newText": "x" }, {}] } });
+        assert!(parse_workspace_edit_flat(&value).edits.is_empty());
+    }
+
+    #[test]
+    fn group_preserves_uri_and_edit_order() {
+        let edits = vec![
+            LspTextEdit {
+                uri: "file:///b.rs".into(),
+                start: (1, 0),
+                end: (1, 3),
+                new_text: "x".into(),
+            },
+            LspTextEdit {
+                uri: "file:///a.rs".into(),
+                start: (0, 0),
+                end: (0, 3),
+                new_text: "x".into(),
+            },
+            LspTextEdit {
+                uri: "file:///b.rs".into(),
+                start: (4, 2),
+                end: (4, 5),
+                new_text: "x".into(),
+            },
+        ];
+        let grouped = group_lsp_text_edits(&edits);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].0, "file:///b.rs");
+        assert_eq!(grouped[0].1.len(), 2);
+        assert_eq!(grouped[0].1[1].line, 4);
+        assert_eq!(grouped[1].0, "file:///a.rs");
+    }
+
+    #[test]
+    fn rename_param_shapes() {
+        let params = rename_params("file:///a.rs", 3, 7, "new_name");
+        assert_eq!(params["textDocument"]["uri"], "file:///a.rs");
+        assert_eq!(params["position"], json!({ "line": 3, "character": 7 }));
+        assert_eq!(params["newName"], "new_name");
+        let prepare = prepare_rename_params("file:///a.rs", 3, 7);
+        assert_eq!(prepare["position"], json!({ "line": 3, "character": 7 }));
+        assert!(prepare.get("newName").is_none());
+    }
+
+    #[test]
+    fn prepare_rename_variants() {
+        assert_eq!(parse_prepare_rename(&Value::Null), None);
+        let bare = json!({
+            "start": { "line": 1, "character": 4 },
+            "end": { "line": 1, "character": 7 }
+        });
+        let parsed = parse_prepare_rename(&bare).expect("bare range");
+        assert_eq!(parsed.range, Some(((1, 4), (1, 7))));
+        assert_eq!(parsed.placeholder, None);
+        assert!(!parsed.default_behavior);
+
+        let with_placeholder = json!({ "range": bare, "placeholder": "old" });
+        let parsed = parse_prepare_rename(&with_placeholder).expect("placeholder");
+        assert_eq!(parsed.placeholder.as_deref(), Some("old"));
+
+        let default = json!({ "defaultBehavior": true });
+        let parsed = parse_prepare_rename(&default).expect("default behavior");
+        assert!(parsed.default_behavior);
+        assert_eq!(parsed.range, None);
+    }
+
+    #[test]
+    fn uri_round_trip_with_escapes() {
+        let path = Path::new("/tmp/my dir/a#b.rs");
+        let uri = path_to_uri(path);
+        assert_eq!(uri_to_path(&uri).as_deref(), Some(path));
+        assert_eq!(uri_to_path("untitled:Untitled-1"), None);
     }
 }

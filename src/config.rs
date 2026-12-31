@@ -1171,7 +1171,7 @@ impl Default for AutofixConfig {
 /// `docs/avant-garde-faces.md`, `docs/avant-garde-paper-post.md`,
 /// and `docs/avant-garde-demoscene.md`).
 /// The cores are pure and inert until a host
-/// calls them, so the suite ships enabled with sensible budgets;
+/// calls them, so the suite ships enabled;
 /// hosts consult this config before applying any avant-garde
 /// behaviour, and individual features can be turned off by id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1181,13 +1181,6 @@ pub struct AvantConfig {
     pub enabled: bool,
     /// Feature ids (`"AV-01"`..`"AV-83"`) turned off individually.
     pub disabled: Vec<String>,
-    /// Futures entered in the AV-01 tournament when no AV-06 slider
-    /// posture overrides it. Bounded 1..=8.
-    pub speculation_branches: usize,
-    /// Idle seconds before an AV-05 dreaming pass may run.
-    pub dream_idle_secs: u64,
-    /// Honour battery/thermal limits for deferrable work (AV-16).
-    pub energy_guard: bool,
 }
 
 impl Default for AvantConfig {
@@ -1195,9 +1188,6 @@ impl Default for AvantConfig {
         Self {
             enabled: true,
             disabled: Vec::new(),
-            speculation_branches: 3,
-            dream_idle_secs: 120,
-            energy_guard: true,
         }
     }
 }
@@ -1220,22 +1210,10 @@ pub struct LudicrousConfig {
     pub enabled: bool,
     /// Feature ids (`"L-01"`..`"L-20"`) turned off individually.
     pub disabled: Vec<String>,
-    /// Routing posture for cost/latency decisions:
-    /// `local-first`, `balanced` or `quality-first`.
-    pub routing: String,
-    /// Per-task budget cap in US cents for custom-model routing;
-    /// 0 = no cap. Default 100 ($1.00).
-    pub budget_cents: u64,
-    /// Parallel timelines for counterfactual branching (2..=4).
-    pub max_timelines: usize,
-    /// Memory Palace entries decay to zero weight over this many days.
-    pub memory_decay_days: u64,
     /// Ghost-completion (telepathy) suggestions enabled.
     pub ghost_completions: bool,
     /// Log every ludicrous-feature invocation to the sovereignty log.
     pub sovereignty_log: bool,
-    /// Self-healing build loop bound (1..=5 attempts).
-    pub heal_attempts: usize,
 }
 
 impl Default for LudicrousConfig {
@@ -1243,13 +1221,8 @@ impl Default for LudicrousConfig {
         Self {
             enabled: true,
             disabled: Vec::new(),
-            routing: "balanced".into(),
-            budget_cents: 100,
-            max_timelines: 3,
-            memory_decay_days: 90,
             ghost_completions: true,
             sovereignty_log: true,
-            heal_attempts: 3,
         }
     }
 }
@@ -1488,31 +1461,10 @@ impl Preferences {
         if self.autofix.max_file_bytes == 0 || self.autofix.max_proposals == 0 {
             bail!("Unattended-fix file-size and proposal budgets must be at least 1");
         }
-        if !(1..=8).contains(&self.avant.speculation_branches) {
-            bail!("Avant-garde speculation branches must be between 1 and 8");
-        }
-        if self.avant.dream_idle_secs > 86_400 {
-            bail!("Avant-garde dream idle threshold must be at most 86400 seconds");
-        }
         for id in &self.avant.disabled {
             if crate::avant::by_id(id).is_none() {
                 bail!("Unknown avant-garde feature id {id:?} (expected AV-01..AV-83)");
             }
-        }
-        if !matches!(
-            self.ludicrous.routing.trim().to_ascii_lowercase().as_str(),
-            "local-first" | "balanced" | "quality-first"
-        ) {
-            bail!("Ludicrous routing must be local-first, balanced or quality-first");
-        }
-        if !(2..=4).contains(&self.ludicrous.max_timelines) {
-            bail!("Ludicrous max_timelines must be between 2 and 4");
-        }
-        if !(1..=5).contains(&self.ludicrous.heal_attempts) {
-            bail!("Ludicrous heal_attempts must be between 1 and 5");
-        }
-        if self.ludicrous.memory_decay_days > 3650 {
-            bail!("Ludicrous memory_decay_days must be at most 3650");
         }
         for id in &self.ludicrous.disabled {
             if crate::ludicrous::by_id(id).is_none() {

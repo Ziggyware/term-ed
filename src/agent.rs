@@ -331,7 +331,7 @@ pub struct Agent {
     sent_instructions: Option<String>,
     /// Updates received in the current turn and when the last one arrived.
     turn_updates: usize,
-    last_activity: Instant,
+    pub(crate) last_activity: Instant,
     /// The current turn's prompt, kept so a stalled turn can be retried.
     last_prompt: Option<Vec<Value>>,
     /// Free models that went silent this session (rate-limited).
@@ -523,14 +523,18 @@ impl Agent {
     /// minutes. Overwatch must not read that as a stall; the absolute
     /// task deadline still bounds it.
     pub fn has_running_tool(&self) -> bool {
-        self.entries.iter().any(|e| {
-            matches!(e, Entry::Tool(card) if card.status == ToolStatus::Running)
-        })
+        self.entries
+            .iter()
+            .any(|e| matches!(e, Entry::Tool(card) if card.status == ToolStatus::Running))
     }
 
     /// Host work/approval is real activity, but never extends the absolute
     /// supervision deadline. It also prevents silently replaying a turn after
-    /// a host tool may already have performed side effects.
+    /// a host tool may already have performed side effects. Only an incoming
+    /// agent request or a user approval counts: merely sending a host reply
+    /// (`respond`/`respond_error`) is not agent activity and must not reset
+    /// the stall clock, or a host that keeps answering a silent agent would
+    /// mask the stall forever.
     pub(crate) fn host_progress(&mut self) {
         self.last_activity = Instant::now();
         self.turn_updates = self.turn_updates.saturating_add(1);
@@ -1007,12 +1011,14 @@ impl Agent {
     }
 
     pub fn respond(&mut self, id: Value, result: Value) {
-        self.host_progress();
+        // Deliberately no host_progress(): a host reply is not agent
+        // activity (see host_progress). The incoming request that this
+        // answers already counted when it arrived.
         self.write(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     }
 
     pub fn respond_error(&mut self, id: Value, message: &str) {
-        self.host_progress();
+        // Deliberately no host_progress(): see `respond`.
         self.write(
             json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": message } }),
         );
@@ -1043,7 +1049,12 @@ impl Agent {
             || self.pending_permission().is_some()
             || self.turn_updates > 0
             || self.retry_after_cancel
-            || self.last_activity.elapsed() < self.stall_after
+            // stall_after == 0 disables the stall heuristic, matching
+            // stall_timeout_secs == 0 in the built-in worker / Overwatch.
+            || self.stall_after.is_zero()
+            // idle_for(), not raw last_activity: a prompt sent after a
+            // long idle must not inherit that idle age (cold-start stall).
+            || self.idle_for() < self.stall_after
         {
             return false;
         }
@@ -1170,7 +1181,7 @@ impl Agent {
                     .and_then(|n| self.pending.remove(&n))
                     .unwrap_or(Pending::Other);
                 if let Some(err) = v.get("error") {
-                    self.on_error(kind, err);
+                    self.on_error(kind, err, events);
                 } else {
                     let result = v
                         .as_object_mut()
@@ -1314,10 +1325,10 @@ impl Agent {
             }
             Pending::Prompt => {
                 self.state = State::Ready;
-                let reason = r
-                    .get("stopReason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("end_turn");
+                // Missing/non-string stopReason is NOT a clean end_turn:
+                // a truncated or malformed result must not read as success
+                // (and must not mark still-running tools Done below).
+                let reason = r.get("stopReason").and_then(Value::as_str);
                 if self.retry_after_cancel {
                     // A stalled free model was swapped out: resend the same prompt.
                     self.retry_after_cancel = false;
@@ -1326,29 +1337,53 @@ impl Agent {
                         return;
                     }
                 }
-                let note = match reason {
-                    "end_turn" => None,
-                    "cancelled" => Some("Stopped."),
-                    "max_tokens" => Some("Stopped: the reply hit the token limit."),
-                    "max_turn_requests" => Some("Stopped: too many steps in one turn."),
-                    "refusal" => Some("The agent declined this request."),
-                    _ => None,
+                // (notice text, is_error, close running tools as Done)
+                let (note, clean): (Option<(String, bool)>, bool) = match reason {
+                    Some("end_turn") => (None, true),
+                    Some("cancelled") => (Some(("Stopped.".into(), false)), false),
+                    Some("max_tokens") => (
+                        Some(("Stopped: the reply hit the token limit.".into(), false)),
+                        false,
+                    ),
+                    Some("max_turn_requests") => (
+                        Some(("Stopped: too many steps in one turn.".into(), false)),
+                        false,
+                    ),
+                    Some("refusal") => {
+                        (Some(("The agent declined this request.".into(), false)), false)
+                    }
+                    Some(other) => (
+                        Some((
+                            format!(
+                                "The agent ended the turn with an unknown stop reason ({other}); treating it as an error, not a completed reply."
+                            ),
+                            true,
+                        )),
+                        false,
+                    ),
+                    None => (
+                        Some((
+                            "The agent ended the turn without a stop reason; treating it as an error, not a completed reply."
+                                .into(),
+                            true,
+                        )),
+                        false,
+                    ),
                 };
-                if let Some(n) = note {
-                    self.entries.push(Entry::Notice {
-                        text: n.into(),
-                        error: false,
-                    });
+                if let Some((n, error)) = note {
+                    self.entries.push(Entry::Notice { text: n, error });
                 }
-                // Anything still marked running is done now.
+                // Anything still marked running is closed now — Done only
+                // on a clean end_turn; cancelled/limited/unknown endings
+                // close as Failed so unfinished work never looks finished.
                 for e in &mut self.entries {
                     if let Entry::Tool(t) = e
                         && matches!(t.status, ToolStatus::Pending | ToolStatus::Running)
                     {
-                        t.status = if reason == "cancelled" {
-                            ToolStatus::Failed
-                        } else {
+                        t.status = if clean {
                             ToolStatus::Done
+                        } else {
+                            ToolStatus::Failed
                         };
                     }
                 }
@@ -1361,7 +1396,7 @@ impl Agent {
         }
     }
 
-    fn on_error(&mut self, kind: Pending, err: &Value) {
+    fn on_error(&mut self, kind: Pending, err: &Value, events: &mut Vec<AgentEvent>) {
         let msg = err
             .get("message")
             .and_then(Value::as_str)
@@ -1384,10 +1419,23 @@ impl Agent {
                 self.state = State::Ready;
                 self.turn_started = None;
                 self.status_text = None;
+                // A failed prompt ends the turn exactly like a result does:
+                // close still-running tool cards as Failed and emit
+                // TurnEnded, or Overwatch/UI keep treating the turn (and
+                // its tools) as live work.
+                self.retry_after_cancel = false;
+                for e in &mut self.entries {
+                    if let Entry::Tool(t) = e
+                        && matches!(t.status, ToolStatus::Pending | ToolStatus::Running)
+                    {
+                        t.status = ToolStatus::Failed;
+                    }
+                }
                 self.entries.push(Entry::Notice {
                     text: msg,
                     error: true,
                 });
+                events.push(AgentEvent::TurnEnded);
             }
             Pending::SetModel | Pending::Other => {
                 self.entries.push(Entry::Notice {
@@ -1454,15 +1502,21 @@ impl Agent {
 
     fn on_update(&mut self, u: &Value, events: &mut Vec<AgentEvent>) {
         let kind = u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
-        if u.get("heartbeat").and_then(Value::as_bool) != Some(true)
-            && !matches!(
-                kind,
-                "available_commands_update"
-                    | "usage_update"
-                    | "config_option_update"
-                    | "session_info_update"
-            )
-        {
+        // Only known progress kinds reset the stall clock. Status text
+        // (including periodic "still waiting / Ns elapsed" heartbeats,
+        // flagged or not), notices, usage/config/session-info updates and
+        // unknown kinds are display/metadata, not progress: an agent that
+        // only repeats status must still read as stalled. Tool-call-only
+        // streams DO count — a turn that only calls tools is working.
+        let progress = matches!(
+            kind,
+            "agent_message_chunk"
+                | "agent_thought_chunk"
+                | "tool_call"
+                | "tool_call_update"
+                | "plan"
+        );
+        if progress && u.get("heartbeat").and_then(Value::as_bool) != Some(true) {
             self.turn_updates += 1;
             self.last_activity = Instant::now();
         }
@@ -1856,7 +1910,7 @@ mod tests {
     }
 
     #[test]
-    fn approval_and_host_replies_refresh_idle_time_without_replaying_tool_side_effects() {
+    fn approval_refreshes_idle_time_but_host_replies_do_not() {
         let mut a = agent();
         a.spec = Some(AgentSpec {
             name: "test external".into(),
@@ -1887,11 +1941,12 @@ mod tests {
             !a.check_stall(),
             "Do not replay a turn that has used host tools"
         );
+        // Sending a host reply is not agent activity: it must not reset
+        // the stall clock (the incoming request already counted).
         a.respond(json!(8), json!({"output":"child completed"}));
-        assert!(a.idle_for() < Duration::from_secs(1));
-        a.last_activity = Instant::now() - Duration::from_secs(10);
+        assert!(a.idle_for() > Duration::from_secs(5));
         a.respond_error(json!(9), "Child cancelled");
-        assert!(a.idle_for() < Duration::from_secs(1));
+        assert!(a.idle_for() > Duration::from_secs(5));
         assert_eq!(a.model.as_deref(), Some("mock/first-free"));
     }
 
@@ -1912,6 +1967,97 @@ mod tests {
             &mut ev,
         );
         assert!(a.idle_for() > Duration::from_secs(500));
+    }
+
+    #[test]
+    fn only_known_progress_updates_reset_the_stall_clock() {
+        let mut a = agent();
+        let mut ev = Vec::new();
+        for u in [
+            json!({"sessionUpdate": "status", "text": "Still waiting… 60s"}),
+            json!({"sessionUpdate": "status", "text": "Still waiting… 90s"}),
+            json!({"sessionUpdate": "notice", "severity": "info", "title": "waiting"}),
+            json!({"sessionUpdate": "usage_update", "used": 1, "size": 2}),
+            json!({"sessionUpdate": "some_future_kind", "text": "hi"}),
+            json!({}),
+        ] {
+            a.last_activity = Instant::now() - Duration::from_secs(600);
+            a.turn_started = None;
+            a.on_update(&u, &mut ev);
+            assert!(a.idle_for() > Duration::from_secs(500), "{u}");
+        }
+        // Tool-call-only streams are progress.
+        a.last_activity = Instant::now() - Duration::from_secs(600);
+        a.on_update(
+            &json!({"sessionUpdate":"tool_call","toolCallId":"t9","title":"read","kind":"read","status":"in_progress"}),
+            &mut ev,
+        );
+        assert!(a.idle_for() < Duration::from_secs(1));
+        a.last_activity = Instant::now() - Duration::from_secs(600);
+        a.on_update(
+            &json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}),
+            &mut ev,
+        );
+        assert!(a.idle_for() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn unknown_or_missing_stop_reason_is_an_error_not_success() {
+        for result in [
+            json!({}),
+            json!({"stopReason": "weird"}),
+            json!({"stopReason": null}),
+        ] {
+            let mut a = agent();
+            a.entries.push(Entry::Tool(ToolCard {
+                id: "t1".into(),
+                title: "Run".into(),
+                kind: "execute".into(),
+                status: ToolStatus::Running,
+                locations: Vec::new(),
+                diffs: Vec::new(),
+                text: None,
+            }));
+            let mut ev = Vec::new();
+            a.on_result(Pending::Prompt, result, &mut ev);
+            assert!(
+                a.entries
+                    .iter()
+                    .any(|e| matches!(e, Entry::Notice { error: true, .. })),
+                "unknown stop reason must surface as an error notice"
+            );
+            assert!(
+                a.entries
+                    .iter()
+                    .any(|e| matches!(e, Entry::Tool(t) if t.status == ToolStatus::Failed)),
+                "running tools must not be marked Done"
+            );
+            assert!(ev.iter().any(|e| matches!(e, AgentEvent::TurnEnded)));
+        }
+    }
+
+    #[test]
+    fn prompt_error_ends_turn_and_closes_running_tools() {
+        let mut a = agent();
+        a.turn_started = Some(Instant::now());
+        a.entries.push(Entry::Tool(ToolCard {
+            id: "t1".into(),
+            title: "Run".into(),
+            kind: "execute".into(),
+            status: ToolStatus::Running,
+            locations: Vec::new(),
+            diffs: Vec::new(),
+            text: None,
+        }));
+        let mut ev = Vec::new();
+        a.on_error(Pending::Prompt, &json!({"message": "boom"}), &mut ev);
+        assert!(a.turn_started.is_none());
+        assert!(
+            a.entries
+                .iter()
+                .any(|e| matches!(e, Entry::Tool(t) if t.status == ToolStatus::Failed))
+        );
+        assert!(ev.iter().any(|e| matches!(e, AgentEvent::TurnEnded)));
     }
 
     #[test]

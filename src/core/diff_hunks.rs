@@ -674,10 +674,7 @@ pub fn file_diff(root: &Path, path: &str, staged: bool) -> Result<FileDiff, Stri
     }
     // `git diff -- <path>` yields one file; if a pathspec matched more,
     // prefer the exact path match over blindly taking the first.
-    let index = files
-        .iter()
-        .position(|fd| fd.path == path)
-        .unwrap_or(0);
+    let index = files.iter().position(|fd| fd.path == path).unwrap_or(0);
     let mut fd = files.remove(index);
     if fd.path.is_empty() {
         fd.path = path.to_string();
@@ -846,10 +843,7 @@ fn is_marker(line: &str, marker: &str) -> bool {
 
 /// Label text after a marker, trimmed (empty when absent).
 fn marker_label(line: &str, marker: &str) -> String {
-    line.strip_prefix(marker)
-        .unwrap_or("")
-        .trim()
-        .to_string()
+    line.strip_prefix(marker).unwrap_or("").trim().to_string()
 }
 
 /// Scan `lines` for well-formed conflicts. A `<<<<<<<` that never reaches
@@ -953,9 +947,10 @@ fn resolution_lines(span: &ConflictSpan, res: Resolution) -> Result<Vec<String>,
             both.extend(span.theirs.iter().cloned());
             Ok(both)
         }
-        Resolution::Base => span.base.clone().ok_or_else(|| {
-            "conflict has no base (diff3) section to resolve to".to_string()
-        }),
+        Resolution::Base => span
+            .base
+            .clone()
+            .ok_or_else(|| "conflict has no base (diff3) section to resolve to".to_string()),
     }
 }
 
@@ -963,7 +958,11 @@ fn resolution_lines(span: &ConflictSpan, res: Resolution) -> Result<Vec<String>,
 /// trailing-newline presence, so resolving a conflict never reformats the
 /// rest of the file.
 fn reassemble(original: &str, lines: Vec<String>) -> String {
-    let newline = if original.contains("\r\n") { "\r\n" } else { "\n" };
+    let newline = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut out = lines.join(newline);
     if original.ends_with('\n') && !out.is_empty() {
         out.push_str(newline);
@@ -1324,11 +1323,10 @@ after
         // Missing ======= separator.
         assert!(parse_conflicts("<<<<<<< HEAD\na\n>>>>>>> x\n").is_empty());
         // Eight-char markers are content, not conflicts.
-        assert!(
-            parse_conflicts("<<<<<<<< HEAD\na\n========\nb\n>>>>>>>> x\n").is_empty()
-        );
+        assert!(parse_conflicts("<<<<<<<< HEAD\na\n========\nb\n>>>>>>>> x\n").is_empty());
         // A malformed block does not hide a later real conflict.
-        let text = "<<<<<<< HEAD\nbroken\n<<<<<<< HEAD\ngood ours\n=======\ngood theirs\n>>>>>>> y\n";
+        let text =
+            "<<<<<<< HEAD\nbroken\n<<<<<<< HEAD\ngood ours\n=======\ngood theirs\n>>>>>>> y\n";
         let conflicts = parse_conflicts(text);
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].ours, vec!["good ours"]);

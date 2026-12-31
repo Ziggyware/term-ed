@@ -22,7 +22,10 @@
 //!   [`evaluate_all`], each result carrying a human-readable detail.
 //! - **Diff**: [`diff_responses`] compares two responses (status,
 //!   latency, headers added/removed/changed, and an LCS line diff of
-//!   the bodies) and renders a unified-style text view.
+//!   the bodies) and renders a unified-style text view;
+//!   [`diff_summary`] (UE-337) flattens the same comparison into
+//!   display-ready lines (`super::http_client::ResponseDiff`) for
+//!   either surface.
 //!
 //! This module is deliberately standalone: it defines its own
 //! [`Response`] (field-compatible with `http_client::HttpResponse`,
@@ -98,7 +101,10 @@ pub fn parse_dotenv(name: &str, text: &str) -> Result<Env, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+        let line = line
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(line);
         let Some(eq) = line.find('=') else {
             return Err(format!("line {lineno}: expected KEY=value, got {line:?}"));
         };
@@ -135,11 +141,7 @@ pub fn parse_dotenv(name: &str, text: &str) -> Result<Env, String> {
         } else if let Some(rest) = raw_value.strip_prefix('\'') {
             match rest.find('\'') {
                 Some(end) => rest[..end].to_string(),
-                None => {
-                    return Err(format!(
-                        "line {lineno}: unterminated single-quoted value"
-                    ))
-                }
+                None => return Err(format!("line {lineno}: unterminated single-quoted value")),
             }
         } else {
             // Unquoted: strip a trailing ` #comment`.
@@ -319,10 +321,7 @@ impl EnvResolver {
         if let Some(value) = self.overrides.get(name) {
             return Some(value.as_str());
         }
-        self.layers
-            .iter()
-            .rev()
-            .find_map(|env| env.get(name))
+        self.layers.iter().rev().find_map(|env| env.get(name))
     }
 
     /// Every variable name visible through the stack, sorted.
@@ -458,11 +457,7 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn new(
-        method: impl Into<String>,
-        url: impl Into<String>,
-        status: u16,
-    ) -> Self {
+    pub fn new(method: impl Into<String>, url: impl Into<String>, status: u16) -> Self {
         Response {
             method: method.into(),
             url: url.into(),
@@ -733,10 +728,9 @@ impl HistoryStore {
                     let entry = current
                         .as_mut()
                         .ok_or_else(|| err("header outside an entry".into()))?;
-                    entry.headers.push((
-                        unescape_field(fields[1]),
-                        unescape_field(fields[2]),
-                    ));
+                    entry
+                        .headers
+                        .push((unescape_field(fields[1]), unescape_field(fields[2])));
                 }
                 Some("body") => {
                     if fields.len() != 2 {
@@ -815,17 +809,31 @@ pub enum Assertion {
     StatusGt(u16),
     StatusGe(u16),
     HeaderExists(String),
-    HeaderContains { name: String, needle: String },
-    HeaderEq { name: String, value: String },
+    HeaderContains {
+        name: String,
+        needle: String,
+    },
+    HeaderEq {
+        name: String,
+        value: String,
+    },
     /// JSON path present (and not `null` … no: present at all; a
     /// present `null` exists). Body must parse as JSON.
-    JsonExists { path: String },
+    JsonExists {
+        path: String,
+    },
     /// JSON path equals a literal: numbers, `true`/`false`/`null`,
     /// `"quoted strings"`, or a bare word compared as a string.
-    JsonEq { path: String, expected: String },
+    JsonEq {
+        path: String,
+        expected: String,
+    },
     /// JSON path's string form contains the needle (string values
     /// directly; other values via compact JSON).
-    JsonContains { path: String, needle: String },
+    JsonContains {
+        path: String,
+        needle: String,
+    },
     BodyContains(String),
     BodyNotContains(String),
     LatencyLt(u64),
@@ -904,46 +912,41 @@ impl Assertion {
             },
             Assertion::HeaderContains { name, needle } => match response.header(name) {
                 Some(value) => (
-                    value.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()),
+                    value
+                        .to_ascii_lowercase()
+                        .contains(&needle.to_ascii_lowercase()),
                     format!("{name}: {value}"),
                 ),
                 None => (false, format!("no {name} header")),
             },
             Assertion::HeaderEq { name, value } => match response.header(name) {
-                Some(actual) => (
-                    actual == value.as_str(),
-                    format!("{name}: {actual}"),
-                ),
+                Some(actual) => (actual == value.as_str(), format!("{name}: {actual}")),
                 None => (false, format!("no {name} header")),
             },
             Assertion::JsonExists { path } => match json_value_at(&response.body, path) {
                 Some(value) => (true, format!("{path} = {}", compact_json(&value))),
                 None => (false, format!("{path} not found (or body is not JSON)")),
             },
-            Assertion::JsonEq { path, expected } => {
-                match json_value_at(&response.body, path) {
-                    Some(value) => (
-                        json_equals_literal(&value, expected),
+            Assertion::JsonEq { path, expected } => match json_value_at(&response.body, path) {
+                Some(value) => (
+                    json_equals_literal(&value, expected),
+                    format!("{path} = {}", compact_json(&value)),
+                ),
+                None => (false, format!("{path} not found (or body is not JSON)")),
+            },
+            Assertion::JsonContains { path, needle } => match json_value_at(&response.body, path) {
+                Some(value) => {
+                    let haystack = match &value {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => compact_json(other),
+                    };
+                    (
+                        haystack.contains(needle.as_str()),
                         format!("{path} = {}", compact_json(&value)),
-                    ),
-                    None => (false, format!("{path} not found (or body is not JSON)")),
+                    )
                 }
-            }
-            Assertion::JsonContains { path, needle } => {
-                match json_value_at(&response.body, path) {
-                    Some(value) => {
-                        let haystack = match &value {
-                            serde_json::Value::String(s) => s.clone(),
-                            other => compact_json(other),
-                        };
-                        (
-                            haystack.contains(needle.as_str()),
-                            format!("{path} = {}", compact_json(&value)),
-                        )
-                    }
-                    None => (false, format!("{path} not found (or body is not JSON)")),
-                }
-            }
+                None => (false, format!("{path} not found (or body is not JSON)")),
+            },
             Assertion::BodyContains(needle) => (
                 response.body.contains(needle.as_str()),
                 format!("body is {} bytes", response.body.len()),
@@ -1071,22 +1074,14 @@ pub fn parse_assertion(line: &str) -> Result<Assertion, String> {
         }
         "latency" => {
             let (op, value) = split_operator(rest);
-            let digits: String = value
-                .trim()
-                .trim_end_matches("ms")
-                .trim()
-                .to_string();
+            let digits: String = value.trim().trim_end_matches("ms").trim().to_string();
             let ms: u64 = digits
                 .parse()
                 .map_err(|_| format!("latency assertion needs milliseconds: {line:?}"))?;
             Ok(match op {
                 "<" | "" => Assertion::LatencyLt(ms),
                 "<=" => Assertion::LatencyLe(ms),
-                other => {
-                    return Err(format!(
-                        "latency supports < and <=, not {other:?}"
-                    ))
-                }
+                other => return Err(format!("latency supports < and <=, not {other:?}")),
             })
         }
         "header" => {
@@ -1095,7 +1090,9 @@ pub fn parse_assertion(line: &str) -> Result<Assertion, String> {
             let name = parts.next().unwrap_or("");
             let tail = parts.next().unwrap_or("").trim();
             if name.is_empty() || tail.is_empty() {
-                return Err(format!("header assertion needs a name and a check: {line:?}"));
+                return Err(format!(
+                    "header assertion needs a name and a check: {line:?}"
+                ));
             }
             if tail.eq_ignore_ascii_case("exists") {
                 return Ok(Assertion::HeaderExists(name.to_string()));
@@ -1146,8 +1143,8 @@ pub fn parse_assertion(line: &str) -> Result<Assertion, String> {
             Err(format!("unknown json check in {line:?}"))
         }
         "body" => {
-            if let Some(needle) = strip_keyword(rest, "not contains")
-                .or_else(|| strip_keyword(rest, "!contains"))
+            if let Some(needle) =
+                strip_keyword(rest, "not contains").or_else(|| strip_keyword(rest, "!contains"))
             {
                 return Ok(Assertion::BodyNotContains(unquote(needle)));
             }
@@ -1219,9 +1216,7 @@ pub fn parse_assertions(text: &str) -> Result<Vec<Assertion>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        out.push(
-            parse_assertion(line).map_err(|e| format!("line {}: {e}", index + 1))?,
-        );
+        out.push(parse_assertion(line).map_err(|e| format!("line {}: {e}", index + 1))?);
     }
     Ok(out)
 }
@@ -1233,10 +1228,7 @@ pub fn evaluate_all(assertions: &[Assertion], response: &Response) -> Vec<Assert
 
 /// `(passed, total)` for a result set.
 pub fn assertion_score(results: &[AssertionResult]) -> (usize, usize) {
-    (
-        results.iter().filter(|r| r.passed).count(),
-        results.len(),
-    )
+    (results.iter().filter(|r| r.passed).count(), results.len())
 }
 
 // ---------------------------------------------------------------------------
@@ -1283,7 +1275,10 @@ impl ResponseDiff {
     }
 
     pub fn body_added(&self) -> usize {
-        self.body.iter().filter(|l| l.kind == DiffLineKind::Added).count()
+        self.body
+            .iter()
+            .filter(|l| l.kind == DiffLineKind::Added)
+            .count()
     }
 
     pub fn body_removed(&self) -> usize {
@@ -1371,6 +1366,66 @@ pub fn diff_responses(a: &Response, b: &Response) -> ResponseDiff {
     }
     diff.body = diff_lines(&a.body, &b.body);
     diff
+}
+
+/// `"200 OK"`, or just `"200"` when no reason phrase is known.
+fn status_label(response: &Response) -> String {
+    if response.status_text.is_empty() {
+        format!("{}", response.status)
+    } else {
+        format!("{} {}", response.status, response.status_text)
+    }
+}
+
+/// Flatten [`diff_responses`] into display-ready surface data
+/// (`super::http_client::ResponseDiff` — the flat line-oriented
+/// counterpart of this module's structured [`ResponseDiff`]):
+///
+/// - `status_line`: `"200 OK → 500 Internal Server Error"`, both
+///   sides always shown.
+/// - `header_changes`: `- Name: value` (removed), `+ Name: value`
+///   (added), `~ Name: old → new` (changed), in that order; empty
+///   when headers match.
+/// - `body_diff_lines`: `- `/`+ `/`  `-prefixed LCS lines; empty
+///   when the bodies are identical.
+/// - `latency_delta_ms`: `b` minus `a`, signed and saturated.
+///
+/// Executed responses (`super::http_client::HttpResponse`) go
+/// through `super::http_client::diff_summary`, which delegates here.
+pub fn diff_summary(a: &Response, b: &Response) -> super::http_client::ResponseDiff {
+    let diff = diff_responses(a, b);
+    let mut header_changes: Vec<String> = Vec::new();
+    for (name, value) in &diff.headers_removed {
+        header_changes.push(format!("- {name}: {value}"));
+    }
+    for (name, value) in &diff.headers_added {
+        header_changes.push(format!("+ {name}: {value}"));
+    }
+    for (name, a_value, b_value) in &diff.headers_changed {
+        header_changes.push(format!("~ {name}: {a_value} → {b_value}"));
+    }
+    let body_diff_lines = if diff.body_added() + diff.body_removed() == 0 {
+        Vec::new()
+    } else {
+        diff.body
+            .iter()
+            .map(|line| {
+                let sign = match line.kind {
+                    DiffLineKind::Same => ' ',
+                    DiffLineKind::Added => '+',
+                    DiffLineKind::Removed => '-',
+                };
+                format!("{sign} {}", line.text)
+            })
+            .collect()
+    };
+    super::http_client::ResponseDiff {
+        status_line: format!("{} → {}", status_label(a), status_label(b)),
+        header_changes,
+        body_diff_lines,
+        latency_delta_ms: (i128::from(b.elapsed_ms) - i128::from(a.elapsed_ms))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+    }
 }
 
 /// LCS line diff. Common prefix/suffix are trimmed first; if the
@@ -1538,7 +1593,10 @@ mod tests {
         );
         // Overrides beat every layer.
         resolver.set_override("host", "override.example.com");
-        assert_eq!(resolver.resolve_value("url").as_deref(), Some("https://override.example.com/api"));
+        assert_eq!(
+            resolver.resolve_value("url").as_deref(),
+            Some("https://override.example.com/api")
+        );
         // Missing variables stay literal and are reported.
         let resolved = resolver.resolve_template("{{missing}}/x {{ token }}");
         assert_eq!(resolved.text, "{{missing}}/x base-token");
@@ -1621,8 +1679,8 @@ mod tests {
         let results = evaluate_all(&assertions, &sample_response());
         assert_eq!(assertion_score(&results), (11, 11), "{results:?}");
         // Failures report what was observed.
-        let failing = parse_assertions("status == 201\njson $.data.id == 7\nlatency < 100\n")
-            .unwrap();
+        let failing =
+            parse_assertions("status == 201\njson $.data.id == 7\nlatency < 100\n").unwrap();
         let results = evaluate_all(&failing, &sample_response());
         assert_eq!(assertion_score(&results), (0, 3));
         assert!(results[0].detail.contains("200"));
@@ -1640,7 +1698,10 @@ mod tests {
     fn json_path_lookup() {
         let body = r#"{"items": [{"id": 1}, {"id": 2}], "total": 2}"#;
         assert_eq!(json_value_at(body, "$.total"), Some(serde_json::json!(2)));
-        assert_eq!(json_value_at(body, "$.items[1].id"), Some(serde_json::json!(2)));
+        assert_eq!(
+            json_value_at(body, "$.items[1].id"),
+            Some(serde_json::json!(2))
+        );
         assert_eq!(json_value_at(body, "$.missing"), None);
         assert_eq!(json_value_at(body, "$.items[9]"), None);
         assert_eq!(json_value_at("not json", "$.total"), None);
@@ -1678,5 +1739,50 @@ mod tests {
         let same = diff_responses(&a, &a.clone());
         assert!(same.is_identical());
         assert!(same.render().contains("body: unchanged"));
+    }
+
+    #[test]
+    fn diff_summary_flattens_for_surfaces() {
+        let mut a = sample_response();
+        a.body = "line1\noriginal\nline3".to_string();
+        let mut b = sample_response();
+        b.status = 500;
+        b.status_text = "Internal Server Error".to_string();
+        b.elapsed_ms = 900;
+        b.headers = vec![
+            ("Content-Type".to_string(), "text/html".to_string()),
+            ("Retry-After".to_string(), "30".to_string()),
+        ];
+        b.body = "line1\nchanged\nline3".to_string();
+        let summary = diff_summary(&a, &b);
+        assert_eq!(summary.status_line, "200 OK → 500 Internal Server Error");
+        assert_eq!(
+            summary.header_changes,
+            vec![
+                "- X-Request-Id: abc-123".to_string(),
+                "+ Retry-After: 30".to_string(),
+                "~ Content-Type: application/json → text/html".to_string(),
+            ]
+        );
+        assert_eq!(
+            summary.body_diff_lines,
+            vec![
+                "  line1".to_string(),
+                "- original".to_string(),
+                "+ changed".to_string(),
+                "  line3".to_string(),
+            ]
+        );
+        assert_eq!(summary.latency_delta_ms, 777); // 900 - 123
+        // Identical: empty change lists, zero delta, both sides shown.
+        let same = diff_summary(&a, &a.clone());
+        assert_eq!(same.status_line, "200 OK → 200 OK");
+        assert!(same.header_changes.is_empty());
+        assert!(same.body_diff_lines.is_empty());
+        assert_eq!(same.latency_delta_ms, 0);
+        // Missing reason phrase degrades to the bare code.
+        let mut bare = sample_response();
+        bare.status_text = String::new();
+        assert_eq!(diff_summary(&bare, &bare.clone()).status_line, "200 → 200");
     }
 }

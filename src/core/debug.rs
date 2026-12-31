@@ -12,7 +12,7 @@
 //! Conversion to DAP's 1-based lines happens exactly once, inside
 //! [`set_breakpoints_request`].
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // Breakpoints
@@ -66,6 +66,11 @@ impl Breakpoint {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BreakpointStore {
     pub breakpoints: Vec<Breakpoint>,
+    /// UE-326: set by `load` when the on-disk file failed to parse and
+    /// was quarantined to this path (the store then starts empty).
+    /// The app should toast this so the user knows their original
+    /// file was preserved, not discarded. `None` on a clean load.
+    pub last_quarantine: Option<PathBuf>,
 }
 
 impl BreakpointStore {
@@ -133,13 +138,6 @@ impl BreakpointStore {
         let mut v: Vec<&Breakpoint> = self.breakpoints.iter().filter(|b| b.path == path).collect();
         v.sort_by_key(|b| b.line);
         v
-    }
-
-    /// Remove every breakpoint in `path`; returns how many were removed.
-    pub fn clear_file(&mut self, path: &str) -> usize {
-        let before = self.breakpoints.len();
-        self.breakpoints.retain(|b| b.path != path);
-        before - self.breakpoints.len()
     }
 
     /// Remove every breakpoint; returns how many were removed.
@@ -210,29 +208,120 @@ impl BreakpointStore {
                 enabled,
             });
         }
-        Ok(BreakpointStore { breakpoints })
+        Ok(BreakpointStore {
+            breakpoints,
+            last_quarantine: None,
+        })
     }
 
-    /// Write the serialized store to `path`, creating parent directories.
+    /// Write the serialized store to `path` atomically (temp file +
+    /// rename, UE-326), creating parent directories as needed.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-            }
-        }
-        std::fs::write(path, self.serialize())
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        write_atomic(path, &self.serialize())
     }
 
-    /// Load a store from `path`. A missing or corrupt file yields an empty
-    /// store — breakpoints are a convenience, never a startup blocker.
+    /// Load a store from `path`. A missing file yields an empty store.
+    /// A corrupt file (unparseable, or not valid UTF-8) is quarantined
+    /// to `<path>.corrupt-<unix_secs>` — never deleted or overwritten
+    /// by a later save — the store starts empty, and the quarantine
+    /// path is recorded in
+    /// [`last_quarantine`](BreakpointStore::last_quarantine) for the
+    /// app to toast. Breakpoints are a convenience, never a startup
+    /// blocker, so this never panics and never errors.
     pub fn load(path: &Path) -> BreakpointStore {
         match std::fs::read_to_string(path) {
-            Ok(text) => BreakpointStore::deserialize(&text).unwrap_or_default(),
-            Err(_) => BreakpointStore::default(),
+            Ok(text) => match BreakpointStore::deserialize(&text) {
+                Ok(store) => store,
+                Err(_) => {
+                    let mut store = BreakpointStore::default();
+                    store.last_quarantine = quarantine_corrupt(path);
+                    store
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BreakpointStore::default(),
+            Err(_) => {
+                let mut store = BreakpointStore::default();
+                store.last_quarantine = quarantine_corrupt(path);
+                store
+            }
         }
     }
+
+    /// UE-326: take the quarantine path recorded by [`load`](Self::load)
+    /// (see the `last_quarantine` field), clearing it so the app toasts
+    /// about a given corrupt file exactly once.
+    pub fn take_last_quarantine(&mut self) -> Option<PathBuf> {
+        self.last_quarantine.take()
+    }
+}
+
+/// UE-326: move a corrupt store file aside to
+/// `<path>.corrupt-<unix_secs>` (with a `-N` suffix if that name is
+/// already taken, e.g. two quarantines in the same second) so the
+/// original bytes survive for manual recovery instead of being
+/// overwritten by the next save. Never deletes anything; returns the
+/// quarantine path, or `None` when `path` is not a regular file or
+/// the rename fails.
+fn quarantine_corrupt(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut base = path.as_os_str().to_os_string();
+    base.push(format!(".corrupt-{secs}"));
+    let mut candidate = PathBuf::from(&base);
+    let mut n = 1u32;
+    while candidate.exists() {
+        let mut name = base.clone();
+        name.push(format!("-{n}"));
+        candidate = PathBuf::from(name);
+        n += 1;
+    }
+    std::fs::rename(path, &candidate).ok().map(|()| candidate)
+}
+
+/// UE-326: write `contents` to `path` atomically: write a temp file in
+/// the same directory, fsync it, then rename over `path`, so a crash
+/// mid-save can never leave a truncated store behind. Parent
+/// directories are created as needed. On failure the temp file is
+/// removed and the previous file (if any) is left untouched.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let dir: &Path = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "term-ed-store".to_string());
+    let tmp = dir.join(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+    let write_tmp = |tmp: &Path| -> Result<(), String> {
+        let mut file = std::fs::File::create(tmp)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    };
+    if let Err(e) = write_tmp(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -594,14 +683,12 @@ mod tests {
     }
 
     #[test]
-    fn clear_file_and_clear_all_report_counts() {
+    fn clear_all_reports_count() {
         let mut store = BreakpointStore::default();
         store.toggle("/a.rs", 1);
         store.toggle("/a.rs", 2);
         store.toggle("/b.rs", 1);
-        assert_eq!(store.clear_file("/a.rs"), 2);
-        assert_eq!(store.clear_file("/a.rs"), 0);
-        assert_eq!(store.clear_all(), 1);
+        assert_eq!(store.clear_all(), 3);
         assert_eq!(store.clear_all(), 0);
     }
 
@@ -646,7 +733,58 @@ mod tests {
             BreakpointStore::default()
         );
         std::fs::write(&file, "corrupt{{{").unwrap();
-        assert_eq!(BreakpointStore::load(&file), BreakpointStore::default());
+        let mut loaded = BreakpointStore::load(&file);
+        assert!(loaded.breakpoints.is_empty());
+        let quarantined = loaded
+            .take_last_quarantine()
+            .expect("corrupt file is quarantined");
+        assert!(!file.exists(), "original moved aside, not copied");
+        assert_eq!(std::fs::read_to_string(&quarantined).unwrap(), "corrupt{{{");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_load_quarantines_and_save_is_atomic() {
+        let dir = std::env::temp_dir().join(format!("term-ed-debug-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("breakpoints.json");
+        // Missing file: empty store, no quarantine, nothing created.
+        let loaded = BreakpointStore::load(&file);
+        assert_eq!(loaded, BreakpointStore::default());
+        assert_eq!(loaded.last_quarantine, None);
+        assert!(!file.exists());
+        // Corrupt file: quarantined with bytes preserved.
+        std::fs::write(&file, "[{bad json").unwrap();
+        let mut loaded = BreakpointStore::load(&file);
+        assert!(loaded.breakpoints.is_empty());
+        let quarantined = loaded.take_last_quarantine().expect("quarantined");
+        assert!(
+            quarantined
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".corrupt-")
+        );
+        assert_eq!(std::fs::read_to_string(&quarantined).unwrap(), "[{bad json");
+        // Atomic save (twice: create + overwrite) leaves only the
+        // store file and the quarantine file — no temp leftovers —
+        // and never touches the quarantined original.
+        let mut store = BreakpointStore::default();
+        store.toggle("/a.rs", 1);
+        store.save(&file).unwrap();
+        store.toggle("/a.rs", 2);
+        store.save(&file).unwrap();
+        assert_eq!(BreakpointStore::load(&file), store);
+        assert_eq!(std::fs::read_to_string(&quarantined).unwrap(), "[{bad json");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "store + quarantine only: {names:?}");
+        assert!(names.iter().any(|n| n == "breakpoints.json"));
+        assert!(names.iter().any(|n| n.contains(".corrupt-")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

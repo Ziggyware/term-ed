@@ -156,12 +156,67 @@ pub struct FindView {
 
 #[derive(Clone, Debug)]
 pub struct AgentLine {
+    /// One of "user", "assistant", "tool", "tool-error", "diff-add",
+    /// "diff-del", "code", "heading", "error", "notice", "permission",
+    /// plus the pre-existing "thought" / "plan" for those entry types.
     pub kind: &'static str,
     pub text: String,
     /// Transcript entry index (permission buttons answer by entry).
     pub entry: usize,
     /// Permission options (option id, label, chosen).
     pub options: Vec<(String, String, bool)>,
+    /// Nesting level: 0 = entry header / prose, 1 = nested body
+    /// (tool output, code fences, plan items, thought), 2 = lines
+    /// under a tool diff's path heading.
+    pub depth: usize,
+}
+
+/// One changed file in the source-control view (UE-328).
+#[derive(Clone, Debug, Default)]
+pub struct ScmRow {
+    pub path: String,
+    pub status: String,
+    pub staged: bool,
+    pub conflict: bool,
+}
+
+/// Source-control snapshot: current branch + changed files (UE-328).
+#[derive(Clone, Debug, Default)]
+pub struct ScmView {
+    pub branch: Option<String>,
+    pub rows: Vec<ScmRow>,
+}
+
+/// One test in the test-explorer view (UE-329).
+#[derive(Clone, Debug, Default)]
+pub struct TestRow {
+    pub name: String,
+    /// "passed" | "failed" | "ignored" | "unknown" (not run yet).
+    pub status: String,
+    pub detail: String,
+}
+
+/// Test-explorer snapshot: per-test rows + run totals (UE-329).
+#[derive(Clone, Debug, Default)]
+pub struct TestsView {
+    pub rows: Vec<TestRow>,
+    pub passed: usize,
+    pub failed: usize,
+    pub ignored: usize,
+}
+
+/// One editor pane in a split layout (UE-330). `rect` is
+/// (x, y, w, h) normalized to 0..1 of the editor area. `splits` is
+/// empty when there is a single group (no split to paint).
+#[derive(Clone, Debug)]
+pub struct SplitPaneView {
+    pub group: usize,
+    pub active: bool,
+    pub title: String,
+    pub rect: (f32, f32, f32, f32),
+    /// First ~60 lines; spans only where highlighting already exists
+    /// (snapshot is `&App`, so it cannot force highlighting).
+    pub lines: Vec<LineView>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -240,6 +295,9 @@ pub struct LineView {
     /// 3 deleted-above. The TUI gutter already paints these markers;
     /// desktop now paints the same ones.
     pub change: u8,
+    /// Coverage gutter mark (UE-331): 0 none, 1 covered,
+    /// 2 uncovered, 3 partial-branch.
+    pub coverage: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -286,6 +344,12 @@ pub struct SessionView {
     pub preview: Option<String>,
     /// Breadcrumb segments with the path each segment reveals.
     pub crumb_paths: Vec<(String, PathBuf)>,
+    /// UE-328: source-control branch + changed files.
+    pub scm: ScmView,
+    /// UE-329: test-explorer rows + totals.
+    pub tests: TestsView,
+    /// UE-330: split panes (empty for a single editor group).
+    pub splits: Vec<SplitPaneView>,
 }
 
 fn palette_title(mode: PaletteMode, list_kind: crate::app::ListKind) -> &'static str {
@@ -356,39 +420,159 @@ fn encoding_label(encoding: TextEncoding) -> &'static str {
     }
 }
 
+/// Classify one prose line (assistant/user markdown): headings and
+/// fenced code get their own kinds, diff lines inside a fence become
+/// diff-add/diff-del, everything else keeps the entry's base kind.
+/// `in_fence` carries fence state across lines of one entry.
+fn prose_line_kind(base: &'static str, line: &str, in_fence: &mut bool) -> (&'static str, usize) {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        *in_fence = !*in_fence;
+        return ("code", 1);
+    }
+    if *in_fence {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            return ("diff-add", 1);
+        }
+        if line.starts_with('-') && !line.starts_with("---") {
+            return ("diff-del", 1);
+        }
+        return ("code", 1);
+    }
+    let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
+        return ("heading", 0);
+    }
+    (base, 0)
+}
+
+fn push_agent_line(
+    out: &mut Vec<AgentLine>,
+    kind: &'static str,
+    text: &str,
+    entry: usize,
+    depth: usize,
+) {
+    out.push(AgentLine {
+        kind,
+        text: text.to_owned(),
+        entry,
+        options: Vec::new(),
+        depth,
+    });
+}
+
 /// Flatten agent transcript entries to plain lines both surfaces can show.
 /// Rich rendering (faces, paper post, diffs) stays surface-specific; the
-/// content and order come from here.
+/// content and order come from here. Each entry becomes one line per
+/// text line, classified by kind with a nesting depth (UE-332).
 fn agent_lines(app: &App) -> Vec<AgentLine> {
+    use crate::agent::ToolStatus;
     let mut out = Vec::new();
     for (entry_idx, entry) in app.agent.entries.iter().enumerate() {
-        let (kind, text, options) = match entry {
-            Entry::User(text) => ("user", text.clone(), Vec::new()),
-            Entry::Agent(text) => ("agent", text.clone(), Vec::new()),
-            Entry::Thought(text) => ("thought", text.clone(), Vec::new()),
+        match entry {
+            Entry::User(text) | Entry::Agent(text) => {
+                let base = if matches!(entry, Entry::User(_)) {
+                    "user"
+                } else {
+                    "assistant"
+                };
+                let mut in_fence = false;
+                if text.is_empty() {
+                    push_agent_line(&mut out, base, "", entry_idx, 0);
+                }
+                for line in text.lines() {
+                    let (kind, depth) = prose_line_kind(base, line, &mut in_fence);
+                    push_agent_line(&mut out, kind, line, entry_idx, depth);
+                }
+            }
+            Entry::Thought(text) => {
+                if text.is_empty() {
+                    push_agent_line(&mut out, "thought", "", entry_idx, 1);
+                }
+                for line in text.lines() {
+                    push_agent_line(&mut out, "thought", line, entry_idx, 1);
+                }
+            }
             Entry::Tool(card) => {
-                let mut text = format!("{} — {:?}", card.title, card.status);
+                let failed = card.status == ToolStatus::Failed;
+                let header_kind = if failed { "tool-error" } else { "tool" };
+                push_agent_line(
+                    &mut out,
+                    header_kind,
+                    &format!("{} — {:?}", card.title, card.status),
+                    entry_idx,
+                    0,
+                );
                 if let Some(body) = &card.text {
-                    if !body.is_empty() {
-                        text.push('\n');
-                        text.push_str(body);
+                    let mut in_fence = false;
+                    for line in body.lines() {
+                        // Raw diff output in a tool body is classified
+                        // even outside a fence; fenced code stays code.
+                        let (kind, depth) = if !in_fence
+                            && line.starts_with('+')
+                            && !line.starts_with("+++")
+                        {
+                            ("diff-add", 1)
+                        } else if !in_fence && line.starts_with('-') && !line.starts_with("---") {
+                            ("diff-del", 1)
+                        } else {
+                            let (kind, depth) = prose_line_kind(header_kind, line, &mut in_fence);
+                            // Headings inside tool output are body text.
+                            if kind == "heading" {
+                                (header_kind, 1)
+                            } else if kind == header_kind {
+                                (kind, 1)
+                            } else {
+                                (kind, depth)
+                            }
+                        };
+                        let kind = if failed && matches!(kind, "tool" | "tool-error") {
+                            "error"
+                        } else {
+                            kind
+                        };
+                        push_agent_line(&mut out, kind, line, entry_idx, depth);
                     }
                 }
-                ("tool", text, Vec::new())
+                for diff in &card.diffs {
+                    push_agent_line(
+                        &mut out,
+                        "heading",
+                        &diff.path.to_string_lossy(),
+                        entry_idx,
+                        1,
+                    );
+                    if let Some(old) = &diff.old {
+                        for line in old.lines() {
+                            push_agent_line(
+                                &mut out,
+                                "diff-del",
+                                &format!("-{line}"),
+                                entry_idx,
+                                2,
+                            );
+                        }
+                    }
+                    for line in diff.new.lines() {
+                        push_agent_line(&mut out, "diff-add", &format!("+{line}"), entry_idx, 2);
+                    }
+                }
             }
-            Entry::Plan(items) => (
-                "plan",
-                items
-                    .iter()
-                    .map(|(title, status)| format!("{status:?}  {title}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                Vec::new(),
-            ),
-            Entry::Permission(card) => (
-                "permission",
-                card.title.clone(),
-                card.options
+            Entry::Plan(items) => {
+                for (title, status) in items {
+                    push_agent_line(
+                        &mut out,
+                        "plan",
+                        &format!("{status:?}  {title}"),
+                        entry_idx,
+                        1,
+                    );
+                }
+            }
+            Entry::Permission(card) => {
+                let options = card
+                    .options
                     .iter()
                     .map(|(id, label, _)| {
                         (
@@ -397,20 +581,29 @@ fn agent_lines(app: &App) -> Vec<AgentLine> {
                             card.chosen.as_deref() == Some(id.as_str()),
                         )
                     })
-                    .collect(),
-            ),
-            Entry::Notice { text, error } => (
-                if *error { "error" } else { "notice" },
-                text.clone(),
-                Vec::new(),
-            ),
-        };
-        out.push(AgentLine {
-            kind,
-            text,
-            entry: entry_idx,
-            options,
-        });
+                    .collect();
+                let mut lines = card.title.lines();
+                out.push(AgentLine {
+                    kind: "permission",
+                    text: lines.next().unwrap_or_default().to_owned(),
+                    entry: entry_idx,
+                    options,
+                    depth: 0,
+                });
+                for line in lines {
+                    push_agent_line(&mut out, "permission", line, entry_idx, 1);
+                }
+            }
+            Entry::Notice { text, error } => {
+                let kind = if *error { "error" } else { "notice" };
+                if text.is_empty() {
+                    push_agent_line(&mut out, kind, "", entry_idx, 0);
+                }
+                for (i, line) in text.lines().enumerate() {
+                    push_agent_line(&mut out, kind, line, entry_idx, usize::from(i > 0));
+                }
+            }
+        }
     }
     out
 }
@@ -493,21 +686,21 @@ pub fn snapshot(app: &App) -> SessionView {
                 crate::icons::file_icon(&e.name, app.settings.nerd_font)
             };
             ExplorerRow {
-            index,
-            name: e.name.clone(),
-            path: e.path.clone(),
-            depth: e.depth,
-            is_dir: e.is_dir,
-            is_archive: e.is_archive,
-            expanded: app.explorer.expanded.contains(&e.path),
-            selected: index == app.explorer.selected,
-            dirty: app
-                .editors
-                .iter()
-                .any(|ed| ed.doc.path.as_deref() == Some(e.path.as_path()) && ed.doc.is_dirty()),
-            active: app.editor().and_then(|ed| ed.doc.path.as_deref()) == Some(e.path.as_path()),
-            icon: icon.glyph,
-            icon_color: icon.color,
+                index,
+                name: e.name.clone(),
+                path: e.path.clone(),
+                depth: e.depth,
+                is_dir: e.is_dir,
+                is_archive: e.is_archive,
+                expanded: app.explorer.expanded.contains(&e.path),
+                selected: index == app.explorer.selected,
+                dirty: app.editors.iter().any(|ed| {
+                    ed.doc.path.as_deref() == Some(e.path.as_path()) && ed.doc.is_dirty()
+                }),
+                active: app.editor().and_then(|ed| ed.doc.path.as_deref())
+                    == Some(e.path.as_path()),
+                icon: icon.glyph,
+                icon_color: icon.color,
             }
         })
         .collect();
@@ -731,7 +924,192 @@ pub fn snapshot(app: &App) -> SessionView {
             None => None,
         }),
         crumb_paths: crumb_paths(app),
+        scm: scm_view(app),
+        tests: tests_view(app),
+        splits: splits_view(app),
     }
+}
+
+/// UE-328: branch + changed files from the app's SCM caches
+/// (populated by the coordinator; snapshot never shells out to git).
+fn scm_view(app: &App) -> ScmView {
+    ScmView {
+        branch: app.scm_branch_cache.clone(),
+        rows: app
+            .scm_rows_cache
+            .iter()
+            .map(|(path, status, staged, conflict)| ScmRow {
+                path: path.clone(),
+                status: status.clone(),
+                staged: *staged,
+                conflict: *conflict,
+            })
+            .collect(),
+    }
+}
+
+/// UE-329: discovered tests joined with structured results, plus any
+/// result with no discovered case (so failures are never hidden).
+/// Totals count `test_results` only.
+fn tests_view(app: &App) -> TestsView {
+    use crate::core::test_explorer::{TestStatus, status_for};
+    let status_label = |status: TestStatus| match status {
+        TestStatus::Passed => "passed",
+        TestStatus::Failed => "failed",
+        TestStatus::Ignored => "ignored",
+        TestStatus::Unknown => "unknown",
+    };
+    // Same name matching as `status_for`: exact, or the discovered
+    // name is the result's last `::` segment.
+    let result_for = |name: &str| {
+        app.test_results.iter().find(|r| {
+            r.name == name
+                || r.name.rsplit("::").next() == Some(name)
+                || r.name.ends_with(&format!("::{name}"))
+        })
+    };
+    let mut rows: Vec<TestRow> = app
+        .test_cases
+        .iter()
+        .map(|case| {
+            let result = result_for(&case.name);
+            let mut detail = match result {
+                Some(r) if !r.detail.is_empty() => r.detail.clone(),
+                _ => format!("{}:{} · {}", case.path, case.line + 1, case.framework),
+            };
+            if let Some(ms) = result.and_then(|r| r.duration_ms) {
+                detail.push_str(&format!(" · {ms:.1}ms"));
+            }
+            TestRow {
+                name: case.name.clone(),
+                status: status_label(status_for(case, &app.test_results)).to_owned(),
+                detail,
+            }
+        })
+        .collect();
+    for result in &app.test_results {
+        let matched = app.test_cases.iter().any(|case| {
+            result.name == case.name
+                || result.name.rsplit("::").next() == Some(case.name.as_str())
+                || result.name.ends_with(&format!("::{}", case.name))
+        });
+        if !matched {
+            let mut detail = result.detail.clone();
+            if let Some(ms) = result.duration_ms {
+                if !detail.is_empty() {
+                    detail.push_str(" · ");
+                }
+                detail.push_str(&format!("{ms:.1}ms"));
+            }
+            rows.push(TestRow {
+                name: result.name.clone(),
+                status: status_label(result.status).to_owned(),
+                detail,
+            });
+        }
+    }
+    let count = |status: TestStatus| {
+        app.test_results
+            .iter()
+            .filter(|r| r.status == status)
+            .count()
+    };
+    TestsView {
+        rows,
+        passed: count(TestStatus::Passed),
+        failed: count(TestStatus::Failed),
+        ignored: count(TestStatus::Ignored),
+    }
+}
+
+/// UE-330: split panes with rects normalized to 0..1. Empty when a
+/// single group is open. The active group shows `app.active`; other
+/// groups show their remembered editor from `split_group_editors`.
+fn splits_view(app: &App) -> Vec<SplitPaneView> {
+    if app.split_layout.group_count() <= 1 {
+        return Vec::new();
+    }
+    // Lay out on a large virtual grid, then normalize; the 1-cell
+    // divider gap becomes a negligible 1/10000 sliver.
+    const GRID: u16 = 10_000;
+    app.split_layout
+        .rects(crate::core::splits::Rect {
+            x: 0,
+            y: 0,
+            w: GRID,
+            h: GRID,
+        })
+        .into_iter()
+        .map(|(group, rect)| {
+            let active = group == app.split_layout.active_group;
+            let editor_idx = if active {
+                app.active
+            } else {
+                app.split_group_editors
+                    .iter()
+                    .find(|(g, _)| *g == group)
+                    .map(|(_, i)| *i)
+                    .unwrap_or(app.active)
+            };
+            let editor = app.editors.get(editor_idx);
+            let lines = editor
+                .map(|editor| {
+                    let cursor_line = editor.cursor().0;
+                    (0..editor.doc.len_lines().min(60))
+                        .map(|line| {
+                            let hl = editor.hl.line(line);
+                            LineView {
+                                number: line,
+                                text: editor
+                                    .doc
+                                    .line_str(line)
+                                    .trim_end_matches(['\n', '\r'])
+                                    .to_owned(),
+                                spans: hl
+                                    .map(|hl| {
+                                        hl.spans
+                                            .iter()
+                                            .map(|s| SpanView {
+                                                start: s.start,
+                                                end: s.end,
+                                                fg: s.fg,
+                                                bold: s.bold,
+                                                italic: s.italic,
+                                                underline: s.underline,
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                                is_cursor_line: line == cursor_line,
+                                bookmark: false,
+                                diag_severity: 0,
+                                diag_ranges: Vec::new(),
+                                brackets: hl
+                                    .map(|hl| {
+                                        hl.brackets.iter().map(|b| (b.col, b.depth)).collect()
+                                    })
+                                    .unwrap_or_default(),
+                                change: 0,
+                                coverage: 0,
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            SplitPaneView {
+                group,
+                active,
+                title: editor.map(|e| e.doc.name()).unwrap_or_default(),
+                rect: (
+                    rect.x as f32 / GRID as f32,
+                    rect.y as f32 / GRID as f32,
+                    rect.w as f32 / GRID as f32,
+                    rect.h as f32 / GRID as f32,
+                ),
+                lines,
+            }
+        })
+        .collect()
 }
 
 fn crumb_paths(app: &App) -> Vec<(String, PathBuf)> {
@@ -847,6 +1225,37 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
         .and_then(|e| e.doc.path.as_deref())
         .map(|p| app.bookmark_lines(p))
         .unwrap_or_default();
+    // UE-331: coverage gutter marks for the active file, keyed by
+    // 1-based line. Reports record paths relative to some root, so
+    // match by suffix on the root-relative path first, then the full
+    // path. Computed before the editor borrow below.
+    let coverage_marks: std::collections::BTreeMap<u32, u8> = app
+        .coverage_report
+        .as_ref()
+        .and_then(|report| {
+            let path = app.editor().and_then(|e| e.doc.path.as_deref())?;
+            let rel = path.strip_prefix(&app.explorer.root).unwrap_or(path);
+            report
+                .file_by_suffix(&rel.to_string_lossy())
+                .or_else(|| report.file_by_suffix(&path.to_string_lossy()))
+        })
+        .map(|file| {
+            use crate::core::coverage::GutterMark;
+            file.gutter_marks()
+                .into_iter()
+                .map(|(line, mark)| {
+                    (
+                        line,
+                        match mark {
+                            GutterMark::Covered => 1,
+                            GutterMark::Uncovered => 2,
+                            GutterMark::PartialBranch => 3,
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let Some(editor) = app.editors.get_mut(app.active) else {
         return Vec::new();
     };
@@ -934,6 +1343,10 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                     .map(|hl| hl.brackets.iter().map(|b| (b.col, b.depth)).collect())
                     .unwrap_or_default(),
                 change: changes.get(line).copied().unwrap_or(0),
+                coverage: u32::try_from(line + 1)
+                    .ok()
+                    .and_then(|one_based| coverage_marks.get(&one_based).copied())
+                    .unwrap_or(0),
             }
         })
         .collect()

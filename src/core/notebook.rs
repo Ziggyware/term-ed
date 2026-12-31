@@ -1,5 +1,7 @@
 //! Jupyter notebook (`.ipynb`) engine: parsing, cell model, pure cell
-//! operations, and conversion to Markdown / runnable scripts.
+//! operations, conversion to Markdown / runnable scripts, and real cell
+//! execution through a persistent Python kernel subprocess
+//! ([`KernelSession`], [`run_cell`], [`run_all_code_cells`]).
 //!
 //! Shared-core subsystem: both the TUI and the desktop surface consume
 //! [`Notebook`] and its view-model helpers; neither surface re-implements
@@ -13,6 +15,11 @@
 //! valid nbformat-4 document back out so cell operations can be persisted.
 
 use std::fmt;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::time::{Duration, Instant};
 
 /// The kind of a notebook cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,10 +607,7 @@ impl Notebook {
                     }
                 }
                 _ => {
-                    out.push_str(&format!(
-                        "{comment_prefix} %% [{}]\n",
-                        cell.kind.as_str()
-                    ));
+                    out.push_str(&format!("{comment_prefix} %% [{}]\n", cell.kind.as_str()));
                     for line in cell.source.trim_end().lines() {
                         out.push_str(&format!("{comment_prefix} {line}\n"));
                     }
@@ -703,9 +707,7 @@ impl Notebook {
                     );
                     obj.insert(
                         "outputs".to_string(),
-                        serde_json::Value::Array(
-                            cell.outputs.iter().map(output_to_json).collect(),
-                        ),
+                        serde_json::Value::Array(cell.outputs.iter().map(output_to_json).collect()),
                     );
                 }
                 serde_json::Value::Object(obj)
@@ -829,14 +831,12 @@ pub fn looks_like_notebook(text: &str) -> bool {
 /// unknown cell/output types are preserved. Only invalid JSON or a
 /// missing top-level `cells` array is an error.
 pub fn parse_notebook(text: &str) -> Result<Notebook, NotebookError> {
-    let root: serde_json::Value = serde_json::from_str(text)
-        .map_err(|err| NotebookError::InvalidJson(err.to_string()))?;
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|err| NotebookError::InvalidJson(err.to_string()))?;
     let cells_value = root
         .get("cells")
         .and_then(|cells| cells.as_array())
-        .ok_or_else(|| {
-            NotebookError::NotNotebook("top-level `cells` array missing".to_string())
-        })?;
+        .ok_or_else(|| NotebookError::NotNotebook("top-level `cells` array missing".to_string()))?;
 
     let cells = cells_value.iter().map(parse_cell).collect();
     Ok(Notebook {
@@ -972,7 +972,10 @@ fn parse_metadata(value: Option<&serde_json::Value>) -> NotebookMetadata {
 
 /// Read a string field from a JSON object.
 fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|field| field.as_str()).map(str::to_string)
+    value
+        .get(key)
+        .and_then(|field| field.as_str())
+        .map(str::to_string)
 }
 
 /// nbformat multiline strings: either one string or an array of line
@@ -1096,7 +1099,11 @@ pub fn clear_outputs(mut notebook: Notebook, index: Option<usize>) -> Notebook {
 }
 
 /// Replace a cell's source; no-op when out of range.
-pub fn set_cell_source(mut notebook: Notebook, index: usize, source: impl Into<String>) -> Notebook {
+pub fn set_cell_source(
+    mut notebook: Notebook,
+    index: usize,
+    source: impl Into<String>,
+) -> Notebook {
     if let Some(cell) = notebook.cells.get_mut(index) {
         cell.source = source.into();
     }
@@ -1166,6 +1173,908 @@ pub fn merge_with_next(mut notebook: Notebook, index: usize) -> Notebook {
     notebook
 }
 
+// ---------------------------------------------------------------------------
+// Kernel execution: a persistent Python subprocess speaking a marker
+// protocol over its stdin/stdout pipes.
+//
+// Wire protocol (private):
+//   Rust -> kernel stdin:  `EXEC <byte_len>\n<source bytes>` per cell, or
+//                          `__TERM_ED_QUIT__\n` for graceful shutdown.
+//                          Length-prefixing means cell source needs no
+//                          escaping and may contain anything.
+//   Kernel -> Rust stdout: one `__TERM_ED_KERNEL_READY__ <json>` line at
+//                          startup, then one
+//                          `__TERM_ED_KERNEL_RESULT__ <json>` line per cell.
+//                          The JSON payload carries the captured stdout /
+//                          stderr text, `display()` payloads, the repr of a
+//                          trailing expression, and any exception. Because
+//                          the payload is a single JSON line, arbitrary cell
+//                          output can never desynchronise the framing; any
+//                          stray bytes a cell writes straight to fd 1/2
+//                          (os.write, child processes, background threads)
+//                          arrive as unmarked lines and are folded into the
+//                          stream outputs of the cell that collects them.
+//
+// Semantics mirror Jupyter/IPython where it matters: one persistent
+// globals namespace across cells (variables, imports and definitions
+// survive, including after an exception), the value of a trailing
+// expression becomes an `execute_result` unless it is `None` or the
+// statement ends with `;`, `display()` is provided, `sys.exit(0)` does
+// not kill the kernel, and the execution count increments once per
+// dispatched cell. Not supported: IPython magics (`%time`), shell escapes
+// (`!ls`), top-level `await`, rich MIME display (text/plain only), and
+// interactive `input()` (stdin reads EOF inside a cell). A cell that
+// exceeds its timeout gets the whole kernel process killed — there is no
+// safe way to interrupt arbitrary Python from outside — and the session is
+// marked dead until [`KernelSession::restart`]; its variables are lost.
+// ---------------------------------------------------------------------------
+
+/// Default per-cell execution timeout for surfaces that do not pick one.
+pub const DEFAULT_KERNEL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long [`KernelSession::spawn`] waits for the kernel's ready line.
+const KERNEL_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Grace period for a polite quit before [`KernelSession::shutdown`]
+/// escalates to killing the child.
+const KERNEL_SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+
+/// Marker prefix of the kernel's startup line.
+const READY_MARKER: &str = "__TERM_ED_KERNEL_READY__ ";
+
+/// Marker prefix of the kernel's per-cell result line.
+const RESULT_MARKER: &str = "__TERM_ED_KERNEL_RESULT__ ";
+
+/// Bootstrap program run as `python -u -c <this>`. It owns the persistent
+/// globals namespace, captures each cell's streams into capped buffers,
+/// and answers with one JSON line per cell (see protocol notes above).
+const KERNEL_BOOTSTRAP: &str = r##"
+import sys, io, json, ast, textwrap, traceback
+
+_in = sys.stdin.buffer
+_out = sys.stdout
+_LIMIT = 1000000
+_REPR_LIMIT = 100000
+
+def _clean(s):
+    return s.encode('utf-8', 'replace').decode('utf-8')
+
+def _truncate_repr(obj):
+    r = repr(obj)
+    if len(r) > _REPR_LIMIT:
+        r = r[:_REPR_LIMIT] + '... [truncated %d chars]' % (len(r) - _REPR_LIMIT)
+    return r
+
+class _CappedBytes(io.RawIOBase):
+    def __init__(self, parent):
+        self._parent = parent
+    def writable(self):
+        return True
+    def write(self, data):
+        raw = bytes(data)
+        self._parent.write(raw.decode('utf-8', 'replace'))
+        return len(raw)
+    def flush(self):
+        pass
+
+class _Capped(io.TextIOBase):
+    encoding = 'utf-8'
+    errors = 'replace'
+    def __init__(self):
+        self._parts = []
+        self._size = 0
+        self._dropped = 0
+        self.buffer = _CappedBytes(self)
+    def writable(self):
+        return True
+    def write(self, s):
+        if not isinstance(s, str):
+            s = str(s)
+        n = len(s)
+        if self._size < _LIMIT:
+            keep = s[:_LIMIT - self._size]
+            self._parts.append(keep)
+            self._size += len(keep)
+            self._dropped += n - len(keep)
+        else:
+            self._dropped += n
+        return n
+    def flush(self):
+        pass
+    def getvalue(self):
+        value = ''.join(self._parts)
+        if self._dropped:
+            value += '\n... [truncated %d chars]' % self._dropped
+        return value
+
+_globals = {'__name__': '__main__', '__doc__': None, '__package__': None}
+_state = {'displays': []}
+
+def _display(*objs, **_kwargs):
+    if not objs:
+        _state['displays'].append('')
+    for obj in objs:
+        _state['displays'].append(_truncate_repr(obj))
+
+def _error(exc):
+    if isinstance(exc, SystemExit) and exc.code in (None, 0):
+        return None
+    try:
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_frame.f_code.co_filename == '<string>':
+            tb = tb.tb_next
+        lines = []
+        if isinstance(exc, SyntaxError):
+            # No user frames ran; show just the offending line + caret,
+            # not the bootstrap's own ast.parse frame.
+            chunks = traceback.format_exception_only(type(exc), exc)
+        else:
+            chunks = traceback.format_exception(type(exc), exc, tb)
+        for chunk in chunks:
+            lines.extend(chunk.rstrip('\n').split('\n'))
+        if isinstance(exc, SyntaxError):
+            evalue = exc.msg or str(exc)
+        elif isinstance(exc, SystemExit):
+            evalue = str(exc.code)
+        else:
+            evalue = str(exc)
+        return {'ename': type(exc).__name__, 'evalue': _clean(evalue),
+                'traceback': [_clean(line) for line in lines]}
+    except BaseException:
+        return {'ename': type(exc).__name__,
+                'evalue': '<unprintable exception>', 'traceback': []}
+
+def _suppressed(source, node):
+    try:
+        lines = source.splitlines()
+        tail = lines[node.end_lineno - 1][node.end_col_offset:]
+        return tail.strip().startswith(';')
+    except BaseException:
+        return False
+
+def _run(source):
+    out = _Capped()
+    err = _Capped()
+    _state['displays'] = []
+    result = None
+    error = None
+    _globals.setdefault('display', _display)
+    old = (sys.stdout, sys.stderr, sys.stdin)
+    sys.stdout, sys.stderr, sys.stdin = out, err, io.StringIO('')
+    try:
+        source = textwrap.dedent(source)
+        tree = ast.parse(source, filename='<cell>', mode='exec')
+        body = tree.body
+        last = None
+        if body and isinstance(body[-1], ast.Expr):
+            last = body[-1]
+            body = body[:-1]
+        if body:
+            module = ast.Module(body=body, type_ignores=[])
+            ast.fix_missing_locations(module)
+            exec(compile(module, '<cell>', 'exec'), _globals)
+        if last is not None:
+            expr = ast.Expression(last.value)
+            ast.fix_missing_locations(expr)
+            value = eval(compile(expr, '<cell>', 'eval'), _globals)
+            if value is not None:
+                _globals['_'] = value
+                if not _suppressed(source, last):
+                    result = _clean(_truncate_repr(value))
+    except BaseException as exc:
+        error = _error(exc)
+    finally:
+        sys.stdout, sys.stderr, sys.stdin = old
+    return {'stdout': _clean(out.getvalue()),
+            'stderr': _clean(err.getvalue()),
+            'displays': [_clean(d) for d in _state['displays']],
+            'result': result,
+            'error': error}
+
+_out.write('__TERM_ED_KERNEL_READY__ ' + json.dumps(
+    {'version': sys.version.split()[0], 'executable': sys.executable}) + '\n')
+_out.flush()
+
+while True:
+    header = _in.readline()
+    if not header:
+        break
+    header = header.decode('utf-8', 'replace').strip()
+    if header == '__TERM_ED_QUIT__':
+        break
+    parts = header.split()
+    if len(parts) != 2 or parts[0] != 'EXEC':
+        continue
+    try:
+        length = int(parts[1])
+    except ValueError:
+        continue
+    data = b''
+    while len(data) < length:
+        chunk = _in.read(length - len(data))
+        if not chunk:
+            break
+        data += chunk
+    try:
+        payload = _run(data.decode('utf-8', 'replace'))
+    except BaseException as exc:
+        payload = {'stdout': '', 'stderr': '', 'displays': [],
+                   'result': None, 'error': _error(exc)}
+    _out.write('__TERM_ED_KERNEL_RESULT__ ' +
+               json.dumps(payload, ensure_ascii=False) + '\n')
+    _out.flush()
+"##;
+
+/// One line read from the kernel child's stdout or stderr pipe.
+enum KernelMsg {
+    Stdout(String),
+    Stderr(String),
+}
+
+/// Forward pipe lines to `tx` until EOF. Reads raw bytes and lossy-decodes
+/// so a cell writing invalid UTF-8 straight to the fd cannot kill the
+/// reader (and with it, falsely, the session).
+fn spawn_pipe_reader<R: Read + Send + 'static>(reader: R, tx: SyncSender<KernelMsg>, stdout: bool) {
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        loop {
+            let mut bytes = Vec::new();
+            match reader.read_until(b'\n', &mut bytes) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&bytes).into_owned();
+                    let msg = if stdout {
+                        KernelMsg::Stdout(line)
+                    } else {
+                        KernelMsg::Stderr(line)
+                    };
+                    if tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A persistent Python kernel: one `python3` (fallback `python`)
+/// subprocess whose namespace survives across [`KernelSession::execute`]
+/// calls. Dropping the session kills the child; [`KernelSession::shutdown`]
+/// asks politely first. Only one cell runs at a time (`&mut self`).
+pub struct KernelSession {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<KernelMsg>,
+    cwd: PathBuf,
+    interpreter: String,
+    version: Option<String>,
+    execution_count: i64,
+    dead: bool,
+}
+
+impl fmt::Debug for KernelSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KernelSession")
+            .field("interpreter", &self.interpreter)
+            .field("version", &self.version)
+            .field("cwd", &self.cwd)
+            .field("pid", &self.pid())
+            .field("execution_count", &self.execution_count)
+            .field("dead", &self.dead)
+            .finish()
+    }
+}
+
+impl KernelSession {
+    /// Spawn a kernel working in `cwd` (the notebook's directory, so
+    /// relative imports and file paths resolve as the author expects; an
+    /// empty path means the editor's own working directory). Tries
+    /// `python3` first, then `python`, verifying each with a startup
+    /// handshake — a candidate that exists but is not a working Python 3
+    /// (e.g. the Windows Store stub) falls through to the next.
+    pub fn spawn(cwd: &Path) -> Result<Self, String> {
+        let mut failures: Vec<String> = Vec::new();
+        for candidate in ["python3", "python"] {
+            match Self::spawn_interpreter(candidate, cwd) {
+                Ok(session) => return Ok(session),
+                Err(err) => failures.push(format!("{candidate}: {err}")),
+            }
+        }
+        Err(format!(
+            "no working Python 3 interpreter found (tried {})",
+            failures.join("; ")
+        ))
+    }
+
+    /// Spawn a kernel for `notebook`, refusing non-Python kernels with a
+    /// clear error before any process is started (see
+    /// [`ensure_python_notebook`]).
+    pub fn spawn_for_notebook(notebook: &Notebook, cwd: &Path) -> Result<Self, String> {
+        ensure_python_notebook(notebook)?;
+        Self::spawn(cwd)
+    }
+
+    /// Spawn a kernel using a specific interpreter program (name on
+    /// `PATH` or a path), with the same startup handshake as
+    /// [`KernelSession::spawn`].
+    pub fn spawn_interpreter(program: &str, cwd: &Path) -> Result<Self, String> {
+        let cwd = resolve_kernel_cwd(cwd)?;
+        let mut command = Command::new(program);
+        command
+            .arg("-u")
+            .arg("-c")
+            .arg(KERNEL_BOOTSTRAP)
+            .current_dir(&cwd)
+            .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|err| format!("could not start '{program}': {err}"))?;
+        let stdin = child.stdin.take();
+        // Bounded so a background thread flooding fd 1/2 between cells
+        // blocks on the pipe instead of growing memory without limit.
+        let (tx, rx) = mpsc::sync_channel::<KernelMsg>(8192);
+        if let Some(stdout) = child.stdout.take() {
+            spawn_pipe_reader(stdout, tx.clone(), true);
+        }
+        if let Some(stderr) = child.stderr.take() {
+            spawn_pipe_reader(stderr, tx, false);
+        }
+        let mut session = KernelSession {
+            child: Some(child),
+            stdin,
+            rx,
+            cwd,
+            interpreter: program.to_string(),
+            version: None,
+            execution_count: 0,
+            dead: false,
+        };
+        match session.wait_ready() {
+            Ok(version) => {
+                session.version = version;
+                Ok(session)
+            }
+            Err(err) => {
+                session.terminate();
+                Err(err)
+            }
+        }
+    }
+
+    /// Wait for the bootstrap's ready line; collect stderr for the error
+    /// message if the interpreter dies or never answers.
+    fn wait_ready(&mut self) -> Result<Option<String>, String> {
+        let deadline = Instant::now() + KERNEL_STARTUP_TIMEOUT;
+        let mut stderr = String::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "'{}' did not start a kernel within {:?}{}",
+                    self.interpreter,
+                    KERNEL_STARTUP_TIMEOUT,
+                    stderr_excerpt(&stderr)
+                ));
+            }
+            match self.rx.recv_timeout(remaining) {
+                Ok(KernelMsg::Stdout(line)) => {
+                    if let Some(json) = line.trim_end().strip_prefix(READY_MARKER) {
+                        let version = serde_json::from_str::<serde_json::Value>(json)
+                            .ok()
+                            .and_then(|value| {
+                                value
+                                    .get("version")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string)
+                            });
+                        return Ok(version);
+                    }
+                    // Stray startup output (e.g. a sitecustomize banner):
+                    // ignore it, the ready line is what counts.
+                }
+                Ok(KernelMsg::Stderr(line)) => stderr.push_str(&line),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(format!(
+                        "'{}' exited before starting a kernel{}",
+                        self.interpreter,
+                        stderr_excerpt(&stderr)
+                    ));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "'{}' did not start a kernel within {:?}{}",
+                        self.interpreter,
+                        KERNEL_STARTUP_TIMEOUT,
+                        stderr_excerpt(&stderr)
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Interpreter program this session was spawned with (`python3`,
+    /// `python`, or the explicit program).
+    pub fn interpreter(&self) -> &str {
+        &self.interpreter
+    }
+
+    /// Python version reported at startup, e.g. `3.12.3`, when known.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    /// Working directory the kernel process runs in.
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// Child process id, while the process handle is held.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(|child| child.id())
+    }
+
+    /// Number of cells dispatched so far; the `In [n]` count the most
+    /// recent [`KernelSession::execute`] ran as (0 before the first).
+    pub fn execution_count(&self) -> i64 {
+        self.execution_count
+    }
+
+    /// True while the kernel process is running and usable. Polls the
+    /// child, so a kernel that died on its own (cell called
+    /// `os._exit`, segfault in a native extension) reports dead here
+    /// rather than at the next execute.
+    pub fn is_alive(&mut self) -> bool {
+        if self.dead {
+            return false;
+        }
+        match self.child.as_mut() {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) | Err(_) => {
+                    self.dead = true;
+                    false
+                }
+            },
+            None => false,
+        }
+    }
+
+    /// Execute one cell's `source` in the persistent namespace and return
+    /// its outputs in Jupyter order: stdout stream, stderr stream,
+    /// `display()` data, trailing-expression result, error. Increments
+    /// the execution count once per dispatched cell.
+    ///
+    /// Failures are reported as error outputs, never panics: a dead
+    /// kernel yields `KernelDead` (count unchanged, nothing dispatched),
+    /// a kernel dying mid-cell yields `KernelDied`, and exceeding
+    /// `timeout` kills the process, marks the session dead, and yields
+    /// `TimeoutError` — restart with [`KernelSession::restart`] (state
+    /// is lost). Captured stream text from a timed-out cell is lost with
+    /// the process; only fd-level output already received is included.
+    pub fn execute(&mut self, source: &str, timeout: Duration) -> Vec<CellOutput> {
+        if !self.is_alive() {
+            return vec![error_output(
+                "KernelDead",
+                "kernel is not running; restart it before executing more cells",
+                Vec::new(),
+            )];
+        }
+        self.execution_count += 1;
+        let request = format!("EXEC {}\n", source.len());
+        let write_result = match self.stdin.as_mut() {
+            Some(stdin) => stdin
+                .write_all(request.as_bytes())
+                .and_then(|()| stdin.write_all(source.as_bytes()))
+                .and_then(|()| stdin.flush()),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "kernel stdin closed",
+            )),
+        };
+        if let Err(err) = write_result {
+            self.dead = true;
+            self.terminate();
+            return vec![error_output(
+                "KernelDied",
+                &format!("could not send cell to kernel: {err}"),
+                Vec::new(),
+            )];
+        }
+
+        let deadline = Instant::now() + timeout;
+        let mut stray_stdout = String::new();
+        let mut fd_stderr = String::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return self.timeout_outputs(timeout, stray_stdout, fd_stderr);
+            }
+            match self.rx.recv_timeout(remaining) {
+                Ok(KernelMsg::Stdout(line)) => {
+                    if line.starts_with(RESULT_MARKER) {
+                        // Fold in fd-level lines already queued behind
+                        // the result so they land on this cell.
+                        while let Ok(msg) = self.rx.try_recv() {
+                            match msg {
+                                KernelMsg::Stdout(stray) => stray_stdout.push_str(&stray),
+                                KernelMsg::Stderr(stray) => fd_stderr.push_str(&stray),
+                            }
+                        }
+                        return match parse_result_line(&line) {
+                            Ok(outputs) => merge_fd_output(outputs, stray_stdout, fd_stderr),
+                            Err(err) => {
+                                self.dead = true;
+                                self.terminate();
+                                vec![error_output("KernelError", &err, Vec::new())]
+                            }
+                        };
+                    }
+                    stray_stdout.push_str(&line);
+                }
+                Ok(KernelMsg::Stderr(line)) => fd_stderr.push_str(&line),
+                Err(RecvTimeoutError::Timeout) => {
+                    return self.timeout_outputs(timeout, stray_stdout, fd_stderr);
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.dead = true;
+                    let status = self
+                        .child
+                        .as_mut()
+                        .and_then(|child| child.wait().ok())
+                        .map(|status| format!(" ({status})"))
+                        .unwrap_or_default();
+                    self.child = None;
+                    self.stdin = None;
+                    let mut outputs = Vec::new();
+                    if !stray_stdout.is_empty() {
+                        outputs.push(stream_output("stdout", &stray_stdout));
+                    }
+                    if !fd_stderr.is_empty() {
+                        outputs.push(stream_output("stderr", &fd_stderr));
+                    }
+                    outputs.push(error_output(
+                        "KernelDied",
+                        &format!(
+                            "kernel process exited during execution{status}; \
+                             restart it to run more cells"
+                        ),
+                        Vec::new(),
+                    ));
+                    return outputs;
+                }
+            }
+        }
+    }
+
+    /// Kill the kernel after a timeout and build the cell's outputs:
+    /// whatever fd-level output arrived, plus a `TimeoutError`.
+    fn timeout_outputs(
+        &mut self,
+        timeout: Duration,
+        stray_stdout: String,
+        fd_stderr: String,
+    ) -> Vec<CellOutput> {
+        self.dead = true;
+        self.terminate();
+        let mut outputs = Vec::new();
+        if !stray_stdout.is_empty() {
+            outputs.push(stream_output("stdout", &stray_stdout));
+        }
+        if !fd_stderr.is_empty() {
+            outputs.push(stream_output("stderr", &fd_stderr));
+        }
+        outputs.push(error_output(
+            "TimeoutError",
+            &format!(
+                "cell exceeded the {timeout:?} execution timeout; the kernel \
+                 was terminated and its state lost — restart it to run more cells"
+            ),
+            Vec::new(),
+        ));
+        outputs
+    }
+
+    /// Restart the kernel with the same interpreter and working
+    /// directory: fresh namespace, execution count back to 0. Works on a
+    /// live, dead, or shut-down session; on failure the session stays
+    /// dead and `restart` may be retried.
+    pub fn restart(&mut self) -> Result<(), String> {
+        self.shutdown();
+        let fresh = Self::spawn_interpreter(&self.interpreter.clone(), &self.cwd.clone())?;
+        *self = fresh;
+        Ok(())
+    }
+
+    /// Shut the kernel down: ask it to quit, wait briefly, then kill it
+    /// if it has not exited. Idempotent; the session is dead afterwards
+    /// until [`KernelSession::restart`].
+    pub fn shutdown(&mut self) {
+        if self.child.is_none() {
+            self.dead = true;
+            return;
+        }
+        if self.is_alive() {
+            if let Some(stdin) = self.stdin.as_mut() {
+                let _ = stdin.write_all(b"__TERM_ED_QUIT__\n");
+                let _ = stdin.flush();
+            }
+            self.stdin = None;
+            let deadline = Instant::now() + KERNEL_SHUTDOWN_GRACE;
+            loop {
+                match self.child.as_mut().map(|child| child.try_wait()) {
+                    Some(Ok(Some(_))) => break,
+                    _ if Instant::now() >= deadline => break,
+                    _ => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        }
+        self.terminate();
+        self.dead = true;
+    }
+
+    /// Kill and reap the child immediately (no polite quit). Idempotent.
+    fn terminate(&mut self) {
+        self.stdin = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for KernelSession {
+    fn drop(&mut self) {
+        // Kill outright: Drop must not block on a wedged interpreter.
+        self.terminate();
+    }
+}
+
+/// Resolve the kernel working directory: empty means the editor's own
+/// directory; anything else must exist (a missing notebook directory is a
+/// clearer error here than a spawn failure blamed on the interpreter).
+fn resolve_kernel_cwd(cwd: &Path) -> Result<PathBuf, String> {
+    if cwd.as_os_str().is_empty() {
+        return std::env::current_dir()
+            .map_err(|err| format!("could not determine working directory: {err}"));
+    }
+    if !cwd.is_dir() {
+        return Err(format!(
+            "kernel working directory '{}' does not exist",
+            cwd.display()
+        ));
+    }
+    // Canonicalize so `restart` lands in the same place even if the
+    // editor's own directory changes in between.
+    cwd.canonicalize()
+        .map_err(|err| format!("could not resolve '{}': {err}", cwd.display()))
+}
+
+/// ` (stderr: ...)` suffix for spawn errors, excerpted.
+fn stderr_excerpt(stderr: &str) -> String {
+    let trimmed = stderr.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    format!(" (stderr: {})", truncate_chars(trimmed, 500))
+}
+
+/// Refuse notebooks whose metadata names a non-Python kernel, with an
+/// error naming what was found. Missing metadata is accepted (Python is
+/// the default notebook kernel). Language wins over kernel name when both
+/// are present, since conda-style kernel names need not contain "python".
+pub fn ensure_python_notebook(notebook: &Notebook) -> Result<(), String> {
+    let metadata = &notebook.metadata;
+    if let Some(language) = &metadata.language {
+        let language = language.trim().to_ascii_lowercase();
+        if language.starts_with("python") || language == "py" {
+            return Ok(());
+        }
+        return Err(format!(
+            "notebook language is '{language}'; only Python kernels are \
+             supported for execution"
+        ));
+    }
+    if let Some(kernel) = &metadata.kernel_name {
+        let kernel = kernel.trim().to_ascii_lowercase();
+        if kernel.contains("python") || kernel.contains("ipython") {
+            return Ok(());
+        }
+        return Err(format!(
+            "notebook kernel is '{kernel}'; only Python kernels are \
+             supported for execution"
+        ));
+    }
+    Ok(())
+}
+
+/// Execute the code cell at `idx` on `kernel`, replacing its outputs and
+/// execution count in place. An exception in the cell is an output, not
+/// an `Err`; `Err` means nothing ran (index out of range, non-code cell,
+/// non-Python notebook). A cell dispatched to a dead kernel gets a
+/// `KernelDead` error output and its execution count cleared, since it
+/// did not run.
+pub fn run_cell(
+    notebook: &mut Notebook,
+    idx: usize,
+    kernel: &mut KernelSession,
+    timeout: Duration,
+) -> Result<(), String> {
+    ensure_python_notebook(notebook)?;
+    let cell = notebook.cells.get(idx).ok_or_else(|| {
+        format!(
+            "cell index {idx} out of range (notebook has {} cells)",
+            notebook.cells.len()
+        )
+    })?;
+    if !cell.kind.is_code() {
+        return Err(format!(
+            "cell {} is a {} cell, not a code cell",
+            idx + 1,
+            cell.kind.label()
+        ));
+    }
+    let source = cell.source.clone();
+    let count_before = kernel.execution_count();
+    let outputs = kernel.execute(&source, timeout);
+    let cell = &mut notebook.cells[idx];
+    cell.outputs = outputs;
+    cell.execution_count = if kernel.execution_count() > count_before {
+        Some(kernel.execution_count())
+    } else {
+        None
+    };
+    Ok(())
+}
+
+/// Execute every code cell in order on `kernel`, updating outputs and
+/// execution counts in place; returns how many cells were dispatched.
+/// Stops after the first cell that produces an error output or kills the
+/// kernel (nbclient's default), leaving later cells untouched — callers
+/// that want continue-on-error can loop over [`run_cell`] themselves.
+pub fn run_all_code_cells(
+    notebook: &mut Notebook,
+    kernel: &mut KernelSession,
+    timeout: Duration,
+) -> Result<usize, String> {
+    ensure_python_notebook(notebook)?;
+    let mut executed = 0;
+    for idx in notebook.code_cell_indices() {
+        run_cell(notebook, idx, kernel, timeout)?;
+        executed += 1;
+        if notebook.cells[idx].has_error() || !kernel.is_alive() {
+            break;
+        }
+    }
+    Ok(executed)
+}
+
+/// Build a `stream` output, ANSI stripped like parsed outputs.
+fn stream_output(name: &str, text: &str) -> CellOutput {
+    CellOutput {
+        kind: OutputKind::Stream,
+        stream_name: Some(name.to_string()),
+        text: strip_ansi(text),
+        ..CellOutput::default()
+    }
+}
+
+/// Build an `error` output.
+fn error_output(name: &str, value: &str, traceback: Vec<String>) -> CellOutput {
+    CellOutput {
+        kind: OutputKind::Error,
+        text: strip_ansi(value),
+        error_name: Some(name.to_string()),
+        error_value: Some(strip_ansi(value)),
+        traceback: traceback.iter().map(|line| strip_ansi(line)).collect(),
+        ..CellOutput::default()
+    }
+}
+
+/// Build a text/plain `execute_result` / `display_data` output.
+fn text_output(kind: OutputKind, text: &str) -> CellOutput {
+    CellOutput {
+        kind,
+        text: strip_ansi(text),
+        mime_types: vec!["text/plain".to_string()],
+        ..CellOutput::default()
+    }
+}
+
+/// Parse one `__TERM_ED_KERNEL_RESULT__ <json>` line into cell outputs.
+fn parse_result_line(line: &str) -> Result<Vec<CellOutput>, String> {
+    let json = line
+        .trim_end()
+        .strip_prefix(RESULT_MARKER)
+        .ok_or_else(|| "kernel result line missing its marker".to_string())?;
+    let payload: serde_json::Value = serde_json::from_str(json)
+        .map_err(|err| format!("could not parse kernel result: {err}"))?;
+    let text_field = |key: &str| {
+        payload
+            .get(key)
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut outputs = Vec::new();
+    let stdout = text_field("stdout");
+    if !stdout.is_empty() {
+        outputs.push(stream_output("stdout", &stdout));
+    }
+    let stderr = text_field("stderr");
+    if !stderr.is_empty() {
+        outputs.push(stream_output("stderr", &stderr));
+    }
+    if let Some(displays) = payload.get("displays").and_then(|value| value.as_array()) {
+        for display in displays {
+            if let Some(text) = display.as_str() {
+                outputs.push(text_output(OutputKind::DisplayData, text));
+            }
+        }
+    }
+    if let Some(result) = payload.get("result").and_then(|value| value.as_str()) {
+        outputs.push(text_output(OutputKind::ExecuteResult, result));
+    }
+    if let Some(error) = payload.get("error").filter(|value| !value.is_null()) {
+        let traceback = error
+            .get("traceback")
+            .and_then(|value| value.as_array())
+            .map(|lines| {
+                lines
+                    .iter()
+                    .filter_map(|line| line.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        outputs.push(error_output(
+            error
+                .get("ename")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Error"),
+            error
+                .get("evalue")
+                .and_then(|value| value.as_str())
+                .unwrap_or(""),
+            traceback,
+        ));
+    }
+    Ok(outputs)
+}
+
+/// Fold fd-level output (unmarked lines) into a cell's outputs: stray
+/// stdout leads, fd stderr follows the captured streams, both ahead of
+/// display/result/error outputs.
+fn merge_fd_output(
+    outputs: Vec<CellOutput>,
+    stray_stdout: String,
+    fd_stderr: String,
+) -> Vec<CellOutput> {
+    if stray_stdout.is_empty() && fd_stderr.is_empty() {
+        return outputs;
+    }
+    let mut merged = Vec::with_capacity(outputs.len() + 2);
+    if !stray_stdout.is_empty() {
+        merged.push(stream_output("stdout", &stray_stdout));
+    }
+    let mut fd_stderr = Some(fd_stderr).filter(|text| !text.is_empty());
+    for output in outputs {
+        if fd_stderr.is_some() && !matches!(output.kind, OutputKind::Stream) {
+            if let Some(text) = fd_stderr.take() {
+                merged.push(stream_output("stderr", &text));
+            }
+        }
+        merged.push(output);
+    }
+    if let Some(text) = fd_stderr.take() {
+        merged.push(stream_output("stderr", &text));
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1214,7 +2123,10 @@ mod tests {
             Some("image/png")
         );
         assert!(notebook.cells[3].has_error());
-        assert_eq!(notebook.cells[3].outputs[0].traceback, vec!["ValueError: bad"]);
+        assert_eq!(
+            notebook.cells[3].outputs[0].traceback,
+            vec!["ValueError: bad"]
+        );
         assert_eq!(notebook.cells[4].kind, CellKind::Raw);
     }
 
@@ -1312,5 +2224,191 @@ mod tests {
     fn strip_ansi_removes_color_codes() {
         assert_eq!(strip_ansi("\u{1b}[1;31mred\u{1b}[0m plain"), "red plain");
         assert_eq!(strip_ansi("no codes"), "no codes");
+    }
+
+    #[test]
+    fn non_python_notebooks_are_refused() {
+        let mut notebook = Notebook::new();
+        assert!(ensure_python_notebook(&notebook).is_ok());
+        notebook.metadata.language = Some("julia".to_string());
+        notebook.metadata.kernel_name = Some("julia-1.10".to_string());
+        let err = ensure_python_notebook(&notebook).unwrap_err();
+        assert!(err.contains("julia"), "{err}");
+        // Refused before any process starts, so no Python needed here.
+        assert!(KernelSession::spawn_for_notebook(&notebook, Path::new(".")).is_err());
+
+        // Language wins over an opaque conda-style kernel name.
+        notebook.metadata.language = Some("python".to_string());
+        notebook.metadata.kernel_name = Some("conda-env-data-py".to_string());
+        assert!(ensure_python_notebook(&notebook).is_ok());
+
+        notebook.metadata.language = None;
+        notebook.metadata.kernel_name = Some("ir".to_string());
+        assert!(ensure_python_notebook(&notebook).is_err());
+    }
+
+    #[test]
+    fn kernel_result_line_parses_to_outputs() {
+        let line = format!(
+            "{RESULT_MARKER}{}",
+            serde_json::json!({
+                "stdout": "hi\n",
+                "stderr": "warn\n",
+                "displays": ["<Figure>"],
+                "result": "42",
+                "error": null,
+            })
+        );
+        let outputs = parse_result_line(&line).unwrap();
+        assert_eq!(outputs.len(), 4);
+        assert_eq!(outputs[0].stream_name.as_deref(), Some("stdout"));
+        assert_eq!(outputs[0].text, "hi\n");
+        assert_eq!(outputs[1].stream_name.as_deref(), Some("stderr"));
+        assert_eq!(outputs[2].kind, OutputKind::DisplayData);
+        assert_eq!(outputs[3].kind, OutputKind::ExecuteResult);
+        assert_eq!(outputs[3].text, "42");
+
+        let line = format!(
+            "{RESULT_MARKER}{}",
+            serde_json::json!({
+                "stdout": "", "stderr": "", "displays": [], "result": null,
+                "error": {"ename": "ValueError", "evalue": "bad",
+                          "traceback": ["ValueError: bad"]},
+            })
+        );
+        let outputs = parse_result_line(&line).unwrap();
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].is_error());
+        assert_eq!(outputs[0].error_name.as_deref(), Some("ValueError"));
+        assert!(parse_result_line("not a result").is_err());
+    }
+
+    /// A live kernel, or `None` on machines without Python 3 (tests skip).
+    fn python_kernel() -> Option<KernelSession> {
+        KernelSession::spawn(Path::new(".")).ok()
+    }
+
+    #[test]
+    fn kernel_state_persists_across_cells() {
+        let Some(mut kernel) = python_kernel() else {
+            return;
+        };
+        let outputs = kernel.execute("x = 41\nprint('set', x)", Duration::from_secs(10));
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].text, "set 41\n");
+        assert_eq!(kernel.execution_count(), 1);
+
+        // The variable survives; a trailing expression is the result.
+        let outputs = kernel.execute("x + 1", Duration::from_secs(10));
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].kind, OutputKind::ExecuteResult);
+        assert_eq!(outputs[0].text, "42");
+        assert_eq!(kernel.execution_count(), 2);
+
+        // `None` and a trailing semicolon suppress the result.
+        assert!(kernel.execute("None", Duration::from_secs(10)).is_empty());
+        assert!(kernel.execute("x;", Duration::from_secs(10)).is_empty());
+
+        let outputs = kernel.execute("display([1, 2])", Duration::from_secs(10));
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].kind, OutputKind::DisplayData);
+        assert_eq!(outputs[0].text, "[1, 2]");
+        assert!(kernel.is_alive());
+    }
+
+    #[test]
+    fn kernel_captures_stderr_and_exceptions() {
+        let Some(mut kernel) = python_kernel() else {
+            return;
+        };
+        kernel.execute("y = 7", Duration::from_secs(10));
+        let outputs = kernel.execute(
+            "import sys\nprint('oops', file=sys.stderr)\nraise ValueError('bad input')",
+            Duration::from_secs(10),
+        );
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].stream_name.as_deref(), Some("stderr"));
+        assert_eq!(outputs[0].text, "oops\n");
+        assert!(outputs[1].is_error());
+        assert_eq!(outputs[1].error_name.as_deref(), Some("ValueError"));
+        assert_eq!(outputs[1].error_value.as_deref(), Some("bad input"));
+        assert!(
+            outputs[1]
+                .traceback
+                .iter()
+                .any(|line| line.contains("<cell>")),
+            "{:?}",
+            outputs[1].traceback
+        );
+
+        // Syntax errors are outputs too, and state survives both.
+        let outputs = kernel.execute("def broken(:", Duration::from_secs(10));
+        assert!(outputs[0].is_error());
+        assert_eq!(outputs[0].error_name.as_deref(), Some("SyntaxError"));
+        let outputs = kernel.execute("y", Duration::from_secs(10));
+        assert_eq!(outputs[0].text, "7");
+        assert!(kernel.is_alive());
+    }
+
+    #[test]
+    fn kernel_timeout_kills_and_restart_recovers() {
+        let Some(mut kernel) = python_kernel() else {
+            return;
+        };
+        kernel.execute("z = 1", Duration::from_secs(10));
+        let outputs = kernel.execute("while True:\n    pass", Duration::from_millis(300));
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].is_error());
+        assert_eq!(outputs[0].error_name.as_deref(), Some("TimeoutError"));
+        assert!(!kernel.is_alive());
+
+        // Dead kernel: clear error, count does not advance.
+        let count = kernel.execution_count();
+        let outputs = kernel.execute("z", Duration::from_secs(10));
+        assert_eq!(outputs[0].error_name.as_deref(), Some("KernelDead"));
+        assert_eq!(kernel.execution_count(), count);
+
+        kernel.restart().unwrap();
+        assert!(kernel.is_alive());
+        assert_eq!(kernel.execution_count(), 0);
+        // State was lost with the killed process.
+        let outputs = kernel.execute("z", Duration::from_secs(10));
+        assert_eq!(outputs[0].error_name.as_deref(), Some("NameError"));
+    }
+
+    #[test]
+    fn run_cell_and_run_all_update_notebook() {
+        let Some(mut kernel) = python_kernel() else {
+            return;
+        };
+        let mut notebook = Notebook::new();
+        notebook.cells = vec![
+            Cell::new_markdown("# demo"),
+            Cell::new_code("a = 2\nprint(a)"),
+            Cell::new_code("raise RuntimeError('stop')"),
+            Cell::new_code("a = 99"),
+        ];
+        assert!(run_cell(&mut notebook, 0, &mut kernel, Duration::from_secs(10)).is_err());
+        assert!(run_cell(&mut notebook, 99, &mut kernel, Duration::from_secs(10)).is_err());
+
+        // Stops on the error cell; the last cell stays untouched.
+        let executed =
+            run_all_code_cells(&mut notebook, &mut kernel, Duration::from_secs(10)).unwrap();
+        assert_eq!(executed, 2);
+        assert_eq!(notebook.cells[1].execution_count, Some(1));
+        assert_eq!(notebook.cells[1].outputs[0].text, "2\n");
+        assert_eq!(notebook.cells[2].execution_count, Some(2));
+        assert!(notebook.cells[2].has_error());
+        assert_eq!(notebook.cells[3].execution_count, None);
+        assert!(notebook.cells[3].outputs.is_empty());
+
+        // Outputs round-trip through the saved JSON.
+        let reparsed = parse_notebook(&notebook.to_json_string()).unwrap();
+        assert_eq!(reparsed.cells[1].outputs[0].text, "2\n");
+        assert!(reparsed.cells[2].has_error());
+
+        kernel.shutdown();
+        kernel.shutdown(); // idempotent
+        assert!(!kernel.is_alive());
     }
 }

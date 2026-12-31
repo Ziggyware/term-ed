@@ -203,7 +203,8 @@ impl McpClient {
 
     fn send(&mut self, value: &Value) -> Result<(), String> {
         let line = serde_json::to_string(value).map_err(|e| e.to_string())?;
-        writeln!(self.stdin, "{line}").map_err(|e| format!("{}: write failed: {e}", self.config.name))?;
+        writeln!(self.stdin, "{line}")
+            .map_err(|e| format!("{}: write failed: {e}", self.config.name))?;
         self.stdin
             .flush()
             .map_err(|e| format!("{}: flush failed: {e}", self.config.name))
@@ -272,7 +273,10 @@ impl McpClient {
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.failures += 1;
-                    return Err(format!("{}: server exited during {method}", self.config.name));
+                    return Err(format!(
+                        "{}: server exited during {method}",
+                        self.config.name
+                    ));
                 }
             }
         }
@@ -305,7 +309,8 @@ impl McpClient {
 
     pub fn refresh_inventory(&mut self, host: &mut dyn McpHost) -> Result<(), String> {
         if self.capabilities.get("tools").is_some() {
-            self.tools = self.list_all("tools/list", "tools", host)?
+            self.tools = self
+                .list_all("tools/list", "tools", host)?
                 .iter()
                 .filter_map(|t| {
                     Some(McpTool {
@@ -324,12 +329,17 @@ impl McpClient {
                 .collect();
         }
         if self.capabilities.get("resources").is_some() {
-            self.resources = self.list_all("resources/list", "resources", host)?
+            self.resources = self
+                .list_all("resources/list", "resources", host)?
                 .iter()
                 .filter_map(|r| {
                     Some(McpResource {
                         uri: r.get("uri")?.as_str()?.to_string(),
-                        name: r.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                        name: r
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .into(),
                         description: r
                             .get("description")
                             .and_then(Value::as_str)
@@ -345,7 +355,8 @@ impl McpClient {
                 .collect();
         }
         if self.capabilities.get("prompts").is_some() {
-            self.prompts = self.list_all("prompts/list", "prompts", host)?
+            self.prompts = self
+                .list_all("prompts/list", "prompts", host)?
                 .iter()
                 .filter_map(|p| {
                     Some(McpPrompt {
@@ -425,7 +436,12 @@ impl McpClient {
     }
 
     pub fn read_resource(&mut self, uri: &str, host: &mut dyn McpHost) -> Result<Value, String> {
-        self.request("resources/read", json!({ "uri": uri }), host, DEFAULT_TIMEOUT)
+        self.request(
+            "resources/read",
+            json!({ "uri": uri }),
+            host,
+            DEFAULT_TIMEOUT,
+        )
     }
 
     pub fn get_prompt(
@@ -489,8 +505,7 @@ pub fn tool_result_text(result: &Value) -> String {
                 Some("resource") => {
                     if let Some(text) = block.pointer("/resource/text").and_then(Value::as_str) {
                         parts.push(text.to_string());
-                    } else if let Some(uri) =
-                        block.pointer("/resource/uri").and_then(Value::as_str)
+                    } else if let Some(uri) = block.pointer("/resource/uri").and_then(Value::as_str)
                     {
                         parts.push(format!("[resource {uri}]"));
                     }
@@ -519,11 +534,7 @@ pub struct McpHub {
 impl McpHub {
     /// Connect every autodiscovered stdio server; failures are recorded,
     /// never fatal. URL-only servers are reported as pending HTTP.
-    pub fn connect_discovered(
-        entries: &[Value],
-        cwd: &Path,
-        host: &mut dyn McpHost,
-    ) -> Self {
+    pub fn connect_discovered(entries: &[Value], cwd: &Path, host: &mut dyn McpHost) -> Self {
         let mut hub = Self {
             clients: Vec::new(),
             errors: Vec::new(),
@@ -605,7 +616,13 @@ impl McpHub {
 pub fn namespaced(server: &str, tool: &str) -> String {
     let clean = |s: &str| {
         s.chars()
-            .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect::<String>()
     };
     format!("{}__{}", clean(server), clean(tool))

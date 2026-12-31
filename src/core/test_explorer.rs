@@ -371,17 +371,6 @@ pub fn run_all_argv(framework: &str) -> Vec<String> {
 // Output parsing
 // ---------------------------------------------------------------------------
 
-/// Parse captured output for `framework`; unknown frameworks yield zeros.
-pub fn parse_output(framework: &str, text: &str) -> TestRunSummary {
-    match framework {
-        "cargo" => parse_cargo_output(text),
-        "pytest" => parse_pytest_output(text),
-        "jest" => parse_jest_output(text),
-        "go" => parse_go_output(text),
-        _ => TestRunSummary::default(),
-    }
-}
-
 /// Parse `cargo test` output. Counts are summed across every
 /// `test result: ok. N passed; N failed; N ignored; ...` line (one per
 /// test binary/doc-test suite). Failure names come from both the
@@ -456,48 +445,6 @@ pub fn parse_pytest_output(text: &str) -> TestRunSummary {
             } else if line.contains(" error") {
                 summary.failed += count_before(line, "error");
             }
-        }
-    }
-    summary
-}
-
-/// Parse Jest output: `Tests: 1 failed, 2 skipped, 40 passed, 43 total`
-/// plus `✕ title` / `FAIL path` failure markers.
-fn parse_jest_output(text: &str) -> TestRunSummary {
-    let mut summary = TestRunSummary::default();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if let Some(rest) = line.strip_prefix("Tests:") {
-            summary.passed = count_before(rest, "passed");
-            summary.failed = count_before(rest, "failed");
-            summary.ignored = count_before(rest, "skipped") + count_before(rest, "todo");
-        }
-        if let Some(name) = line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× ")) {
-            // Strip trailing duration like "(12 ms)".
-            let name = name.split(" (").next().unwrap_or(name);
-            summary.record_failure(name);
-        }
-    }
-    summary
-}
-
-/// Parse `go test -v` output: `--- PASS: TestX`, `--- FAIL: TestY`,
-/// `--- SKIP: TestZ` lines. Non-verbose output carries no per-test lines,
-/// so it honestly parses to zeros plus any `FAIL` package lines as names.
-fn parse_go_output(text: &str) -> TestRunSummary {
-    let mut summary = TestRunSummary::default();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if let Some(rest) = line.strip_prefix("--- PASS:") {
-            let _ = rest;
-            summary.passed += 1;
-        } else if let Some(rest) = line.strip_prefix("--- FAIL:") {
-            summary.failed += 1;
-            if let Some(name) = rest.split_whitespace().next() {
-                summary.record_failure(name);
-            }
-        } else if line.starts_with("--- SKIP:") {
-            summary.ignored += 1;
         }
     }
     summary
@@ -766,25 +713,7 @@ FAILED tests/test_engine.py::test_starts - AssertionError: boom
     }
 
     #[test]
-    fn parse_output_dispatches_and_unknown_is_zeros() {
-        let jest = parse_output(
-            "jest",
-            "  ✕ renders the panel (12 ms)\nTests:       1 failed, 2 skipped, 40 passed, 43 total\n",
-        );
-        assert_eq!((jest.passed, jest.failed, jest.ignored), (40, 1, 2));
-        assert_eq!(jest.failures, vec!["renders the panel"]);
-
-        let go = parse_output(
-            "go",
-            "--- PASS: TestAdd (0.00s)\n--- FAIL: TestStart (0.01s)\n--- SKIP: TestSlow (0.00s)\nFAIL\n",
-        );
-        assert_eq!((go.passed, go.failed, go.ignored), (1, 1, 1));
-        assert_eq!(go.failures, vec!["TestStart"]);
-
-        assert_eq!(
-            parse_output("mocha", "10 passing"),
-            TestRunSummary::default()
-        );
+    fn parse_cargo_and_pytest_garbage_is_zeros() {
         assert_eq!(parse_cargo_output("garbage"), TestRunSummary::default());
         assert_eq!(parse_pytest_output(""), TestRunSummary::default());
     }
@@ -867,7 +796,7 @@ pub struct TestResult {
 }
 
 /// Parse per-test results from runner output (cargo libtest, pytest -v,
-/// go test -v, jest). Unlike [`parse_output`] counts, this keeps every
+/// go test -v, jest). Unlike a summary count, this keeps every
 /// test's individual status so the explorer can paint ✓/✗ per test and
 /// rerun only failures. Later lines for the same test win.
 pub fn parse_results(framework: &str, text: &str) -> Vec<TestResult> {
@@ -928,12 +857,27 @@ pub fn parse_results(framework: &str, text: &str) -> Vec<TestResult> {
         "jest" => {
             for line in text.lines() {
                 let line = line.trim();
-                if let Some(rest) = line.strip_prefix("✓ ").or_else(|| line.strip_prefix("√ ")) {
-                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Passed, "");
-                } else if let Some(rest) = line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× ")) {
-                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Failed, "");
+                if let Some(rest) = line.strip_prefix("✓ ").or_else(|| line.strip_prefix("√ "))
+                {
+                    upsert(
+                        rest.split('(').next().unwrap_or(rest),
+                        TestStatus::Passed,
+                        "",
+                    );
+                } else if let Some(rest) =
+                    line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× "))
+                {
+                    upsert(
+                        rest.split('(').next().unwrap_or(rest),
+                        TestStatus::Failed,
+                        "",
+                    );
                 } else if let Some(rest) = line.strip_prefix("○ ") {
-                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Ignored, "");
+                    upsert(
+                        rest.split('(').next().unwrap_or(rest),
+                        TestStatus::Ignored,
+                        "",
+                    );
                 }
             }
         }
@@ -988,9 +932,11 @@ pub fn rerun_failed_argv(framework: &str, results: &[TestResult]) -> Vec<String>
         "cargo" => {
             let mut argv = vec!["cargo".into(), "test".into(), "--".into()];
             // libtest accepts multiple substring filters.
-            argv.extend(failed.iter().map(|n| {
-                n.rsplit("::").next().unwrap_or(n).to_string()
-            }));
+            argv.extend(
+                failed
+                    .iter()
+                    .map(|n| n.rsplit("::").next().unwrap_or(n).to_string()),
+            );
             argv
         }
         "pytest" => {
@@ -1046,7 +992,10 @@ mod tests_r15 {
 
     #[test]
     fn pytest_and_go_results() {
-        let py = parse_results("pytest", "tests/t.py::test_a PASSED [ 50%]\ntests/t.py::test_b FAILED [100%]\n");
+        let py = parse_results(
+            "pytest",
+            "tests/t.py::test_a PASSED [ 50%]\ntests/t.py::test_b FAILED [100%]\n",
+        );
         assert_eq!(py.len(), 2);
         assert_eq!(py[1].status, TestStatus::Failed);
         let go = parse_results("go", "--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\n");

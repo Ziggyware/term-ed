@@ -95,6 +95,15 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                 .collect()
         })
         .unwrap_or_default();
+    // UE-332: coverage gutter marks (UE-313 completion, TUI side).
+    let cov_marks: std::collections::BTreeMap<u32, crate::core::coverage::GutterMark> =
+        match (&app.coverage_report, intel_path.as_deref()) {
+            (Some(report), Some(path)) => report
+                .file_by_suffix(&path.to_string_lossy())
+                .map(|f| f.gutter_marks())
+                .unwrap_or_default(),
+            _ => Default::default(),
+        };
     let stopped_line: Option<usize> = app.dap_stopped.as_ref().and_then(|(path, line)| {
         let rel = intel_path
             .as_deref()
@@ -348,6 +357,24 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                 marker_x,
                 y,
                 sym,
+                Style::default().fg(c),
+                gutter.right(),
+            );
+        }
+        // UE-332: coverage bar just left of the change marker.
+        if k == 0
+            && let Some(mark) = cov_marks.get(&((line + 1) as u32))
+        {
+            let c = match mark {
+                crate::core::coverage::GutterMark::Covered => pal.diff_added,
+                crate::core::coverage::GutterMark::Uncovered => pal.error,
+                crate::core::coverage::GutterMark::PartialBranch => pal.warning,
+            };
+            put(
+                buf,
+                marker_x.saturating_sub(1),
+                y,
+                "▎",
                 Style::default().fg(c),
                 gutter.right(),
             );
@@ -1104,7 +1131,9 @@ pub fn render_pane_preview(
         area.x + 1,
         area.y,
         &format!("{} #{group}{dirty}", e.doc.name()),
-        Style::default().fg(pal.tab_inactive_fg).bg(pal.tab_inactive_bg),
+        Style::default()
+            .fg(pal.tab_inactive_fg)
+            .bg(pal.tab_inactive_bg),
         area.right(),
     );
     let total = e.doc.len_lines();
@@ -1141,6 +1170,13 @@ pub fn render_pane_preview(
     }
     // Border so panes read as separate editors.
     for x in area.x..area.right() {
-        put_char(buf, x, area.y, '─', Style::default().fg(pal.border), area.right());
+        put_char(
+            buf,
+            x,
+            area.y,
+            '─',
+            Style::default().fg(pal.border),
+            area.right(),
+        );
     }
 }

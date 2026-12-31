@@ -725,33 +725,6 @@ pub fn by_id(id: &str) -> Option<&'static AvantFeature> {
     FEATURES.iter().find(|feature| feature.id == id)
 }
 
-/// Features enabled under `config` (master switch on, id not disabled).
-pub fn enabled_features(config: &crate::config::AvantConfig) -> Vec<&'static AvantFeature> {
-    FEATURES
-        .iter()
-        .filter(|feature| config.allows(feature.id))
-        .collect()
-}
-
-/// JSON snapshot of the suite for status surfaces (settings summary,
-/// supervision ledger, AG-UI). Pure data; rendering is the host's job.
-pub fn report(config: &crate::config::AvantConfig) -> serde_json::Value {
-    let enabled = enabled_features(config);
-    serde_json::json!({
-        "suite": "avant-garde",
-        "enabled": config.enabled,
-        "enabled_count": enabled.len(),
-        "total_count": FEATURES.len(),
-        "features": enabled.iter().map(|f| serde_json::json!({
-            "id": f.id,
-            "name": f.name,
-            "suite": f.suite,
-            "summary": f.summary,
-        })).collect::<Vec<_>>(),
-        "disabled_ids": config.disabled.clone(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,22 +762,11 @@ mod tests {
         assert_eq!(by_id("AV-83").unwrap().name, "Ultra Luxe Demoscene");
         assert!(by_id("AV-84").is_none());
         let mut config = AvantConfig::default();
-        assert_eq!(enabled_features(&config).len(), 83);
+        assert!(FEATURES.iter().all(|f| config.allows(f.id)));
         config.disabled = vec!["AV-03".into(), "AV-17".into()];
-        assert_eq!(enabled_features(&config).len(), 81);
+        assert!(!config.allows("AV-03") && !config.allows("AV-17"));
+        assert!(config.allows("AV-04"));
         config.enabled = false;
-        assert!(enabled_features(&config).is_empty());
-    }
-
-    #[test]
-    fn report_counts_match_configuration() {
-        let config = AvantConfig {
-            disabled: vec!["AV-01".into()],
-            ..AvantConfig::default()
-        };
-        let report = report(&config);
-        assert_eq!(report["total_count"], 83);
-        assert_eq!(report["enabled_count"], 82);
-        assert_eq!(report["features"][0]["id"], "AV-02");
+        assert!(FEATURES.iter().all(|f| !config.allows(f.id)));
     }
 }

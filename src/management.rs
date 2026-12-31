@@ -94,13 +94,17 @@ pub(crate) enum EditTarget {
     },
     /// UE round 15 prompts.
     DebugEvaluate,
-    WorkspaceRename { old: String },
+    WorkspaceRename {
+        old: String,
+    },
     DataTableQuery,
     DataTablePivot,
     MacroRepeat,
     ProfileSave,
     FoldToLevel,
-    KeybindingRecord { keys: String },
+    KeybindingRecord {
+        keys: String,
+    },
     /// UE round 16 prompts.
     CollabComment,
     HttpAssertion,
@@ -662,13 +666,8 @@ pub(crate) enum GlobalField {
     StickyScroll,
     LudicrousEnabled,
     LudicrousDisabled,
-    LudicrousRouting,
-    LudicrousBudgetCents,
-    LudicrousMaxTimelines,
-    LudicrousMemoryDecayDays,
     LudicrousGhost,
     LudicrousSovereigntyLog,
-    LudicrousHealAttempts,
 }
 
 const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
@@ -900,26 +899,6 @@ const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         "ludicrous.disabled",
     ),
     (
-        GlobalField::LudicrousRouting,
-        "Ludicrous: routing posture",
-        "ludicrous.routing",
-    ),
-    (
-        GlobalField::LudicrousBudgetCents,
-        "Ludicrous: per-task budget (cents)",
-        "ludicrous.budget_cents",
-    ),
-    (
-        GlobalField::LudicrousMaxTimelines,
-        "Ludicrous: counterfactual timelines",
-        "ludicrous.max_timelines",
-    ),
-    (
-        GlobalField::LudicrousMemoryDecayDays,
-        "Ludicrous: memory decay (days)",
-        "ludicrous.memory_decay_days",
-    ),
-    (
         GlobalField::LudicrousGhost,
         "Ludicrous: ghost completions",
         "ludicrous.ghost_completions",
@@ -928,11 +907,6 @@ const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         GlobalField::LudicrousSovereigntyLog,
         "Ludicrous: sovereignty log",
         "ludicrous.sovereignty_log",
-    ),
-    (
-        GlobalField::LudicrousHealAttempts,
-        "Ludicrous: self-heal attempts",
-        "ludicrous.heal_attempts",
     ),
 ];
 
@@ -959,18 +933,6 @@ pub const CONFIG_UI_ALLOWLIST: &[(&str, &str)] = &[
     (
         "avant.disabled",
         "per-feature AV-NN ids switched off individually; edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.speculation_branches",
-        "default AV-01 futures per tournament (1-8); edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.dream_idle_secs",
-        "idle threshold before an AV-05 dreaming pass may run; edited in settings.json — see docs/avant-garde.md",
-    ),
-    (
-        "avant.energy_guard",
-        "honour battery/thermal limits for deferrable work (AV-16); edited in settings.json — see docs/avant-garde.md",
     ),
 ];
 
@@ -1049,13 +1011,8 @@ fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::StickyScroll => on(prefs.editor.sticky_scroll).into(),
         GlobalField::LudicrousEnabled => on(prefs.ludicrous.enabled).into(),
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled.join(", "),
-        GlobalField::LudicrousRouting => prefs.ludicrous.routing.clone(),
-        GlobalField::LudicrousBudgetCents => prefs.ludicrous.budget_cents.to_string(),
-        GlobalField::LudicrousMaxTimelines => prefs.ludicrous.max_timelines.to_string(),
-        GlobalField::LudicrousMemoryDecayDays => prefs.ludicrous.memory_decay_days.to_string(),
         GlobalField::LudicrousGhost => on(prefs.ludicrous.ghost_completions).into(),
         GlobalField::LudicrousSovereigntyLog => on(prefs.ludicrous.sovereignty_log).into(),
-        GlobalField::LudicrousHealAttempts => prefs.ludicrous.heal_attempts.to_string(),
     }
 }
 
@@ -1154,21 +1111,10 @@ fn global_hint(field: GlobalField) -> &'static str {
             "Master switch for the twenty ludicrous AI commands (docs/ludicrous-ai.md)"
         }
         GlobalField::LudicrousDisabled => "Feature ids switched off, e.g. L-02, L-17",
-        GlobalField::LudicrousRouting => {
-            "local-first, balanced or quality-first cost/latency routing"
-        }
-        GlobalField::LudicrousBudgetCents => {
-            "Per-task custom-model budget cap in cents, e.g. 100 = $1.00; 0 = no cap"
-        }
-        GlobalField::LudicrousMaxTimelines => "Parallel counterfactual timelines, 2-4",
-        GlobalField::LudicrousMemoryDecayDays => {
-            "Memory Palace entries decay to zero weight over this many days, e.g. 90"
-        }
         GlobalField::LudicrousGhost => "Pair-Programmer Telepathy ghost completion candidates",
         GlobalField::LudicrousSovereigntyLog => {
             "Log every ludicrous invocation to .termed/ludicrous/sovereignty.log"
         }
-        GlobalField::LudicrousHealAttempts => "Self-Healing Build loop bound, 1-5 attempts",
     }
 }
 
@@ -1272,27 +1218,6 @@ fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) ->
                 .map_err(|_| anyhow::anyhow!("Enter a number"))?
         }
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled = csv(input),
-        GlobalField::LudicrousRouting => {
-            prefs.ludicrous.routing = input.trim().to_ascii_lowercase()
-        }
-        GlobalField::LudicrousBudgetCents => {
-            prefs.ludicrous.budget_cents = input
-                .parse()
-                .map_err(|_| anyhow::anyhow!("Enter budget cents, e.g. 100"))?
-        }
-        GlobalField::LudicrousMaxTimelines => {
-            prefs.ludicrous.max_timelines =
-                input.parse().map_err(|_| anyhow::anyhow!("Enter 2-4"))?
-        }
-        GlobalField::LudicrousMemoryDecayDays => {
-            prefs.ludicrous.memory_decay_days = input
-                .parse()
-                .map_err(|_| anyhow::anyhow!("Enter days, e.g. 90"))?
-        }
-        GlobalField::LudicrousHealAttempts => {
-            prefs.ludicrous.heal_attempts =
-                input.parse().map_err(|_| anyhow::anyhow!("Enter 1-5"))?
-        }
         _ => bail!("This setting is a toggle"),
     }
     Ok(())
@@ -3615,23 +3540,6 @@ fn global_options(field: GlobalField) -> Option<Vec<PickerOption>> {
             opt("check", "check", "rust-analyzer runs cargo check on save"),
             opt("none", "none", "No check command on save"),
         ],
-        GlobalField::LudicrousRouting => vec![
-            opt(
-                "local-first",
-                "local-first",
-                "Prefer the free local model; custom only when needed",
-            ),
-            opt(
-                "balanced",
-                "balanced (default)",
-                "Route by predicted cost/latency/quality",
-            ),
-            opt(
-                "quality-first",
-                "quality-first",
-                "Prefer the strongest custom model within budget",
-            ),
-        ],
         GlobalField::WordWrap | GlobalField::Toolbar | GlobalField::Truecolor => vec![
             opt(
                 "",
@@ -4164,32 +4072,7 @@ fn global_kind(field: GlobalField) -> FieldKind {
         GlobalField::StickyScroll => FieldKind::Bool,
         GlobalField::LudicrousEnabled => FieldKind::Bool,
         GlobalField::LudicrousDisabled => FieldKind::CsvList,
-        GlobalField::LudicrousRouting => FieldKind::Enum,
-        GlobalField::LudicrousBudgetCents => FieldKind::Number {
-            min: 0.0,
-            max: 100000.0,
-            step: 25.0,
-            float: false,
-        },
-        GlobalField::LudicrousMaxTimelines => FieldKind::Number {
-            min: 2.0,
-            max: 4.0,
-            step: 1.0,
-            float: false,
-        },
-        GlobalField::LudicrousMemoryDecayDays => FieldKind::Number {
-            min: 1.0,
-            max: 3650.0,
-            step: 30.0,
-            float: false,
-        },
         GlobalField::LudicrousGhost => FieldKind::Bool,
         GlobalField::LudicrousSovereigntyLog => FieldKind::Bool,
-        GlobalField::LudicrousHealAttempts => FieldKind::Number {
-            min: 1.0,
-            max: 5.0,
-            step: 1.0,
-            float: false,
-        },
     }
 }

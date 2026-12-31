@@ -23,7 +23,9 @@
 //!
 //! * Every git invocation uses [`std::process::Command`] with an argument
 //!   array — never a shell — so paths, branch names, and messages can never
-//!   be reinterpreted as shell syntax.
+//!   be reinterpreted as shell syntax. Invocations are time-bounded
+//!   (10s, killed on expiry, `GIT_TERMINAL_PROMPT=0`, stdin closed) so a
+//!   hung git or credential prompt can never freeze the UI (UE-327).
 //! * Every caller-supplied path is checked with [`validate_rel_path`]
 //!   before it reaches git: absolute paths, `..` components, empty paths,
 //!   and leading `-` (option injection) are rejected, and paths are always
@@ -45,8 +47,10 @@
 //! — a hook rejection, a merge conflict, a missing upstream — rather than a
 //! generic failure.
 
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
 // View model
@@ -614,21 +618,52 @@ struct GitOutput {
     stderr: String,
 }
 
+/// Hard ceiling on any single git invocation (UE-327).
+///
+/// Git runs on (or near) the UI thread today, and a hung git — a credential
+/// prompt on a remote operation, a stuck hook, a wedged filesystem — would
+/// freeze the editor forever with a bare `Command::output()`. Ten seconds
+/// is far beyond any local status/stage/commit/branch operation this
+/// module performs, so hitting it means something is genuinely stuck.
+const GIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often the wait loop checks whether git has exited.
+const GIT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
 /// Run `git -C <root> <args...>` with an argument array (never a shell).
+///
+/// Bounded by [`GIT_TIMEOUT`]: on expiry the git process is killed and an
+/// error naming the subcommand is returned instead of hanging. stdin is
+/// closed and `GIT_TERMINAL_PROMPT=0` is set, so git can never block
+/// waiting for a credential prompt on the terminal the UI owns.
 ///
 /// On failure the error message names the subcommand and includes git's
 /// stderr trimmed (falling back to stdout, then to the exit status), so
 /// the user sees git's own explanation.
 fn run_git(root: &Path, args: &[&str]) -> Result<GitOutput, String> {
-    let output = Command::new("git")
+    run_git_with_timeout(root, args, GIT_TIMEOUT)
+}
+
+/// [`run_git`] with an explicit deadline (split out for tests).
+fn run_git_with_timeout(
+    root: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<GitOutput, String> {
+    let subcommand = args.first().copied().unwrap_or("");
+    let child = Command::new("git")
         .arg("-C")
         .arg(root)
         .args(args)
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("failed to run git: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if output.status.success() {
+    let (status, stdout, stderr) =
+        collect_with_timeout(child, timeout).map_err(|e| format!("git {subcommand} {e}"))?;
+    if status.success() {
         Ok(GitOutput { stdout, stderr })
     } else {
         let detail = if !stderr.trim().is_empty() {
@@ -636,11 +671,76 @@ fn run_git(root: &Path, args: &[&str]) -> Result<GitOutput, String> {
         } else if !stdout.trim().is_empty() {
             stdout.trim().to_string()
         } else {
-            format!("git exited with {}", output.status)
+            format!("git exited with {status}")
         };
-        let subcommand = args.first().copied().unwrap_or("");
         Err(format!("git {subcommand} failed: {detail}"))
     }
+}
+
+/// Wait for `child` to exit, draining stdout/stderr concurrently, and kill
+/// it if it is still running at `timeout`.
+///
+/// The pipes are drained on reader threads from the start: polling
+/// `try_wait` without reading would deadlock (then falsely time out) on
+/// any output larger than the OS pipe buffer, which `status`/`log`/
+/// `blame` on a big repository easily exceed. Killing targets the git
+/// process itself; grandchildren (hooks, credential helpers) are not
+/// reaped, which is why `GIT_TERMINAL_PROMPT=0` + closed stdin matter —
+/// they remove the usual reason a child would outlive its parent.
+///
+/// Errors are suffixes for the caller to prefix (`git status …`):
+/// `timed out after 10s and was killed`, or a wait failure.
+fn collect_with_timeout(
+    mut child: Child,
+    timeout: Duration,
+) -> Result<(ExitStatus, String, String), String> {
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let stdout_thread = drain(child.stdout.take());
+    let stderr_thread = drain(child.stderr.take());
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    // Best effort: the process may exit between the check
+                    // and the kill; either way `wait` reaps it and closes
+                    // the pipes so the reader threads finish.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    return Err(format!("timed out after {timeout:?} and was killed"));
+                }
+                std::thread::sleep(GIT_POLL_INTERVAL.min(deadline - now));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(format!("could not be waited on: {e}"));
+            }
+        }
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok((
+        status,
+        String::from_utf8_lossy(&stdout).into_owned(),
+        String::from_utf8_lossy(&stderr).into_owned(),
+    ))
 }
 
 /// Run git and return its stdout.
@@ -1346,5 +1446,70 @@ mod tests {
         // "X" is too short; "garbage line here" parses as code 'g','a' with
         // a path, which is harmless — the real entry must be present.
         assert!(s.entries.iter().any(|e| e.path == "ok.rs"));
+    }
+
+    // UE-327: git must never hang the UI. These spawn the real git binary
+    // but need no repository; if git is absent the spawn fails and the
+    // test is a no-op rather than a false failure.
+
+    #[test]
+    fn collect_with_timeout_captures_output_of_fast_process() {
+        let child = match Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return, // no git on this machine; nothing to prove
+        };
+        let (status, stdout, _stderr) =
+            collect_with_timeout(child, Duration::from_secs(10)).unwrap();
+        assert!(status.success());
+        assert!(stdout.contains("git version"), "stdout was {stdout:?}");
+    }
+
+    #[test]
+    fn collect_with_timeout_kills_hung_process() {
+        // `git hash-object --stdin` reads stdin until EOF; holding the
+        // piped stdin open without writing hangs it indefinitely, which
+        // is exactly the shape of a credential-prompt hang.
+        let mut child = match Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return,
+        };
+        let held_stdin = child.stdin.take();
+        let started = Instant::now();
+        let err = collect_with_timeout(child, Duration::from_millis(100)).unwrap_err();
+        drop(held_stdin);
+        assert!(err.contains("timed out"), "error was {err:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "kill took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn run_git_timeout_error_names_subcommand() {
+        // A zero deadline against a real repository operation: either git
+        // somehow finished before the first poll (then Ok) or the error
+        // must name the subcommand and the timeout — never a bare hang.
+        match run_git_with_timeout(Path::new("."), &["status"], Duration::ZERO) {
+            Ok(_) => {}
+            Err(e) if e.contains("failed to run git") => {} // no git binary
+            Err(e) => {
+                assert!(e.contains("git status"), "error was {e:?}");
+                assert!(e.contains("timed out"), "error was {e:?}");
+            }
+        }
+        assert_eq!(GIT_TIMEOUT, Duration::from_secs(10));
     }
 }

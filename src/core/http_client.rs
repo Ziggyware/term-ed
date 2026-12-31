@@ -15,6 +15,15 @@
 //!   headers, and pretty-printed JSON for display in either surface.
 //! - [`curl_command`] — the shell-quoted curl equivalent of a request,
 //!   for sharing or running in a terminal.
+//! - [`apply_environment`] / [`parse_and_resolve`] (UE-337) — apply a
+//!   `core::http_env` environment ([`EnvResolver`]) to a parsed
+//!   request: `{{variables}}` left over after `@variable` substitution
+//!   are resolved from the environment, with unresolved names
+//!   reported instead of silently blanked.
+//! - [`ResponseDiff`] / [`diff_summary`] (UE-337) — flat, display-ready
+//!   diff of two responses (status line, header-change lines,
+//!   prefixed body-diff lines, signed latency delta), built on
+//!   `core::http_env::diff_responses`.
 //!
 //! Not supported (documented, never silently mangled): request-body file
 //! references (`< ./payload.json`) are left as literal body text because
@@ -24,6 +33,8 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::time::{Duration, Instant};
+
+use super::http_env::{EnvResolver, Response as EnvResponse};
 
 /// Methods [`execute`] will send.
 pub const SUPPORTED_METHODS: [&str; 7] =
@@ -468,6 +479,160 @@ pub fn parse_http_file(text: &str) -> Vec<HttpRequest> {
 }
 
 // ---------------------------------------------------------------------------
+// Environment application (UE-337)
+// ---------------------------------------------------------------------------
+
+/// Apply an environment to a parsed request: substitute
+/// `{{variables}}` in the URL, header values, and body from
+/// `resolver` (which expands nested references and applies its own
+/// layer/override precedence). Name, method, and header names are
+/// carried over untouched; the input request is not modified.
+///
+/// Returns the resolved request plus the names that could not be
+/// resolved — undefined variables and variables caught in a reference
+/// cycle alike — deduplicated in first-appearance order (URL, then
+/// headers in order, then body). Unresolved references stay literal
+/// (`{{name}}`) in the returned request so the failure is visible
+/// exactly where it occurred; an empty `missing` list means the
+/// request is fully resolved.
+///
+/// Layering with [`parse_http_file`]: `@variable` definitions are
+/// substituted during parsing, so they win over the environment for
+/// the placeholders they cover; the environment fills in whatever
+/// placeholders remain.
+pub fn apply_environment(req: &HttpRequest, resolver: &EnvResolver) -> (HttpRequest, Vec<String>) {
+    let mut missing: Vec<String> = Vec::new();
+    // Resolve one field, folding its unresolved names into `missing`.
+    let resolve = |text: &str, missing: &mut Vec<String>| -> String {
+        let resolved = resolver.resolve_template(text);
+        for name in resolved.missing.iter().chain(resolved.cycles.iter()) {
+            if !missing.contains(name) {
+                missing.push(name.clone());
+            }
+        }
+        resolved.text
+    };
+    let url = resolve(&req.url, &mut missing);
+    let headers = req
+        .headers
+        .iter()
+        .map(|(name, value)| (name.clone(), resolve(value, &mut missing)))
+        .collect();
+    let body = resolve(&req.body, &mut missing);
+    (
+        HttpRequest {
+            name: req.name.clone(),
+            method: req.method.clone(),
+            url,
+            headers,
+            body,
+        },
+        missing,
+    )
+}
+
+/// Parse a `.http` / `.rest` file and, when `resolver` is given,
+/// apply that environment to every request (see
+/// [`apply_environment`] for the `@variable`-vs-environment
+/// layering). With `None` this is exactly [`parse_http_file`].
+///
+/// Convenience for surfaces that just need sendable requests: the
+/// per-request missing-variable reports are discarded, so unresolved
+/// placeholders remain literal in the output. Callers that need to
+/// warn about them should use [`parse_http_file`] +
+/// [`apply_environment`] directly.
+pub fn parse_and_resolve(text: &str, resolver: Option<&EnvResolver>) -> Vec<HttpRequest> {
+    let requests = parse_http_file(text);
+    match resolver {
+        Some(resolver) => requests
+            .iter()
+            .map(|req| apply_environment(req, resolver).0)
+            .collect(),
+        None => requests,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Response diff surface data (UE-337)
+// ---------------------------------------------------------------------------
+
+/// Flat, display-ready difference between two responses (`a` → `b`):
+/// pre-formatted lines a TUI/desktop panel can render verbatim,
+/// without walking the structured `core::http_env::ResponseDiff`
+/// (which remains the programmatic form, returned by
+/// `core::http_env::diff_responses`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResponseDiff {
+    /// `"200 OK → 500 Internal Server Error"` — both sides always
+    /// shown, reason phrase included when known.
+    pub status_line: String,
+    /// One line per header difference, in removed / added / changed
+    /// order: `- Name: value`, `+ Name: value`,
+    /// `~ Name: old → new`. Empty when headers match.
+    pub header_changes: Vec<String>,
+    /// Unified-style body lines prefixed `- ` (removed), `+ `
+    /// (added), or `  ` (unchanged context). Empty when the bodies
+    /// are identical — no context dump for an unchanged body.
+    pub body_diff_lines: Vec<String>,
+    /// `b`'s latency minus `a`'s, in milliseconds (negative when `b`
+    /// was faster), saturated to the `i64` range.
+    pub latency_delta_ms: i64,
+}
+
+impl ResponseDiff {
+    /// Plain-text rendering for either surface: status and latency
+    /// lines, then header changes and body-diff lines, with explicit
+    /// `unchanged` notes for empty sections.
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "status: {}\nlatency: {:+} ms\n",
+            self.status_line, self.latency_delta_ms
+        );
+        if self.header_changes.is_empty() {
+            out.push_str("headers: unchanged\n");
+        } else {
+            for line in &self.header_changes {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if self.body_diff_lines.is_empty() {
+            out.push_str("body: unchanged\n");
+        } else {
+            for line in &self.body_diff_lines {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+/// Diff two executed responses into flat surface data. Built on
+/// `core::http_env::diff_responses` (via its `diff_summary`), so
+/// header comparison is case-insensitive by name and the body diff
+/// is the same capped LCS line diff history diffing uses. History
+/// entries (`core::http_env::Response`) diff through
+/// `core::http_env::diff_summary` directly, same output type.
+pub fn diff_summary(a: &HttpResponse, b: &HttpResponse) -> ResponseDiff {
+    super::http_env::diff_summary(&env_response(a), &env_response(b))
+}
+
+/// Field-compatible view of an [`HttpResponse`] as the history/diff
+/// layer's response type (request context left empty — the diff
+/// does not use it).
+fn env_response(resp: &HttpResponse) -> EnvResponse {
+    EnvResponse {
+        status: resp.status,
+        status_text: resp.status_text.clone(),
+        headers: resp.headers.clone(),
+        body: resp.body.clone(),
+        elapsed_ms: u64::try_from(resp.elapsed_ms).unwrap_or(u64::MAX),
+        ..EnvResponse::default()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Execution (ureq, matching the rest of term-ed)
 // ---------------------------------------------------------------------------
 
@@ -842,5 +1007,154 @@ body line one
         let rendered = resp.render();
         assert!(rendered.contains("display truncated"));
         assert!(rendered.len() < MAX_RENDER_BODY_BYTES + 1000);
+    }
+
+    #[test]
+    fn apply_environment_substitutes_and_reports_missing() {
+        use crate::core::http_env::Env;
+        let mut env = Env::new("dev");
+        env.set("host", "localhost:3000");
+        env.set("base", "http://{{host}}/api"); // nested reference
+        env.set("token", "dev-token");
+        env.set("loop_a", "{{loop_b}}");
+        env.set("loop_b", "{{loop_a}}");
+        let resolver = EnvResolver::from_layers(vec![env]);
+
+        let req = HttpRequest {
+            name: "create".into(),
+            method: "POST".into(),
+            url: "{{base}}/users/{{missing_id}}".into(),
+            headers: vec![
+                ("Authorization".into(), "Bearer {{token}}".into()),
+                ("X-Trace".into(), "{{missing_id}}-{{loop_a}}".into()),
+            ],
+            body: "{\"host\":\"{{host}}\",\"ref\":\"{{also_missing}}\"}".into(),
+        };
+        let (resolved, missing) = apply_environment(&req, &resolver);
+        assert_eq!(resolved.name, "create");
+        assert_eq!(resolved.method, "POST");
+        assert_eq!(
+            resolved.url,
+            "http://localhost:3000/api/users/{{missing_id}}"
+        );
+        assert_eq!(resolved.header("Authorization"), Some("Bearer dev-token"));
+        // Unresolved references stay literal, exactly where they were.
+        assert_eq!(
+            resolved.header("X-Trace"),
+            Some("{{missing_id}}-{{loop_a}}")
+        );
+        assert_eq!(
+            resolved.body,
+            "{\"host\":\"localhost:3000\",\"ref\":\"{{also_missing}}\"}"
+        );
+        // Deduplicated, first-appearance order; cycles reported too.
+        assert_eq!(
+            missing,
+            vec![
+                "missing_id".to_string(),
+                "loop_a".to_string(),
+                "also_missing".to_string()
+            ]
+        );
+        // Input untouched.
+        assert_eq!(req.url, "{{base}}/users/{{missing_id}}");
+
+        // Fully resolved request reports nothing missing.
+        let clean = HttpRequest {
+            method: "GET".into(),
+            url: "{{base}}/health".into(),
+            ..HttpRequest::default()
+        };
+        let (resolved, missing) = apply_environment(&clean, &resolver);
+        assert_eq!(resolved.url, "http://localhost:3000/api/health");
+        assert!(missing.is_empty());
+    }
+
+    #[test]
+    fn parse_and_resolve_layers_file_vars_over_environment() {
+        use crate::core::http_env::Env;
+        let mut env = Env::new("prod");
+        env.set("host", "env.example.com");
+        env.set("token", "env-token");
+        let resolver = EnvResolver::from_layers(vec![env]);
+        let text = "\
+@host = file.example.com
+### list
+GET https://{{host}}/users
+Authorization: Bearer {{token}}
+";
+        // @variable wins where defined; environment fills the rest.
+        let requests = parse_and_resolve(text, Some(&resolver));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url, "https://file.example.com/users");
+        assert_eq!(
+            requests[0].header("Authorization"),
+            Some("Bearer env-token")
+        );
+        // No resolver: exactly parse_http_file, placeholders literal.
+        let requests = parse_and_resolve(text, None);
+        assert_eq!(requests[0].url, "https://file.example.com/users");
+        assert_eq!(
+            requests[0].header("Authorization"),
+            Some("Bearer {{token}}")
+        );
+    }
+
+    #[test]
+    fn diff_summary_flattens_status_headers_body_latency() {
+        let a = HttpResponse {
+            status: 200,
+            status_text: "OK".into(),
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("X-Request-Id".into(), "abc".into()),
+            ],
+            body: "line1\noriginal\nline3".into(),
+            elapsed_ms: 900,
+            truncated: false,
+        };
+        let b = HttpResponse {
+            status: 500,
+            status_text: "Internal Server Error".into(),
+            headers: vec![
+                ("Content-Type".into(), "text/html".into()),
+                ("Retry-After".into(), "30".into()),
+            ],
+            body: "line1\nchanged\nline3".into(),
+            elapsed_ms: 250,
+            truncated: false,
+        };
+        let diff = diff_summary(&a, &b);
+        assert_eq!(diff.status_line, "200 OK → 500 Internal Server Error");
+        assert_eq!(
+            diff.header_changes,
+            vec![
+                "- X-Request-Id: abc".to_string(),
+                "+ Retry-After: 30".to_string(),
+                "~ Content-Type: application/json → text/html".to_string(),
+            ]
+        );
+        assert_eq!(
+            diff.body_diff_lines,
+            vec![
+                "  line1".to_string(),
+                "- original".to_string(),
+                "+ changed".to_string(),
+                "  line3".to_string(),
+            ]
+        );
+        assert_eq!(diff.latency_delta_ms, -650);
+        let rendered = diff.render();
+        assert!(rendered.contains("status: 200 OK → 500"), "{rendered}");
+        assert!(rendered.contains("latency: -650 ms"), "{rendered}");
+        assert!(rendered.contains("+ changed"), "{rendered}");
+
+        // Identical responses: no header/body lines, zero delta.
+        let same = diff_summary(&a, &a.clone());
+        assert_eq!(same.status_line, "200 OK → 200 OK");
+        assert!(same.header_changes.is_empty());
+        assert!(same.body_diff_lines.is_empty());
+        assert_eq!(same.latency_delta_ms, 0);
+        assert!(same.render().contains("body: unchanged"));
     }
 }

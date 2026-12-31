@@ -1462,7 +1462,27 @@ impl App {
             }
             Pending::Rename => match result {
                 Ok(value) => {
-                    let edits = crate::lsp::parse_workspace_edit(&value);
+                    // UE-339: flat WorkspaceEdit parse — documentChanges
+                    // supported, file ops counted and reported, never
+                    // silently dropped.
+                    let parsed = crate::lsp::parse_workspace_edit_flat(&value);
+                    if parsed.skipped_file_ops > 0 {
+                        self.toast(
+                            format!(
+                                "Rename: {} file operation(s) skipped ({})",
+                                parsed.skipped_file_ops,
+                                parsed.skipped_file_op_kinds.join(", ")
+                            ),
+                            ToastKind::Error,
+                        );
+                    }
+                    if parsed.truncated {
+                        self.toast(
+                            "Rename edit list truncated — rename may be incomplete",
+                            ToastKind::Error,
+                        );
+                    }
+                    let edits = crate::lsp::group_lsp_text_edits(&parsed.edits);
                     self.lsp_preview_workspace_edit(edits, "Rename");
                 }
                 Err(e) => self.toast(format!("Rename failed: {e}"), ToastKind::Error),
@@ -2086,9 +2106,7 @@ fn prefix_score(label: &str, prefix: &str) -> Option<i64> {
         .chars()
         .enumerate()
         .filter(|(i, c)| {
-            *i == 0
-                || c.is_ascii_uppercase()
-                || label.chars().nth(i - 1).is_some_and(|p| p == '_')
+            *i == 0 || c.is_ascii_uppercase() || label.chars().nth(i - 1).is_some_and(|p| p == '_')
         })
         .map(|(_, c)| c.to_ascii_lowercase())
         .collect();
@@ -2107,17 +2125,12 @@ fn prefix_score(label: &str, prefix: &str) -> Option<i64> {
 
 /// Identifiers in `text` with use counts and nearest line distance to
 /// the caret. Bounded scan so completion stays instant on huge files.
-fn harvest_identifiers(
-    text: &str,
-    caret_line: usize,
-) -> HashMap<String, (usize, usize)> {
+fn harvest_identifiers(text: &str, caret_line: usize) -> HashMap<String, (usize, usize)> {
     let mut out: HashMap<String, (usize, usize)> = HashMap::new();
     for (line_no, line) in text.lines().enumerate().take(20_000) {
         let mut current = String::new();
         let flush = |current: &mut String, out: &mut HashMap<String, (usize, usize)>| {
-            if current.len() >= 2
-                && !current.chars().next().is_some_and(|c| c.is_ascii_digit())
-            {
+            if current.len() >= 2 && !current.chars().next().is_some_and(|c| c.is_ascii_digit()) {
                 let entry = out
                     .entry(std::mem::take(current))
                     .or_insert((0, usize::MAX));
@@ -2149,16 +2162,24 @@ fn harvest_members(text: &str) -> HashMap<String, usize> {
     let chars: Vec<char> = text.chars().take(2_000_000).collect();
     let mut i = 0;
     while i < chars.len() {
-        let member_start = if chars[i] == '.' && chars.get(i + 1).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+        let member_start = if chars[i] == '.'
+            && chars
+                .get(i + 1)
+                .is_some_and(|c| c.is_alphabetic() || *c == '_')
+        {
             Some(i + 1)
         } else if chars[i] == ':'
             && chars.get(i + 1) == Some(&':')
-            && chars.get(i + 2).is_some_and(|c| c.is_alphabetic() || *c == '_')
+            && chars
+                .get(i + 2)
+                .is_some_and(|c| c.is_alphabetic() || *c == '_')
         {
             Some(i + 2)
         } else if chars[i] == '-'
             && chars.get(i + 1) == Some(&'>')
-            && chars.get(i + 2).is_some_and(|c| c.is_alphabetic() || *c == '_')
+            && chars
+                .get(i + 2)
+                .is_some_and(|c| c.is_alphabetic() || *c == '_')
         {
             Some(i + 2)
         } else {
@@ -2194,7 +2215,10 @@ fn symbol_kind_number(kind: crate::code_intel::SymbolKind) -> u64 {
 /// Keywords and snippets per language: (keywords, [(label, detail, insert)]).
 fn language_vocabulary(
     language: &str,
-) -> (&'static [&'static str], &'static [(&'static str, &'static str, &'static str)]) {
+) -> (
+    &'static [&'static str],
+    &'static [(&'static str, &'static str, &'static str)],
+) {
     match language {
         "rust" => (
             &[
@@ -2207,9 +2231,17 @@ fn language_vocabulary(
                 ("fn", "function", "fn ${1:name}(${2}) {\n    $0\n}"),
                 ("pfn", "pub fn", "pub fn ${1:name}(${2}) {\n    $0\n}"),
                 ("impl", "impl block", "impl ${1:Type} {\n    $0\n}"),
-                ("match", "match expression", "match ${1:value} {\n    ${2:pattern} => $0,\n    _ => {}\n}"),
+                (
+                    "match",
+                    "match expression",
+                    "match ${1:value} {\n    ${2:pattern} => $0,\n    _ => {}\n}",
+                ),
                 ("for", "for loop", "for ${1:item} in ${2:iter} {\n    $0\n}"),
-                ("iflet", "if let", "if let Some(${1:value}) = ${2:option} {\n    $0\n}"),
+                (
+                    "iflet",
+                    "if let",
+                    "if let Some(${1:value}) = ${2:option} {\n    $0\n}",
+                ),
                 ("test", "unit test", "#[test]\nfn ${1:name}() {\n    $0\n}"),
                 ("derive", "derive attribute", "#[derive(${1:Debug, Clone})]"),
                 ("println", "println!", "println!(\"$0\");"),
@@ -2218,105 +2250,294 @@ fn language_vocabulary(
         ),
         "python" => (
             &[
-                "def", "class", "return", "if", "elif", "else", "for", "while", "import",
-                "from", "as", "with", "try", "except", "finally", "raise", "lambda", "yield",
-                "async", "await", "pass", "break", "continue", "and", "or", "not", "in", "is",
-                "None", "True", "False", "global", "nonlocal", "assert", "del",
+                "def", "class", "return", "if", "elif", "else", "for", "while", "import", "from",
+                "as", "with", "try", "except", "finally", "raise", "lambda", "yield", "async",
+                "await", "pass", "break", "continue", "and", "or", "not", "in", "is", "None",
+                "True", "False", "global", "nonlocal", "assert", "del",
             ],
             &[
                 ("def", "function", "def ${1:name}(${2}):\n    $0"),
-                ("class", "class", "class ${1:Name}:\n    def __init__(self${2}):\n        $0"),
+                (
+                    "class",
+                    "class",
+                    "class ${1:Name}:\n    def __init__(self${2}):\n        $0",
+                ),
                 ("for", "for loop", "for ${1:item} in ${2:iterable}:\n    $0"),
                 ("with", "with block", "with ${1:expr} as ${2:name}:\n    $0"),
-                ("try", "try/except", "try:\n    $1\nexcept ${2:Exception} as ${3:e}:\n    $0"),
+                (
+                    "try",
+                    "try/except",
+                    "try:\n    $1\nexcept ${2:Exception} as ${3:e}:\n    $0",
+                ),
                 ("main", "main guard", "if __name__ == \"__main__\":\n    $0"),
                 ("print", "print", "print($0)"),
             ],
         ),
         "javascript" | "typescript" => (
             &[
-                "const", "let", "var", "function", "return", "if", "else", "for", "while",
-                "class", "extends", "new", "import", "export", "from", "default", "async",
-                "await", "try", "catch", "finally", "throw", "typeof", "instanceof", "in",
-                "of", "switch", "case", "break", "continue", "this", "null", "undefined",
-                "true", "false", "interface", "type", "enum", "implements", "readonly",
+                "const",
+                "let",
+                "var",
+                "function",
+                "return",
+                "if",
+                "else",
+                "for",
+                "while",
+                "class",
+                "extends",
+                "new",
+                "import",
+                "export",
+                "from",
+                "default",
+                "async",
+                "await",
+                "try",
+                "catch",
+                "finally",
+                "throw",
+                "typeof",
+                "instanceof",
+                "in",
+                "of",
+                "switch",
+                "case",
+                "break",
+                "continue",
+                "this",
+                "null",
+                "undefined",
+                "true",
+                "false",
+                "interface",
+                "type",
+                "enum",
+                "implements",
+                "readonly",
             ],
             &[
                 ("fn", "function", "function ${1:name}(${2}) {\n  $0\n}"),
-                ("afn", "arrow function", "const ${1:name} = (${2}) => {\n  $0\n};"),
-                ("forof", "for..of", "for (const ${1:item} of ${2:items}) {\n  $0\n}"),
-                ("try", "try/catch", "try {\n  $1\n} catch (${2:error}) {\n  $0\n}"),
+                (
+                    "afn",
+                    "arrow function",
+                    "const ${1:name} = (${2}) => {\n  $0\n};",
+                ),
+                (
+                    "forof",
+                    "for..of",
+                    "for (const ${1:item} of ${2:items}) {\n  $0\n}",
+                ),
+                (
+                    "try",
+                    "try/catch",
+                    "try {\n  $1\n} catch (${2:error}) {\n  $0\n}",
+                ),
                 ("clg", "console.log", "console.log($0);"),
-                ("class", "class", "class ${1:Name} {\n  constructor(${2}) {\n    $0\n  }\n}"),
+                (
+                    "class",
+                    "class",
+                    "class ${1:Name} {\n  constructor(${2}) {\n    $0\n  }\n}",
+                ),
             ],
         ),
         "csharp" => (
             &[
-                "public", "private", "protected", "internal", "static", "void", "class",
-                "interface", "struct", "enum", "namespace", "using", "return", "if", "else",
-                "for", "foreach", "while", "new", "var", "async", "await", "Task", "string",
-                "int", "bool", "null", "true", "false", "this", "base", "override", "virtual",
-                "abstract", "sealed", "readonly", "const", "switch", "case", "break",
+                "public",
+                "private",
+                "protected",
+                "internal",
+                "static",
+                "void",
+                "class",
+                "interface",
+                "struct",
+                "enum",
+                "namespace",
+                "using",
+                "return",
+                "if",
+                "else",
+                "for",
+                "foreach",
+                "while",
+                "new",
+                "var",
+                "async",
+                "await",
+                "Task",
+                "string",
+                "int",
+                "bool",
+                "null",
+                "true",
+                "false",
+                "this",
+                "base",
+                "override",
+                "virtual",
+                "abstract",
+                "sealed",
+                "readonly",
+                "const",
+                "switch",
+                "case",
+                "break",
             ],
             &[
                 ("cw", "Console.WriteLine", "Console.WriteLine($0);"),
-                ("prop", "auto property", "public ${1:string} ${2:Name} { get; set; }"),
-                ("foreach", "foreach loop", "foreach (var ${1:item} in ${2:items})\n{\n    $0\n}"),
+                (
+                    "prop",
+                    "auto property",
+                    "public ${1:string} ${2:Name} { get; set; }",
+                ),
+                (
+                    "foreach",
+                    "foreach loop",
+                    "foreach (var ${1:item} in ${2:items})\n{\n    $0\n}",
+                ),
                 ("class", "class", "public class ${1:Name}\n{\n    $0\n}"),
-                ("try", "try/catch", "try\n{\n    $1\n}\ncatch (${2:Exception} ${3:ex})\n{\n    $0\n}"),
+                (
+                    "try",
+                    "try/catch",
+                    "try\n{\n    $1\n}\ncatch (${2:Exception} ${3:ex})\n{\n    $0\n}",
+                ),
             ],
         ),
         "go" => (
             &[
-                "func", "var", "const", "type", "struct", "interface", "map", "chan", "go",
-                "defer", "return", "if", "else", "for", "range", "switch", "case", "select",
-                "package", "import", "break", "continue", "fallthrough", "nil", "true",
+                "func",
+                "var",
+                "const",
+                "type",
+                "struct",
+                "interface",
+                "map",
+                "chan",
+                "go",
+                "defer",
+                "return",
+                "if",
+                "else",
+                "for",
+                "range",
+                "switch",
+                "case",
+                "select",
+                "package",
+                "import",
+                "break",
+                "continue",
+                "fallthrough",
+                "nil",
+                "true",
                 "false",
             ],
             &[
-                ("func", "function", "func ${1:name}(${2}) ${3:error} {\n\t$0\n}"),
-                ("forr", "for range", "for ${1:i}, ${2:v} := range ${3:items} {\n\t$0\n}"),
+                (
+                    "func",
+                    "function",
+                    "func ${1:name}(${2}) ${3:error} {\n\t$0\n}",
+                ),
+                (
+                    "forr",
+                    "for range",
+                    "for ${1:i}, ${2:v} := range ${3:items} {\n\t$0\n}",
+                ),
                 ("iferr", "if err != nil", "if err != nil {\n\treturn $0\n}"),
                 ("fmt", "fmt.Println", "fmt.Println($0)"),
             ],
         ),
         "c" | "cpp" => (
             &[
-                "int", "void", "char", "float", "double", "bool", "struct", "class", "enum",
-                "return", "if", "else", "for", "while", "do", "switch", "case", "break",
-                "continue", "static", "const", "unsigned", "sizeof", "typedef", "namespace",
-                "template", "typename", "public", "private", "virtual", "override", "nullptr",
-                "true", "false", "new", "delete", "auto", "include",
+                "int",
+                "void",
+                "char",
+                "float",
+                "double",
+                "bool",
+                "struct",
+                "class",
+                "enum",
+                "return",
+                "if",
+                "else",
+                "for",
+                "while",
+                "do",
+                "switch",
+                "case",
+                "break",
+                "continue",
+                "static",
+                "const",
+                "unsigned",
+                "sizeof",
+                "typedef",
+                "namespace",
+                "template",
+                "typename",
+                "public",
+                "private",
+                "virtual",
+                "override",
+                "nullptr",
+                "true",
+                "false",
+                "new",
+                "delete",
+                "auto",
+                "include",
             ],
             &[
-                ("main", "main function", "int main() {\n    $0\n    return 0;\n}"),
-                ("for", "for loop", "for (int ${1:i} = 0; $1 < ${2:n}; ++$1) {\n    $0\n}"),
+                (
+                    "main",
+                    "main function",
+                    "int main() {\n    $0\n    return 0;\n}",
+                ),
+                (
+                    "for",
+                    "for loop",
+                    "for (int ${1:i} = 0; $1 < ${2:n}; ++$1) {\n    $0\n}",
+                ),
                 ("printf", "printf", "printf(\"$0\\n\");"),
                 ("struct", "struct", "struct ${1:Name} {\n    $0\n};"),
             ],
         ),
         "shell" => (
             &[
-                "if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case",
-                "esac", "function", "return", "local", "export", "echo", "read", "shift",
-                "exit", "set", "source",
+                "if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case", "esac",
+                "function", "return", "local", "export", "echo", "read", "shift", "exit", "set",
+                "source",
             ],
             &[
                 ("if", "if block", "if [[ ${1:condition} ]]; then\n  $0\nfi"),
-                ("for", "for loop", "for ${1:item} in ${2:items}; do\n  $0\ndone"),
+                (
+                    "for",
+                    "for loop",
+                    "for ${1:item} in ${2:items}; do\n  $0\ndone",
+                ),
                 ("fn", "function", "${1:name}() {\n  $0\n}"),
             ],
         ),
         "sql" => (
             &[
-                "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "ON", "GROUP", "BY",
-                "ORDER", "HAVING", "LIMIT", "INSERT", "INTO", "VALUES", "UPDATE", "SET",
-                "DELETE", "CREATE", "TABLE", "INDEX", "DROP", "ALTER", "AS", "AND", "OR",
-                "NOT", "NULL", "COUNT", "DISTINCT",
+                "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "ON", "GROUP", "BY", "ORDER",
+                "HAVING", "LIMIT", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE",
+                "TABLE", "INDEX", "DROP", "ALTER", "AS", "AND", "OR", "NOT", "NULL", "COUNT",
+                "DISTINCT",
             ],
             &[
-                ("sel", "select query", "SELECT ${1:*}\nFROM ${2:table}\nWHERE $0;"),
-                ("ins", "insert", "INSERT INTO ${1:table} (${2:columns})\nVALUES ($0);"),
+                (
+                    "sel",
+                    "select query",
+                    "SELECT ${1:*}\nFROM ${2:table}\nWHERE $0;",
+                ),
+                (
+                    "ins",
+                    "insert",
+                    "INSERT INTO ${1:table} (${2:columns})\nVALUES ($0);",
+                ),
             ],
         ),
         "markdown" => (
@@ -2325,7 +2546,11 @@ fn language_vocabulary(
                 ("link", "link", "[${1:text}](${2:url})"),
                 ("img", "image", "![${1:alt}](${2:path})"),
                 ("code", "code block", "```${1:language}\n$0\n```"),
-                ("table", "table", "| ${1:Column} | ${2:Column} |\n| --- | --- |\n| $0 |  |"),
+                (
+                    "table",
+                    "table",
+                    "| ${1:Column} | ${2:Column} |\n| --- | --- |\n| $0 |  |",
+                ),
             ],
         ),
         _ => (&[], &[]),
@@ -2344,12 +2569,17 @@ impl App {
         let (prefix_start, prefix) = self.word_prefix();
         let line_text = editor.doc.line_str(caret_line);
         let before: String = line_text.chars().take(prefix_start).collect();
-        let member_context = before.ends_with('.')
-            || before.ends_with("::")
-            || before.ends_with("->");
+        let member_context =
+            before.ends_with('.') || before.ends_with("::") || before.ends_with("->");
         let path = editor.doc.path.clone();
         let language = completion_language(path.as_deref());
-        let text: String = editor.doc.rope.to_string().chars().take(1_000_000).collect();
+        let text: String = editor
+            .doc
+            .rope
+            .to_string()
+            .chars()
+            .take(1_000_000)
+            .collect();
         let mut candidates: Vec<BuiltinCandidate> = Vec::new();
         let push = |candidate: BuiltinCandidate, candidates: &mut Vec<BuiltinCandidate>| {
             if candidate.label != prefix {
@@ -2418,7 +2648,10 @@ impl App {
                 BuiltinCandidate {
                     label: name.clone(),
                     kind: 6,
-                    detail: format!("in this file · {uses} use{}", if uses == 1 { "" } else { "s" }),
+                    detail: format!(
+                        "in this file · {uses} use{}",
+                        if uses == 1 { "" } else { "s" }
+                    ),
                     insert_text: name,
                     snippet: false,
                     score: score + (uses.min(30) as i64) * 4 + proximity,
@@ -2432,8 +2665,7 @@ impl App {
             if index == self.active {
                 continue;
             }
-            let other_text: String =
-                other.doc.rope.to_string().chars().take(400_000).collect();
+            let other_text: String = other.doc.rope.to_string().chars().take(400_000).collect();
             let source = other
                 .doc
                 .path
@@ -2470,7 +2702,10 @@ impl App {
                 let Some(score) = prefix_score(&entry.name, &prefix) else {
                     continue;
                 };
-                let is_fn = matches!(entry.kind.as_str(), "fn" | "func" | "def" | "function" | "method");
+                let is_fn = matches!(
+                    entry.kind.as_str(),
+                    "fn" | "func" | "def" | "function" | "method"
+                );
                 push(
                     BuiltinCandidate {
                         label: entry.name.clone(),

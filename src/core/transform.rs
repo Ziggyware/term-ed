@@ -101,111 +101,466 @@ static CATALOG: &[TransformInfo] = &[
     info("rot13", "ROT13", "Encode / Decode", Replace),
     info("escape-html", "HTML escape", "Encode / Decode", Replace),
     info("unescape-html", "HTML unescape", "Encode / Decode", Replace),
-    info("escape-unicode", "Unicode escape (\\uXXXX)", "Encode / Decode", Replace),
-    info("unescape-unicode", "Unicode unescape", "Encode / Decode", Replace),
+    info(
+        "escape-unicode",
+        "Unicode escape (\\uXXXX)",
+        "Encode / Decode",
+        Replace,
+    ),
+    info(
+        "unescape-unicode",
+        "Unicode unescape",
+        "Encode / Decode",
+        Replace,
+    ),
     info("escape-regex", "Regex escape", "Encode / Decode", Replace),
     // -- Wrap / Unwrap ----------------------------------------------------
-    info("wrap-single-quotes", "Wrap in 'single quotes'", "Wrap / Unwrap", Replace),
-    info("unwrap-single-quotes", "Unwrap 'single quotes'", "Wrap / Unwrap", Replace),
-    info("wrap-double-quotes", "Wrap in \"double quotes\"", "Wrap / Unwrap", Replace),
-    info("unwrap-double-quotes", "Unwrap \"double quotes\"", "Wrap / Unwrap", Replace),
-    info("wrap-backticks", "Wrap in `backticks`", "Wrap / Unwrap", Replace),
-    info("unwrap-backticks", "Unwrap `backticks`", "Wrap / Unwrap", Replace),
-    info("wrap-parens", "Wrap in (parentheses)", "Wrap / Unwrap", Replace),
-    info("unwrap-parens", "Unwrap (parentheses)", "Wrap / Unwrap", Replace),
-    info("wrap-brackets", "Wrap in [brackets]", "Wrap / Unwrap", Replace),
-    info("unwrap-brackets", "Unwrap [brackets]", "Wrap / Unwrap", Replace),
+    info(
+        "wrap-single-quotes",
+        "Wrap in 'single quotes'",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-single-quotes",
+        "Unwrap 'single quotes'",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-double-quotes",
+        "Wrap in \"double quotes\"",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-double-quotes",
+        "Unwrap \"double quotes\"",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-backticks",
+        "Wrap in `backticks`",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-backticks",
+        "Unwrap `backticks`",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-parens",
+        "Wrap in (parentheses)",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-parens",
+        "Unwrap (parentheses)",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-brackets",
+        "Wrap in [brackets]",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-brackets",
+        "Unwrap [brackets]",
+        "Wrap / Unwrap",
+        Replace,
+    ),
     info("wrap-braces", "Wrap in {braces}", "Wrap / Unwrap", Replace),
     info("unwrap-braces", "Unwrap {braces}", "Wrap / Unwrap", Replace),
-    info("wrap-angle", "Wrap in <angle brackets>", "Wrap / Unwrap", Replace),
-    info("unwrap-angle", "Unwrap <angle brackets>", "Wrap / Unwrap", Replace),
+    info(
+        "wrap-angle",
+        "Wrap in <angle brackets>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-angle",
+        "Unwrap <angle brackets>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
     info("wrap-bold", "Wrap in **bold**", "Wrap / Unwrap", Replace),
     info("unwrap-bold", "Unwrap **bold**", "Wrap / Unwrap", Replace),
     info("wrap-italic", "Wrap in *italic*", "Wrap / Unwrap", Replace),
     info("unwrap-italic", "Unwrap *italic*", "Wrap / Unwrap", Replace),
-    info("wrap-strike", "Wrap in ~~strikethrough~~", "Wrap / Unwrap", Replace),
-    info("unwrap-strike", "Unwrap ~~strikethrough~~", "Wrap / Unwrap", Replace),
-    info("wrap-wikilink", "Wrap in [[wikilink]]", "Wrap / Unwrap", Replace),
-    info("unwrap-wikilink", "Unwrap [[wikilink]]", "Wrap / Unwrap", Replace),
-    info("wrap-mustache", "Wrap in {{mustache}}", "Wrap / Unwrap", Replace),
-    info("unwrap-mustache", "Unwrap {{mustache}}", "Wrap / Unwrap", Replace),
-    info("wrap-highlight", "Wrap in ==highlight==", "Wrap / Unwrap", Replace),
-    info("unwrap-highlight", "Unwrap ==highlight==", "Wrap / Unwrap", Replace),
-    info("wrap-superscript", "Wrap in <sup>superscript</sup>", "Wrap / Unwrap", Replace),
-    info("unwrap-superscript", "Unwrap <sup>superscript</sup>", "Wrap / Unwrap", Replace),
-    info("wrap-subscript", "Wrap in <sub>subscript</sub>", "Wrap / Unwrap", Replace),
-    info("unwrap-subscript", "Unwrap <sub>subscript</sub>", "Wrap / Unwrap", Replace),
-    info("wrap-underline", "Wrap in <u>underline</u>", "Wrap / Unwrap", Replace),
-    info("unwrap-underline", "Unwrap <u>underline</u>", "Wrap / Unwrap", Replace),
-    info("wrap-block-comment", "Wrap in /* block comment */", "Wrap / Unwrap", Replace),
-    info("unwrap-block-comment", "Unwrap /* block comment */", "Wrap / Unwrap", Replace),
-    info("wrap-html-comment", "Wrap in <!-- HTML comment -->", "Wrap / Unwrap", Replace),
-    info("unwrap-html-comment", "Unwrap <!-- HTML comment -->", "Wrap / Unwrap", Replace),
+    info(
+        "wrap-strike",
+        "Wrap in ~~strikethrough~~",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-strike",
+        "Unwrap ~~strikethrough~~",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-wikilink",
+        "Wrap in [[wikilink]]",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-wikilink",
+        "Unwrap [[wikilink]]",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-mustache",
+        "Wrap in {{mustache}}",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-mustache",
+        "Unwrap {{mustache}}",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-highlight",
+        "Wrap in ==highlight==",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-highlight",
+        "Unwrap ==highlight==",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-superscript",
+        "Wrap in <sup>superscript</sup>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-superscript",
+        "Unwrap <sup>superscript</sup>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-subscript",
+        "Wrap in <sub>subscript</sub>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-subscript",
+        "Unwrap <sub>subscript</sub>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-underline",
+        "Wrap in <u>underline</u>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-underline",
+        "Unwrap <u>underline</u>",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-block-comment",
+        "Wrap in /* block comment */",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-block-comment",
+        "Unwrap /* block comment */",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "wrap-html-comment",
+        "Wrap in <!-- HTML comment -->",
+        "Wrap / Unwrap",
+        Replace,
+    ),
+    info(
+        "unwrap-html-comment",
+        "Unwrap <!-- HTML comment -->",
+        "Wrap / Unwrap",
+        Replace,
+    ),
     // -- Lines ------------------------------------------------------------
     info("lines-sort-asc", "Sort lines A→Z", "Lines", Replace),
     info("lines-sort-desc", "Sort lines Z→A", "Lines", Replace),
-    info("lines-sort-case-sensitive", "Sort lines (case-sensitive)", "Lines", Replace),
-    info("lines-sort-length", "Sort lines by length", "Lines", Replace),
-    info("lines-sort-length-desc", "Sort lines by length, longest first", "Lines", Replace),
-    info("lines-sort-numeric", "Sort lines numerically", "Lines", Replace),
-    info("lines-sort-unique", "Sort lines and remove duplicates", "Lines", Replace),
+    info(
+        "lines-sort-case-sensitive",
+        "Sort lines (case-sensitive)",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-sort-length",
+        "Sort lines by length",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-sort-length-desc",
+        "Sort lines by length, longest first",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-sort-numeric",
+        "Sort lines numerically",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-sort-unique",
+        "Sort lines and remove duplicates",
+        "Lines",
+        Replace,
+    ),
     info("lines-dedupe", "Remove duplicate lines", "Lines", Replace),
     info("lines-remove-empty", "Remove empty lines", "Lines", Replace),
     info("lines-reverse", "Reverse line order", "Lines", Replace),
     info("lines-shuffle", "Shuffle lines", "Lines", Replace),
     info("lines-trim", "Trim each line", "Lines", Replace),
-    info("lines-collapse-whitespace", "Collapse whitespace in each line", "Lines", Replace),
+    info(
+        "lines-collapse-whitespace",
+        "Collapse whitespace in each line",
+        "Lines",
+        Replace,
+    ),
     info("lines-number", "Number lines", "Lines", Replace),
-    info("lines-remove-numbers", "Remove line numbers", "Lines", Replace),
+    info(
+        "lines-remove-numbers",
+        "Remove line numbers",
+        "Lines",
+        Replace,
+    ),
     info("lines-align-equals", "Align on =", "Lines", Replace),
     info("lines-align-colon", "Align on :", "Lines", Replace),
     info("lines-align-comma", "Align on ,", "Lines", Replace),
     info("lines-align-pipe", "Align on |", "Lines", Replace),
     info("lines-align-semicolon", "Align on ;", "Lines", Replace),
-    info("lines-toggle-semicolon", "Toggle trailing ; on each line", "Lines", Replace),
-    info("lines-toggle-period", "Toggle trailing . on each line", "Lines", Replace),
-    info("lines-toggle-comma", "Toggle trailing , on each line", "Lines", Replace),
-    info("lines-markdown-quote", "Markdown blockquote lines", "Lines", Replace),
-    info("lines-markdown-list", "Markdown list lines", "Lines", Replace),
-    info("lines-markdown-checkbox", "Markdown checkbox lines (toggle)", "Lines", Replace),
-    info("lines-heading-cycle", "Cycle markdown heading level", "Lines", Replace),
-    info("lines-center", "Center lines (80 columns)", "Lines", Replace),
-    info("lines-hard-wrap-80", "Hard-wrap at 80 columns", "Lines", Replace),
-    info("lines-unwrap-paragraphs", "Unwrap paragraphs", "Lines", Replace),
-    info("lines-split-comma", "Split on commas into lines", "Lines", Replace),
-    info("lines-split-semicolon", "Split on semicolons into lines", "Lines", Replace),
+    info(
+        "lines-toggle-semicolon",
+        "Toggle trailing ; on each line",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-toggle-period",
+        "Toggle trailing . on each line",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-toggle-comma",
+        "Toggle trailing , on each line",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-markdown-quote",
+        "Markdown blockquote lines",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-markdown-list",
+        "Markdown list lines",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-markdown-checkbox",
+        "Markdown checkbox lines (toggle)",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-heading-cycle",
+        "Cycle markdown heading level",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-center",
+        "Center lines (80 columns)",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-hard-wrap-80",
+        "Hard-wrap at 80 columns",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-unwrap-paragraphs",
+        "Unwrap paragraphs",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-split-comma",
+        "Split on commas into lines",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "lines-split-semicolon",
+        "Split on semicolons into lines",
+        "Lines",
+        Replace,
+    ),
     info("lines-capitalize", "Capitalize each line", "Lines", Replace),
     info("lines-lower", "Lowercase each line", "Lines", Replace),
     info("lines-upper", "Uppercase each line", "Lines", Replace),
-    info("words-reverse", "Reverse word order in each line", "Lines", Replace),
-    info("words-dedupe", "Remove duplicate words in each line", "Lines", Replace),
+    info(
+        "words-reverse",
+        "Reverse word order in each line",
+        "Lines",
+        Replace,
+    ),
+    info(
+        "words-dedupe",
+        "Remove duplicate words in each line",
+        "Lines",
+        Replace,
+    ),
     info("words-sort", "Sort words in each line", "Lines", Replace),
     // -- Extract ----------------------------------------------------------
     info("extract-urls", "Extract URLs", "Extract", Extract),
-    info("extract-emails", "Extract email addresses", "Extract", Extract),
+    info(
+        "extract-emails",
+        "Extract email addresses",
+        "Extract",
+        Extract,
+    ),
     info("extract-uuids", "Extract UUIDs", "Extract", Extract),
-    info("extract-semver", "Extract semantic versions", "Extract", Extract),
-    info("extract-hex-colors", "Extract hex colors", "Extract", Extract),
+    info(
+        "extract-semver",
+        "Extract semantic versions",
+        "Extract",
+        Extract,
+    ),
+    info(
+        "extract-hex-colors",
+        "Extract hex colors",
+        "Extract",
+        Extract,
+    ),
     info("extract-ips", "Extract IP addresses", "Extract", Extract),
     info("extract-numbers", "Extract numbers", "Extract", Extract),
     info("extract-hashtags", "Extract hashtags", "Extract", Extract),
     info("extract-mentions", "Extract @mentions", "Extract", Extract),
-    info("extract-file-paths", "Extract file paths", "Extract", Extract),
+    info(
+        "extract-file-paths",
+        "Extract file paths",
+        "Extract",
+        Extract,
+    ),
     // -- Copy As ----------------------------------------------------------
-    info("copy-as-json", "Copy as JSON string", "Copy As", TransformKind::Copy),
-    info("copy-as-sql", "Copy as SQL string", "Copy As", TransformKind::Copy),
-    info("copy-as-shell", "Copy as shell-quoted", "Copy As", TransformKind::Copy),
-    info("copy-as-csv", "Copy as CSV field", "Copy As", TransformKind::Copy),
-    info("copy-as-toml", "Copy as TOML string", "Copy As", TransformKind::Copy),
-    info("copy-as-yaml", "Copy as YAML scalar", "Copy As", TransformKind::Copy),
-    info("copy-as-python", "Copy as Python string", "Copy As", TransformKind::Copy),
-    info("copy-as-c", "Copy as C string", "Copy As", TransformKind::Copy),
-    info("copy-as-go-raw", "Copy as Go raw string", "Copy As", TransformKind::Copy),
-    info("copy-as-rust-raw", "Copy as Rust raw string", "Copy As", TransformKind::Copy),
-    info("copy-as-markdown-block", "Copy as markdown code block", "Copy As", TransformKind::Copy),
-    info("copy-as-blockquote", "Copy as markdown blockquote", "Copy As", TransformKind::Copy),
-    info("copy-as-quoted", "Copy as \"quoted\"", "Copy As", TransformKind::Copy),
-    info("copy-as-xml", "Copy as XML-escaped text", "Copy As", TransformKind::Copy),
+    info(
+        "copy-as-json",
+        "Copy as JSON string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-sql",
+        "Copy as SQL string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-shell",
+        "Copy as shell-quoted",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-csv",
+        "Copy as CSV field",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-toml",
+        "Copy as TOML string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-yaml",
+        "Copy as YAML scalar",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-python",
+        "Copy as Python string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-c",
+        "Copy as C string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-go-raw",
+        "Copy as Go raw string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-rust-raw",
+        "Copy as Rust raw string",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-markdown-block",
+        "Copy as markdown code block",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-blockquote",
+        "Copy as markdown blockquote",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-quoted",
+        "Copy as \"quoted\"",
+        "Copy As",
+        TransformKind::Copy,
+    ),
+    info(
+        "copy-as-xml",
+        "Copy as XML-escaped text",
+        "Copy As",
+        TransformKind::Copy,
+    ),
 ];
 
 /// The full transform catalog, in picker display order.
@@ -271,12 +626,20 @@ pub fn apply_with_seed(id: &str, text: &str, seed: u64) -> Result<String, String
         "case-lower" => Ok(text.to_lowercase()),
         "case-title" => Ok(title_case(text)),
         "case-sentence" => Ok(sentence_case(text)),
-        "case-constant" => Ok(words(text).iter().map(|w| w.to_uppercase()).collect::<Vec<_>>().join("_")),
+        "case-constant" => Ok(words(text)
+            .iter()
+            .map(|w| w.to_uppercase())
+            .collect::<Vec<_>>()
+            .join("_")),
         "case-snake" => Ok(words(text).join("_")),
         "case-kebab" => Ok(words(text).join("-")),
         "case-camel" => Ok(camel_case(text, false)),
         "case-pascal" => Ok(camel_case(text, true)),
-        "case-train" => Ok(words(text).iter().map(|w| capitalize(w)).collect::<Vec<_>>().join("-")),
+        "case-train" => Ok(words(text)
+            .iter()
+            .map(|w| capitalize(w))
+            .collect::<Vec<_>>()
+            .join("-")),
         "case-dot" => Ok(words(text).join(".")),
         "case-path" => Ok(words(text).join("/")),
         "case-alternating" => Ok(alternating_case(text)),
@@ -324,11 +687,21 @@ pub fn apply_with_seed(id: &str, text: &str, seed: u64) -> Result<String, String
             l
         })),
         "lines-sort-length" => Ok(map_lines(text, |mut l| {
-            l.sort_by(|a, b| a.chars().count().cmp(&b.chars().count()).then_with(|| ci(a).cmp(&ci(b))));
+            l.sort_by(|a, b| {
+                a.chars()
+                    .count()
+                    .cmp(&b.chars().count())
+                    .then_with(|| ci(a).cmp(&ci(b)))
+            });
             l
         })),
         "lines-sort-length-desc" => Ok(map_lines(text, |mut l| {
-            l.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then_with(|| ci(a).cmp(&ci(b))));
+            l.sort_by(|a, b| {
+                b.chars()
+                    .count()
+                    .cmp(&a.chars().count())
+                    .then_with(|| ci(a).cmp(&ci(b)))
+            });
             l
         })),
         "lines-sort-numeric" => Ok(map_lines(text, sort_numeric)),
@@ -419,12 +792,12 @@ pub fn apply_with_seed(id: &str, text: &str, seed: u64) -> Result<String, String
         // Wrap / unwrap dispatch by suffix.
         _ => {
             if let Some(name) = id.strip_prefix("wrap-") {
-                let (open, close) = wrap_pair(name)
-                    .ok_or_else(|| format!("unknown transform: {id}"))?;
+                let (open, close) =
+                    wrap_pair(name).ok_or_else(|| format!("unknown transform: {id}"))?;
                 Ok(format!("{open}{text}{close}"))
             } else if let Some(name) = id.strip_prefix("unwrap-") {
-                let (open, close) = wrap_pair(name)
-                    .ok_or_else(|| format!("unknown transform: {id}"))?;
+                let (open, close) =
+                    wrap_pair(name).ok_or_else(|| format!("unknown transform: {id}"))?;
                 unwrap(text, open, close)
             } else {
                 Err(format!("unknown transform: {id}"))
@@ -465,9 +838,7 @@ fn unwrap(text: &str, open: &str, close: &str) -> Result<String, String> {
         .filter(|_| text.len() >= open.len() + close.len());
     match inner {
         Some(inner) => Ok(inner.to_string()),
-        None => Err(format!(
-            "selection is not wrapped in {open}…{close}"
-        )),
+        None => Err(format!("selection is not wrapped in {open}…{close}")),
     }
 }
 
@@ -491,7 +862,10 @@ fn words(text: &str) -> Vec<String> {
         if c.is_uppercase() && !cur.is_empty() {
             let prev = chars[i - 1];
             let next_is_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            if prev.is_lowercase() || prev.is_ascii_digit() || (prev.is_uppercase() && next_is_lower) {
+            if prev.is_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_uppercase() && next_is_lower)
+            {
                 out.push(std::mem::take(&mut cur));
             }
         }
@@ -581,12 +955,24 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 fn base64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
         out.push(B64[(n >> 18) as usize & 63] as char);
         out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -694,9 +1080,14 @@ fn binary_decode(text: &str) -> Result<Vec<u8>, String> {
     let groups: Vec<&str> = if text.contains(char::is_whitespace) {
         text.split_whitespace().collect()
     } else if text.len() % 8 == 0 && !text.is_empty() {
-        (0..text.len()).step_by(8).map(|i| &text[i..i + 8]).collect()
+        (0..text.len())
+            .step_by(8)
+            .map(|i| &text[i..i + 8])
+            .collect()
     } else {
-        return Err("invalid binary: expected space-separated bytes or a multiple of 8 bits".into());
+        return Err(
+            "invalid binary: expected space-separated bytes or a multiple of 8 bits".into(),
+        );
     };
     groups
         .iter()
@@ -738,10 +1129,12 @@ fn html_unescape(text: &str) -> Result<String, String> {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let tail = &rest[pos..];
-        let end = tail
-            .find(';')
-            .filter(|&e| e <= 12)
-            .ok_or_else(|| format!("unterminated HTML entity near: {}", tail.chars().take(12).collect::<String>()))?;
+        let end = tail.find(';').filter(|&e| e <= 12).ok_or_else(|| {
+            format!(
+                "unterminated HTML entity near: {}",
+                tail.chars().take(12).collect::<String>()
+            )
+        })?;
         let entity = &tail[1..end];
         let decoded: char = match entity {
             "amp" => '&',
@@ -751,7 +1144,10 @@ fn html_unescape(text: &str) -> Result<String, String> {
             "apos" => '\'',
             "nbsp" => '\u{00a0}',
             _ => {
-                let code = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+                let code = if let Some(hex) = entity
+                    .strip_prefix("#x")
+                    .or_else(|| entity.strip_prefix("#X"))
+                {
                     u32::from_str_radix(hex, 16)
                 } else if let Some(dec) = entity.strip_prefix('#') {
                     dec.parse::<u32>()
@@ -781,7 +1177,11 @@ fn unicode_escape(text: &str) -> String {
             out.push_str(&format!("\\u{n:04x}"));
         } else {
             let v = n - 0x1_0000;
-            out.push_str(&format!("\\u{:04x}\\u{:04x}", 0xd800 + (v >> 10), 0xdc00 + (v & 0x3ff)));
+            out.push_str(&format!(
+                "\\u{:04x}\\u{:04x}",
+                0xd800 + (v >> 10),
+                0xdc00 + (v & 0x3ff)
+            ));
         }
     }
     out
@@ -809,10 +1209,22 @@ fn unicode_unescape(text: &str) -> Result<String, String> {
         }
         let esc = *chars.get(i + 1).ok_or("trailing backslash")?;
         match esc {
-            'n' => { out.push('\n'); i += 2; }
-            't' => { out.push('\t'); i += 2; }
-            'r' => { out.push('\r'); i += 2; }
-            '\\' => { out.push('\\'); i += 2; }
+            'n' => {
+                out.push('\n');
+                i += 2;
+            }
+            't' => {
+                out.push('\t');
+                i += 2;
+            }
+            'r' => {
+                out.push('\r');
+                i += 2;
+            }
+            '\\' => {
+                out.push('\\');
+                i += 2;
+            }
             'x' => {
                 let n = hex_at(&chars, i + 2, 2)?;
                 out.push(char::from_u32(n).ok_or("invalid \\x escape")?);
@@ -857,7 +1269,26 @@ fn unicode_unescape(text: &str) -> Result<String, String> {
 fn regex_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if matches!(c, '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$' | '#' | '&' | '-' | '~') {
+        if matches!(
+            c,
+            '\\' | '.'
+                | '+'
+                | '*'
+                | '?'
+                | '('
+                | ')'
+                | '|'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '^'
+                | '$'
+                | '#'
+                | '&'
+                | '-'
+                | '~'
+        ) {
             out.push('\\');
         }
         out.push(c);
@@ -929,7 +1360,11 @@ fn default_seed(text: &str) -> u64 {
 /// Deterministic Fisher–Yates shuffle driven by a xorshift64* PRNG.
 pub fn shuffle_lines(text: &str, seed: u64) -> String {
     map_lines(text, |mut lines| {
-        let mut state = if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed };
+        let mut state = if seed == 0 {
+            0x9e37_79b9_7f4a_7c15
+        } else {
+            seed
+        };
         let mut next = move || {
             state ^= state >> 12;
             state ^= state << 25;
@@ -964,7 +1399,9 @@ fn strip_line_number(line: &str) -> &str {
         return line;
     }
     let rest = &trimmed[digits..];
-    let rest = rest.strip_prefix(|c| matches!(c, '.' | ')' | ':' | '-')).unwrap_or(rest);
+    let rest = rest
+        .strip_prefix(|c| matches!(c, '.' | ')' | ':' | '-'))
+        .unwrap_or(rest);
     rest.strip_prefix(' ').unwrap_or(rest)
 }
 
@@ -1020,7 +1457,10 @@ fn toggle_checkbox(line: &str) -> String {
     let t = line.trim_start();
     if let Some(rest) = t.strip_prefix("- [ ] ") {
         format!("- [x] {rest}")
-    } else if let Some(rest) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) {
+    } else if let Some(rest) = t
+        .strip_prefix("- [x] ")
+        .or_else(|| t.strip_prefix("- [X] "))
+    {
         format!("- [ ] {rest}")
     } else if t.is_empty() {
         line.to_string()
@@ -1044,7 +1484,11 @@ fn cycle_heading(line: &str) -> String {
 
 fn center_lines(text: &str) -> String {
     let lines = lines_of(text);
-    let longest = lines.iter().map(|l| l.trim().chars().count()).max().unwrap_or(0);
+    let longest = lines
+        .iter()
+        .map(|l| l.trim().chars().count())
+        .max()
+        .unwrap_or(0);
     let width = longest.max(80);
     join_like(
         text,
@@ -1151,14 +1595,22 @@ fn join_extract(matches: Vec<String>) -> String {
 /// Whitespace-delimited tokens with surrounding punctuation/quotes trimmed.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split_whitespace().map(|t| {
-        t.trim_matches(|c| matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'))
+        t.trim_matches(|c| {
+            matches!(
+                c,
+                '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
+            )
+        })
     })
 }
 
 fn extract_urls(text: &str) -> Vec<String> {
     tokens(text)
         .filter(|t| t.starts_with("http://") || t.starts_with("https://") || t.starts_with("www."))
-        .map(|t| t.trim_end_matches(|c| matches!(c, '.' | '!' | '?')).to_string())
+        .map(|t| {
+            t.trim_end_matches(|c| matches!(c, '.' | '!' | '?'))
+                .to_string()
+        })
         .collect()
 }
 
@@ -1170,11 +1622,15 @@ fn extract_emails(text: &str) -> Vec<String> {
                 return false;
             };
             !local.is_empty()
-                && local.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '%'))
+                && local
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '%'))
                 && domain.contains('.')
                 && !domain.starts_with('.')
                 && !domain.ends_with('.')
-                && domain.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
+                && domain
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
         })
         .map(|t| t.trim_end_matches('.').to_string())
         .collect()
@@ -1205,11 +1661,16 @@ fn extract_uuids(text: &str) -> Vec<String> {
 fn extract_semver(text: &str) -> Vec<String> {
     tokens(text)
         .filter_map(|t| {
-            let v = t.strip_prefix('v').unwrap_or(t).trim_end_matches(|c| matches!(c, '.' | ',' | ';'));
+            let v = t
+                .strip_prefix('v')
+                .unwrap_or(t)
+                .trim_end_matches(|c| matches!(c, '.' | ',' | ';'));
             let core = v.split(['-', '+']).next().unwrap_or(v);
             let nums: Vec<&str> = core.split('.').collect();
             let valid = nums.len() == 3
-                && nums.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+                && nums
+                    .iter()
+                    .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
             valid.then(|| v.to_string())
         })
         .collect()
@@ -1221,7 +1682,10 @@ fn extract_hex_colors(text: &str) -> Vec<String> {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '#' {
-            let run = chars[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+            let run = chars[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_hexdigit())
+                .count();
             if matches!(run, 3 | 4 | 6 | 8) {
                 out.push(chars[i..=i + run].iter().collect());
                 i += run;
@@ -1255,7 +1719,8 @@ fn is_ipv6(t: &str) -> bool {
     // MAC-ish fragments do not match.
     t.matches(':').count() >= 2
         && (t.contains("::") || t.chars().any(|c| matches!(c, 'a'..='f' | 'A'..='F')))
-        && t.split(':').all(|g| g.len() <= 4 && g.chars().all(|c| c.is_ascii_hexdigit()))
+        && t.split(':')
+            .all(|g| g.len() <= 4 && g.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 fn extract_numbers(text: &str) -> Vec<String> {
@@ -1263,7 +1728,8 @@ fn extract_numbers(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        let prev_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_' || chars[i - 1] == '.');
+        let prev_ok = i == 0
+            || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_' || chars[i - 1] == '.');
         let starts = chars[i].is_ascii_digit()
             || (chars[i] == '-' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()));
         if prev_ok && starts {
@@ -1327,10 +1793,12 @@ fn extract_tagged(text: &str, marker: char) -> Vec<String> {
 fn extract_file_paths(text: &str) -> Vec<String> {
     tokens(text)
         .filter(|t| {
-            let drive = t.len() > 2
-                && t.as_bytes()[1] == b':'
-                && matches!(t.as_bytes()[2], b'/' | b'\\');
-            let rooted = t.starts_with('/') || t.starts_with("./") || t.starts_with("../") || t.starts_with("~/");
+            let drive =
+                t.len() > 2 && t.as_bytes()[1] == b':' && matches!(t.as_bytes()[2], b'/' | b'\\');
+            let rooted = t.starts_with('/')
+                || t.starts_with("./")
+                || t.starts_with("../")
+                || t.starts_with("~/");
             let has_sep = t.contains('/') || t.contains('\\');
             let has_ext = t
                 .rsplit(['/', '\\'])
@@ -1338,7 +1806,10 @@ fn extract_file_paths(text: &str) -> Vec<String> {
                 .is_some_and(|name| name.contains('.') && !name.starts_with('.'));
             drive || rooted || (has_sep && has_ext)
         })
-        .map(|t| t.trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':')).to_string())
+        .map(|t| {
+            t.trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':'))
+                .to_string()
+        })
         .collect()
 }
 
@@ -1388,7 +1859,11 @@ fn yaml_scalar(text: &str) -> String {
 
 fn python_string(text: &str) -> String {
     // Prefer single quotes; switch to double when the text is full of them.
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::new();
     out.push(quote);
     for c in text.chars() {
@@ -1495,7 +1970,10 @@ mod tests {
         assert_eq!(run("case-path", "foo bar"), "foo/bar");
         assert_eq!(run("case-slug", "Hello, World!"), "hello-world");
         assert_eq!(run("case-title", "the quick BROWN"), "The Quick Brown");
-        assert_eq!(run("case-sentence", "HELLO WORLD. BYE NOW"), "Hello world. Bye now");
+        assert_eq!(
+            run("case-sentence", "HELLO WORLD. BYE NOW"),
+            "Hello world. Bye now"
+        );
         assert_eq!(run("case-alternating", "abcd"), "aBcD");
         assert_eq!(run("case-swap", "AbC"), "aBc");
     }
@@ -1511,7 +1989,11 @@ mod tests {
             ("escape-unicode", "unescape-unicode"),
         ] {
             let encoded = run(id_pair.0, "héllo <world> & \"friends\"");
-            assert_eq!(run(id_pair.1, &encoded), "héllo <world> & \"friends\"", "{id_pair:?}");
+            assert_eq!(
+                run(id_pair.1, &encoded),
+                "héllo <world> & \"friends\"",
+                "{id_pair:?}"
+            );
         }
         assert_eq!(run("encode-base64", "Man"), "TWFu");
         assert_eq!(run("rot13", "Hello"), "Uryyb");
@@ -1536,26 +2018,51 @@ mod tests {
 
     #[test]
     fn line_operations() {
-        assert_eq!(run("lines-sort-asc", "banana\nApple\ncherry\n"), "Apple\nbanana\ncherry\n");
-        assert_eq!(run("lines-sort-numeric", "item 10\nitem 2\nno number"), "item 2\nitem 10\nno number");
+        assert_eq!(
+            run("lines-sort-asc", "banana\nApple\ncherry\n"),
+            "Apple\nbanana\ncherry\n"
+        );
+        assert_eq!(
+            run("lines-sort-numeric", "item 10\nitem 2\nno number"),
+            "item 2\nitem 10\nno number"
+        );
         assert_eq!(run("lines-dedupe", "a\nb\na"), "a\nb");
         assert_eq!(run("lines-reverse", "a\nb"), "b\na");
         assert_eq!(run("lines-number", "a\nb"), "1. a\n2. b");
         assert_eq!(run("lines-remove-numbers", "1. a\n2) b"), "a\nb");
-        assert_eq!(run("lines-align-equals", "a = 1\nlonger = 2"), "a      = 1\nlonger = 2");
+        assert_eq!(
+            run("lines-align-equals", "a = 1\nlonger = 2"),
+            "a      = 1\nlonger = 2"
+        );
         assert_eq!(run("lines-toggle-semicolon", "a;\nb"), "a\nb;");
-        assert_eq!(run("lines-markdown-checkbox", "task\n- [ ] done?"), "- [ ] task\n- [x] done?");
-        assert_eq!(run("lines-heading-cycle", "Title\n# Sub"), "# Title\n## Sub");
-        assert_eq!(run("lines-unwrap-paragraphs", "one\ntwo\n\nthree"), "one two\nthree");
+        assert_eq!(
+            run("lines-markdown-checkbox", "task\n- [ ] done?"),
+            "- [ ] task\n- [x] done?"
+        );
+        assert_eq!(
+            run("lines-heading-cycle", "Title\n# Sub"),
+            "# Title\n## Sub"
+        );
+        assert_eq!(
+            run("lines-unwrap-paragraphs", "one\ntwo\n\nthree"),
+            "one two\nthree"
+        );
         assert_eq!(run("lines-split-comma", "a, b ,c"), "a\nb\nc");
         assert_eq!(run("words-sort", "pear apple"), "apple pear");
         assert_eq!(run("words-reverse", "one two"), "two one");
         let shuffled = apply_with_seed("lines-shuffle", "a\nb\nc\nd\ne", 42).unwrap();
-        assert_eq!(shuffled, apply_with_seed("lines-shuffle", "a\nb\nc\nd\ne", 42).unwrap());
+        assert_eq!(
+            shuffled,
+            apply_with_seed("lines-shuffle", "a\nb\nc\nd\ne", 42).unwrap()
+        );
         let mut sorted: Vec<&str> = shuffled.lines().collect();
         sorted.sort_unstable();
         assert_eq!(sorted, vec!["a", "b", "c", "d", "e"]);
-        assert!(run("lines-hard-wrap-80", &"word ".repeat(30)).lines().all(|l| l.len() <= 80));
+        assert!(
+            run("lines-hard-wrap-80", &"word ".repeat(30))
+                .lines()
+                .all(|l| l.len() <= 80)
+        );
         assert!(run("lines-center", "hi").starts_with(&" ".repeat(39)));
     }
 
@@ -1565,12 +2072,24 @@ mod tests {
         assert_eq!(run("extract-urls", text), "https://example.com/a");
         assert_eq!(run("extract-emails", text), "bob@example.com");
         assert_eq!(
-            run("extract-uuids", "id 550e8400-e29b-41d4-a716-446655440000 end"),
+            run(
+                "extract-uuids",
+                "id 550e8400-e29b-41d4-a716-446655440000 end"
+            ),
             "550e8400-e29b-41d4-a716-446655440000"
         );
-        assert_eq!(run("extract-semver", "v1.2.3 and 4.5.6-beta.1"), "1.2.3\n4.5.6-beta.1");
-        assert_eq!(run("extract-hex-colors", "#fff #ff8800 #xyz"), "#fff\n#ff8800");
-        assert_eq!(run("extract-ips", "10.0.0.1 999.1.1.1 fe80::1"), "10.0.0.1\nfe80::1");
+        assert_eq!(
+            run("extract-semver", "v1.2.3 and 4.5.6-beta.1"),
+            "1.2.3\n4.5.6-beta.1"
+        );
+        assert_eq!(
+            run("extract-hex-colors", "#fff #ff8800 #xyz"),
+            "#fff\n#ff8800"
+        );
+        assert_eq!(
+            run("extract-ips", "10.0.0.1 999.1.1.1 fe80::1"),
+            "10.0.0.1\nfe80::1"
+        );
         assert_eq!(run("extract-numbers", "a1 -3.5e2 and 42"), "-3.5e2\n42");
         assert_eq!(run("extract-hashtags", "#rust a#b #rust"), "#rust");
         assert_eq!(run("extract-mentions", "hi @ziggy, mail a@b.co"), "@ziggy");

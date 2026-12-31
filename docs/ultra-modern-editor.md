@@ -1586,3 +1586,139 @@ coverage gutter painting both surfaces; extension themes/languages
 applied; remote file browsing over SSH; collab transport; HTTP env
 applied + response diff surface; watch auto-eval on DAP stop; SCM
 desktop panel; test explorer desktop panel; agent panel richness.
+
+## UE round 17 — 20 features (2026-12-31): desktop overhaul + slop purge + flagship completions
+
+Selection: Michael's ultra-powerful-only + complete-desktop-overhaul
+orders. Twelve of twenty are purge/overhaul (UE-321..332); eight are
+flagship completions of round-15/16 partials (UE-333..340). 348
+commands (6 new). Tests written in-file, not run per Michael's
+cadence; release build after check-in. A peer MCP commit (c27b7f0)
+landed on main mid-round and is preserved underneath.
+
+- UE-321 [purge] Command registry table-driven: one `command_table!`
+  row per command (variant/slug/title/keys/contextual) generates the
+  enum, COMMANDS, ALL_COMMANDS, command_id and CONTEXTUAL. The
+  quadruple listing (enum + cmds! + ALL_COMMANDS + command_id match)
+  is deleted (~910 lines); `desktop_effect` stays exhaustive as the
+  honesty gate. Slugs/titles/keys verified byte-identical.
+- UE-322 [purge] Dead code deleted: a2a.rs (593 lines, zero callers),
+  dead DAP getters/sync_breakpoints, test_explorer::parse_output and
+  its jest/go sub-parsers. Net −713 lines.
+- UE-323 [purge] No-op settings deleted: 5 inert ludicrous fields,
+  3 inert avant numeric fields, their settings-UI/validation, and
+  caller-less avant::enabled_features/report. Every remaining
+  ludicrous/avant setting is consumed. Old config files still parse.
+- UE-324 [overhaul] Stall/activity semantics finished: all periodic
+  heartbeat emitters flagged (tool heartbeat, first-token watchdog,
+  ONNX waiting, session/local notices); only known progress kinds
+  reset the stall clock (tool-call streams count); host replies and
+  host busyness no longer mask stalls; unknown/missing stopReason is
+  an error, not success; prompt errors emit TurnEnded and close tool
+  cards; "always" permission is session-scoped and no longer
+  persists as a permanent saved policy (only explicit "never" does).
+- UE-325 [overhaul] Deadline semantics: per-call HTTP/host-await
+  timeouts capped by remaining turn budget (was a fresh full
+  task_timeout per call, host_await task+30s); parked permission
+  approval expires at the budget instead of hanging forever;
+  stall==0 means disabled in every layer; stall capped at task
+  timeout at use site; check_stall uses idle_for().
+- UE-326 [overhaul] Error swallowing that lies, fixed: corrupt
+  macro/breakpoint/profile/trust stores are quarantined to
+  `<path>.corrupt-<ts>` (never silently overwritten) with a startup
+  toast; all four saves are atomic (tmp+fsync+rename); macro
+  delete/step-remove/import, profile apply and trust set now report
+  save failure instead of toasting success.
+- UE-327 [overhaul] Blocking IO off the UI thread: git gets a 10s
+  timeout + GIT_TERMINAL_PROMPT=0 + closed stdin (a hung git can no
+  longer freeze the editor); new `core::jobs` background runner
+  (bounded in-flight, timeout reporting, panic-as-error) wired for
+  remote browse/open and async SCM cache refresh, polled per tick.
+- UE-328 [overhaul: desktop] SCM panel: activity-bar source-control
+  panel painting the session snapshot (branch, conflicts/staged/
+  changes groups, status chips, stage-all/commit/stash/refresh),
+  snapshot-only painting. Cache refreshed by SCM status + async job.
+- UE-329 [overhaul: desktop] Test explorer panel: pass/fail/ignored
+  summary chips, per-test status rows with detail, run-all and
+  rerun-failed actions, snapshot-only.
+- UE-330 [overhaul: desktop] Agent panel richness: structured
+  AgentLine kinds/depth in the snapshot (heading/code/diff-add/
+  diff-del/tool/tool-error/error/permission/user/assistant/thought/
+  plan) painted as cards/blocks with diff tinting and depth indent —
+  plain-text flattening deleted.
+- UE-331 [overhaul: desktop] Full-tree split painting: every pane
+  paints in its normalized layout rect with title bar, line numbers,
+  cursor line, coverage bar and styled spans; click-to-focus;
+  divider drag via active-pane edge. Right-stack preview deleted.
+  Partial: inactive-pane spans only where already highlighted.
+- UE-332 [overhaul: desktop+TUI] Painting fidelity + coverage
+  gutter: bold/italic/underline spans painted on desktop (LayoutJob,
+  tab-expanded alignment); coverage gutter bars on BOTH surfaces
+  (UE-313 completion); egui Visuals derived from theme palette
+  luminance (light themes no longer get dark widgets); hardcoded
+  diagnostic/agent/toast RGB replaced with palette fields.
+- UE-333 [flagship: notebook] Kernel execution: persistent Python
+  kernel subprocess (state survives cells and exceptions, trailing
+  expression → execute_result, display(), stream/error outputs,
+  timeout kills + restart, execution counts), run-cell from the cell
+  list (Enter), Run All command, outputs written back into the
+  .ipynb buffer. Partial: Python only, no magics/rich MIME/input().
+- UE-334 [flagship: extensions] Contributed themes/languages/
+  keybindings applied: first-wins applied_* accessors, conflict
+  list, language_for_path (filename beats extension, longest suffix
+  wins), VS Code theme JSON parser (colors + tokenColors +
+  semantic, JSONC-tolerant, hex-validated), contributed keybindings
+  merged live under user bindings. Partial: contributed theme
+  colours parsed/listed but not yet painted as the editor palette.
+- UE-335 [flagship: remote] Remote SSH file browsing: ls -la argv
+  plan + robust parser (spaces, symlinks, ACL/device lines), capped
+  read-file argv, scp write plan, breadcrumbs; browse UI lists
+  directories and opens files into a local cache, all via the
+  background job runner. Partial: opened remote files are cache
+  copies; save-back upload not yet wired.
+- UE-336 [flagship: collab] Collaboration transport: shared-directory
+  transport (presence heartbeat files, thread snapshot, append-only
+  per-peer op logs, atomic publish, corrupt/expired skipping) with
+  Sync command publishing presence+threads and importing peers.
+  Partial: directory transport only (synced folder/NFS/SSHFS), no
+  socket transport, threads last-writer-wins.
+- UE-337 [flagship: API] HTTP environment applied: selected env
+  actually substitutes into executed requests (missing/cyclic vars
+  reported), parse_and_resolve, response diff surface (status,
+  header changes, body diff, latency delta) via Diff Last Two
+  Responses. UE-317 partial closed.
+- UE-338 [flagship: debugger] Watch auto-eval on DAP stop: watch
+  expressions evaluate sequentially on every stop (one in flight,
+  results recorded with timestamps/errors). UE-318 partial closed.
+- UE-339 [flagship: LSP] Semantic rename depth: WorkspaceEdit flat
+  parser (changes + documentChanges, Annotated/Snippet edits, file
+  ops counted and reported instead of silently dropped, truncation
+  warning), prepareRename request/parse API + capability checks in
+  core. Partial: prepareRename prompt prefill not yet wired in UI.
+- UE-340 [flagship: tasks] Tasks background/watch: watch specs in
+  tasks.json (globs/debounce, builtin per-toolchain defaults),
+  poll-based FileWatcher with debounce coalescing, TaskOutputChannel
+  ring buffer with problem parsing; Watch Toggle command reruns the
+  task on file changes. Partial: rerun goes through the terminal;
+  output channel not yet a painted panel.
+
+Partials (honest): UE-331 inactive spans when pre-highlighted;
+UE-333 Python-only kernel; UE-334 theme colours not painted;
+UE-335 remote save-back pending; UE-336 directory transport only;
+UE-339 prepareRename UI pending; UE-340 output channel unpainted.
+Still partial from before: UE-228 live AI-menu enrichment streaming
+(merge_enrichment still test-only), UE-231 wrap scroll-follow,
+UE-232/233 preview gestures, explorer drag-drop.
+
+Purge remainder: registry search/entry still unused by palettes
+(wire shared ranking or delete); dead helper fns in app.rs from
+deleted arms (warnings only); index build/test discovery still
+synchronous on first command (jobs runner exists, wiring pending);
+AI-menu git status still synchronous.
+
+New backlog candidates: wire registry::search into both palettes;
+index/test-discovery via jobs; contributed theme painting; remote
+save-back + remote explorer root; collab socket transport;
+prepareRename prompt; task output panel; notebook rich MIME +
+cell-op surface (insert/delete/move from list); data-table desktop
+grid panel; debug desktop panel; extension marketplace.

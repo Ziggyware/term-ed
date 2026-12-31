@@ -56,11 +56,13 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 
-use super::debug::{dap_frame, initialize_request, set_breakpoints_request, BreakpointStore, LaunchConfig};
+use super::debug::{
+    BreakpointStore, LaunchConfig, dap_frame, initialize_request, set_breakpoints_request,
+};
 
 /// Maximum number of output lines retained in [`DapSession::output_log`].
 pub const MAX_OUTPUT_LINES: usize = 500;
@@ -224,11 +226,6 @@ pub struct FrameReader {
 impl FrameReader {
     pub fn new() -> FrameReader {
         FrameReader { buffer: Vec::new() }
-    }
-
-    /// Bytes currently buffered awaiting the rest of a frame.
-    pub fn buffered_len(&self) -> usize {
-        self.buffer.len()
     }
 
     /// Discard any buffered partial frame.
@@ -487,7 +484,6 @@ pub struct DapSession {
     next_seq: u64,
     /// In-flight requests: seq -> command name.
     pending: HashMap<u64, String>,
-    adapter_argv: Vec<String>,
     config_name: String,
     /// Capabilities object from the `initialize` response, once received.
     capabilities: Option<serde_json::Value>,
@@ -614,7 +610,6 @@ impl DapSession {
             state: SessionState::Initializing,
             next_seq: 1,
             pending: HashMap::new(),
-            adapter_argv: adapter_argv.to_vec(),
             config_name: config.name.clone(),
             capabilities: None,
             current_thread_id: 1,
@@ -681,24 +676,9 @@ impl DapSession {
             )
     }
 
-    /// The adapter command this session was launched with.
-    pub fn adapter_argv(&self) -> &[String] {
-        &self.adapter_argv
-    }
-
-    /// Name of the launch configuration this session is running.
-    pub fn config_name(&self) -> &str {
-        &self.config_name
-    }
-
     /// Adapter capabilities from the `initialize` response, once received.
     pub fn capabilities(&self) -> Option<&serde_json::Value> {
         self.capabilities.as_ref()
-    }
-
-    /// Thread execution controls currently target.
-    pub fn current_thread_id(&self) -> i64 {
-        self.current_thread_id
     }
 
     /// Threads from the most recent `threads` response: `(id, name)`.
@@ -727,11 +707,6 @@ impl DapSession {
     /// [`MAX_OUTPUT_LINES`] lines.
     pub fn output_log(&self) -> &[String] {
         &self.output_log
-    }
-
-    /// Number of requests sent but not yet answered.
-    pub fn pending_count(&self) -> usize {
-        self.pending.len()
     }
 
     // -- execution controls -------------------------------------------------
@@ -808,10 +783,7 @@ impl DapSession {
     }
 
     /// Fetch children of an expandable variable (or a scope) by reference.
-    pub fn request_variable_children(
-        &mut self,
-        variables_reference: i64,
-    ) -> Result<(), String> {
+    pub fn request_variable_children(&mut self, variables_reference: i64) -> Result<(), String> {
         self.send_request(
             "variables",
             serde_json::json!({ "variablesReference": variables_reference }),
@@ -830,26 +802,6 @@ impl DapSession {
             args["frameId"] = serde_json::json!(frame.id);
         }
         self.send_request("evaluate", args)?;
-        Ok(())
-    }
-
-    /// Push the current breakpoint store to a live session (one
-    /// `setBreakpoints` per file), e.g. after the user toggles a breakpoint
-    /// mid-debug. Files removed from the store entirely are the caller's
-    /// responsibility to clear by sending an empty store entry first.
-    pub fn sync_breakpoints(&mut self, breakpoints: &BreakpointStore) -> Result<(), String> {
-        let mut files: Vec<&str> = Vec::new();
-        for bp in &breakpoints.breakpoints {
-            if !files.contains(&bp.path.as_str()) {
-                files.push(bp.path.as_str());
-            }
-        }
-        for path in files {
-            let bps = breakpoints.for_file(path);
-            let seq = self.alloc_seq();
-            let json = set_breakpoints_request(seq, path, &bps);
-            self.write_json(&json, seq, "setBreakpoints")?;
-        }
         Ok(())
     }
 
@@ -928,10 +880,7 @@ impl DapSession {
                         self.reader_closed = true;
                         self.flush_partial_output();
                         self.state = SessionState::Terminated;
-                        events.push(DapEvent::new(
-                            "terminated",
-                            "debug adapter exited",
-                        ));
+                        events.push(DapEvent::new("terminated", "debug adapter exited"));
                     }
                     break;
                 }
@@ -977,9 +926,7 @@ impl DapSession {
                 body,
                 message,
             }) => self.handle_response(seq, &command, success, &body, message, events),
-            Some(DapMessage::Event { event, body }) => {
-                self.handle_event(&event, &body, events)
-            }
+            Some(DapMessage::Event { event, body }) => self.handle_event(&event, &body, events),
             Some(DapMessage::Request { command }) => {
                 // Unreachable in practice (handled above), kept for safety.
                 events.push(DapEvent::new(
@@ -1030,10 +977,7 @@ impl DapSession {
         match command {
             "initialize" => {
                 self.capabilities = Some(body.clone());
-                events.push(DapEvent::new(
-                    "response",
-                    "debug adapter initialized",
-                ));
+                events.push(DapEvent::new("response", "debug adapter initialized"));
             }
             "launch" => {
                 events.push(DapEvent::new(
@@ -1082,7 +1026,10 @@ impl DapSession {
                     .unwrap_or_default();
                 // Prefer the stopped thread; fall back to the first thread
                 // the adapter reports, then to the conventional main id.
-                let thread_id = if self.threads.iter().any(|(id, _)| *id == self.current_thread_id)
+                let thread_id = if self
+                    .threads
+                    .iter()
+                    .any(|(id, _)| *id == self.current_thread_id)
                 {
                     self.current_thread_id
                 } else if let Some((id, _)) = self.threads.first() {
@@ -1161,18 +1108,12 @@ impl DapSession {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string();
-                events.push(DapEvent::new(
-                    "evaluate",
-                    one_line(&result, 240),
-                ));
+                events.push(DapEvent::new("evaluate", one_line(&result, 240)));
                 self.last_evaluation = Some(result);
             }
             "continue" | "next" | "stepIn" | "stepOut" => {
                 self.mark_running();
-                events.push(DapEvent::new(
-                    "response",
-                    format!("{command} acknowledged"),
-                ));
+                events.push(DapEvent::new("response", format!("{command} acknowledged")));
             }
             "pause" => {
                 events.push(DapEvent::new("response", "pause requested"));
@@ -1182,10 +1123,7 @@ impl DapSession {
                 events.push(DapEvent::new("terminated", "disconnected"));
             }
             other => {
-                events.push(DapEvent::new(
-                    "response",
-                    format!("{other} succeeded"),
-                ));
+                events.push(DapEvent::new("response", format!("{other} succeeded")));
             }
         }
     }
@@ -1201,10 +1139,7 @@ impl DapSession {
                 ) {
                     self.state = SessionState::Running;
                 }
-                events.push(DapEvent::new(
-                    "initialized",
-                    "adapter ready (initialized)",
-                ));
+                events.push(DapEvent::new("initialized", "adapter ready (initialized)"));
             }
             "stopped" => {
                 let thread_id = body
@@ -1283,10 +1218,7 @@ impl DapSession {
                     .and_then(|v| v.as_str())
                     .unwrap_or("changed");
                 let id = body.get("threadId").and_then(|v| v.as_i64()).unwrap_or(0);
-                events.push(DapEvent::new(
-                    "thread",
-                    format!("thread {id} {reason}"),
-                ));
+                events.push(DapEvent::new("thread", format!("thread {id} {reason}")));
             }
             "breakpoint" => {
                 let reason = body
@@ -1310,16 +1242,10 @@ impl DapSession {
                     .get("name")
                     .and_then(|v| v.as_str())
                     .unwrap_or("<unnamed>");
-                events.push(DapEvent::new(
-                    "process",
-                    format!("process started: {name}"),
-                ));
+                events.push(DapEvent::new("process", format!("process started: {name}")));
             }
             other => {
-                events.push(DapEvent::new(
-                    other,
-                    format!("adapter event '{other}'"),
-                ));
+                events.push(DapEvent::new(other, format!("adapter event '{other}'")));
             }
         }
     }
@@ -1334,15 +1260,14 @@ impl DapSession {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        let args = value.get("arguments").cloned().unwrap_or(serde_json::Value::Null);
+        let args = value
+            .get("arguments")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
 
         let (success, body, message) = if command == "runInTerminal" {
             match self.spawn_run_in_terminal(&args) {
-                Ok(pid) => (
-                    true,
-                    serde_json::json!({ "processId": pid }),
-                    None,
-                ),
+                Ok(pid) => (true, serde_json::json!({ "processId": pid }), None),
                 Err(e) => (false, serde_json::Value::Null, Some(e)),
             }
         } else {
@@ -1467,11 +1392,7 @@ impl DapSession {
     }
 
     /// Send a request built from `command` + `arguments`; returns its seq.
-    fn send_request(
-        &mut self,
-        command: &str,
-        arguments: serde_json::Value,
-    ) -> Result<u64, String> {
+    fn send_request(&mut self, command: &str, arguments: serde_json::Value) -> Result<u64, String> {
         let seq = self.alloc_seq();
         let json = request_json(seq, command, arguments);
         self.write_json(&json, seq, command)?;
@@ -1493,7 +1414,7 @@ impl DapSession {
                     Err(format!(
                         "cannot send '{command}': debug adapter is not connected"
                     ))
-                }
+                };
             }
         };
         match result {
@@ -1527,11 +1448,7 @@ fn breakpoint_counts(body: &serde_json::Value) -> (usize, usize) {
     };
     let verified = bps
         .iter()
-        .filter(|b| {
-            b.get("verified")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        })
+        .filter(|b| b.get("verified").and_then(|v| v.as_bool()).unwrap_or(false))
         .count();
     (verified, bps.len())
 }
@@ -1565,7 +1482,6 @@ mod tests {
             state: SessionState::Initializing,
             next_seq: 1,
             pending: HashMap::new(),
-            adapter_argv: vec!["fake-adapter".to_string()],
             config_name: "test".to_string(),
             capabilities: None,
             current_thread_id: 1,
@@ -1588,7 +1504,7 @@ mod tests {
             out.extend(reader.push(&[*byte]));
         }
         assert_eq!(out, vec![r#"{"seq":1}"#.to_string()]);
-        assert_eq!(reader.buffered_len(), 0);
+        assert!(reader.buffer.is_empty());
 
         // Two frames coalesced into one chunk, plus a trailing partial.
         let mut chunk = dap_frame(r#"{"a":1}"#);
@@ -1652,8 +1568,7 @@ mod tests {
 
     #[test]
     fn parse_message_event_request_and_garbage() {
-        match parse_message(r#"{"seq":1,"type":"event","event":"stopped","body":{"threadId":7}}"#)
-        {
+        match parse_message(r#"{"seq":1,"type":"event","event":"stopped","body":{"threadId":7}}"#) {
             Some(DapMessage::Event { event, body }) => {
                 assert_eq!(event, "stopped");
                 assert_eq!(body["threadId"], 7);
@@ -1775,7 +1690,7 @@ mod tests {
                 reason: "breakpoint".to_string()
             }
         );
-        assert_eq!(session.current_thread_id(), 7);
+        assert_eq!(session.current_thread_id, 7);
         assert!(session.stack().is_empty(), "stale stack cleared on stop");
         assert_eq!(events[0].kind, "stopped");
 
@@ -1835,7 +1750,7 @@ mod tests {
             SessionState::Failed(msg) => assert!(msg.contains("program not found")),
             other => panic!("expected Failed, got {other:?}"),
         }
-        assert_eq!(session.pending_count(), 0);
+        assert_eq!(session.pending.len(), 0);
         assert_eq!(events[0].kind, "error");
     }
 
@@ -1871,9 +1786,7 @@ mod tests {
         assert!(DapSession::launch(&[], &config(), &store, &cwd).is_err());
         let mut cfg = config();
         cfg.program = "  ".to_string();
-        assert!(
-            DapSession::launch(&["lldb-dap".to_string()], &cfg, &store, &cwd).is_err()
-        );
+        assert!(DapSession::launch(&["lldb-dap".to_string()], &cfg, &store, &cwd).is_err());
     }
 
     #[test]

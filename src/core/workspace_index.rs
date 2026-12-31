@@ -1193,7 +1193,10 @@ impl WorkspaceIndex {
                     path: rel.clone(),
                     line,
                     col,
-                    text: lines.get(line).map(|l| l.trim().to_string()).unwrap_or_default(),
+                    text: lines
+                        .get(line)
+                        .map(|l| l.trim().to_string())
+                        .unwrap_or_default(),
                     is_definition: defs.contains(&(rel.as_str(), line)),
                 });
                 if out.len() >= limit {
@@ -1295,10 +1298,8 @@ pub fn apply_rename_plan(
                 if count == 0 {
                     continue;
                 }
-                let updated: Vec<String> = text
-                    .lines()
-                    .map(|l| replace_word(l, old, new))
-                    .collect();
+                let updated: Vec<String> =
+                    text.lines().map(|l| replace_word(l, old, new)).collect();
                 let mut joined = updated.join("\n");
                 if text.ends_with('\n') {
                     joined.push('\n');
@@ -1329,7 +1330,10 @@ mod tests_r15 {
 
     #[test]
     fn replace_word_keeps_substrings() {
-        assert_eq!(replace_word("foo foobar foo", "foo", "bar"), "bar foobar bar");
+        assert_eq!(
+            replace_word("foo foobar foo", "foo", "bar"),
+            "bar foobar bar"
+        );
     }
 
     #[test]

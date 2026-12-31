@@ -1,374 +1,13 @@
 //! Every user-facing action, shared by key bindings and the command palette.
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    ImageZoomIn,
-    ImageZoomOut,
-    ImageFit,
-    ImageActualSize,
-    OpenArchiveFile,
-    QuickOpen,
-    CommandPalette,
-    NewFile,
-    Save,
-    SaveAs,
-    SaveAll,
-    CloseTab,
-    NextTab,
-    PrevTab,
-    Quit,
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-    SelectLine,
-    SelectNextOccurrence,
-    Find,
-    Replace,
-    FindInFiles,
-    ReplaceInFiles,
-    Plugins,
-    Settings,
-    AgentSettings,
-    OnnxRuntimeMode,
-    SubAgents,
-    Skills,
-    FindNext,
-    FindPrev,
-    GotoLine,
-    GotoBracket,
-    ToggleComment,
-    Indent,
-    Outdent,
-    MoveLineUp,
-    MoveLineDown,
-    DuplicateLineDown,
-    DuplicateLineUp,
-    DeleteLine,
-    InsertLineBelow,
-    InsertLineAbove,
-    ToggleSidebar,
-    FocusExplorer,
-    ToggleMinimap,
-    ToggleWhitespace,
-    ToggleIndentGuides,
-    ToggleLineNumbers,
-    SelectTheme,
-    NextTheme,
-    SelectLanguage,
-    ConvertIndentToSpaces,
-    ConvertIndentToTabs,
-    ToggleLineEnding,
-    RefreshExplorer,
-    RevealInExplorer,
-    ShowKeybindings,
-    ToggleWordWrap,
-    ToggleToolbar,
-    ToggleSelectMode,
-    AgentToggle,
-    AgentNewChat,
-    AgentStop,
-    AgentModel,
-    AgentDiagnostics,
-    AgentPick,
-    NewTerminal,
-    FocusNextTerminal,
-    FocusPrevTerminal,
-    ToggleTerminalDock,
-    CloseTerminal,
-    // Code intelligence, reached from the editor context menu.
-    ContextMenu,
-    GotoDefinition,
-    FindReferences,
-    InspectSymbol,
-    RenameSymbol,
-    ExtractBlock,
-    SortLines,
-    DedupeLines,
-    CopySymbolPath,
-    // Semantic search and unattended maintenance.
-    FindRelated,
-    ReviewCode,
-    // LSP IntelliSense.
-    Completion,
-    Hover,
-    SignatureHelp,
-    CodeActions,
-    FormatDocument,
-    DocumentSymbols,
-    WorkspaceSymbols,
-    Problems,
-    NextDiagnostic,
-    PrevDiagnostic,
-    GotoTypeDefinition,
-    GotoImplementation,
-    ReopenClosedTab,
-    SetupCheck,
-    ModelManager,
-    // Ludicrous AI features L-01..L-20 (docs/ludicrous-ai.md).
-    IntentCompiler,
-    CounterfactualBranching,
-    ProofCarryingEdits,
-    SemanticTimeMachine,
-    LivingSpecification,
-    AdversarialTwin,
-    CostLatencyOracle,
-    MemoryPalace,
-    SkillForge,
-    WholeRepoRefactor,
-    BugOracle,
-    TestSynthesizer,
-    DependencySurgeon,
-    PerformanceProphet,
-    NaturalLanguageDebugger,
-    ArchitectureCartographer,
-    GhostTelepathy,
-    MeetingToCode,
-    SelfHealingBuild,
-    SovereigntyDashboard,
-    // Ultra-modern round UE-01..UE-20 (docs/ultra-modern-editor.md).
-    ToggleBookmark,
-    NextBookmark,
-    PrevBookmark,
-    ToggleZenMode,
-    TrimTrailingWhitespace,
-    RemoveEmptyLines,
-    ReverseLines,
-    JoinLines,
-    UppercaseSelection,
-    LowercaseSelection,
-    SnakeCaseSelection,
-    CamelCaseSelection,
-    ExpandSelection,
-    CloseOtherEditors,
-    CloseEditorsToRight,
-    CloseSavedEditors,
-    TogglePinTab,
-    JumpBack,
-    JumpForward,
-    DocumentStatistics,
-    FormatSelection,
-    RestartLanguageServers,
-    ToggleReducedMotion,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
-    // Ultra-modern round 2 UE-21..UE-40.
-    ClearAllBookmarks,
-    ShrinkSelection,
-    TitleCaseSelection,
-    KebabCaseSelection,
-    PascalCaseSelection,
-    InvertCaseSelection,
-    ToggleCursorLineHighlight,
-    ToggleRelativeLineNumbers,
-    ToggleBracketPairHighlight,
-    IncrementNumber,
-    DecrementNumber,
-    TransposeCharacters,
-    DuplicateSelection,
-    CollapseBlankLines,
-    EnsureFinalNewline,
-    HighlightAllOccurrences,
-    ToggleInlayHints,
-    CopyGitBranch,
-    // Ultra-modern round 3 UE-41..UE-60.
-    ListBookmarks,
-    ListOpenEditors,
-    CloseAllEditors,
-    MoveTabLeft,
-    MoveTabRight,
-    RecenterCursor,
-    NextParagraph,
-    PrevParagraph,
-    DeleteToLineStart,
-    DeleteToLineEnd,
-    TransposeLines,
-    FormatJsonSelection,
-    MinifyJsonSelection,
-    ToggleFormatOnSave,
-    CopyGitCommitHash,
-    SendSelectionToAgent,
-    ToggleHighContrastTheme,
-    // Ultra-modern round 4 UE-61..UE-80 (UE-61..UE-65, UE-67 are
-    // persistence / painting, no command of their own).
-    ClearRecentFiles,
-    NextChange,
-    PrevChange,
-    SelectParagraph,
-    SelectInsideBrackets,
-    CopyGitRemoteUrl,
-    SendDiagnosticsToAgent,
-    ToggleDiagnosticsGutter,
-    InsertTimestamp,
-    InsertUuid,
-    // Ultra-modern round 5 UE-81..UE-100.
-    SortLinesNatural,
-    CopyDiagnostics,
-    ToggleDiagnosticsUnderline,
-    ToggleSemanticTokens,
-    ToggleSignatureHelp,
-    RefreshGitBranch,
-    ClearBookmarksInFile,
-    CopyCurrentLine,
-    CutCurrentLine,
-    SelectWord,
-    ToggleHover,
-    // Ultra-modern round 6 UE-101..UE-120.
-    ToggleCompletionAutoTrigger,
-    ToggleDiagnostics,
-    ToggleCompletionSnippets,
-    ToggleGhostCompletions,
-    SelectInsideQuotes,
-    // Ultra-modern round 7 UE-121..UE-140.
-    ToggleIntellisense,
-    ToggleCargoCompletion,
-    ToggleBoolean,
-    // Ultra-modern round 8 UE-141..UE-160.
-    ToggleRustProcMacro,
-    ToggleRustAutoImport,
-    ToggleRustPostfix,
-    // Ultra-modern round 9 UE-161..UE-180.
-    ToggleRustAllFeatures,
-    CycleRustCheck,
-    // Ultra-modern round 10 UE-181..UE-200.
-    // Ultra-modern round 11 UE-201..UE-220: AI features invented on
-    // the fly in menus (see core::ai_menu).
-    OpenAiMenu,
-    ToggleAiMenus,
-    CycleAiMenuCap,
-    // Ultra-modern round 12 UE-221..UE-240: invented AI menus per
-    // surface, explorer file operations, folding and sticky scroll.
-    OpenAiTerminalMenu,
-    OpenAiProblemsMenu,
-    OpenAiGitMenu,
-    OpenAiAgentMenu,
-    ClearAiPickHistory,
-    ExplorerNewFile,
-    ExplorerNewFolder,
-    ExplorerRename,
-    ExplorerDelete,
-    ToggleFold,
-    FoldAll,
-    UnfoldAll,
-    ToggleStickyScroll,
-    // Ultra-modern round 13 UE-241..UE-260.
-    // Ultra-modern round 14 UE-261..UE-280: flagship subsystems
-    // (SCM, macros, keybindings, workspace index, tests, debug, splits).
-    ScmStatus,
-    ScmStageCurrentFile,
-    ScmStageAll,
-    ScmUnstageAll,
-    ScmCommit,
-    ScmDiffStat,
-    ScmStashPush,
-    ScmStashPop,
-    ScmStashList,
-    ScmBlameLine,
-    ScmHistory,
-    ScmSwitchBranch,
-    ScmCreateBranch,
-    MacroRecord,
-    MacroStop,
-    MacroPlayLast,
-    MacroList,
-    MacroSaveLast,
-    MacroDelete,
-    KeybindingsReload,
-    KeybindingsOpenFile,
-    KeybindingsList,
-    WorkspaceIndexSearch,
-    WorkspaceIndexRebuild,
-    TestExplorer,
-    TestRunAll,
-    TestResultsSummary,
-    BreakpointToggle,
-    BreakpointList,
-    BreakpointCondition,
-    BreakpointClearAll,
-    LaunchConfigs,
-    SplitVertical,
-    SplitHorizontal,
-    SplitClose,
-    SplitFocusNext,
-    SplitEqualize,
-    SplitResizeGrow,
-    SplitResizeShrink,
-    DataTableView,
-    DataTableSort,
-    PerfReport,
-    PerfClear,
-    ExplorerCopy,
-    ExplorerCut,
-    ExplorerPaste,
-    ExplorerDuplicate,
-    // UE round 15 (UE-281..UE-300).
-    DebugLaunchLive,
-    DebugContinue,
-    DebugStepOver,
-    DebugStepIn,
-    DebugStepOut,
-    DebugPause,
-    DebugStop,
-    DebugCallStack,
-    DebugVariables,
-    DebugEvaluate,
-    DebugOutput,
-    ScmDiffHunks,
-    ScmConflicts,
-    IndexRefresh,
-    IndexedReferences,
-    WorkspaceRename,
-    TestRunStructured,
-    TestRerunFailed,
-    TestStatus,
-    TaskRun,
-    TaskProblems,
-    HttpRun,
-    HttpCopyCurl,
-    DataTableQuery,
-    DataTableExport,
-    DataTableProfile,
-    DataTablePivot,
-    KeybindingRecord,
-    MacroRepeat,
-    MacroEditSteps,
-    MacroExport,
-    MacroImport,
-    PerfGraph,
-    PerfStartup,
-    FoldToLevel,
-    ThemeAudit,
-    ThemeHarmonies,
-    ThemeExport,
-    A11yAudit,
-    ProfileList,
-    ProfileSave,
-    TrustWorkspace,
-    RestrictWorkspace,
-    SplitLayoutSave,
-    SplitLayoutRestore,
-    SplitFocusPrev,
-    // UE round 16.
-    TransformSelection,
-    NotebookCells,
-    NotebookExport,
-    CoverageReport,
-    CoverageUncovered,
-    ExtensionsList,
-    ExtensionCommands,
-    RemoteHosts,
-    RemoteConnect,
-    CollabPanel,
-    CollabAddComment,
-    HttpEnvironments,
-    HttpHistory,
-    HttpAssertions,
-    DebugWatch,
-    DebugConsole,
-}
+//!
+//! One declaration table (`command_table!` below) is the single source
+//! for every command: variant, stable slug id, palette title, keybinding
+//! label, and the contextual flag. The `Command` enum, `COMMANDS`,
+//! `ALL_COMMANDS`, `command_id`, and `CONTEXTUAL` are all generated from
+//! it, so adding a command is one row here plus its classification in
+//! `core::registry::desktop_effect` — that exhaustive match is the
+//! honesty gate that fails to compile until a new command's desktop
+//! effect is classified.
 
 pub struct CommandInfo {
     pub cmd: Command,
@@ -376,346 +15,506 @@ pub struct CommandInfo {
     pub keys: &'static str,
 }
 
-macro_rules! cmds {
-    ($($cmd:ident, $title:expr, $keys:expr;)*) => {
-        pub const COMMANDS: &[CommandInfo] = &[$(CommandInfo { cmd: Command::$cmd, title: $title, keys: $keys },)*];
+/// One declaration-table row, minus the slug (consumed by the generated
+/// `command_id` match). Only what the const filters below need.
+struct CommandRow {
+    cmd: Command,
+    title: &'static str,
+    keys: &'static str,
+    contextual: bool,
+}
+
+macro_rules! contextual_flag {
+    () => {
+        false
+    };
+    (contextual) => {
+        true
     };
 }
 
-cmds! {
-    QuickOpen, "Go to File...", "Ctrl+P";
-    CommandPalette, "Show All Commands", "Ctrl+Shift+P / F1 / Alt+E";
-    NewFile, "File: New File", "Ctrl+N";
-    Save, "File: Save", "Ctrl+S";
-    SaveAs, "File: Save As...", "Ctrl+Alt+S";
-    SaveAll, "File: Save All", "Ctrl+K S";
-    CloseTab, "View: Close Editor", "Ctrl+W (editor focused)";
-    NextTab, "View: Next Editor", "Ctrl+PgDn";
-    PrevTab, "View: Previous Editor", "Ctrl+PgUp";
-    Quit, "File: Exit", "Ctrl+Q";
-    Undo, "Edit: Undo", "Ctrl+Z";
-    Redo, "Edit: Redo", "Ctrl+Y";
-    Cut, "Edit: Cut", "Ctrl+X";
-    Copy, "Edit: Copy", "Ctrl+C";
-    Paste, "Edit: Paste", "Ctrl+V";
-    SelectAll, "Selection: Select All", "Ctrl+A";
-    SelectLine, "Selection: Expand Line Selection", "Ctrl+L";
-    SelectNextOccurrence, "Selection: Add Next Occurrence", "Ctrl+D";
-    Find, "Edit: Find", "Ctrl+F / Alt+I";
-    Replace, "Edit: Replace", "Ctrl+H";
-    FindInFiles, "Edit: Find in Files", "Ctrl+Shift+I";
-    ReplaceInFiles, "Edit: Replace in Files", "Ctrl+Shift+H";
-    Plugins, "Plugins: Manage Plugins", "Ctrl+Alt+P";
-    Settings, "Preferences: Settings", "Ctrl+,";
-    AgentSettings, "Agent: Configure AI Agent", "";
-    OnnxRuntimeMode, "Agent: ONNX Runtime Mode (Preset)", "";
-    SubAgents, "Agent: Manage Sub-agents", "";
-    Skills, "Skills: Manage Skills", "";
-    FindNext, "Edit: Find Next", "F3";
-    FindPrev, "Edit: Find Previous", "Shift+F3";
-    GotoLine, "Go to Line...", "Ctrl+G";
-    GotoBracket, "Go to Bracket", "Ctrl+\\";
-    ToggleComment, "Edit: Toggle Line Comment", "Ctrl+/";
-    Indent, "Edit: Indent Line", "Tab";
-    Outdent, "Edit: Outdent Line", "Shift+Tab";
-    MoveLineUp, "Edit: Move Line Up", "Alt+Up";
-    MoveLineDown, "Edit: Move Line Down", "Alt+Down";
-    DuplicateLineDown, "Edit: Duplicate Line", "Ctrl+Shift+D";
-    DuplicateLineUp, "Edit: Duplicate Line Up", "";
-    DeleteLine, "Edit: Delete Line", "Ctrl+Shift+K";
-    InsertLineBelow, "Edit: Insert Line Below", "Ctrl+Enter";
-    InsertLineAbove, "Edit: Insert Line Above", "Ctrl+Shift+Enter";
-    ToggleSidebar, "View: Toggle Explorer", "Ctrl+B";
-    FocusExplorer, "View: Focus Explorer", "Ctrl+E";
-    ToggleMinimap, "View: Toggle Minimap", "Ctrl+K M";
-    ToggleWhitespace, "View: Toggle Render Whitespace", "Ctrl+K W";
-    ToggleIndentGuides, "View: Toggle Indent Guides", "Ctrl+K I";
-    ToggleLineNumbers, "View: Toggle Line Numbers", "Ctrl+K L";
-    SelectTheme, "Preferences: Color Theme", "Ctrl+K T";
-    NextTheme, "Preferences: Next Color Theme", "F8";
-    SelectLanguage, "Change Language Mode", "Ctrl+K Ctrl+M";
-    ConvertIndentToSpaces, "Convert Indentation to Spaces", "";
-    ConvertIndentToTabs, "Convert Indentation to Tabs", "";
-    ToggleLineEnding, "Change End of Line Sequence (LF/CRLF)", "";
-    RefreshExplorer, "Explorer: Refresh", "";
-    RevealInExplorer, "Explorer: Reveal Active File", "";
-    ShowKeybindings, "Help: Keyboard Shortcuts", "Ctrl+K Ctrl+S";
-    ToggleWordWrap, "View: Toggle Word Wrap", "Alt+Z";
-    AgentToggle, "Agent: Open AI Agent Panel", "Ctrl+K A";
-    AgentModel, "Agent: Choose Model", "";
-    AgentDiagnostics, "Agent: Diagnose Local ONNX", "";
-    AgentPick, "Agent: Choose Agent", "";
-    NewTerminal, "Terminal: New Terminal", "Ctrl+Shift+`";
-    FocusNextTerminal, "Terminal: Focus Next", "F6";
-    FocusPrevTerminal, "Terminal: Focus Previous", "Shift+F6";
-    CloseTerminal, "Terminal: Close", "Ctrl+W (terminal focused)";
-    ContextMenu, "Editor: Context Menu", "Ctrl+Shift+Space";
-    GotoDefinition, "Go: Go to Definition", "F12";
-    FindReferences, "Go: Find All References", "Shift+F12";
-    InspectSymbol, "Go: Inspect Symbol", "Ctrl+Shift+F12";
-    RenameSymbol, "Refactor: Rename Symbol", "F2";
-    ExtractBlock, "Refactor: Extract Enclosing Block", "";
-    SortLines, "Edit: Sort Selected Lines", "";
-    DedupeLines, "Edit: Remove Duplicate Lines", "";
-    CopySymbolPath, "Edit: Copy File:Line of Symbol", "";
-    FindRelated, "Search: Find Related Code", "Ctrl+Alt+F";
-    ReviewCode, "Agent: Review the Project for Obvious Bugs", "";
-    Completion, "IntelliSense: Trigger Completion", "Ctrl+Space";
-    Hover, "IntelliSense: Show Hover", "Ctrl+K Ctrl+I";
-    SignatureHelp, "IntelliSense: Signature Help", "";
-    CodeActions, "IntelliSense: Quick Fix / Code Actions", "Ctrl+.";
-    FormatDocument, "IntelliSense: Format Document", "Shift+Alt+F";
-    DocumentSymbols, "IntelliSense: Document Symbols", "Ctrl+Shift+O";
-    WorkspaceSymbols, "IntelliSense: Workspace Symbols", "Ctrl+T";
-    Problems, "IntelliSense: Problems", "Ctrl+Shift+M";
-    NextDiagnostic, "IntelliSense: Next Problem", "Alt+F8";
-    PrevDiagnostic, "IntelliSense: Previous Problem", "Shift+Alt+F8";
-    GotoTypeDefinition, "Go: Go to Type Definition", "";
-    GotoImplementation, "Go: Go to Implementation", "";
-    ReopenClosedTab, "File: Reopen Closed Tab", "Ctrl+Shift+T";
-    SetupCheck, "Help: Setup Check (Python, Models, Servers)", "";
-    ModelManager, "AI: Model Manager", "";
-    IntentCompiler, "AI L-01: Intent Compiler (goal -> plan DAG)", "";
-    CounterfactualBranching, "AI L-02: Counterfactual Branching (parallel timelines)", "";
-    ProofCarryingEdits, "AI L-03: Proof-Carrying Edits (verify diff)", "";
-    SemanticTimeMachine, "AI L-04: Semantic Time Machine (search history)", "";
-    LivingSpecification, "AI L-05: Living Specification (invariant drift)", "";
-    AdversarialTwin, "AI L-06: Adversarial Twin (attack this code)", "";
-    CostLatencyOracle, "AI L-07: Cost/Latency Oracle (price a task)", "";
-    MemoryPalace, "AI L-08: Memory Palace (project memory)", "";
-    SkillForge, "AI L-09: Skill Forge (workflow -> skill)", "";
-    WholeRepoRefactor, "AI L-10: Whole-Repo Refactor (rename preview)", "";
-    BugOracle, "AI L-11: Bug Oracle (defect heatmap)", "";
-    TestSynthesizer, "AI L-12: Test Synthesizer (property/fuzz tests)", "";
-    DependencySurgeon, "AI L-13: Dependency Surgeon", "";
-    PerformanceProphet, "AI L-14: Performance Prophet (hot paths)", "";
-    NaturalLanguageDebugger, "AI L-15: Natural-Language Debugger", "";
-    ArchitectureCartographer, "AI L-16: Architecture Cartographer (blast radius)", "";
-    GhostTelepathy, "AI L-17: Pair-Programmer Telepathy (ghost completion)", "";
-    MeetingToCode, "AI L-18: Meeting-to-Code (transcript -> tasks)", "";
-    SelfHealingBuild, "AI L-19: Self-Healing Build (diagnose + fix)", "";
-    SovereigntyDashboard, "AI L-20: Sovereignty Dashboard (AI audit/wipe)", "";
-    ToggleBookmark, "View: Toggle Bookmark", "Ctrl+K Ctrl+B";
-    NextBookmark, "View: Next Bookmark", "Ctrl+K B";
-    PrevBookmark, "View: Previous Bookmark", "";
-    ToggleZenMode, "View: Toggle Zen Mode", "Ctrl+K Z";
-    TrimTrailingWhitespace, "Edit: Trim Trailing Whitespace", "";
-    RemoveEmptyLines, "Edit: Remove Empty Lines", "";
-    ReverseLines, "Edit: Reverse Lines", "";
-    JoinLines, "Edit: Join Lines", "";
-    UppercaseSelection, "Edit: Transform to Uppercase", "";
-    LowercaseSelection, "Edit: Transform to Lowercase", "";
-    SnakeCaseSelection, "Edit: Transform to snake_case", "";
-    CamelCaseSelection, "Edit: Transform to camelCase", "";
-    ExpandSelection, "Selection: Expand Selection", "";
-    CloseOtherEditors, "File: Close Other Editors", "";
-    CloseEditorsToRight, "File: Close Editors to the Right", "";
-    CloseSavedEditors, "File: Close Saved Editors", "";
-    TogglePinTab, "File: Pin / Unpin Editor", "";
-    JumpBack, "Go: Jump Back", "Alt+Left";
-    JumpForward, "Go: Jump Forward", "Alt+Right";
-    DocumentStatistics, "View: Document Statistics", "";
-    FormatSelection, "IntelliSense: Format Selection", "Ctrl+K Ctrl+F";
-    RestartLanguageServers, "IntelliSense: Restart Language Servers", "";
-    ToggleReducedMotion, "Preferences: Toggle Reduced Motion", "";
-    ZoomIn, "View: Zoom In", "Ctrl+=";
-    ZoomOut, "View: Zoom Out", "Ctrl+-";
-    ZoomReset, "View: Reset Zoom", "Ctrl+0";
-    ClearAllBookmarks, "View: Clear All Bookmarks", "";
-    ShrinkSelection, "Selection: Shrink Selection", "";
-    TitleCaseSelection, "Edit: Transform to Title Case", "";
-    KebabCaseSelection, "Edit: Transform to kebab-case", "";
-    PascalCaseSelection, "Edit: Transform to PascalCase", "";
-    InvertCaseSelection, "Edit: Invert Case", "";
-    ToggleCursorLineHighlight, "View: Toggle Cursor Line Highlight", "";
-    ToggleRelativeLineNumbers, "View: Toggle Relative Line Numbers", "";
-    ToggleBracketPairHighlight, "View: Toggle Bracket Pair Highlight", "";
-    IncrementNumber, "Edit: Increment Number at Cursor", "Ctrl+Alt+=";
-    DecrementNumber, "Edit: Decrement Number at Cursor", "Ctrl+Alt+-";
-    TransposeCharacters, "Edit: Transpose Characters", "";
-    DuplicateSelection, "Edit: Duplicate Selection", "";
-    CollapseBlankLines, "Edit: Collapse Consecutive Blank Lines", "";
-    EnsureFinalNewline, "Edit: Ensure Final Newline", "";
-    HighlightAllOccurrences, "Edit: Highlight All Occurrences of Word", "";
-    ToggleInlayHints, "IntelliSense: Toggle Inlay Hints", "";
-    CopyGitBranch, "File: Copy Git Branch Name", "";
-    ListBookmarks, "View: List Bookmarks", "";
-    ListOpenEditors, "View: List Open Editors", "";
-    CloseAllEditors, "File: Close All Editors", "";
-    MoveTabLeft, "View: Move Editor Left", "";
-    MoveTabRight, "View: Move Editor Right", "";
-    RecenterCursor, "View: Recenter Cursor", "";
-    NextParagraph, "Go: Next Paragraph", "";
-    PrevParagraph, "Go: Previous Paragraph", "";
-    DeleteToLineStart, "Edit: Delete to Line Start", "";
-    DeleteToLineEnd, "Edit: Delete to Line End", "";
-    TransposeLines, "Edit: Transpose Lines", "";
-    FormatJsonSelection, "Edit: Format JSON Selection", "";
-    MinifyJsonSelection, "Edit: Minify JSON Selection", "";
-    ToggleFormatOnSave, "IntelliSense: Toggle Format on Save", "";
-    CopyGitCommitHash, "File: Copy Git Commit Hash", "";
-    SendSelectionToAgent, "Agent: Send Selection to Agent Input", "";
-    ToggleHighContrastTheme, "Preferences: Toggle High Contrast Theme", "";
-    ClearRecentFiles, "File: Clear Recent Files", "";
-    NextChange, "Go: Next Change", "";
-    PrevChange, "Go: Previous Change", "";
-    SelectParagraph, "Selection: Select Paragraph", "";
-    SelectInsideBrackets, "Selection: Select Inside Brackets", "";
-    CopyGitRemoteUrl, "File: Copy Git Remote URL", "";
-    SendDiagnosticsToAgent, "Agent: Send File Diagnostics to Agent Input", "";
-    ToggleDiagnosticsGutter, "IntelliSense: Toggle Diagnostics Gutter", "";
-    InsertTimestamp, "Edit: Insert UTC Timestamp", "";
-    InsertUuid, "Edit: Insert UUID", "";
-    SortLinesNatural, "Edit: Sort Lines (Natural / Numeric)", "";
-    CopyDiagnostics, "IntelliSense: Copy File Diagnostics", "";
-    ToggleDiagnosticsUnderline, "IntelliSense: Toggle Diagnostics Underline", "";
-    ToggleSemanticTokens, "IntelliSense: Toggle Semantic Tokens", "";
-    ToggleSignatureHelp, "IntelliSense: Toggle Signature Help", "";
-    RefreshGitBranch, "File: Refresh Git Branch", "";
-    ClearBookmarksInFile, "Go: Clear Bookmarks in Current File", "";
-    CopyCurrentLine, "Edit: Copy Current Line", "";
-    CutCurrentLine, "Edit: Cut Current Line", "";
-    SelectWord, "Selection: Select Word Under Cursor", "";
-    ToggleHover, "IntelliSense: Toggle Hover", "";
-    ToggleCompletionAutoTrigger, "IntelliSense: Toggle Completion Auto-Trigger", "";
-    ToggleDiagnostics, "IntelliSense: Toggle Diagnostics", "";
-    ToggleCompletionSnippets, "IntelliSense: Toggle Completion Snippets", "";
-    ToggleGhostCompletions, "AI: Toggle Ghost Completions", "";
-    SelectInsideQuotes, "Selection: Select Inside Quotes", "";
-    ToggleIntellisense, "IntelliSense: Toggle IntelliSense (Master Switch)", "";
-    ToggleCargoCompletion, "IntelliSense: Toggle Cargo Completion", "";
-    ToggleBoolean, "Edit: Toggle Boolean (true/false)", "";
-    ToggleRustProcMacro, "IntelliSense: Toggle rust-analyzer Proc Macros", "";
-    ToggleRustAutoImport, "IntelliSense: Toggle rust-analyzer Auto-Import", "";
-    ToggleRustPostfix, "IntelliSense: Toggle rust-analyzer Postfix Completion", "";
-    ToggleRustAllFeatures, "IntelliSense: Toggle rust-analyzer All Features", "";
-    CycleRustCheck, "IntelliSense: Cycle rust-analyzer Check (clippy/check/none)", "";
-    OpenAiMenu, "AI: Invented Actions for This Context...", "Ctrl+Alt+A";
-    ToggleAiMenus, "AI: Toggle Invented AI Menu Entries", "";
-    CycleAiMenuCap, "AI: Cycle Invented AI Menu Entry Cap", "";
-    OpenAiTerminalMenu, "AI: Invented Actions for Terminal...", "";
-    OpenAiProblemsMenu, "AI: Invented Actions for Problems...", "";
-    OpenAiGitMenu, "AI: Invented Actions for Git Changes...", "";
-    OpenAiAgentMenu, "AI: Invented Actions for Agent Conversation...", "";
-    ClearAiPickHistory, "AI: Clear Invented-Action Pick History", "";
-    ExplorerNewFile, "Explorer: New File...", "";
-    ExplorerNewFolder, "Explorer: New Folder...", "";
-    ExplorerRename, "Explorer: Rename...", "";
-    ExplorerDelete, "Explorer: Delete...", "";
-    ToggleFold, "View: Toggle Fold at Caret Line", "";
-    FoldAll, "View: Fold All", "";
-    UnfoldAll, "View: Unfold All", "";
-    ToggleStickyScroll, "View: Toggle Sticky Scroll", "";
-    ScmStatus, "Source Control: Status...", "";
-    ScmStageCurrentFile, "Source Control: Stage Current File", "";
-    ScmStageAll, "Source Control: Stage All Changes", "";
-    ScmUnstageAll, "Source Control: Unstage All Changes", "";
-    ScmCommit, "Source Control: Commit...", "";
-    ScmDiffStat, "Source Control: Diff Summary...", "";
-    ScmStashPush, "Source Control: Stash Changes", "";
-    ScmStashPop, "Source Control: Pop Latest Stash", "";
-    ScmStashList, "Source Control: List Stashes...", "";
-    ScmBlameLine, "Source Control: Blame Current Line", "";
-    ScmHistory, "Source Control: History...", "";
-    ScmSwitchBranch, "Source Control: Switch Branch...", "";
-    ScmCreateBranch, "Source Control: Create Branch...", "";
-    MacroRecord, "Macro: Start Recording", "";
-    MacroStop, "Macro: Stop Recording", "";
-    MacroPlayLast, "Macro: Play Last Recording", "";
-    MacroList, "Macro: Play Named Macro...", "";
-    MacroSaveLast, "Macro: Save Last Recording As...", "";
-    MacroDelete, "Macro: Delete Named Macro...", "";
-    KeybindingsReload, "Preferences: Reload User Keybindings", "";
-    KeybindingsOpenFile, "Preferences: Open User Keybindings File", "";
-    KeybindingsList, "Preferences: List User Keybindings...", "";
-    WorkspaceIndexSearch, "Go: Workspace Symbol (Indexed)...", "";
-    WorkspaceIndexRebuild, "Go: Rebuild Workspace Symbol Index", "";
-    TestExplorer, "Test: Explorer...", "";
-    TestRunAll, "Test: Run All Tests in Terminal", "";
-    TestResultsSummary, "Test: Summarise Last Test Output", "";
-    BreakpointToggle, "Debug: Toggle Breakpoint at Caret", "";
-    BreakpointList, "Debug: List Breakpoints...", "";
-    BreakpointCondition, "Debug: Set Breakpoint Condition / Log Message...", "";
-    BreakpointClearAll, "Debug: Clear All Breakpoints", "";
-    LaunchConfigs, "Debug: Launch Configurations...", "";
-    SplitVertical, "View: Split Editor Right", "";
-    SplitHorizontal, "View: Split Editor Down", "";
-    SplitClose, "View: Close Editor Group", "";
-    SplitFocusNext, "View: Focus Next Editor Group", "";
-    SplitEqualize, "View: Equalize Editor Groups", "";
-    SplitResizeGrow, "View: Grow Editor Group", "";
-    SplitResizeShrink, "View: Shrink Editor Group", "";
-    DataTableView, "View: Open Current File as Data Table...", "";
-    DataTableSort, "View: Sort Data Table by Column...", "";
-    PerfReport, "Help: Performance Report...", "";
-    PerfClear, "Help: Clear Performance Samples", "";
-    ExplorerCopy, "Explorer: Copy Selected File", "";
-    ExplorerCut, "Explorer: Cut Selected File", "";
-    ExplorerPaste, "Explorer: Paste File Here", "";
-    ExplorerDuplicate, "Explorer: Duplicate Selected File", "";
-    DebugLaunchLive, "Debug: Launch Live Session (DAP)...", "";
-    DebugContinue, "Debug: Continue", "";
-    DebugStepOver, "Debug: Step Over", "";
-    DebugStepIn, "Debug: Step Into", "";
-    DebugStepOut, "Debug: Step Out", "";
-    DebugPause, "Debug: Pause", "";
-    DebugStop, "Debug: Stop Session", "";
-    DebugCallStack, "Debug: Call Stack...", "";
-    DebugVariables, "Debug: Variables...", "";
-    DebugEvaluate, "Debug: Evaluate Expression...", "";
-    DebugOutput, "Debug: Session Output...", "";
-    ScmDiffHunks, "Source Control: Diff Hunks (Stage/Unstage)...", "";
-    ScmConflicts, "Source Control: Merge Conflicts...", "";
-    IndexRefresh, "Go: Refresh Workspace Index (Incremental)", "";
-    IndexedReferences, "Go: Find References (Indexed)...", "";
-    WorkspaceRename, "Refactor: Rename Symbol Across Workspace...", "";
-    TestRunStructured, "Test: Run All (Structured Results)", "";
-    TestRerunFailed, "Test: Rerun Failed Tests", "";
-    TestStatus, "Test: Results Status...", "";
-    TaskRun, "Tasks: Run Task...", "";
-    TaskProblems, "Tasks: Problems from Output...", "";
-    HttpRun, "API: Run HTTP Request...", "";
-    HttpCopyCurl, "API: Copy Request as curl...", "";
-    DataTableQuery, "Data: Query Table with SQL...", "";
-    DataTableExport, "Data: Export Table...", "";
-    DataTableProfile, "Data: Profile Table Columns...", "";
-    DataTablePivot, "Data: Pivot Table...", "";
-    KeybindingRecord, "Preferences: Record Keybinding...", "";
-    MacroRepeat, "Macro: Play Last N Times...", "";
-    MacroEditSteps, "Macro: Edit Named Macro Steps...", "";
-    MacroExport, "Macro: Export Named Macro (JSON)...", "";
-    MacroImport, "Macro: Import Macro from Clipboard JSON", "";
-    PerfGraph, "Help: Performance Frame Graph...", "";
-    PerfStartup, "Help: Startup Trace...", "";
-    FoldToLevel, "View: Fold to Level...", "";
-    ThemeAudit, "Theme: Contrast Audit (WCAG)...", "";
-    ThemeHarmonies, "Theme: Colour Harmonies and Fixes...", "";
-    ThemeExport, "Theme: Export Theme (JSON/CSS)...", "";
-    A11yAudit, "Accessibility: Audit (Contrast + Colour Vision)...", "";
-    ProfileList, "Preferences: Settings Profiles...", "";
-    ProfileSave, "Preferences: Save Settings as Profile...", "";
-    TrustWorkspace, "Workspace: Trust This Workspace", "";
-    RestrictWorkspace, "Workspace: Restrict This Workspace", "";
-    SplitLayoutSave, "View: Save Split Layout", "";
-    SplitLayoutRestore, "View: Restore Split Layout", "";
-    SplitFocusPrev, "View: Focus Previous Editor Group", "";
-    TransformSelection, "Edit: Transform Selection...", "";
-    NotebookCells, "Notebook: Cells...", "";
-    NotebookExport, "Notebook: Export as Script / Markdown...", "";
-    CoverageReport, "Test: Coverage Report...", "";
-    CoverageUncovered, "Test: Uncovered Lines in Current File...", "";
-    ExtensionsList, "Extensions: Installed Extensions...", "";
-    ExtensionCommands, "Extensions: Contributed Commands...", "";
-    RemoteHosts, "Remote: SSH Hosts...", "";
-    RemoteConnect, "Remote: Connect via SSH...", "";
-    CollabPanel, "Collaboration: Presence and Comment Threads...", "";
-    CollabAddComment, "Collaboration: Comment on Selection...", "";
-    HttpEnvironments, "API: HTTP Environments...", "";
-    HttpHistory, "API: HTTP Response History...", "";
-    HttpAssertions, "API: Assertions on Last HTTP Response...", "";
-    DebugWatch, "Debug: Watch Expressions...", "";
-    DebugConsole, "Debug: Console and REPL...", "";
+macro_rules! command_table {
+    ($($variant:ident, $id:literal, $title:literal, $keys:literal $(, $contextual:ident)?;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Command {
+            $($variant,)*
+        }
+
+        const COMMAND_TABLE: &[CommandRow] = &[$(
+            CommandRow {
+                cmd: Command::$variant,
+                title: $title,
+                keys: $keys,
+                contextual: contextual_flag!($($contextual)?),
+            },
+        )*];
+
+        /// Every `Command` variant, in declaration-table order. Kept
+        /// honest by the exhaustive `desktop_effect` match and the
+        /// registry parity test.
+        pub const ALL_COMMANDS: &[Command] = &[$(Command::$variant,)*];
+
+        /// Stable slug id for a command, from the declaration table.
+        /// Never rename a slug once shipped: keymaps, macros and plugin
+        /// manifests key on it.
+        pub fn command_id(cmd: Command) -> &'static str {
+            match cmd {
+                $(Command::$variant => $id,)*
+            }
+        }
+    };
 }
+
+// The declaration table. One row per command:
+// `Variant, "slug", "Title", "Keys";` — append `, contextual` for
+// commands dispatched like any other but kept out of the TUI menu
+// (surfaced through toolbars/panels instead; desktop menus and palette
+// show them like everything else). Row order is enum order and menu
+// order.
+command_table! {
+    ImageZoomIn, "image-zoom-in", "Image: Zoom In", "+", contextual;
+    ImageZoomOut, "image-zoom-out", "Image: Zoom Out", "-", contextual;
+    ImageFit, "image-fit", "Image: Fit to Window", "", contextual;
+    ImageActualSize, "image-actual-size", "Image: Actual Size", "", contextual;
+    OpenArchiveFile, "open-archive-file", "Explorer: Open Archive", "", contextual;
+    QuickOpen, "quick-open", "Go to File...", "Ctrl+P";
+    CommandPalette, "command-palette", "Show All Commands", "Ctrl+Shift+P / F1 / Alt+E";
+    NewFile, "new-file", "File: New File", "Ctrl+N";
+    Save, "save", "File: Save", "Ctrl+S";
+    SaveAs, "save-as", "File: Save As...", "Ctrl+Alt+S";
+    SaveAll, "save-all", "File: Save All", "Ctrl+K S";
+    CloseTab, "close-tab", "View: Close Editor", "Ctrl+W (editor focused)";
+    NextTab, "next-tab", "View: Next Editor", "Ctrl+PgDn";
+    PrevTab, "prev-tab", "View: Previous Editor", "Ctrl+PgUp";
+    Quit, "quit", "File: Exit", "Ctrl+Q";
+    Undo, "undo", "Edit: Undo", "Ctrl+Z";
+    Redo, "redo", "Edit: Redo", "Ctrl+Y";
+    Cut, "cut", "Edit: Cut", "Ctrl+X";
+    Copy, "copy", "Edit: Copy", "Ctrl+C";
+    Paste, "paste", "Edit: Paste", "Ctrl+V";
+    SelectAll, "select-all", "Selection: Select All", "Ctrl+A";
+    SelectLine, "select-line", "Selection: Expand Line Selection", "Ctrl+L";
+    SelectNextOccurrence, "select-next-occurrence", "Selection: Add Next Occurrence", "Ctrl+D";
+    Find, "find", "Edit: Find", "Ctrl+F / Alt+I";
+    Replace, "replace", "Edit: Replace", "Ctrl+H";
+    FindInFiles, "find-in-files", "Edit: Find in Files", "Ctrl+Shift+I";
+    ReplaceInFiles, "replace-in-files", "Edit: Replace in Files", "Ctrl+Shift+H";
+    Plugins, "plugins", "Plugins: Manage Plugins", "Ctrl+Alt+P";
+    Settings, "settings", "Preferences: Settings", "Ctrl+,";
+    AgentSettings, "agent-settings", "Agent: Configure AI Agent", "";
+    OnnxRuntimeMode, "onnx-runtime-mode", "Agent: ONNX Runtime Mode (Preset)", "";
+    SubAgents, "sub-agents", "Agent: Manage Sub-agents", "";
+    Skills, "skills", "Skills: Manage Skills", "";
+    FindNext, "find-next", "Edit: Find Next", "F3";
+    FindPrev, "find-prev", "Edit: Find Previous", "Shift+F3";
+    GotoLine, "goto-line", "Go to Line...", "Ctrl+G";
+    GotoBracket, "goto-bracket", "Go to Bracket", "Ctrl+\\";
+    ToggleComment, "toggle-comment", "Edit: Toggle Line Comment", "Ctrl+/";
+    Indent, "indent", "Edit: Indent Line", "Tab";
+    Outdent, "outdent", "Edit: Outdent Line", "Shift+Tab";
+    MoveLineUp, "move-line-up", "Edit: Move Line Up", "Alt+Up";
+    MoveLineDown, "move-line-down", "Edit: Move Line Down", "Alt+Down";
+    DuplicateLineDown, "duplicate-line-down", "Edit: Duplicate Line", "Ctrl+Shift+D";
+    DuplicateLineUp, "duplicate-line-up", "Edit: Duplicate Line Up", "";
+    DeleteLine, "delete-line", "Edit: Delete Line", "Ctrl+Shift+K";
+    InsertLineBelow, "insert-line-below", "Edit: Insert Line Below", "Ctrl+Enter";
+    InsertLineAbove, "insert-line-above", "Edit: Insert Line Above", "Ctrl+Shift+Enter";
+    ToggleSidebar, "toggle-sidebar", "View: Toggle Explorer", "Ctrl+B";
+    FocusExplorer, "focus-explorer", "View: Focus Explorer", "Ctrl+E";
+    ToggleMinimap, "toggle-minimap", "View: Toggle Minimap", "Ctrl+K M";
+    ToggleWhitespace, "toggle-whitespace", "View: Toggle Render Whitespace", "Ctrl+K W";
+    ToggleIndentGuides, "toggle-indent-guides", "View: Toggle Indent Guides", "Ctrl+K I";
+    ToggleLineNumbers, "toggle-line-numbers", "View: Toggle Line Numbers", "Ctrl+K L";
+    SelectTheme, "select-theme", "Preferences: Color Theme", "Ctrl+K T";
+    NextTheme, "next-theme", "Preferences: Next Color Theme", "F8";
+    SelectLanguage, "select-language", "Change Language Mode", "Ctrl+K Ctrl+M";
+    ConvertIndentToSpaces, "convert-indent-to-spaces", "Convert Indentation to Spaces", "";
+    ConvertIndentToTabs, "convert-indent-to-tabs", "Convert Indentation to Tabs", "";
+    ToggleLineEnding, "toggle-line-ending", "Change End of Line Sequence (LF/CRLF)", "";
+    RefreshExplorer, "refresh-explorer", "Explorer: Refresh", "";
+    RevealInExplorer, "reveal-in-explorer", "Explorer: Reveal Active File", "";
+    ShowKeybindings, "show-keybindings", "Help: Keyboard Shortcuts", "Ctrl+K Ctrl+S";
+    ToggleWordWrap, "toggle-word-wrap", "View: Toggle Word Wrap", "Alt+Z";
+    ToggleToolbar, "toggle-toolbar", "View: Toggle Touch Toolbar", "", contextual;
+    ToggleSelectMode, "toggle-select-mode", "Selection: Toggle Select Mode", "", contextual;
+    AgentToggle, "agent-toggle", "Agent: Open AI Agent Panel", "Ctrl+K A";
+    AgentNewChat, "agent-new-chat", "Agent: New Chat", "", contextual;
+    AgentStop, "agent-stop", "Agent: Stop Current Task", "", contextual;
+    AgentModel, "agent-model", "Agent: Choose Model", "";
+    AgentDiagnostics, "agent-diagnostics", "Agent: Diagnose Local ONNX", "";
+    AgentPick, "agent-pick", "Agent: Choose Agent", "";
+    NewTerminal, "new-terminal", "Terminal: New Terminal", "Ctrl+Shift+`";
+    FocusNextTerminal, "focus-next-terminal", "Terminal: Focus Next", "F6";
+    FocusPrevTerminal, "focus-prev-terminal", "Terminal: Focus Previous", "Shift+F6";
+    ToggleTerminalDock, "toggle-terminal-dock", "Terminal: Toggle Dock", "", contextual;
+    CloseTerminal, "close-terminal", "Terminal: Close", "Ctrl+W (terminal focused)";
+    // Code intelligence, reached from the editor context menu.
+    ContextMenu, "context-menu", "Editor: Context Menu", "Ctrl+Shift+Space";
+    GotoDefinition, "goto-definition", "Go: Go to Definition", "F12";
+    FindReferences, "find-references", "Go: Find All References", "Shift+F12";
+    InspectSymbol, "inspect-symbol", "Go: Inspect Symbol", "Ctrl+Shift+F12";
+    RenameSymbol, "rename-symbol", "Refactor: Rename Symbol", "F2";
+    ExtractBlock, "extract-block", "Refactor: Extract Enclosing Block", "";
+    SortLines, "sort-lines", "Edit: Sort Selected Lines", "";
+    DedupeLines, "dedupe-lines", "Edit: Remove Duplicate Lines", "";
+    CopySymbolPath, "copy-symbol-path", "Edit: Copy File:Line of Symbol", "";
+    // Semantic search and unattended maintenance.
+    FindRelated, "find-related", "Search: Find Related Code", "Ctrl+Alt+F";
+    ReviewCode, "review-code", "Agent: Review the Project for Obvious Bugs", "";
+    // LSP IntelliSense.
+    Completion, "completion", "IntelliSense: Trigger Completion", "Ctrl+Space";
+    Hover, "hover", "IntelliSense: Show Hover", "Ctrl+K Ctrl+I";
+    SignatureHelp, "signature-help", "IntelliSense: Signature Help", "";
+    CodeActions, "code-actions", "IntelliSense: Quick Fix / Code Actions", "Ctrl+.";
+    FormatDocument, "format-document", "IntelliSense: Format Document", "Shift+Alt+F";
+    DocumentSymbols, "document-symbols", "IntelliSense: Document Symbols", "Ctrl+Shift+O";
+    WorkspaceSymbols, "workspace-symbols", "IntelliSense: Workspace Symbols", "Ctrl+T";
+    Problems, "problems", "IntelliSense: Problems", "Ctrl+Shift+M";
+    NextDiagnostic, "next-diagnostic", "IntelliSense: Next Problem", "Alt+F8";
+    PrevDiagnostic, "prev-diagnostic", "IntelliSense: Previous Problem", "Shift+Alt+F8";
+    GotoTypeDefinition, "goto-type-definition", "Go: Go to Type Definition", "";
+    GotoImplementation, "goto-implementation", "Go: Go to Implementation", "";
+    ReopenClosedTab, "reopen-closed-tab", "File: Reopen Closed Tab", "Ctrl+Shift+T";
+    SetupCheck, "setup-check", "Help: Setup Check (Python, Models, Servers)", "";
+    ModelManager, "model-manager", "AI: Model Manager", "";
+    // Ludicrous AI features L-01..L-20 (docs/ludicrous-ai.md).
+    IntentCompiler, "intent-compiler", "AI L-01: Intent Compiler (goal -> plan DAG)", "";
+    CounterfactualBranching, "counterfactual-branching", "AI L-02: Counterfactual Branching (parallel timelines)", "";
+    ProofCarryingEdits, "proof-carrying-edits", "AI L-03: Proof-Carrying Edits (verify diff)", "";
+    SemanticTimeMachine, "semantic-time-machine", "AI L-04: Semantic Time Machine (search history)", "";
+    LivingSpecification, "living-specification", "AI L-05: Living Specification (invariant drift)", "";
+    AdversarialTwin, "adversarial-twin", "AI L-06: Adversarial Twin (attack this code)", "";
+    CostLatencyOracle, "cost-latency-oracle", "AI L-07: Cost/Latency Oracle (price a task)", "";
+    MemoryPalace, "memory-palace", "AI L-08: Memory Palace (project memory)", "";
+    SkillForge, "skill-forge", "AI L-09: Skill Forge (workflow -> skill)", "";
+    WholeRepoRefactor, "whole-repo-refactor", "AI L-10: Whole-Repo Refactor (rename preview)", "";
+    BugOracle, "bug-oracle", "AI L-11: Bug Oracle (defect heatmap)", "";
+    TestSynthesizer, "test-synthesizer", "AI L-12: Test Synthesizer (property/fuzz tests)", "";
+    DependencySurgeon, "dependency-surgeon", "AI L-13: Dependency Surgeon", "";
+    PerformanceProphet, "performance-prophet", "AI L-14: Performance Prophet (hot paths)", "";
+    NaturalLanguageDebugger, "natural-language-debugger", "AI L-15: Natural-Language Debugger", "";
+    ArchitectureCartographer, "architecture-cartographer", "AI L-16: Architecture Cartographer (blast radius)", "";
+    GhostTelepathy, "ghost-telepathy", "AI L-17: Pair-Programmer Telepathy (ghost completion)", "";
+    MeetingToCode, "meeting-to-code", "AI L-18: Meeting-to-Code (transcript -> tasks)", "";
+    SelfHealingBuild, "self-healing-build", "AI L-19: Self-Healing Build (diagnose + fix)", "";
+    SovereigntyDashboard, "sovereignty-dashboard", "AI L-20: Sovereignty Dashboard (AI audit/wipe)", "";
+    // Ultra-modern round UE-01..UE-20 (docs/ultra-modern-editor.md).
+    ToggleBookmark, "toggle-bookmark", "View: Toggle Bookmark", "Ctrl+K Ctrl+B";
+    NextBookmark, "next-bookmark", "View: Next Bookmark", "Ctrl+K B";
+    PrevBookmark, "prev-bookmark", "View: Previous Bookmark", "";
+    ToggleZenMode, "toggle-zen-mode", "View: Toggle Zen Mode", "Ctrl+K Z";
+    TrimTrailingWhitespace, "trim-trailing-whitespace", "Edit: Trim Trailing Whitespace", "";
+    RemoveEmptyLines, "remove-empty-lines", "Edit: Remove Empty Lines", "";
+    ReverseLines, "reverse-lines", "Edit: Reverse Lines", "";
+    JoinLines, "join-lines", "Edit: Join Lines", "";
+    UppercaseSelection, "uppercase-selection", "Edit: Transform to Uppercase", "";
+    LowercaseSelection, "lowercase-selection", "Edit: Transform to Lowercase", "";
+    SnakeCaseSelection, "snake-case-selection", "Edit: Transform to snake_case", "";
+    CamelCaseSelection, "camel-case-selection", "Edit: Transform to camelCase", "";
+    ExpandSelection, "expand-selection", "Selection: Expand Selection", "";
+    CloseOtherEditors, "close-other-editors", "File: Close Other Editors", "";
+    CloseEditorsToRight, "close-editors-to-right", "File: Close Editors to the Right", "";
+    CloseSavedEditors, "close-saved-editors", "File: Close Saved Editors", "";
+    TogglePinTab, "toggle-pin-tab", "File: Pin / Unpin Editor", "";
+    JumpBack, "jump-back", "Go: Jump Back", "Alt+Left";
+    JumpForward, "jump-forward", "Go: Jump Forward", "Alt+Right";
+    DocumentStatistics, "document-statistics", "View: Document Statistics", "";
+    FormatSelection, "format-selection", "IntelliSense: Format Selection", "Ctrl+K Ctrl+F";
+    RestartLanguageServers, "restart-language-servers", "IntelliSense: Restart Language Servers", "";
+    ToggleReducedMotion, "toggle-reduced-motion", "Preferences: Toggle Reduced Motion", "";
+    ZoomIn, "zoom-in", "View: Zoom In", "Ctrl+=";
+    ZoomOut, "zoom-out", "View: Zoom Out", "Ctrl+-";
+    ZoomReset, "zoom-reset", "View: Reset Zoom", "Ctrl+0";
+    // Ultra-modern round 2 UE-21..UE-40.
+    ClearAllBookmarks, "clear-all-bookmarks", "View: Clear All Bookmarks", "";
+    ShrinkSelection, "shrink-selection", "Selection: Shrink Selection", "";
+    TitleCaseSelection, "title-case-selection", "Edit: Transform to Title Case", "";
+    KebabCaseSelection, "kebab-case-selection", "Edit: Transform to kebab-case", "";
+    PascalCaseSelection, "pascal-case-selection", "Edit: Transform to PascalCase", "";
+    InvertCaseSelection, "invert-case-selection", "Edit: Invert Case", "";
+    ToggleCursorLineHighlight, "toggle-cursor-line-highlight", "View: Toggle Cursor Line Highlight", "";
+    ToggleRelativeLineNumbers, "toggle-relative-line-numbers", "View: Toggle Relative Line Numbers", "";
+    ToggleBracketPairHighlight, "toggle-bracket-pair-highlight", "View: Toggle Bracket Pair Highlight", "";
+    IncrementNumber, "increment-number", "Edit: Increment Number at Cursor", "Ctrl+Alt+=";
+    DecrementNumber, "decrement-number", "Edit: Decrement Number at Cursor", "Ctrl+Alt+-";
+    TransposeCharacters, "transpose-characters", "Edit: Transpose Characters", "";
+    DuplicateSelection, "duplicate-selection", "Edit: Duplicate Selection", "";
+    CollapseBlankLines, "collapse-blank-lines", "Edit: Collapse Consecutive Blank Lines", "";
+    EnsureFinalNewline, "ensure-final-newline", "Edit: Ensure Final Newline", "";
+    HighlightAllOccurrences, "highlight-all-occurrences", "Edit: Highlight All Occurrences of Word", "";
+    ToggleInlayHints, "toggle-inlay-hints", "IntelliSense: Toggle Inlay Hints", "";
+    CopyGitBranch, "copy-git-branch", "File: Copy Git Branch Name", "";
+    // Ultra-modern round 3 UE-41..UE-60.
+    ListBookmarks, "list-bookmarks", "View: List Bookmarks", "";
+    ListOpenEditors, "list-open-editors", "View: List Open Editors", "";
+    CloseAllEditors, "close-all-editors", "File: Close All Editors", "";
+    MoveTabLeft, "move-tab-left", "View: Move Editor Left", "";
+    MoveTabRight, "move-tab-right", "View: Move Editor Right", "";
+    RecenterCursor, "recenter-cursor", "View: Recenter Cursor", "";
+    NextParagraph, "next-paragraph", "Go: Next Paragraph", "";
+    PrevParagraph, "prev-paragraph", "Go: Previous Paragraph", "";
+    DeleteToLineStart, "delete-to-line-start", "Edit: Delete to Line Start", "";
+    DeleteToLineEnd, "delete-to-line-end", "Edit: Delete to Line End", "";
+    TransposeLines, "transpose-lines", "Edit: Transpose Lines", "";
+    FormatJsonSelection, "format-json-selection", "Edit: Format JSON Selection", "";
+    MinifyJsonSelection, "minify-json-selection", "Edit: Minify JSON Selection", "";
+    ToggleFormatOnSave, "toggle-format-on-save", "IntelliSense: Toggle Format on Save", "";
+    CopyGitCommitHash, "copy-git-commit-hash", "File: Copy Git Commit Hash", "";
+    SendSelectionToAgent, "send-selection-to-agent", "Agent: Send Selection to Agent Input", "";
+    ToggleHighContrastTheme, "toggle-high-contrast-theme", "Preferences: Toggle High Contrast Theme", "";
+    // Ultra-modern round 4 UE-61..UE-80 (UE-61..UE-65, UE-67 are
+    // persistence / painting, no command of their own).
+    ClearRecentFiles, "clear-recent-files", "File: Clear Recent Files", "";
+    NextChange, "next-change", "Go: Next Change", "";
+    PrevChange, "previous-change", "Go: Previous Change", "";
+    SelectParagraph, "select-paragraph", "Selection: Select Paragraph", "";
+    SelectInsideBrackets, "select-inside-brackets", "Selection: Select Inside Brackets", "";
+    CopyGitRemoteUrl, "copy-git-remote-url", "File: Copy Git Remote URL", "";
+    SendDiagnosticsToAgent, "send-diagnostics-to-agent", "Agent: Send File Diagnostics to Agent Input", "";
+    ToggleDiagnosticsGutter, "toggle-diagnostics-gutter", "IntelliSense: Toggle Diagnostics Gutter", "";
+    InsertTimestamp, "insert-timestamp", "Edit: Insert UTC Timestamp", "";
+    InsertUuid, "insert-uuid", "Edit: Insert UUID", "";
+    // Ultra-modern round 5 UE-81..UE-100.
+    SortLinesNatural, "sort-lines-natural", "Edit: Sort Lines (Natural / Numeric)", "";
+    CopyDiagnostics, "copy-diagnostics", "IntelliSense: Copy File Diagnostics", "";
+    ToggleDiagnosticsUnderline, "toggle-diagnostics-underline", "IntelliSense: Toggle Diagnostics Underline", "";
+    ToggleSemanticTokens, "toggle-semantic-tokens", "IntelliSense: Toggle Semantic Tokens", "";
+    ToggleSignatureHelp, "toggle-signature-help", "IntelliSense: Toggle Signature Help", "";
+    RefreshGitBranch, "refresh-git-branch", "File: Refresh Git Branch", "";
+    ClearBookmarksInFile, "clear-bookmarks-in-file", "Go: Clear Bookmarks in Current File", "";
+    CopyCurrentLine, "copy-current-line", "Edit: Copy Current Line", "";
+    CutCurrentLine, "cut-current-line", "Edit: Cut Current Line", "";
+    SelectWord, "select-word", "Selection: Select Word Under Cursor", "";
+    ToggleHover, "toggle-hover", "IntelliSense: Toggle Hover", "";
+    // Ultra-modern round 6 UE-101..UE-120.
+    ToggleCompletionAutoTrigger, "toggle-completion-auto-trigger", "IntelliSense: Toggle Completion Auto-Trigger", "";
+    ToggleDiagnostics, "toggle-diagnostics", "IntelliSense: Toggle Diagnostics", "";
+    ToggleCompletionSnippets, "toggle-completion-snippets", "IntelliSense: Toggle Completion Snippets", "";
+    ToggleGhostCompletions, "toggle-ghost-completions", "AI: Toggle Ghost Completions", "";
+    SelectInsideQuotes, "select-inside-quotes", "Selection: Select Inside Quotes", "";
+    // Ultra-modern round 7 UE-121..UE-140.
+    ToggleIntellisense, "toggle-intellisense", "IntelliSense: Toggle IntelliSense (Master Switch)", "";
+    ToggleCargoCompletion, "toggle-cargo-completion", "IntelliSense: Toggle Cargo Completion", "";
+    ToggleBoolean, "toggle-boolean", "Edit: Toggle Boolean (true/false)", "";
+    // Ultra-modern round 8 UE-141..UE-160.
+    ToggleRustProcMacro, "toggle-rust-proc-macro", "IntelliSense: Toggle rust-analyzer Proc Macros", "";
+    ToggleRustAutoImport, "toggle-rust-auto-import", "IntelliSense: Toggle rust-analyzer Auto-Import", "";
+    ToggleRustPostfix, "toggle-rust-postfix", "IntelliSense: Toggle rust-analyzer Postfix Completion", "";
+    // Ultra-modern round 9 UE-161..UE-180.
+    ToggleRustAllFeatures, "toggle-rust-all-features", "IntelliSense: Toggle rust-analyzer All Features", "";
+    CycleRustCheck, "cycle-rust-check", "IntelliSense: Cycle rust-analyzer Check (clippy/check/none)", "";
+    // Ultra-modern round 10 UE-181..UE-200.
+    // Ultra-modern round 11 UE-201..UE-220: AI features invented on
+    // the fly in menus (see core::ai_menu).
+    OpenAiMenu, "open-ai-menu", "AI: Invented Actions for This Context...", "Ctrl+Alt+A";
+    ToggleAiMenus, "toggle-ai-menus", "AI: Toggle Invented AI Menu Entries", "";
+    CycleAiMenuCap, "cycle-ai-menu-cap", "AI: Cycle Invented AI Menu Entry Cap", "";
+    // Ultra-modern round 12 UE-221..UE-240: invented AI menus per
+    // surface, explorer file operations, folding and sticky scroll.
+    OpenAiTerminalMenu, "open-ai-terminal-menu", "AI: Invented Actions for Terminal...", "";
+    OpenAiProblemsMenu, "open-ai-problems-menu", "AI: Invented Actions for Problems...", "";
+    OpenAiGitMenu, "open-ai-git-menu", "AI: Invented Actions for Git Changes...", "";
+    OpenAiAgentMenu, "open-ai-agent-menu", "AI: Invented Actions for Agent Conversation...", "";
+    ClearAiPickHistory, "clear-ai-pick-history", "AI: Clear Invented-Action Pick History", "";
+    ExplorerNewFile, "explorer-new-file", "Explorer: New File...", "";
+    ExplorerNewFolder, "explorer-new-folder", "Explorer: New Folder...", "";
+    ExplorerRename, "explorer-rename", "Explorer: Rename...", "";
+    ExplorerDelete, "explorer-delete", "Explorer: Delete...", "";
+    ToggleFold, "toggle-fold", "View: Toggle Fold at Caret Line", "";
+    FoldAll, "fold-all", "View: Fold All", "";
+    UnfoldAll, "unfold-all", "View: Unfold All", "";
+    ToggleStickyScroll, "toggle-sticky-scroll", "View: Toggle Sticky Scroll", "";
+    // Ultra-modern round 13 UE-241..UE-260.
+    // Ultra-modern round 14 UE-261..UE-280: flagship subsystems
+    // (SCM, macros, keybindings, workspace index, tests, debug, splits).
+    ScmStatus, "scm.status", "Source Control: Status...", "";
+    ScmStageCurrentFile, "scm.stage-current-file", "Source Control: Stage Current File", "";
+    ScmStageAll, "scm.stage-all", "Source Control: Stage All Changes", "";
+    ScmUnstageAll, "scm.unstage-all", "Source Control: Unstage All Changes", "";
+    ScmCommit, "scm.commit", "Source Control: Commit...", "";
+    ScmDiffStat, "scm.diff-stat", "Source Control: Diff Summary...", "";
+    ScmStashPush, "scm.stash-push", "Source Control: Stash Changes", "";
+    ScmStashPop, "scm.stash-pop", "Source Control: Pop Latest Stash", "";
+    ScmStashList, "scm.stash-list", "Source Control: List Stashes...", "";
+    ScmBlameLine, "scm.blame-line", "Source Control: Blame Current Line", "";
+    ScmHistory, "scm.history", "Source Control: History...", "";
+    ScmSwitchBranch, "scm.switch-branch", "Source Control: Switch Branch...", "";
+    ScmCreateBranch, "scm.create-branch", "Source Control: Create Branch...", "";
+    MacroRecord, "macro.record", "Macro: Start Recording", "";
+    MacroStop, "macro.stop", "Macro: Stop Recording", "";
+    MacroPlayLast, "macro.play-last", "Macro: Play Last Recording", "";
+    MacroList, "macro.list", "Macro: Play Named Macro...", "";
+    MacroSaveLast, "macro.save-last", "Macro: Save Last Recording As...", "";
+    MacroDelete, "macro.delete", "Macro: Delete Named Macro...", "";
+    KeybindingsReload, "keybindings.reload", "Preferences: Reload User Keybindings", "";
+    KeybindingsOpenFile, "keybindings.open-file", "Preferences: Open User Keybindings File", "";
+    KeybindingsList, "keybindings.list", "Preferences: List User Keybindings...", "";
+    WorkspaceIndexSearch, "workspace-index.search", "Go: Workspace Symbol (Indexed)...", "";
+    WorkspaceIndexRebuild, "workspace-index.rebuild", "Go: Rebuild Workspace Symbol Index", "";
+    TestExplorer, "test.explorer", "Test: Explorer...", "";
+    TestRunAll, "test.run-all", "Test: Run All Tests in Terminal", "";
+    TestResultsSummary, "test.results-summary", "Test: Summarise Last Test Output", "";
+    BreakpointToggle, "debug.breakpoint-toggle", "Debug: Toggle Breakpoint at Caret", "";
+    BreakpointList, "debug.breakpoint-list", "Debug: List Breakpoints...", "";
+    BreakpointCondition, "debug.breakpoint-condition", "Debug: Set Breakpoint Condition / Log Message...", "";
+    BreakpointClearAll, "debug.breakpoint-clear-all", "Debug: Clear All Breakpoints", "";
+    LaunchConfigs, "debug.launch-configs", "Debug: Launch Configurations...", "";
+    SplitVertical, "split.vertical", "View: Split Editor Right", "";
+    SplitHorizontal, "split.horizontal", "View: Split Editor Down", "";
+    SplitClose, "split.close", "View: Close Editor Group", "";
+    SplitFocusNext, "split.focus-next", "View: Focus Next Editor Group", "";
+    SplitEqualize, "split.equalize", "View: Equalize Editor Groups", "";
+    SplitResizeGrow, "split.resize-grow", "View: Grow Editor Group", "";
+    SplitResizeShrink, "split.resize-shrink", "View: Shrink Editor Group", "";
+    DataTableView, "data.table-view", "View: Open Current File as Data Table...", "";
+    DataTableSort, "data.table-sort", "View: Sort Data Table by Column...", "";
+    PerfReport, "perf.report", "Help: Performance Report...", "";
+    PerfClear, "perf.clear", "Help: Clear Performance Samples", "";
+    ExplorerCopy, "explorer.copy", "Explorer: Copy Selected File", "";
+    ExplorerCut, "explorer.cut", "Explorer: Cut Selected File", "";
+    ExplorerPaste, "explorer.paste", "Explorer: Paste File Here", "";
+    ExplorerDuplicate, "explorer.duplicate", "Explorer: Duplicate Selected File", "";
+    // UE round 15 (UE-281..UE-300).
+    DebugLaunchLive, "debug.launch-live", "Debug: Launch Live Session (DAP)...", "";
+    DebugContinue, "debug.continue", "Debug: Continue", "";
+    DebugStepOver, "debug.step-over", "Debug: Step Over", "";
+    DebugStepIn, "debug.step-in", "Debug: Step Into", "";
+    DebugStepOut, "debug.step-out", "Debug: Step Out", "";
+    DebugPause, "debug.pause", "Debug: Pause", "";
+    DebugStop, "debug.stop", "Debug: Stop Session", "";
+    DebugCallStack, "debug.call-stack", "Debug: Call Stack...", "";
+    DebugVariables, "debug.variables", "Debug: Variables...", "";
+    DebugEvaluate, "debug.evaluate", "Debug: Evaluate Expression...", "";
+    DebugOutput, "debug.output", "Debug: Session Output...", "";
+    ScmDiffHunks, "scm.diff-hunks", "Source Control: Diff Hunks (Stage/Unstage)...", "";
+    ScmConflicts, "scm.conflicts", "Source Control: Merge Conflicts...", "";
+    IndexRefresh, "index.refresh", "Go: Refresh Workspace Index (Incremental)", "";
+    IndexedReferences, "index.references", "Go: Find References (Indexed)...", "";
+    WorkspaceRename, "refactor.workspace-rename", "Refactor: Rename Symbol Across Workspace...", "";
+    TestRunStructured, "test.run-structured", "Test: Run All (Structured Results)", "";
+    TestRerunFailed, "test.rerun-failed", "Test: Rerun Failed Tests", "";
+    TestStatus, "test.status", "Test: Results Status...", "";
+    TaskRun, "tasks.run", "Tasks: Run Task...", "";
+    TaskProblems, "tasks.problems", "Tasks: Problems from Output...", "";
+    HttpRun, "http.run", "API: Run HTTP Request...", "";
+    HttpCopyCurl, "http.copy-curl", "API: Copy Request as curl...", "";
+    DataTableQuery, "data.query", "Data: Query Table with SQL...", "";
+    DataTableExport, "data.export", "Data: Export Table...", "";
+    DataTableProfile, "data.profile", "Data: Profile Table Columns...", "";
+    DataTablePivot, "data.pivot", "Data: Pivot Table...", "";
+    KeybindingRecord, "keybindings.record", "Preferences: Record Keybinding...", "";
+    MacroRepeat, "macro.repeat", "Macro: Play Last N Times...", "";
+    MacroEditSteps, "macro.edit-steps", "Macro: Edit Named Macro Steps...", "";
+    MacroExport, "macro.export", "Macro: Export Named Macro (JSON)...", "";
+    MacroImport, "macro.import", "Macro: Import Macro from Clipboard JSON", "";
+    PerfGraph, "perf.graph", "Help: Performance Frame Graph...", "";
+    PerfStartup, "perf.startup-trace", "Help: Startup Trace...", "";
+    FoldToLevel, "view.fold-to-level", "View: Fold to Level...", "";
+    ThemeAudit, "theme.contrast-audit", "Theme: Contrast Audit (WCAG)...", "";
+    ThemeHarmonies, "theme.harmonies", "Theme: Colour Harmonies and Fixes...", "";
+    ThemeExport, "theme.export", "Theme: Export Theme (JSON/CSS)...", "";
+    A11yAudit, "a11y.audit", "Accessibility: Audit (Contrast + Colour Vision)...", "";
+    ProfileList, "profiles.list", "Preferences: Settings Profiles...", "";
+    ProfileSave, "profiles.save", "Preferences: Save Settings as Profile...", "";
+    TrustWorkspace, "workspace.trust", "Workspace: Trust This Workspace", "";
+    RestrictWorkspace, "workspace.restrict", "Workspace: Restrict This Workspace", "";
+    SplitLayoutSave, "split.save-layout", "View: Save Split Layout", "";
+    SplitLayoutRestore, "split.restore-layout", "View: Restore Split Layout", "";
+    SplitFocusPrev, "split.focus-prev", "View: Focus Previous Editor Group", "";
+    // UE round 16.
+    TransformSelection, "transform.selection", "Edit: Transform Selection...", "";
+    NotebookCells, "notebook.cells", "Notebook: Cells...", "";
+    NotebookExport, "notebook.export", "Notebook: Export as Script / Markdown...", "";
+    CoverageReport, "test.coverage-report", "Test: Coverage Report...", "";
+    CoverageUncovered, "test.coverage-uncovered", "Test: Uncovered Lines in Current File...", "";
+    ExtensionsList, "extensions.list", "Extensions: Installed Extensions...", "";
+    ExtensionCommands, "extensions.commands", "Extensions: Contributed Commands...", "";
+    RemoteHosts, "remote.hosts", "Remote: SSH Hosts...", "";
+    RemoteConnect, "remote.connect", "Remote: Connect via SSH...", "";
+    CollabPanel, "collab.panel", "Collaboration: Presence and Comment Threads...", "";
+    CollabAddComment, "collab.add-comment", "Collaboration: Comment on Selection...", "";
+    HttpEnvironments, "api.http-environments", "API: HTTP Environments...", "";
+    HttpHistory, "api.http-history", "API: HTTP Response History...", "";
+    HttpAssertions, "api.http-assertions", "API: Assertions on Last HTTP Response...", "";
+    DebugWatch, "debug.watch", "Debug: Watch Expressions...", "";
+    DebugConsole, "debug.console", "Debug: Console and REPL...", "";
+    NotebookRunAll, "notebook.run-all", "Notebook: Run All Code Cells (Kernel)", "";
+    ExtensionContributions, "extensions.contributions", "Extensions: Applied Themes/Languages/Keybindings", "";
+    RemoteBrowse, "remote.browse", "Remote: Browse Files over SSH", "";
+    CollabSync, "collab.sync", "Collaboration: Sync Presence and Threads", "";
+    HttpDiff, "api.http-diff", "API: Diff Last Two Responses", "";
+    TaskWatchToggle, "tasks.watch", "Tasks: Toggle Watch Mode", "";
+}
+
+/// Number of declaration-table rows with the given `contextual` flag.
+const fn count_rows(contextual: bool) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < COMMAND_TABLE.len() {
+        if COMMAND_TABLE[i].contextual == contextual {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+const MENU_COUNT: usize = count_rows(false);
+
+const MENU_COMMANDS: [CommandInfo; MENU_COUNT] = {
+    let mut out = [const {
+        CommandInfo {
+            cmd: COMMAND_TABLE[0].cmd,
+            title: "",
+            keys: "",
+        }
+    }; MENU_COUNT];
+    let mut read = 0;
+    let mut write = 0;
+    while read < COMMAND_TABLE.len() {
+        if !COMMAND_TABLE[read].contextual {
+            out[write] = CommandInfo {
+                cmd: COMMAND_TABLE[read].cmd,
+                title: COMMAND_TABLE[read].title,
+                keys: COMMAND_TABLE[read].keys,
+            };
+            write += 1;
+        }
+        read += 1;
+    }
+    out
+};
+
+/// Menu commands in declaration-table order: every non-contextual row.
+/// This is the TUI palette/menu list; contextual commands are in
+/// `CONTEXTUAL` instead.
+pub const COMMANDS: &[CommandInfo] = &MENU_COMMANDS;
+
+const CONTEXTUAL_COUNT: usize = count_rows(true);
+
+const CONTEXTUAL_COMMANDS: [(Command, &'static str, &'static str); CONTEXTUAL_COUNT] = {
+    let mut out = [(COMMAND_TABLE[0].cmd, "", ""); CONTEXTUAL_COUNT];
+    let mut read = 0;
+    let mut write = 0;
+    while read < COMMAND_TABLE.len() {
+        if COMMAND_TABLE[read].contextual {
+            out[write] = (
+                COMMAND_TABLE[read].cmd,
+                COMMAND_TABLE[read].title,
+                COMMAND_TABLE[read].keys,
+            );
+            write += 1;
+        }
+        read += 1;
+    }
+    out
+};
+
+/// Contextual commands in declaration-table order: dispatched by
+/// `App::run` like any other command, surfaced in the TUI through
+/// toolbars/panels instead of the menu. Desktop renders them in
+/// menus/palette like everything else.
+pub(crate) const CONTEXTUAL: &[(Command, &'static str, &'static str)] = &CONTEXTUAL_COMMANDS;
 
 /// Stable access keys in the command menu, independent of the search results.
 const MENU_KEYS: &[(char, Command)] = &[
@@ -770,5 +569,15 @@ mod tests {
                 .iter()
                 .all(|cmd| !COMMANDS.iter().any(|entry| entry.cmd == *cmd))
         );
+        // The table's contextual flags name exactly this set.
+        assert_eq!(
+            COMMAND_TABLE.iter().filter(|row| row.contextual).count(),
+            contextual.len()
+        );
+        assert!(contextual.iter().all(|cmd| {
+            COMMAND_TABLE
+                .iter()
+                .any(|row| row.cmd == *cmd && row.contextual)
+        }));
     }
 }

@@ -36,7 +36,7 @@
 //! trust <hex(root-path)> trusted|restricted|unknown
 //! ```
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Maximum profile name length, in characters.
 pub const MAX_PROFILE_NAME_CHARS: usize = 64;
@@ -119,6 +119,11 @@ fn dedupe_settings(settings: Vec<(String, String)>) -> Vec<(String, String)> {
 pub struct ProfileStore {
     pub profiles: Vec<Profile>,
     pub active: String,
+    /// UE-326: set by `load` when the on-disk file failed to parse and
+    /// was quarantined to this path (the store then starts empty).
+    /// The app should toast this so the user knows their original
+    /// file was preserved, not discarded. `None` on a clean load.
+    pub last_quarantine: Option<PathBuf>,
 }
 
 impl Default for ProfileStore {
@@ -126,6 +131,7 @@ impl Default for ProfileStore {
         Self {
             profiles: vec![Profile::new(DEFAULT_PROFILE, Vec::new())],
             active: DEFAULT_PROFILE.to_string(),
+            last_quarantine: None,
         }
     }
 }
@@ -143,11 +149,7 @@ impl ProfileStore {
     /// the last value. The active profile is unchanged, except that
     /// upserting into an (invariant-breaking) empty store activates
     /// the new profile.
-    pub fn upsert(
-        &mut self,
-        name: &str,
-        settings: Vec<(String, String)>,
-    ) -> Result<(), String> {
+    pub fn upsert(&mut self, name: &str, settings: Vec<(String, String)>) -> Result<(), String> {
         if name.trim().is_empty() {
             return Err("profile name must not be empty".to_string());
         }
@@ -257,6 +259,7 @@ impl ProfileStore {
         let mut store = ProfileStore {
             profiles: Vec::new(),
             active: String::new(),
+            last_quarantine: None,
         };
         let mut active_line: Option<usize> = None;
         // (name, expected settings, settings so far, header line)
@@ -312,9 +315,9 @@ impl ProfileStore {
                     }
                     let name = hex_decode(name_hex)
                         .map_err(|e| format!("line {line_no}: bad profile name: {e}"))?;
-                    let count: usize = count_s.parse().map_err(|_| {
-                        format!("line {line_no}: bad setting count '{count_s}'")
-                    })?;
+                    let count: usize = count_s
+                        .parse()
+                        .map_err(|_| format!("line {line_no}: bad setting count '{count_s}'"))?;
                     if count > MAX_SETTINGS {
                         return Err(format!(
                             "line {line_no}: setting count {count} exceeds maximum {MAX_SETTINGS}"
@@ -346,9 +349,7 @@ impl ProfileStore {
                             settings.push((key, value));
                         }
                         None => {
-                            return Err(format!(
-                                "line {line_no}: setting outside any profile"
-                            ));
+                            return Err(format!("line {line_no}: setting outside any profile"));
                         }
                     }
                 }
@@ -375,20 +376,45 @@ impl ProfileStore {
         Ok(store)
     }
 
-    /// Write the store to `path`, creating parent directories as needed.
+    /// Write the store to `path` atomically (temp file + rename,
+    /// UE-326), creating parent directories as needed.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        write_file(path, &self.serialize())
+        write_atomic(path, &self.serialize())
     }
 
-    /// Load a store from `path`. A missing or corrupt file yields the
-    /// default store (one empty `"Default"` profile, active); this
-    /// never panics and never errors, so a damaged profiles file can
-    /// never block editor startup.
+    /// Load a store from `path`. A missing file yields the default
+    /// store (one empty `"Default"` profile, active). A corrupt file
+    /// (unparseable, or not valid UTF-8) is quarantined to
+    /// `<path>.corrupt-<unix_secs>` — never deleted or overwritten by
+    /// a later save — the default store is returned, and the
+    /// quarantine path is recorded in
+    /// [`last_quarantine`](ProfileStore::last_quarantine) for the app
+    /// to toast. This never panics and never errors, so a damaged
+    /// profiles file can never block editor startup.
     pub fn load(path: &Path) -> ProfileStore {
         match std::fs::read_to_string(path) {
-            Ok(text) => ProfileStore::deserialize(&text).unwrap_or_default(),
-            Err(_) => ProfileStore::default(),
+            Ok(text) => match ProfileStore::deserialize(&text) {
+                Ok(store) => store,
+                Err(_) => {
+                    let mut store = ProfileStore::default();
+                    store.last_quarantine = quarantine_corrupt(path);
+                    store
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ProfileStore::default(),
+            Err(_) => {
+                let mut store = ProfileStore::default();
+                store.last_quarantine = quarantine_corrupt(path);
+                store
+            }
         }
+    }
+
+    /// UE-326: take the quarantine path recorded by [`load`](Self::load)
+    /// (see the `last_quarantine` field), clearing it so the app toasts
+    /// about a given corrupt file exactly once.
+    pub fn take_last_quarantine(&mut self) -> Option<PathBuf> {
+        self.last_quarantine.take()
     }
 }
 
@@ -473,6 +499,11 @@ impl Trust {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrustStore {
     pub entries: Vec<(String, Trust)>,
+    /// UE-326: set by `load` when the on-disk file failed to parse and
+    /// was quarantined to this path (the store then starts empty).
+    /// The app should toast this so the user knows their original
+    /// file was preserved, not discarded. `None` on a clean load.
+    pub last_quarantine: Option<PathBuf>,
 }
 
 impl TrustStore {
@@ -560,11 +591,7 @@ impl TrustStore {
     pub fn serialize(&self) -> String {
         let mut out = String::from("# term-ed workspace trust v1\n");
         for (path, trust) in &self.entries {
-            out.push_str(&format!(
-                "trust {} {}\n",
-                hex_encode(path),
-                trust.as_str()
-            ));
+            out.push_str(&format!("trust {} {}\n", hex_encode(path), trust.as_str()));
         }
         out
     }
@@ -611,19 +638,44 @@ impl TrustStore {
         Ok(store)
     }
 
-    /// Write the store to `path`, creating parent directories as needed.
+    /// Write the store to `path` atomically (temp file + rename,
+    /// UE-326), creating parent directories as needed.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        write_file(path, &self.serialize())
+        write_atomic(path, &self.serialize())
     }
 
-    /// Load a store from `path`. A missing or corrupt file yields an
-    /// empty store (every workspace `Unknown`, so the UI asks); this
-    /// never panics and never errors.
+    /// Load a store from `path`. A missing file yields an empty store
+    /// (every workspace `Unknown`, so the UI asks). A corrupt file
+    /// (unparseable, or not valid UTF-8) is quarantined to
+    /// `<path>.corrupt-<unix_secs>` — never deleted or overwritten by
+    /// a later save — an empty store is returned, and the quarantine
+    /// path is recorded in
+    /// [`last_quarantine`](TrustStore::last_quarantine) for the app to
+    /// toast. This never panics and never errors.
     pub fn load(path: &Path) -> TrustStore {
         match std::fs::read_to_string(path) {
-            Ok(text) => TrustStore::deserialize(&text).unwrap_or_default(),
-            Err(_) => TrustStore::default(),
+            Ok(text) => match TrustStore::deserialize(&text) {
+                Ok(store) => store,
+                Err(_) => {
+                    let mut store = TrustStore::default();
+                    store.last_quarantine = quarantine_corrupt(path);
+                    store
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => TrustStore::default(),
+            Err(_) => {
+                let mut store = TrustStore::default();
+                store.last_quarantine = quarantine_corrupt(path);
+                store
+            }
         }
+    }
+
+    /// UE-326: take the quarantine path recorded by [`load`](Self::load)
+    /// (see the `last_quarantine` field), clearing it so the app toasts
+    /// about a given corrupt file exactly once.
+    pub fn take_last_quarantine(&mut self) -> Option<PathBuf> {
+        self.last_quarantine.take()
     }
 }
 
@@ -644,15 +696,73 @@ pub fn restricted_capabilities() -> Vec<&'static str> {
 
 // ------------------------------------------------------------------ helpers
 
-fn write_file(path: &Path, contents: &str) -> Result<(), String> {
+/// UE-326: move a corrupt store file aside to
+/// `<path>.corrupt-<unix_secs>` (with a `-N` suffix if that name is
+/// already taken, e.g. two quarantines in the same second) so the
+/// original bytes survive for manual recovery instead of being
+/// overwritten by the next save. Never deletes anything; returns the
+/// quarantine path, or `None` when `path` is not a regular file or
+/// the rename fails.
+fn quarantine_corrupt(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut base = path.as_os_str().to_os_string();
+    base.push(format!(".corrupt-{secs}"));
+    let mut candidate = PathBuf::from(&base);
+    let mut n = 1u32;
+    while candidate.exists() {
+        let mut name = base.clone();
+        name.push(format!("-{n}"));
+        candidate = PathBuf::from(name);
+        n += 1;
+    }
+    std::fs::rename(path, &candidate).ok().map(|()| candidate)
+}
+
+/// UE-326: write `contents` to `path` atomically: write a temp file in
+/// the same directory, fsync it, then rename over `path`, so a crash
+/// mid-save can never leave a truncated store behind. Parent
+/// directories are created as needed. On failure the temp file is
+/// removed and the previous file (if any) is left untouched.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    use std::io::Write as _;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
     }
-    std::fs::write(path, contents)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    let dir: &Path = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "term-ed-store".to_string());
+    let tmp = dir.join(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+    let write_tmp = |tmp: &Path| -> Result<(), String> {
+        let mut file = std::fs::File::create(tmp)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    };
+    if let Err(e) = write_tmp(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
 // Hex codec mirrored from core::macros (house style): free-text fields
@@ -793,7 +903,12 @@ mod tests {
                 .contains("does not exist")
         );
         // Truncated profile and garbage lines name their line.
-        let text = format!("profile {} 2\nsetting {} {}\n", hex_encode("P"), hex_encode("k"), hex_encode("v"));
+        let text = format!(
+            "profile {} 2\nsetting {} {}\n",
+            hex_encode("P"),
+            hex_encode("k"),
+            hex_encode("v")
+        );
         assert!(
             ProfileStore::deserialize(&text)
                 .unwrap_err()
@@ -830,10 +945,13 @@ mod tests {
 
     #[test]
     fn profile_save_load_round_trip_and_missing_default() {
-        let dir = std::env::temp_dir().join(format!("term-ed-profiles-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("term-ed-profiles-test-{}", std::process::id()));
         let path = dir.join("nested").join("profiles.txt");
         let mut store = ProfileStore::new();
-        store.upsert("Work", settings(&[("theme", "studio")])).unwrap();
+        store
+            .upsert("Work", settings(&[("theme", "studio")]))
+            .unwrap();
         store.set_active("Work").unwrap();
         store.save(&path).unwrap();
         assert_eq!(ProfileStore::load(&path), store);
@@ -894,9 +1012,7 @@ mod tests {
             vec!["No workspace trust decisions recorded.".to_string()]
         );
         assert!(TrustStore::deserialize("trust zz trusted\n").is_err());
-        assert!(
-            TrustStore::deserialize(&format!("trust {} maybe\n", hex_encode("/x"))).is_err()
-        );
+        assert!(TrustStore::deserialize(&format!("trust {} maybe\n", hex_encode("/x"))).is_err());
         assert_eq!(Trust::parse(" Trusted "), Some(Trust::Trusted));
         assert_eq!(Trust::parse("bogus"), None);
     }
@@ -919,5 +1035,111 @@ mod tests {
         assert!(blocked.iter().any(|s| s.contains("debug")));
         assert!(blocked.iter().any(|s| s.contains("macros")));
         assert!(blocked.iter().any(|s| s.contains("plugin")));
+    }
+
+    #[test]
+    fn profile_corrupt_load_quarantines_and_save_is_atomic() {
+        let dir =
+            std::env::temp_dir().join(format!("term-ed-profiles-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profiles.txt");
+        // Missing file: default store, no quarantine, nothing created.
+        let loaded = ProfileStore::load(&path);
+        assert_eq!(loaded, ProfileStore::default());
+        assert_eq!(loaded.last_quarantine, None);
+        assert!(!path.exists());
+        // Corrupt file: quarantined, default store, bytes preserved.
+        std::fs::write(&path, "bogus directive here").unwrap();
+        let mut loaded = ProfileStore::load(&path);
+        assert_eq!(loaded.names(), vec!["Default".to_string()]);
+        let quarantined = loaded.take_last_quarantine().expect("quarantined");
+        assert_eq!(loaded.last_quarantine, None, "take clears the field");
+        assert!(
+            quarantined
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".corrupt-")
+        );
+        assert!(!path.exists(), "original moved aside, not copied");
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "bogus directive here"
+        );
+        // Atomic save (create + overwrite): no temp leftovers, and the
+        // quarantined original is never touched.
+        let mut store = ProfileStore::new();
+        store
+            .upsert("Work", settings(&[("theme", "studio")]))
+            .unwrap();
+        store.save(&path).unwrap();
+        store.set_active("Work").unwrap();
+        store.save(&path).unwrap();
+        assert_eq!(ProfileStore::load(&path), store);
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "bogus directive here"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "store + quarantine only: {names:?}");
+        assert!(names.iter().any(|n| n == "profiles.txt"));
+        assert!(names.iter().any(|n| n.contains(".corrupt-")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trust_corrupt_load_quarantines_and_save_is_atomic() {
+        let dir = std::env::temp_dir().join(format!("term-ed-trust-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trust.txt");
+        // Missing file: empty store, no quarantine, nothing created.
+        let loaded = TrustStore::load(&path);
+        assert!(loaded.is_empty());
+        assert_eq!(loaded.last_quarantine, None);
+        assert!(!path.exists());
+        // Corrupt file: quarantined, empty store, bytes preserved.
+        std::fs::write(&path, "trust zz trusted").unwrap();
+        let mut loaded = TrustStore::load(&path);
+        assert!(loaded.is_empty());
+        let quarantined = loaded.take_last_quarantine().expect("quarantined");
+        assert!(
+            quarantined
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".corrupt-")
+        );
+        assert!(!path.exists(), "original moved aside, not copied");
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "trust zz trusted"
+        );
+        // Atomic save (create + overwrite): no temp leftovers, and the
+        // quarantined original is never touched.
+        let mut store = TrustStore::new();
+        store.set(Path::new("/home/u/work"), Trust::Trusted);
+        store.save(&path).unwrap();
+        store.set(Path::new("/home/u/work"), Trust::Restricted);
+        store.save(&path).unwrap();
+        assert_eq!(TrustStore::load(&path), store);
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "trust zz trusted"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "store + quarantine only: {names:?}");
+        assert!(names.iter().any(|n| n == "trust.txt"));
+        assert!(names.iter().any(|n| n.contains(".corrupt-")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

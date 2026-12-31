@@ -1,8 +1,8 @@
 //! Collaboration foundation: presence, operational transform, and
 //! anchored comment threads, shared by the TUI and the desktop UI.
 //!
-//! This module is the transport-free core of multi-user editing. It owns
-//! three things and nothing else (no sockets, no rendering toolkit):
+//! This module is the core of multi-user editing (no sockets, no
+//! rendering toolkit). It owns four things:
 //!
 //! - [`PresenceStore`] — who is here: peer id/name/color, cursor and
 //!   selection per file, heartbeat timestamps with TTL expiry, and
@@ -17,6 +17,10 @@
 //!   tab-separated line format that round-trips through
 //!   [`ThreadStore::to_lines`] / [`ThreadStore::from_lines`] for
 //!   persistence in a sidecar file.
+//! - [`CollabTransport`] — a shared-directory transport for the three
+//!   pieces above: it works over any folder both clients can see (a
+//!   synced folder, NFS, SSHFS) with no server. See its docs for the
+//!   on-disk layout and the honest limits of that approach.
 //!
 //! Positions in [`TextOp`] are **character offsets** (Unicode scalar
 //! values), not bytes, so an op produced on one surface applies
@@ -27,6 +31,10 @@
 //! clock itself, which keeps expiry deterministic and testable.
 
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
 // Presence
@@ -349,9 +357,7 @@ pub enum TextOp {
         author: String,
     },
     /// The identity edit (what a fully-overlapped delete transforms to).
-    Noop {
-        author: String,
-    },
+    Noop { author: String },
 }
 
 impl TextOp {
@@ -610,11 +616,7 @@ pub fn compose(first: &TextOp, second: &TextOp) -> Vec<TextOp> {
     }
     match (first, second) {
         (
-            TextOp::Insert {
-                pos,
-                text,
-                author,
-            },
+            TextOp::Insert { pos, text, author },
             TextOp::Insert {
                 pos: pos2,
                 text: text2,
@@ -653,11 +655,7 @@ pub fn compose(first: &TextOp, second: &TextOp) -> Vec<TextOp> {
             vec![first.clone(), second.clone()]
         }
         (
-            TextOp::Insert {
-                pos,
-                text,
-                author,
-            },
+            TextOp::Insert { pos, text, author },
             TextOp::Delete {
                 pos: del_pos,
                 len: del_len,
@@ -669,10 +667,8 @@ pub fn compose(first: &TextOp, second: &TextOp) -> Vec<TextOp> {
             let del_end = del_pos + del_len;
             if *del_pos >= *pos && del_end <= ins_end {
                 // Delete entirely inside the inserted text.
-                let keep_before: String =
-                    text.chars().take(del_pos - pos).collect();
-                let keep_after: String =
-                    text.chars().skip(del_end - pos).collect();
+                let keep_before: String = text.chars().take(del_pos - pos).collect();
+                let keep_after: String = text.chars().skip(del_end - pos).collect();
                 let merged = format!("{keep_before}{keep_after}");
                 if merged.is_empty() {
                     return vec![TextOp::noop(author.clone())];
@@ -883,8 +879,7 @@ impl ThreadStore {
 
     /// Threads on `file`, ordered by anchor start then id.
     pub fn threads_for_file(&self, file: &str) -> Vec<&CommentThread> {
-        let mut out: Vec<&CommentThread> =
-            self.threads.iter().filter(|t| t.file == file).collect();
+        let mut out: Vec<&CommentThread> = self.threads.iter().filter(|t| t.file == file).collect();
         out.sort_by(|a, b| {
             a.start_line
                 .cmp(&b.start_line)
@@ -984,13 +979,7 @@ impl ThreadStore {
 
     /// Shift anchors for a replace-style line edit: `removed` lines
     /// at `at_line` replaced by `inserted` new lines.
-    pub fn apply_line_edit(
-        &mut self,
-        file: &str,
-        at_line: usize,
-        removed: usize,
-        inserted: usize,
-    ) {
+    pub fn apply_line_edit(&mut self, file: &str, at_line: usize, removed: usize, inserted: usize) {
         self.shift_for_delete(file, at_line, removed);
         self.shift_for_insert(file, at_line, inserted);
     }
@@ -1083,9 +1072,7 @@ impl ThreadStore {
                         .threads
                         .iter_mut()
                         .find(|t| t.id == thread_id)
-                        .ok_or_else(|| {
-                            err(&format!("comment for unknown thread {thread_id}"))
-                        })?;
+                        .ok_or_else(|| err(&format!("comment for unknown thread {thread_id}")))?;
                     thread.comments.push(Comment {
                         id,
                         author: unescape_field(fields[3]),
@@ -1228,6 +1215,438 @@ pub fn render_collab_panel(
     rows
 }
 
+// ---------------------------------------------------------------------------
+// Shared-directory transport
+// ---------------------------------------------------------------------------
+
+/// Collaboration over a shared directory: no server, no sockets, just
+/// files in a folder every client can see — a synced folder
+/// (Dropbox/Syncthing/iCloud/…), an NFS export, an SSHFS mount. Each
+/// client polls; latency is therefore the sync/poll interval, not
+/// real-time, and that is the honest scope of this transport.
+///
+/// On-disk layout under `dir`:
+///
+/// ```text
+/// presence/<peer-id>.peer    one line, atomically replaced by its owner
+/// threads.txt                ThreadStore::to_lines snapshot, atomically replaced
+/// ops/<file>.<peer-id>.ops   append-only op log, appended by its owner only
+/// ```
+///
+/// `<peer-id>` and `<file>` in filenames are percent-encoded UTF-8
+/// (`[A-Za-z0-9_-]` literal, every other byte `%XX`), so arbitrary ids
+/// and paths map to one safe filename component injectively. Encoded
+/// names must fit filesystem filename limits (~255 bytes); publish /
+/// append report an error rather than truncating when they do not.
+///
+/// Line formats (tab-separated, string fields escaped exactly like
+/// [`ThreadStore::to_lines`]: `\\`, `\t`, `\n`, `\r`):
+///
+/// ```text
+/// peer\t<id>\t<name>\t<color u32>\t<has-file 0/1>\t<file>\t<cursor-line>\t<cursor-col>\t<has-selection 0/1>\t<anchor-line>\t<anchor-col>\t<head-line>\t<head-col>\t<last-seen-ms>
+/// op\t<seq>\t<author>\tinsert\t<pos>\t<text>
+/// op\t<seq>\t<author>\tdelete\t<pos>\t<len>
+/// op\t<seq>\t<author>\tnoop
+/// ```
+///
+/// Concurrency model, stated plainly:
+///
+/// - Presence and op logs are **single-writer per peer**: a client only
+///   ever writes its own presence file and its own op logs, so there
+///   is no write contention to resolve. `peer_id` must therefore be
+///   unique per client *instance* (two windows of the same user need
+///   distinct ids), and the caller serializes its own appends.
+/// - Threads are a **whole-store snapshot, last writer wins**: there
+///   is no merge. Concurrent publishers can overwrite each other's
+///   threads, and sync-tool "conflicted copy" files are ignored, not
+///   merged. Poll before publishing to narrow the window.
+/// - Op `seq` is caller-assigned and must increase monotonically per
+///   author. [`CollabTransport::read_ops`] filters `seq > since_seq`
+///   across *all* authors, so a late-arriving op at or below the
+///   watermark is not returned; callers that cannot tolerate that
+///   should read from 0 and dedupe by `(author, seq)`.
+/// - There is **no authentication or encryption**: anyone who can
+///   write to the directory can forge presence, threads, or ops.
+///   Corrupt, partial, and foreign files are skipped on read, never
+///   trusted and never fatal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollabTransport {
+    dir: PathBuf,
+    peer_id: String,
+}
+
+impl CollabTransport {
+    /// A transport rooted at `dir` (created on first publish/append)
+    /// for the client instance identified by `peer_id`.
+    pub fn new(dir: impl Into<PathBuf>, peer_id: impl Into<String>) -> Self {
+        CollabTransport {
+            dir: dir.into(),
+            peer_id: peer_id.into(),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
+
+    /// Publish `peer`'s presence to `presence/<peer.id>.peer`,
+    /// atomically (write a temp file in the same directory, fsync,
+    /// rename over the old file), so a poller never reads a torn
+    /// line. Normally `peer.id == self.peer_id()` and this is called
+    /// on every heartbeat/cursor move — at least once per
+    /// [`DEFAULT_PRESENCE_TTL_MS`] or peers will expire this client.
+    pub fn publish_presence(&self, peer: &Peer) -> io::Result<()> {
+        if peer.id.is_empty() {
+            return Err(invalid_input(
+                "cannot publish presence with an empty peer id",
+            ));
+        }
+        let path = self
+            .dir
+            .join("presence")
+            .join(format!("{}.peer", encode_component(&peer.id)));
+        check_filename_len(&path)?;
+        atomic_write(&path, &peer_to_line(peer))
+    }
+
+    /// Read every other peer's presence file. Skips this client's own
+    /// file, corrupt/partial/foreign files, and peers whose heartbeat
+    /// is older than [`DEFAULT_PRESENCE_TTL_MS`] at `now_ms` (a
+    /// future timestamp, i.e. clock skew, counts as alive, matching
+    /// [`PresenceStore::is_alive`]). A missing directory reads as
+    /// "nobody here". Sorted by display name then id, like
+    /// [`PresenceStore::alive`]; if duplicate ids somehow exist, the
+    /// freshest heartbeat wins.
+    pub fn poll_presence(&self, now_ms: u64) -> Vec<Peer> {
+        let mut by_id: BTreeMap<String, Peer> = BTreeMap::new();
+        for path in sorted_entries(&self.dir.join("presence")) {
+            if path.extension().is_none_or(|ext| ext != "peer") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            // Exactly one newline-terminated line; anything else is a
+            // torn or foreign file.
+            let Some(line) = text.strip_suffix('\n') else {
+                continue;
+            };
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.contains('\n') {
+                continue;
+            }
+            let Some(peer) = peer_from_line(line) else {
+                continue;
+            };
+            if peer.id == self.peer_id {
+                continue;
+            }
+            if now_ms.saturating_sub(peer.last_seen_ms) > DEFAULT_PRESENCE_TTL_MS {
+                continue;
+            }
+            match by_id.get(&peer.id) {
+                Some(existing) if existing.last_seen_ms >= peer.last_seen_ms => {}
+                _ => {
+                    by_id.insert(peer.id.clone(), peer);
+                }
+            }
+        }
+        let mut peers: Vec<Peer> = by_id.into_values().collect();
+        peers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        peers
+    }
+
+    /// Publish the whole thread store as `threads.txt`
+    /// ([`ThreadStore::to_lines`] verbatim), atomically replaced.
+    /// Last writer wins — see the type docs.
+    pub fn publish_threads(&self, threads: &ThreadStore) -> io::Result<()> {
+        atomic_write(&self.dir.join("threads.txt"), &threads.to_lines())
+    }
+
+    /// Read the published thread snapshot, including one this client
+    /// published itself (useful after a restart). `None` when no
+    /// snapshot exists or it does not parse — a torn/corrupt snapshot
+    /// is reported as absent rather than partially applied, and the
+    /// next publish heals it.
+    pub fn poll_threads(&self) -> Option<ThreadStore> {
+        let text = fs::read_to_string(self.dir.join("threads.txt")).ok()?;
+        // Tolerate a sync tool or editor that rewrote line endings.
+        ThreadStore::from_lines(&text.replace("\r\n", "\n")).ok()
+    }
+
+    /// Append `op` to this client's op log for `file`
+    /// (`ops/<file>.<peer-id>.ops`), creating it if needed. The line
+    /// is written in a single `write` and fsynced; if a previous
+    /// append was torn (no trailing newline), a newline is written
+    /// first so the torn fragment stays one corrupt line instead of
+    /// swallowing this op. `seq` must increase monotonically for this
+    /// author (see the type docs); normally `op.author()` equals
+    /// `self.peer_id()`.
+    pub fn append_op(&self, file: &str, op: &TextOp, seq: u64) -> io::Result<()> {
+        if file.is_empty() {
+            return Err(invalid_input("cannot append an op for an empty file name"));
+        }
+        if self.peer_id.is_empty() {
+            return Err(invalid_input("cannot append ops with an empty peer id"));
+        }
+        let path = self.dir.join("ops").join(format!(
+            "{}.{}.ops",
+            encode_component(file),
+            encode_component(&self.peer_id)
+        ));
+        check_filename_len(&path)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut log = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&path)?;
+        let mut line = op_to_line(seq, op);
+        if log.metadata()?.len() > 0 {
+            log.seek(SeekFrom::End(-1))?;
+            let mut last = [0u8; 1];
+            if log.read(&mut last)? == 1 && last[0] != b'\n' {
+                line.insert(0, '\n');
+            }
+        }
+        log.write_all(line.as_bytes())?;
+        log.sync_data()
+    }
+
+    /// Read ops for `file` from **all** peers' logs (including this
+    /// client's own — filter by `op.author()` for live application,
+    /// or keep them to replay/rebuild a document), keeping only
+    /// `seq > since_seq`. Corrupt lines and a trailing partial line
+    /// (an append still in flight through the sync layer) are
+    /// skipped. Sorted by `(seq, author)`; ties beyond that keep
+    /// log order. Duplicates are returned as-is — dedupe by
+    /// `(author, seq)` if the same op may be read twice. A missing
+    /// directory reads as no ops.
+    pub fn read_ops(&self, file: &str, since_seq: u64) -> Vec<(u64, TextOp)> {
+        if file.is_empty() {
+            return Vec::new();
+        }
+        let prefix = format!("{}.", encode_component(file));
+        let mut ops: Vec<(u64, TextOp)> = Vec::new();
+        for path in sorted_entries(&self.dir.join("ops")) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with(&prefix) || !name.ends_with(".ops") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            // Only newline-terminated lines are complete; the final
+            // segment (empty when the file ends with '\n', a partial
+            // line when it does not) is never parsed.
+            let segments: Vec<&str> = text.split('\n').collect();
+            for segment in &segments[..segments.len().saturating_sub(1)] {
+                let line = segment.strip_suffix('\r').unwrap_or(segment);
+                if let Some((seq, op)) = op_from_line(line) {
+                    if seq > since_seq {
+                        ops.push((seq, op));
+                    }
+                }
+            }
+        }
+        ops.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.author().cmp(b.1.author())));
+        ops
+    }
+}
+
+fn invalid_input(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
+}
+
+/// Percent-encode one filename component: `[A-Za-z0-9_-]` literal,
+/// every other UTF-8 byte as `%XX`. Injective, and the output never
+/// contains `.` or a path separator, so `<file>.<peer>.ops` splits
+/// unambiguously. The empty string encodes as `%`, which no non-empty
+/// input can produce (`%` itself encodes as `%25`).
+fn encode_component(text: &str) -> String {
+    if text.is_empty() {
+        return "%".to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Refuse names that would exceed common filesystem filename limits
+/// instead of letting the OS fail (or worse, truncate) mid-publish.
+fn check_filename_len(path: &Path) -> io::Result<()> {
+    let len = path.file_name().map_or(0, |name| name.len());
+    if len > 240 {
+        return Err(invalid_input(
+            "peer id / file name too long for a shared-directory filename",
+        ));
+    }
+    Ok(())
+}
+
+/// Directory entries as paths, sorted by file name so reads are
+/// deterministic; a missing/unreadable directory yields no entries.
+fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Write `contents` to `path` atomically: temp file in the same
+/// directory (unique per process and call, so concurrent publishers
+/// of the same file do not share a temp), fsync, rename over the
+/// destination. Readers see the old file or the new file, never a
+/// mixture — on filesystems where rename is atomic, which includes
+/// local disks and NFS; a sync client may still briefly expose the
+/// temp file, which pollers ignore by name.
+fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("collab");
+    let tmp = parent.join(format!(
+        ".{file_name}.tmp-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn peer_to_line(peer: &Peer) -> String {
+    let (has_file, file) = match &peer.file {
+        Some(file) => (1, escape_field(file)),
+        None => (0, String::new()),
+    };
+    let (has_selection, anchor, head) = match &peer.selection {
+        Some(selection) => (1, selection.anchor, selection.head),
+        None => (0, CursorPos::default(), CursorPos::default()),
+    };
+    format!(
+        "peer\t{}\t{}\t{}\t{has_file}\t{file}\t{}\t{}\t{has_selection}\t{}\t{}\t{}\t{}\t{}\n",
+        escape_field(&peer.id),
+        escape_field(&peer.name),
+        peer.color,
+        peer.cursor.line,
+        peer.cursor.col,
+        anchor.line,
+        anchor.col,
+        head.line,
+        head.col,
+        peer.last_seen_ms,
+    )
+}
+
+fn peer_from_line(line: &str) -> Option<Peer> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() != 14 || fields[0] != "peer" {
+        return None;
+    }
+    let id = unescape_field(fields[1]);
+    if id.is_empty() {
+        return None;
+    }
+    let flag = |field: &str| -> Option<bool> {
+        match field {
+            "0" => Some(false),
+            "1" => Some(true),
+            _ => None,
+        }
+    };
+    Some(Peer {
+        id,
+        name: unescape_field(fields[2]),
+        color: fields[3].parse().ok()?,
+        file: if flag(fields[4])? {
+            Some(unescape_field(fields[5]))
+        } else {
+            None
+        },
+        cursor: CursorPos::new(fields[6].parse().ok()?, fields[7].parse().ok()?),
+        selection: if flag(fields[8])? {
+            Some(Selection::new(
+                CursorPos::new(fields[9].parse().ok()?, fields[10].parse().ok()?),
+                CursorPos::new(fields[11].parse().ok()?, fields[12].parse().ok()?),
+            ))
+        } else {
+            None
+        },
+        last_seen_ms: fields[13].parse().ok()?,
+    })
+}
+
+fn op_to_line(seq: u64, op: &TextOp) -> String {
+    match op {
+        TextOp::Insert { pos, text, author } => format!(
+            "op\t{seq}\t{}\tinsert\t{pos}\t{}\n",
+            escape_field(author),
+            escape_field(text)
+        ),
+        TextOp::Delete { pos, len, author } => {
+            format!(
+                "op\t{seq}\t{}\tdelete\t{pos}\t{len}\n",
+                escape_field(author)
+            )
+        }
+        TextOp::Noop { author } => {
+            format!("op\t{seq}\t{}\tnoop\n", escape_field(author))
+        }
+    }
+}
+
+fn op_from_line(line: &str) -> Option<(u64, TextOp)> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() < 4 || fields[0] != "op" {
+        return None;
+    }
+    let seq: u64 = fields[1].parse().ok()?;
+    let author = unescape_field(fields[2]);
+    let op = match fields[3] {
+        "insert" if fields.len() == 6 => {
+            TextOp::insert(fields[4].parse().ok()?, unescape_field(fields[5]), author)
+        }
+        "delete" if fields.len() == 6 => {
+            TextOp::delete(fields[4].parse().ok()?, fields[5].parse().ok()?, author)
+        }
+        "noop" if fields.len() == 4 => TextOp::noop(author),
+        _ => return None,
+    };
+    Some((seq, op))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1248,7 +1667,10 @@ mod tests {
         assert_eq!(store.expire(1_500), vec!["bob".to_string()]);
         let rows = store.render_rows(1_500);
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].contains("Alice Adams — src/main.rs:12:4"), "{rows:?}");
+        assert!(
+            rows[0].contains("Alice Adams — src/main.rs:12:4"),
+            "{rows:?}"
+        );
         assert!(rows[0].contains("3 lines selected"), "{rows:?}");
         assert_eq!(store.alive_in_file("src/main.rs", 1_500).len(), 1);
         assert_eq!(color_for_id("alice"), color_for_id("alice"));
@@ -1261,10 +1683,16 @@ mod tests {
         let ins = TextOp::insert(5, " brave", "a");
         let after = apply_op(doc, &ins).unwrap();
         assert_eq!(after, "héllo brave world");
-        assert_eq!(apply_op(&after, &invert_op(doc, &ins).unwrap()).unwrap(), doc);
+        assert_eq!(
+            apply_op(&after, &invert_op(doc, &ins).unwrap()).unwrap(),
+            doc
+        );
         let del = TextOp::delete(0, 2, "a");
         let after = apply_op(doc, &del).unwrap();
-        assert_eq!(apply_op(&after, &invert_op(doc, &del).unwrap()).unwrap(), doc);
+        assert_eq!(
+            apply_op(&after, &invert_op(doc, &del).unwrap()).unwrap(),
+            doc
+        );
         assert!(apply_op(doc, &TextOp::insert(999, "x", "a")).is_err());
         assert!(apply_op(doc, &TextOp::delete(10, 5, "a")).is_err());
     }
@@ -1280,16 +1708,44 @@ mod tests {
     fn transform_converges() {
         let doc = "abcdefghij";
         // Insert vs insert, same spot, different authors.
-        assert_converges(doc, &TextOp::insert(3, "XX", "alice"), &TextOp::insert(3, "YY", "bob"));
+        assert_converges(
+            doc,
+            &TextOp::insert(3, "XX", "alice"),
+            &TextOp::insert(3, "YY", "bob"),
+        );
         // Insert inside a concurrent delete (delete wins) and at its edges.
-        assert_converges(doc, &TextOp::delete(2, 4, "alice"), &TextOp::insert(4, "ZZ", "bob"));
-        assert_converges(doc, &TextOp::delete(2, 4, "alice"), &TextOp::insert(2, "ZZ", "bob"));
-        assert_converges(doc, &TextOp::delete(2, 4, "alice"), &TextOp::insert(6, "ZZ", "bob"));
+        assert_converges(
+            doc,
+            &TextOp::delete(2, 4, "alice"),
+            &TextOp::insert(4, "ZZ", "bob"),
+        );
+        assert_converges(
+            doc,
+            &TextOp::delete(2, 4, "alice"),
+            &TextOp::insert(2, "ZZ", "bob"),
+        );
+        assert_converges(
+            doc,
+            &TextOp::delete(2, 4, "alice"),
+            &TextOp::insert(6, "ZZ", "bob"),
+        );
         // Overlapping deletes, and one delete swallowing the other.
-        assert_converges(doc, &TextOp::delete(1, 5, "alice"), &TextOp::delete(4, 5, "bob"));
-        assert_converges(doc, &TextOp::delete(2, 6, "alice"), &TextOp::delete(3, 2, "bob"));
+        assert_converges(
+            doc,
+            &TextOp::delete(1, 5, "alice"),
+            &TextOp::delete(4, 5, "bob"),
+        );
+        assert_converges(
+            doc,
+            &TextOp::delete(2, 6, "alice"),
+            &TextOp::delete(3, 2, "bob"),
+        );
         // Disjoint edits.
-        assert_converges(doc, &TextOp::insert(0, ">", "alice"), &TextOp::delete(8, 2, "bob"));
+        assert_converges(
+            doc,
+            &TextOp::insert(0, ">", "alice"),
+            &TextOp::delete(8, 2, "bob"),
+        );
         // Noop is identity under transform.
         assert_eq!(
             transform(&TextOp::noop("a"), &TextOp::insert(0, "x", "b")),
@@ -1344,7 +1800,11 @@ mod tests {
     fn threads_lifecycle_and_anchor_shifts() {
         let mut store = ThreadStore::new();
         let id = store.create("src/main.rs", 10, 12, "Alice", "why async?", 100);
-        assert!(store.reply(id, "Bob", "because IO\tblocks\nreally", 200).is_some());
+        assert!(
+            store
+                .reply(id, "Bob", "because IO\tblocks\nreally", 200)
+                .is_some()
+        );
         assert!(store.reply(999, "Bob", "hi", 200).is_none());
         assert_eq!(store.open_count(Some("src/main.rs")), 1);
         // Insert 3 lines above: thread moves down intact.
@@ -1411,5 +1871,138 @@ mod tests {
         assert!(rows[0].contains("1 online"), "{rows:?}");
         assert!(rows.iter().any(|r| r.contains("1 open")), "{rows:?}");
         assert!(rows.iter().any(|r| r.contains("look here")), "{rows:?}");
+    }
+
+    fn transport_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("term-ed-collab-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn transport_presence_round_trip_skips_own_corrupt_and_expired() {
+        let dir = transport_temp_dir("presence");
+        let alice_t = CollabTransport::new(&dir, "alice");
+        let bob_t = CollabTransport::new(&dir, "bob");
+        // Nothing published yet, directory does not even exist.
+        assert!(bob_t.poll_presence(10_000).is_empty());
+
+        let mut alice = Peer::new("alice", "Al\\ice\tA\n", 10_000);
+        alice.color = 0x123456;
+        alice.file = Some("src/weird name.rs".to_string());
+        alice.cursor = CursorPos::new(11, 3);
+        alice.selection = Some(Selection::new(CursorPos::new(11, 0), CursorPos::new(13, 2)));
+        alice_t.publish_presence(&alice).unwrap();
+        // Carol's heartbeat is long past the TTL at poll time.
+        CollabTransport::new(&dir, "carol")
+            .publish_presence(&Peer::new("carol", "Carol", 0))
+            .unwrap();
+        // Corrupt and foreign files are skipped, never fatal.
+        fs::write(dir.join("presence").join("junk.peer"), "garbage\n").unwrap();
+        fs::write(dir.join("presence").join("notes.txt"), "hi\n").unwrap();
+
+        assert_eq!(bob_t.poll_presence(10_000), vec![alice.clone()]);
+        // Own presence is not reported back.
+        assert!(alice_t.poll_presence(10_000).is_empty());
+        // Republishing replaces the file atomically; no temp remains.
+        alice.cursor = CursorPos::new(20, 1);
+        alice_t.publish_presence(&alice).unwrap();
+        assert_eq!(bob_t.poll_presence(10_000), vec![alice]);
+        let names: Vec<String> = fs::read_dir(dir.join("presence"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.contains(".tmp-")), "{names:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transport_threads_round_trip_and_corrupt_is_none() {
+        let dir = transport_temp_dir("threads");
+        let alice_t = CollabTransport::new(&dir, "alice");
+        let bob_t = CollabTransport::new(&dir, "bob");
+        assert_eq!(bob_t.poll_threads(), None);
+
+        let mut store = ThreadStore::new();
+        let id = store.create("src/main.rs", 4, 6, "Alice", "why\nasync?", 42);
+        store.reply(id, "Bob", "because IO", 43);
+        alice_t.publish_threads(&store).unwrap();
+        assert_eq!(bob_t.poll_threads(), Some(store));
+        // The publisher can read its own snapshot back (restart).
+        assert!(alice_t.poll_threads().is_some());
+
+        // An empty store is a valid snapshot, distinct from absent.
+        alice_t.publish_threads(&ThreadStore::new()).unwrap();
+        assert_eq!(bob_t.poll_threads(), Some(ThreadStore::new()));
+
+        fs::write(dir.join("threads.txt"), "bogus\t1\n").unwrap();
+        assert_eq!(bob_t.poll_threads(), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transport_ops_append_read_since_and_torn_line() {
+        let dir = transport_temp_dir("ops");
+        let alice_t = CollabTransport::new(&dir, "alice");
+        let bob_t = CollabTransport::new(&dir, "bob");
+        assert!(bob_t.read_ops("src/main.rs", 0).is_empty());
+
+        let insert = TextOp::insert(5, "héllo\tworld\n", "alice");
+        alice_t.append_op("src/main.rs", &insert, 1).unwrap();
+        alice_t
+            .append_op("src/main.rs", &TextOp::delete(0, 2, "alice"), 2)
+            .unwrap();
+        let bob_op = TextOp::insert(0, "> ", "bob");
+        bob_t.append_op("src/main.rs", &bob_op, 1).unwrap();
+        // A different file has its own logs.
+        alice_t
+            .append_op("README.md", &TextOp::noop("alice"), 3)
+            .unwrap();
+
+        // All peers' ops, sorted by (seq, author); own ops included.
+        assert_eq!(
+            bob_t.read_ops("src/main.rs", 0),
+            vec![(1, insert), (1, bob_op), (2, TextOp::delete(0, 2, "alice")),]
+        );
+        // since_seq is an exclusive lower bound.
+        assert_eq!(
+            bob_t.read_ops("src/main.rs", 1),
+            vec![(2, TextOp::delete(0, 2, "alice"))]
+        );
+        assert_eq!(
+            bob_t.read_ops("README.md", 0),
+            vec![(3, TextOp::noop("alice"))]
+        );
+
+        // A corrupt line and a torn (unterminated) tail are skipped,
+        // and the next append repairs the tail instead of merging
+        // into it.
+        let log_path = dir
+            .join("ops")
+            .join(format!("{}.alice.ops", encode_component("src/main.rs")));
+        let mut log = OpenOptions::new().append(true).open(&log_path).unwrap();
+        log.write_all(b"not an op\nop\t99\talice\tinsert\t0\ttorn")
+            .unwrap();
+        drop(log);
+        assert_eq!(bob_t.read_ops("src/main.rs", 0).len(), 3);
+        alice_t
+            .append_op("src/main.rs", &TextOp::insert(9, "!", "alice"), 3)
+            .unwrap();
+        let ops = bob_t.read_ops("src/main.rs", 2);
+        assert_eq!(ops, vec![(3, TextOp::insert(9, "!", "alice"))]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transport_component_encoding_is_injective() {
+        assert_eq!(encode_component("alice-1_2"), "alice-1_2");
+        assert_eq!(encode_component("src/main.rs"), "src%2Fmain%2Ers");
+        // The literal text that looks like an encoding encodes
+        // differently from the thing it resembles.
+        assert_ne!(encode_component("a/b"), encode_component("a%2Fb"));
+        assert_eq!(encode_component(""), "%");
+        for encoded in [encode_component("a/b.c"), encode_component("☃")] {
+            assert!(!encoded.contains('/') && !encoded.contains('.'));
+        }
     }
 }

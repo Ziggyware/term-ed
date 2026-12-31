@@ -45,3 +45,5 @@ pub mod http_env;
 pub mod notebook;
 pub mod remote;
 pub mod transform;
+// UE-327: blocking IO off the UI thread.
+pub mod jobs;

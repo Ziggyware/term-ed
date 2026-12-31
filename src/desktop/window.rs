@@ -18,6 +18,8 @@ use crate::theme::Palette;
 enum Activity {
     Explorer,
     Search,
+    Scm,
+    Tests,
 }
 
 pub struct DesktopApp {
@@ -40,6 +42,9 @@ pub struct DesktopApp {
     /// UE-232: cached egui texture for the active image preview, keyed
     /// by (path, width, height); rebuilt only when the key changes.
     image_tex: Option<(std::path::PathBuf, u32, u32, egui::TextureHandle)>,
+    /// UE-332: palette identity the egui Visuals were last derived
+    /// from (light?, bg, fg, accent); re-derive only on change.
+    visuals_key: Option<(bool, Color32, Color32, Color32)>,
 }
 
 pub fn run(app: App) -> anyhow::Result<()> {
@@ -51,11 +56,13 @@ pub fn run(app: App) -> anyhow::Result<()> {
             .with_title(title),
         ..Default::default()
     };
+    let initial_pal = app.theme.palette.clone();
     eframe::run_native(
         "term-ed",
         options,
-        Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        Box::new(move |cc| {
+            // UE-332: light themes get light visuals from frame one.
+            cc.egui_ctx.set_visuals(visuals_for(&initial_pal));
             Ok(Box::new(DesktopApp {
                 app,
                 activity: Activity::Explorer,
@@ -72,6 +79,7 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 last_completion_selected: None,
                 last_tab_revealed: usize::MAX,
                 image_tex: None,
+                visuals_key: None,
             }))
         }),
     )
@@ -81,6 +89,109 @@ pub fn run(app: App) -> anyhow::Result<()> {
 fn col(c: ratatui::style::Color) -> Color32 {
     let (r, g, b) = crate::theme::rgb(c);
     Color32::from_rgb(r, g, b)
+}
+
+/// UE-332: perceived luminance (0..=1) of a palette colour.
+fn luminance(c: Color32) -> f32 {
+    (0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32) / 255.0
+}
+
+/// UE-332: egui Visuals derived from the theme palette. The base is
+/// light or dark by background luminance (a light theme no longer gets
+/// hardcoded dark widgets/scrollbars/popups), then the surfaces egui
+/// owns are mapped onto palette fields.
+fn visuals_for(pal: &Palette) -> egui::Visuals {
+    let mut v = if luminance(col(pal.bg)) > 0.5 {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    v.override_text_color = Some(col(pal.fg));
+    // Agent depth indent (UE-330) draws its own card borders.
+    v.indent_has_left_vline = false;
+    v.panel_fill = col(pal.sidebar_bg);
+    v.window_fill = col(pal.popup_bg);
+    v.window_stroke = Stroke::new(1.0_f32, col(pal.border));
+    v.faint_bg_color = col(pal.line_highlight);
+    v.extreme_bg_color = col(pal.input_bg);
+    v.code_bg_color = col(pal.input_bg);
+    v.hyperlink_color = col(pal.accent);
+    v.warn_fg_color = col(pal.warning);
+    v.error_fg_color = col(pal.error);
+    v.selection.bg_fill = col(pal.selection);
+    v.selection.stroke = Stroke::new(1.0_f32, col(pal.accent));
+    v.widgets.noninteractive.bg_fill = col(pal.sidebar_bg);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, col(pal.sidebar_dim));
+    v.widgets.inactive.bg_fill = col(pal.line_highlight);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, col(pal.sidebar_fg));
+    v.widgets.hovered.bg_fill = col(pal.sidebar_selected);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, col(pal.fg));
+    v.widgets.active.bg_fill = col(pal.sidebar_selected);
+    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, col(pal.accent));
+    v.widgets.open.bg_fill = col(pal.popup_bg);
+    v.widgets.open.fg_stroke = Stroke::new(1.0_f32, col(pal.popup_fg));
+    v
+}
+
+/// Palette colour at reduced alpha (diff/agent card backgrounds).
+fn tint(c: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+}
+
+/// UE-332: paint one styled text run honouring bold/italic/underline,
+/// not colour alone. Italic/underline go through a LayoutJob
+/// TextFormat; bold is a second offset paint of the same galley (egui
+/// ships no bold monospace face, and a heavier strike reads as bold
+/// without shifting the monospace grid).
+fn paint_styled(
+    painter: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    if !bold && !italic && !underline {
+        painter.text(pos, Align2::LEFT_TOP, text, font, color);
+        return;
+    }
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::text::TextFormat {
+            font_id: font,
+            color,
+            italics: italic,
+            underline: if underline {
+                Stroke::new(1.0_f32, color)
+            } else {
+                Stroke::NONE
+            },
+            ..Default::default()
+        },
+    );
+    let galley = painter.layout_job(job);
+    if bold {
+        painter.galley(pos + Vec2::new(0.6, 0.0), galley.clone(), color);
+    }
+    painter.galley(pos, galley, color);
+}
+
+/// UE-332: coverage gutter colour for LineView.coverage
+/// (1 covered, 2 uncovered, 3 partial; 0 = no mark).
+fn coverage_color(pal: &Palette, coverage: u8) -> Option<Color32> {
+    match coverage {
+        1 => Some(col(pal.success)),
+        2 => Some(col(pal.error)),
+        3 => Some(col(pal.warning)),
+        _ => None,
+    }
 }
 
 /// Non-focusable clickable chip (buttons would steal Space/Enter from the
@@ -488,6 +599,9 @@ impl DesktopApp {
                     for (icon, act, hint) in [
                         ("🗀", Activity::Explorer, "Explorer (Ctrl+E)"),
                         ("⌕", Activity::Search, "Search in files (Ctrl+Shift+I)"),
+                        // UE-328/329: source control + test explorer.
+                        ("⎇", Activity::Scm, "Source control"),
+                        ("✓", Activity::Tests, "Tests"),
                     ] {
                         if chip(ui, &pal, icon, self.activity == act)
                             .on_hover_text(hint)
@@ -500,6 +614,11 @@ impl DesktopApp {
                                 }
                                 Activity::Search => {
                                     self.app.run(Command::FindInFiles);
+                                }
+                                // Snapshot panels: switching only; the
+                                // snapshot already carries scm/tests.
+                                Activity::Scm | Activity::Tests => {
+                                    self.activity = act;
                                 }
                             }
                         }
@@ -527,7 +646,9 @@ impl DesktopApp {
                     }
                 });
             });
-        let show_left = view.search.visible || view.show_sidebar;
+        let show_left = view.search.visible
+            || view.show_sidebar
+            || matches!(self.activity, Activity::Scm | Activity::Tests);
         if show_left {
             egui::SidePanel::left("side")
                 .resizable(true)
@@ -537,6 +658,8 @@ impl DesktopApp {
                 .show(ctx, |ui| match self.activity {
                     Activity::Explorer => self.explorer_panel(ui, view),
                     Activity::Search => self.search_panel(ui, view),
+                    Activity::Scm => self.scm_panel(ui, view, &pal),
+                    Activity::Tests => self.tests_panel(ui, view, &pal),
                 });
         }
         if view.agent.visible {
@@ -554,6 +677,288 @@ impl DesktopApp {
                 .min_height(90.0)
                 .frame(egui::Frame::new().fill(col(pal.bg)))
                 .show(ctx, |ui| self.terminal_panel(ui, view));
+        }
+    }
+
+    /// UE-328: source-control panel, painted from the snapshot only
+    /// (view.scm); actions go through the existing SCM commands.
+    fn scm_panel(&mut self, ui: &mut egui::Ui, view: &SessionView, pal: &Palette) {
+        let scm = &view.scm;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("SOURCE CONTROL")
+                    .color(col(pal.sidebar_dim))
+                    .size(11.0)
+                    .strong(),
+            );
+            if chip(ui, pal, "↻", false)
+                .on_hover_text("Refresh status")
+                .clicked()
+            {
+                self.app.run(Command::ScmStatus);
+            }
+        });
+        ui.label(
+            egui::RichText::new(match &scm.branch {
+                Some(branch) => format!("⎇ {branch}"),
+                None => "⎇ no branch".to_owned(),
+            })
+            .color(col(pal.accent))
+            .size(13.0)
+            .strong(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if chip(ui, pal, "Stage all", false).clicked() {
+                self.app.run(Command::ScmStageAll);
+            }
+            if chip(ui, pal, "Commit", false).clicked() {
+                self.app.run(Command::ScmCommit);
+            }
+            if chip(ui, pal, "Stash", false)
+                .on_hover_text("Stash push")
+                .clicked()
+            {
+                self.app.run(Command::ScmStashPush);
+            }
+        });
+        ui.separator();
+        if scm.rows.is_empty() {
+            ui.label(
+                egui::RichText::new(if scm.branch.is_some() {
+                    "No changes. Working tree clean."
+                } else {
+                    "No repository / no changes."
+                })
+                .color(col(pal.sidebar_dim))
+                .size(12.0),
+            );
+            return;
+        }
+        // Conflicts first (they block everything), then staged, then
+        // unstaged changes — same grouping as the TUI SCM list.
+        let groups = ["Merge conflicts", "Staged changes", "Changes"];
+        let mut clicked = false;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (group_idx, title) in groups.iter().enumerate() {
+                let rows: Vec<_> = scm
+                    .rows
+                    .iter()
+                    .filter(|r| match group_idx {
+                        0 => r.conflict,
+                        1 => r.staged && !r.conflict,
+                        _ => !r.staged && !r.conflict,
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(format!("{title}  ({})", rows.len()))
+                        .color(col(pal.sidebar_dim))
+                        .size(11.0)
+                        .strong(),
+                );
+                for r in rows {
+                    let path: &str = &r.path;
+                    let status: &str = &r.status;
+                    let status_color = if r.conflict {
+                        col(pal.error)
+                    } else if status.contains('A') {
+                        col(pal.diff_added)
+                    } else if status.contains('D') {
+                        col(pal.diff_deleted)
+                    } else if status.contains('M') || status.contains('R') {
+                        col(pal.diff_modified)
+                    } else {
+                        col(pal.sidebar_dim)
+                    };
+                    let (dir, name) = match path.rfind('/') {
+                        Some(i) => (&path[..i + 1], &path[i + 1..]),
+                        None => ("", path),
+                    };
+                    let name = name.to_owned();
+                    let dir = dir.to_owned();
+                    let status_text = status.trim().to_owned();
+                    let resp = row(
+                        ui,
+                        pal,
+                        false,
+                        false,
+                        false,
+                        false,
+                        22.0,
+                        |painter, rect| {
+                            // Status chip: tinted pill, status letter(s).
+                            let chip_rect = Rect::from_min_size(
+                                Pos2::new(rect.left() + 6.0, rect.center().y - 8.0),
+                                Vec2::new(30.0, 16.0),
+                            );
+                            painter.rect_filled(chip_rect, 4.0, tint(status_color, 48));
+                            painter.text(
+                                chip_rect.center(),
+                                Align2::CENTER_CENTER,
+                                &status_text,
+                                FontId::monospace(11.0),
+                                status_color,
+                            );
+                            painter.text(
+                                Pos2::new(rect.left() + 42.0, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                &name,
+                                FontId::proportional(13.0),
+                                col(pal.sidebar_fg),
+                            );
+                            if !dir.is_empty() {
+                                let name_w = painter
+                                    .layout_no_wrap(
+                                        name.clone(),
+                                        FontId::proportional(13.0),
+                                        col(pal.sidebar_fg),
+                                    )
+                                    .size()
+                                    .x;
+                                painter.text(
+                                    Pos2::new(rect.left() + 48.0 + name_w, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    &dir,
+                                    FontId::proportional(11.0),
+                                    col(pal.sidebar_dim),
+                                );
+                            }
+                        },
+                    );
+                    if resp.on_hover_text(path.to_owned()).clicked() {
+                        clicked = true;
+                    }
+                }
+            }
+        });
+        if clicked {
+            self.app.run(Command::ScmStatus);
+        }
+    }
+
+    /// UE-329: test panel, painted from the snapshot only
+    /// (view.tests); actions go through the existing test commands.
+    fn tests_panel(&mut self, ui: &mut egui::Ui, view: &SessionView, pal: &Palette) {
+        let tests = &view.tests;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("TESTS")
+                    .color(col(pal.sidebar_dim))
+                    .size(11.0)
+                    .strong(),
+            );
+            if chip(ui, pal, "▶ Run all", false).clicked() {
+                self.app.run(Command::TestRunAll);
+            }
+            if chip(ui, pal, "↻ Failed", false)
+                .on_hover_text("Re-run failed tests")
+                .clicked()
+            {
+                self.app.run(Command::TestRerunFailed);
+            }
+        });
+        // Summary chips: pass / fail / ignored counts from the snapshot.
+        ui.horizontal_wrapped(|ui| {
+            for (text, color) in [
+                (format!("✓ {} passed", tests.passed), col(pal.success)),
+                (format!("✕ {} failed", tests.failed), col(pal.error)),
+                (format!("○ {} ignored", tests.ignored), col(pal.sidebar_dim)),
+            ] {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(text.clone(), FontId::proportional(12.0), color);
+                let (rect, _) =
+                    ui.allocate_exact_size(galley.size() + Vec2::new(14.0, 6.0), Sense::hover());
+                ui.painter().rect_filled(rect, 8.0, tint(color, 40));
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    &text,
+                    FontId::proportional(12.0),
+                    color,
+                );
+            }
+        });
+        ui.separator();
+        if tests.rows.is_empty() {
+            ui.label(
+                egui::RichText::new("No test results yet. Run all to populate.")
+                    .color(col(pal.sidebar_dim))
+                    .size(12.0),
+            );
+            return;
+        }
+        let mut clicked = false;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for r in &tests.rows {
+                let name: &str = &r.name;
+                let status: &str = &r.status;
+                let detail: &str = &r.detail;
+                let lower = status.to_ascii_lowercase();
+                let (glyph, color) = if lower.contains("pass") || lower == "ok" {
+                    ("✓", col(pal.success))
+                } else if lower.contains("fail") || lower.contains("error") {
+                    ("✕", col(pal.error))
+                } else if lower.contains("ignor") || lower.contains("skip") {
+                    ("○", col(pal.sidebar_dim))
+                } else if lower.contains("run") {
+                    ("◐", col(pal.warning))
+                } else {
+                    ("•", col(pal.sidebar_dim))
+                };
+                let name = name.to_owned();
+                let detail = detail.to_owned();
+                let hover = if detail.is_empty() {
+                    format!("{name} — {status}")
+                } else {
+                    format!("{name} — {status}: {detail}")
+                };
+                let resp = row(
+                    ui,
+                    pal,
+                    false,
+                    false,
+                    false,
+                    false,
+                    22.0,
+                    |painter, rect| {
+                        painter.text(
+                            Pos2::new(rect.left() + 8.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            glyph,
+                            FontId::proportional(13.0),
+                            color,
+                        );
+                        painter.text(
+                            Pos2::new(rect.left() + 26.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            &name,
+                            FontId::proportional(12.5),
+                            col(pal.sidebar_fg),
+                        );
+                        if !detail.is_empty() {
+                            painter.text(
+                                Pos2::new(rect.right() - 6.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                &detail,
+                                FontId::proportional(11.0),
+                                col(pal.sidebar_dim),
+                            );
+                        }
+                    },
+                );
+                if resp.on_hover_text(hover).clicked() {
+                    clicked = true;
+                }
+            }
+        });
+        if clicked {
+            self.app.run(Command::TestExplorer);
         }
     }
 
@@ -797,19 +1202,28 @@ impl DesktopApp {
             } else {
                 value.clone()
             };
-            let resp = row(ui, &pal, focused, false, focused, false, 24.0, |painter, rect| {
-                painter.text(
-                    Pos2::new(rect.left() + 8.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &text,
-                    FontId::proportional(13.0),
-                    if value.is_empty() {
-                        col(pal.sidebar_dim)
-                    } else {
-                        col(pal.fg)
-                    },
-                );
-            });
+            let resp = row(
+                ui,
+                &pal,
+                focused,
+                false,
+                focused,
+                false,
+                24.0,
+                |painter, rect| {
+                    painter.text(
+                        Pos2::new(rect.left() + 8.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &text,
+                        FontId::proportional(13.0),
+                        if value.is_empty() {
+                            col(pal.sidebar_dim)
+                        } else {
+                            col(pal.fg)
+                        },
+                    );
+                },
+            );
             if resp.clicked() {
                 self.app.search.field = field;
                 self.app.focus = Focus::Search;
@@ -852,7 +1266,7 @@ impl DesktopApp {
             ui.label(
                 egui::RichText::new(&s.status)
                     .color(if s.error {
-                        Color32::from_rgb(240, 100, 100)
+                        col(pal.error)
                     } else {
                         col(pal.sidebar_dim)
                     })
@@ -1035,7 +1449,7 @@ impl DesktopApp {
                     }
                 ))
                 .color(if idle >= 60 {
-                    Color32::from_rgb(240, 180, 80)
+                    col(pal.warning)
                 } else {
                     col(pal.accent)
                 })
@@ -1056,37 +1470,208 @@ impl DesktopApp {
                         .color(col(pal.sidebar_dim)),
                     );
                 }
-                for line in &view.agent.lines {
-                    let (tag, color) = match line.kind {
-                        "user" => ("You", col(pal.accent)),
-                        "agent" => ("Agent", col(pal.fg)),
-                        "thought" => ("Thinking", col(pal.sidebar_dim)),
-                        "tool" => ("Tool", col(pal.sidebar_dim)),
-                        "plan" => ("Plan", col(pal.accent)),
-                        "permission" => ("Permission needed", col(pal.accent)),
-                        "error" => ("Error", Color32::from_rgb(240, 100, 100)),
-                        _ => ("Note", col(pal.sidebar_dim)),
-                    };
-                    ui.label(egui::RichText::new(tag).color(color).size(11.0).strong());
-                    if !line.text.is_empty() {
-                        ui.label(
-                            egui::RichText::new(&line.text)
-                                .color(col(pal.fg))
-                                .size(13.0),
-                        );
-                    }
-                    if !line.options.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for (idx, (id, label, chosen)) in line.options.iter().enumerate() {
-                                let text = format!("{}. {label}", idx + 1);
-                                if chip(ui, &pal, &text, *chosen).clicked() && !chosen {
-                                    answer = Some((line.entry, id.clone()));
+                // UE-330: paint by kind — diffs, code, tool cards and
+                // headings keep their shape instead of flattening to
+                // tag + plain label. Depth indents nested tool work.
+                for (line_idx, line) in view.agent.lines.iter().enumerate() {
+                    let indent = (line.depth.min(8) as f32) * 14.0;
+                    ui.spacing_mut().indent = indent;
+                    ui.indent(("agent-line", line_idx), |ui| {
+                        let text = &line.text;
+                        let tag_label = |ui: &mut egui::Ui, tag: &str, color: Color32| {
+                            ui.label(
+                                egui::RichText::new(tag).color(color).size(11.0).strong(),
+                            );
+                        };
+                        match line.kind {
+                            "heading" => {
+                                ui.add_space(4.0);
+                                if !text.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(text)
+                                            .color(col(pal.accent))
+                                            .size(14.0)
+                                            .strong(),
+                                    );
+                                }
+                                ui.separator();
+                            }
+                            "diff-add" | "diff-del" => {
+                                let added = line.kind == "diff-add";
+                                let color = if added {
+                                    col(pal.diff_added)
+                                } else {
+                                    col(pal.diff_deleted)
+                                };
+                                let resp = egui::Frame::new()
+                                    .fill(tint(color, 36))
+                                    .inner_margin(egui::Margin::symmetric(8, 3))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new(text)
+                                                .color(col(pal.fg))
+                                                .font(FontId::monospace(12.5)),
+                                        );
+                                    });
+                                // Solid edge in the diff colour.
+                                let r = resp.response.rect;
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(r.min, Vec2::new(3.0, r.height())),
+                                    0.0,
+                                    color,
+                                );
+                            }
+                            "code" => {
+                                egui::Frame::new()
+                                    .fill(col(pal.input_bg))
+                                    .stroke(Stroke::new(1.0_f32, col(pal.border)))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new(text)
+                                                .color(col(pal.fg))
+                                                .font(FontId::monospace(12.5)),
+                                        );
+                                    });
+                            }
+                            "tool" | "tool-error" => {
+                                let failed = line.kind == "tool-error";
+                                let edge = if failed {
+                                    col(pal.error)
+                                } else {
+                                    col(pal.accent)
+                                };
+                                let resp = egui::Frame::new()
+                                    .fill(col(pal.popup_bg))
+                                    .stroke(Stroke::new(1.0_f32, col(pal.border)))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        tag_label(
+                                            ui,
+                                            if failed { "Tool error" } else { "Tool" },
+                                            if failed {
+                                                col(pal.error)
+                                            } else {
+                                                col(pal.sidebar_dim)
+                                            },
+                                        );
+                                        if !text.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(text)
+                                                    .color(if failed {
+                                                        col(pal.error)
+                                                    } else {
+                                                        col(pal.fg)
+                                                    })
+                                                    .font(FontId::monospace(12.0)),
+                                            );
+                                        }
+                                    });
+                                // Left border marks the card as tool work.
+                                let r = resp.response.rect;
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(r.min, Vec2::new(3.0, r.height())),
+                                    0.0,
+                                    edge,
+                                );
+                            }
+                            "error" => {
+                                let resp = egui::Frame::new()
+                                    .fill(tint(col(pal.error), 32))
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        tag_label(ui, "Error", col(pal.error));
+                                        if !text.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(text)
+                                                    .color(col(pal.error))
+                                                    .size(13.0),
+                                            );
+                                        }
+                                    });
+                                let r = resp.response.rect;
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(r.min, Vec2::new(3.0, r.height())),
+                                    0.0,
+                                    col(pal.error),
+                                );
+                            }
+                            "permission" => {
+                                egui::Frame::new()
+                                    .fill(tint(col(pal.accent), 28))
+                                    .stroke(Stroke::new(1.0_f32, col(pal.accent)))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        tag_label(ui, "Permission needed", col(pal.accent));
+                                        if !text.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(text)
+                                                    .color(col(pal.fg))
+                                                    .size(13.0),
+                                            );
+                                        }
+                                    });
+                            }
+                            "user" => {
+                                egui::Frame::new()
+                                    .fill(tint(col(pal.sidebar_selected), 160))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        tag_label(ui, "You", col(pal.accent));
+                                        if !text.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(text)
+                                                    .color(col(pal.fg))
+                                                    .size(13.0),
+                                            );
+                                        }
+                                    });
+                            }
+                            "thought" | "notice" => {
+                                if !text.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(text)
+                                            .color(col(pal.sidebar_dim))
+                                            .size(12.5)
+                                            .italics(),
+                                    );
                                 }
                             }
-                        });
-                    }
+                            // assistant / agent / plan / anything new:
+                            // prose, plan keeps its accent tag.
+                            other => {
+                                if other == "plan" {
+                                    tag_label(ui, "Plan", col(pal.accent));
+                                }
+                                if !text.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(text)
+                                            .color(col(pal.fg))
+                                            .size(13.0),
+                                    );
+                                }
+                            }
+                        }
+                        if !line.options.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for (idx, (id, label, chosen)) in
+                                    line.options.iter().enumerate()
+                                {
+                                    let text = format!("{}. {label}", idx + 1);
+                                    if chip(ui, &pal, &text, *chosen).clicked() && !chosen {
+                                        answer = Some((line.entry, id.clone()));
+                                    }
+                                }
+                            });
+                        }
+                    });
                     ui.add_space(6.0);
                 }
+                ui.spacing_mut().indent = 18.0;
             });
         if let Some((entry, option)) = answer {
             self.app.agent_answer_permission(entry, Some(&option));
@@ -1102,19 +1687,28 @@ impl DesktopApp {
             format!("{before}▏{after}")
         };
         let focused = view.focus == Focus::Agent;
-        let resp = row(ui, &pal, focused, false, focused, false, 30.0, |painter, rect| {
-            painter.text(
-                Pos2::new(rect.left() + 8.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                &input_text,
-                FontId::proportional(13.0),
-                if view.agent.input.is_empty() {
-                    col(pal.sidebar_dim)
-                } else {
-                    col(pal.fg)
-                },
-            );
-        });
+        let resp = row(
+            ui,
+            &pal,
+            focused,
+            false,
+            focused,
+            false,
+            30.0,
+            |painter, rect| {
+                painter.text(
+                    Pos2::new(rect.left() + 8.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &input_text,
+                    FontId::proportional(13.0),
+                    if view.agent.input.is_empty() {
+                        col(pal.sidebar_dim)
+                    } else {
+                        col(pal.fg)
+                    },
+                );
+            },
+        );
         if resp.clicked() {
             self.app.focus = Focus::Agent;
         }
@@ -1183,15 +1777,24 @@ impl DesktopApp {
                 });
             let prompt = format!("> {}▏", term.input);
             let focused = view.focus == Focus::Terminal;
-            let resp = row(ui, &pal, focused, false, focused, false, 26.0, |painter, rect| {
-                painter.text(
-                    Pos2::new(rect.left() + 8.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &prompt,
-                    FontId::monospace(12.5),
-                    col(pal.fg),
-                );
-            });
+            let resp = row(
+                ui,
+                &pal,
+                focused,
+                false,
+                focused,
+                false,
+                26.0,
+                |painter, rect| {
+                    painter.text(
+                        Pos2::new(rect.left() + 8.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &prompt,
+                        FontId::monospace(12.5),
+                        col(pal.fg),
+                    );
+                },
+            );
             if resp.clicked() {
                 self.app.focus = Focus::Terminal;
                 self.app.terminal_focused = true;
@@ -1757,102 +2360,186 @@ impl DesktopApp {
             .max(1.0);
         let avail = ui.available_size();
         let (full_rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
-        // UE-284: multi-pane split painting. Inactive groups paint as
-        // previews stacked on the right; the active group keeps the
-        // full editor surface in the remaining rect. Dragging the
-        // divider resizes the active group; clicking a preview focuses it.
+        // UE-331: split painting from the snapshot. Each pane paints
+        // in its normalized rect inside the editor area; the active
+        // pane gets the full editor surface below, inactive panes
+        // paint title + snapshot lines/spans, click focuses the pane
+        // (same focus mechanism as the old right-stack preview, which
+        // this replaces). Dragging the active pane's inner edge
+        // resizes it.
         let mut rect = full_rect;
-        if self.app.split_layout.group_count() > 1 && full_rect.width() > 420.0 {
-            let groups = self.app.split_layout.groups();
-            let inactive: Vec<usize> = groups
-                .iter()
-                .copied()
-                .filter(|g| *g != self.app.split_layout.active_group)
-                .collect();
-            let preview_w = (full_rect.width() * 0.38).clamp(220.0, 560.0);
-            let divider_x = full_rect.right() - preview_w;
-            rect = Rect::from_min_max(
-                full_rect.min,
-                Pos2::new(divider_x - 4.0, full_rect.bottom()),
-            );
-            let painter = ui.painter_at(full_rect);
-            painter.line_segment(
-                [
-                    Pos2::new(divider_x - 2.0, full_rect.top()),
-                    Pos2::new(divider_x - 2.0, full_rect.bottom()),
-                ],
-                Stroke::new(2.0_f32, col(pal.border)),
-            );
+        let mut pane_click = false;
+        if view.splits.len() > 1 {
+            let pane_rect = |norm: (f32, f32, f32, f32)| {
+                Rect::from_min_size(
+                    Pos2::new(
+                        full_rect.left() + norm.0.clamp(0.0, 1.0) * full_rect.width(),
+                        full_rect.top() + norm.1.clamp(0.0, 1.0) * full_rect.height(),
+                    ),
+                    Vec2::new(
+                        norm.2.clamp(0.0, 1.0) * full_rect.width(),
+                        norm.3.clamp(0.0, 1.0) * full_rect.height(),
+                    ),
+                )
+                .intersect(full_rect)
+            };
+            for pane in &view.splits {
+                if pane.active {
+                    rect = pane_rect(pane.rect);
+                }
+            }
             if resp.dragged()
                 && let Some(pos) = resp.interact_pointer_pos()
-                && (pos.x - divider_x).abs() < 14.0
             {
-                let delta = resp.drag_delta().x / full_rect.width();
-                self.app.split_layout.resize_active(delta);
+                if rect.right() < full_rect.right() - 2.0 && (pos.x - rect.right()).abs() < 8.0 {
+                    self.app
+                        .split_layout
+                        .resize_active(resp.drag_delta().x / full_rect.width().max(1.0));
+                    pane_click = true;
+                } else if rect.bottom() < full_rect.bottom() - 2.0
+                    && (pos.y - rect.bottom()).abs() < 8.0
+                {
+                    self.app
+                        .split_layout
+                        .resize_active(resp.drag_delta().y / full_rect.height().max(1.0));
+                    pane_click = true;
+                }
             }
-            let pane_h = full_rect.height() / inactive.len().max(1) as f32;
-            for (i, group) in inactive.iter().enumerate() {
-                let pane = Rect::from_min_size(
-                    Pos2::new(divider_x, full_rect.top() + i as f32 * pane_h),
-                    Vec2::new(preview_w, pane_h),
+            let painter = ui.painter_at(full_rect);
+            for pane in &view.splits {
+                let pr = pane_rect(pane.rect);
+                if pr.width() < 40.0 || pr.height() < line_h {
+                    continue;
+                }
+                painter.rect_stroke(
+                    pr,
+                    0.0,
+                    Stroke::new(
+                        1.0_f32,
+                        if pane.active {
+                            col(pal.accent)
+                        } else {
+                            col(pal.border)
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
                 );
+                if pane.active {
+                    continue;
+                }
                 if resp.clicked()
                     && let Some(pos) = resp.interact_pointer_pos()
-                    && pane.contains(pos)
+                    && pr.contains(pos)
                 {
+                    pane_click = true;
                     let cur = self.app.split_layout.active_group;
                     let active_idx = self.app.active;
                     self.app.split_group_editors.retain(|(g, _)| *g != cur);
                     self.app.split_group_editors.push((cur, active_idx));
-                    if self.app.split_layout.focus_group(*group) {
-                        // Activate that group's editor.
-                        if let Some((_, idx)) = self
+                    if self.app.split_layout.focus_group(pane.group)
+                        && let Some((_, idx)) = self
                             .app
                             .split_group_editors
                             .iter()
-                            .find(|(g, _)| g == group)
+                            .find(|(g, _)| *g == pane.group)
                             .copied()
-                            && idx < self.app.editors.len()
-                        {
-                            self.app.active = idx;
-                        }
+                        && idx < self.app.editors.len()
+                    {
+                        self.app.active = idx;
                     }
                 }
-                painter.rect_filled(pane, 0.0, col(pal.bg));
-                let idx = self
-                    .app
-                    .split_group_editors
-                    .iter()
-                    .find(|(g, _)| g == group)
-                    .map(|(_, i)| *i)
-                    .unwrap_or(self.app.active);
-                if let Some(editor) = self.app.editors.get(idx) {
-                    painter.rect_filled(
-                        Rect::from_min_size(pane.min, Vec2::new(pane.width(), line_h)),
-                        0.0,
-                        col(pal.tab_inactive_bg),
+                let pane_painter = painter.with_clip_rect(pr);
+                pane_painter.rect_filled(pr, 0.0, col(pal.bg));
+                pane_painter.rect_filled(
+                    Rect::from_min_size(pr.min, Vec2::new(pr.width(), line_h)),
+                    0.0,
+                    col(pal.tab_inactive_bg),
+                );
+                let title: &str = &pane.title;
+                pane_painter.text(
+                    Pos2::new(pr.left() + 8.0, pr.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    format!("{title} #{}", pane.group),
+                    FontId::proportional(12.0),
+                    col(pal.tab_inactive_fg),
+                );
+                let gutter_w = 48.0;
+                let rows = ((pr.height() - line_h) / line_h).max(0.0) as usize;
+                for (row, line) in pane.lines.iter().take(rows).enumerate() {
+                    let y = pr.top() + line_h + row as f32 * line_h;
+                    if line.is_cursor_line {
+                        pane_painter.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(pr.left(), y),
+                                Vec2::new(pr.width(), line_h),
+                            ),
+                            0.0,
+                            col(pal.line_highlight),
+                        );
+                    }
+                    if let Some(color) = coverage_color(&pal, line.coverage) {
+                        pane_painter.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(pr.left() + gutter_w - 5.0, y + 2.0),
+                                Vec2::new(3.0, line_h - 4.0),
+                            ),
+                            1.0,
+                            color,
+                        );
+                    }
+                    pane_painter.text(
+                        Pos2::new(pr.left() + gutter_w - 10.0, y + 1.0),
+                        Align2::RIGHT_TOP,
+                        format!("{}", line.number + 1),
+                        font.clone(),
+                        col(pal.gutter_fg),
                     );
-                    painter.text(
-                        Pos2::new(pane.left() + 8.0, pane.top() + 2.0),
-                        Align2::LEFT_TOP,
-                        format!("{} #{group}", editor.doc.name()),
-                        FontId::proportional(12.0),
-                        col(pal.tab_inactive_fg),
-                    );
-                    let rows = ((pane.height() - line_h) / line_h) as usize;
-                    for row in 0..rows {
-                        let line = editor.scroll_line + row;
-                        if line >= editor.doc.len_lines() {
-                            break;
+                    // Expand tabs to stops, remembering each char's
+                    // display column so spans land on the painted text.
+                    let chars: Vec<char> = line.text.chars().collect();
+                    let mut dc_of = vec![0usize; chars.len() + 1];
+                    let mut display = String::new();
+                    let mut dc = 0usize;
+                    for (i, c) in chars.iter().enumerate() {
+                        dc_of[i] = dc;
+                        if *c == '\t' {
+                            let n = 4 - (dc % 4);
+                            display.extend(std::iter::repeat_n(' ', n));
+                            dc += n;
+                        } else {
+                            display.push(*c);
+                            dc += 1;
                         }
-                        let text = editor.doc.line_str(line);
-                        let text = text.trim_end_matches(['\n', '\r']).replace('\t', "    ");
-                        painter.text(
-                            Pos2::new(pane.left() + 8.0, pane.top() + line_h + row as f32 * line_h),
-                            Align2::LEFT_TOP,
-                            format!("{:>4}  {}", line + 1, text),
-                            FontId::monospace(font_size * 0.92),
-                            col(pal.fg),
+                    }
+                    dc_of[chars.len()] = dc;
+                    let text_x = pr.left() + gutter_w;
+                    pane_painter.text(
+                        Pos2::new(text_x, y + 1.0),
+                        Align2::LEFT_TOP,
+                        &display,
+                        font.clone(),
+                        col(pal.fg),
+                    );
+                    for span in &line.spans {
+                        let start = span.start.min(chars.len());
+                        let end = span.end.min(chars.len());
+                        if start >= end {
+                            continue;
+                        }
+                        let seg: String = display
+                            .chars()
+                            .skip(dc_of[start])
+                            .take(dc_of[end] - dc_of[start])
+                            .collect();
+                        paint_styled(
+                            &pane_painter,
+                            Pos2::new(text_x + dc_of[start] as f32 * char_w, y + 1.0),
+                            &seg,
+                            font.clone(),
+                            col(span.fg),
+                            span.bold,
+                            span.italic,
+                            span.underline,
                         );
                     }
                 }
@@ -2055,6 +2742,18 @@ impl DesktopApp {
                     }
                 }
             }
+            // UE-332: coverage gutter bar (covered/uncovered/partial)
+            // from the snapshot, left of the text column.
+            if first_seg && let Some(color) = coverage_color(&pal, line.coverage) {
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(text_x - 5.0, y + 2.0),
+                        Vec2::new(3.0, line_h - 4.0),
+                    ),
+                    1.0,
+                    color,
+                );
+            }
             if first_seg && line.bookmark {
                 painter.circle_filled(
                     Pos2::new(rect.left() + 6.0, y + line_h / 2.0),
@@ -2113,9 +2812,9 @@ impl DesktopApp {
             }
             if line.diag_severity > 0 {
                 let color = if line.diag_severity == 1 {
-                    Color32::from_rgb(240, 100, 100)
+                    col(pal.error)
                 } else {
-                    Color32::from_rgb(240, 190, 80)
+                    col(pal.warning)
                 };
                 // UE-78: the diagnostics gutter/underline preferences gate
                 // desktop painting exactly as they gate the TUI.
@@ -2144,9 +2843,9 @@ impl DesktopApp {
                     let x0 = x_of(display_col(&line.text, start));
                     let x1 = x_of(display_col(&line.text, end));
                     let c = if *sev == 1 {
-                        Color32::from_rgb(240, 100, 100)
+                        col(pal.error)
                     } else {
-                        Color32::from_rgb(240, 190, 80)
+                        col(pal.warning)
                     };
                     painter.line_segment(
                         [
@@ -2222,6 +2921,9 @@ impl DesktopApp {
                 font.clone(),
                 col(pal.fg),
             );
+            // UE-332: spans paint bold/italic/underline as well as
+            // colour; segment text is tab-expanded like the base line
+            // so styled runs align with the painted grid.
             let chars: Vec<char> = line.text.chars().collect();
             for span in &line.spans {
                 let start = span.start.max(seg.start).min(seg_end);
@@ -2229,13 +2931,27 @@ impl DesktopApp {
                 if start >= end {
                     continue;
                 }
-                let text: String = chars[start..end].iter().collect();
-                text_painter.text(
+                let mut text = String::new();
+                let mut dc = display_col(&line.text, start);
+                for c in &chars[start..end] {
+                    if *c == '\t' {
+                        let n = tab_width.max(1) - (dc % tab_width.max(1));
+                        text.extend(std::iter::repeat_n(' ', n));
+                        dc += n;
+                    } else {
+                        text.push(*c);
+                        dc += 1;
+                    }
+                }
+                paint_styled(
+                    &text_painter,
                     Pos2::new(x_of(display_col(&line.text, start)), y + 1.0),
-                    Align2::LEFT_TOP,
-                    text,
+                    &text,
                     font.clone(),
                     col(span.fg),
+                    span.bold,
+                    span.italic,
+                    span.underline,
                 );
             }
             // UE-29/30: bracket-pair highlight + bracket colorization,
@@ -2442,7 +3158,7 @@ impl DesktopApp {
             }
         }
 
-        if resp.clicked() || resp.dragged() {
+        if !pane_click && (resp.clicked() || resp.dragged()) {
             if let Some(pos) = resp.interact_pointer_pos() {
                 // UE-238: clicking a sticky row jumps scroll + caret to it.
                 if sticky_rows > 0 && pos.y < rect.top() + sticky_h {
@@ -2511,10 +3227,9 @@ impl DesktopApp {
         // IntelliSense: completion / hover / signature anchored at the caret.
         if view.palette.is_none() && self.caret_rect != Rect::NOTHING {
             let anchor = Pos2::new(self.caret_rect.left(), self.caret_rect.bottom() + 4.0);
-            let completion_reveal =
-                view.intelli.completion.as_ref().map(|c| c.selected) != self.last_completion_selected;
-            self.last_completion_selected =
-                view.intelli.completion.as_ref().map(|c| c.selected);
+            let completion_reveal = view.intelli.completion.as_ref().map(|c| c.selected)
+                != self.last_completion_selected;
+            self.last_completion_selected = view.intelli.completion.as_ref().map(|c| c.selected);
             if let Some(comp) = &view.intelli.completion {
                 let mut chosen: Option<usize> = None;
                 egui::Area::new(egui::Id::new("completion"))
@@ -2831,8 +3546,8 @@ impl DesktopApp {
                 .show(ctx, |ui| {
                     for toast in &view.toasts {
                         let color = match toast.kind {
-                            crate::app::ToastKind::Error => Color32::from_rgb(240, 100, 100),
-                            crate::app::ToastKind::Success => Color32::from_rgb(120, 220, 140),
+                            crate::app::ToastKind::Error => col(pal.error),
+                            crate::app::ToastKind::Success => col(pal.success),
                             crate::app::ToastKind::Info => col(pal.popup_fg),
                         };
                         egui::Frame::new()
@@ -2869,6 +3584,21 @@ impl eframe::App for DesktopApp {
         // Explorer PageUp/PageDown page size + reveal target geometry.
         self.app.layout.sidebar_list.height = 24;
         let view = session::snapshot(&self.app);
+        // UE-332: re-derive egui Visuals when the palette changes
+        // (theme switch), keyed so steady frames skip it.
+        {
+            let pal = &self.app.theme.palette;
+            let key = (
+                luminance(col(pal.bg)) > 0.5,
+                col(pal.bg),
+                col(pal.fg),
+                col(pal.accent),
+            );
+            if self.visuals_key != Some(key) {
+                self.visuals_key = Some(key);
+                ctx.set_visuals(visuals_for(pal));
+            }
+        }
         if view.zen {
             let pal = self.app.theme.palette.clone();
             egui::CentralPanel::default()

@@ -19,7 +19,7 @@
 //! Names and steps are hex-encoded UTF-8, so spaces, tabs, newlines and
 //! arbitrary unicode round-trip exactly with no escaping edge cases.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Command ids that must never be captured into a macro: recording the
 /// macro controls themselves would make playback recurse or stop itself.
@@ -127,6 +127,11 @@ impl MacroRecorder {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacroStore {
     pub macros: Vec<Macro>,
+    /// UE-326: set by `load` when the on-disk file failed to parse and
+    /// was quarantined to this path (the store then starts empty).
+    /// The app should toast this so the user knows their original
+    /// file was preserved, not discarded. `None` on a clean load.
+    pub last_quarantine: Option<PathBuf>,
 }
 
 impl MacroStore {
@@ -298,27 +303,113 @@ impl MacroStore {
         Ok(store)
     }
 
-    /// Write the store to `path`, creating parent directories as needed.
+    /// Write the store to `path` atomically (temp file + rename,
+    /// UE-326), creating parent directories as needed.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-            }
-        }
-        std::fs::write(path, self.serialize())
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        write_atomic(path, &self.serialize())
     }
 
-    /// Load a store from `path`. A missing or corrupt file yields an
-    /// empty store; this never panics and never errors, so a damaged
-    /// macros file can never block editor startup.
+    /// Load a store from `path`. A missing file yields an empty store.
+    /// A corrupt file (unparseable, or not valid UTF-8) is quarantined
+    /// to `<path>.corrupt-<unix_secs>` — never deleted or overwritten
+    /// by a later save — the store starts empty, and the quarantine
+    /// path is recorded in [`last_quarantine`](MacroStore::last_quarantine)
+    /// for the app to toast. This never panics and never errors, so a
+    /// damaged macros file can never block editor startup.
     pub fn load(path: &Path) -> MacroStore {
         match std::fs::read_to_string(path) {
-            Ok(text) => MacroStore::deserialize(&text).unwrap_or_default(),
-            Err(_) => MacroStore::default(),
+            Ok(text) => match MacroStore::deserialize(&text) {
+                Ok(store) => store,
+                Err(_) => {
+                    let mut store = MacroStore::default();
+                    store.last_quarantine = quarantine_corrupt(path);
+                    store
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => MacroStore::default(),
+            Err(_) => {
+                let mut store = MacroStore::default();
+                store.last_quarantine = quarantine_corrupt(path);
+                store
+            }
         }
     }
+
+    /// UE-326: take the quarantine path recorded by [`load`](Self::load)
+    /// (see the `last_quarantine` field), clearing it so the app toasts
+    /// about a given corrupt file exactly once.
+    pub fn take_last_quarantine(&mut self) -> Option<PathBuf> {
+        self.last_quarantine.take()
+    }
+}
+
+/// UE-326: move a corrupt store file aside to
+/// `<path>.corrupt-<unix_secs>` (with a `-N` suffix if that name is
+/// already taken, e.g. two quarantines in the same second) so the
+/// original bytes survive for manual recovery instead of being
+/// overwritten by the next save. Never deletes anything; returns the
+/// quarantine path, or `None` when `path` is not a regular file or
+/// the rename fails.
+fn quarantine_corrupt(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut base = path.as_os_str().to_os_string();
+    base.push(format!(".corrupt-{secs}"));
+    let mut candidate = PathBuf::from(&base);
+    let mut n = 1u32;
+    while candidate.exists() {
+        let mut name = base.clone();
+        name.push(format!("-{n}"));
+        candidate = PathBuf::from(name);
+        n += 1;
+    }
+    std::fs::rename(path, &candidate).ok().map(|()| candidate)
+}
+
+/// UE-326: write `contents` to `path` atomically: write a temp file in
+/// the same directory, fsync it, then rename over `path`, so a crash
+/// mid-save can never leave a truncated store behind. Parent
+/// directories are created as needed. On failure the temp file is
+/// removed and the previous file (if any) is left untouched.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let dir: &Path = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "term-ed-store".to_string());
+    let tmp = dir.join(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+    let write_tmp = |tmp: &Path| -> Result<(), String> {
+        let mut file = std::fs::File::create(tmp)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    };
+    if let Err(e) = write_tmp(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
 fn hex_encode(s: &str) -> String {
@@ -535,16 +626,72 @@ mod tests {
     }
 
     #[test]
-    fn load_missing_or_corrupt_is_default() {
+    fn load_missing_is_default_and_corrupt_is_quarantined() {
         let missing = std::env::temp_dir().join("term-ed-macros-definitely-missing-xyz.txt");
-        assert_eq!(MacroStore::load(&missing), MacroStore::default());
+        let loaded = MacroStore::load(&missing);
+        assert_eq!(loaded, MacroStore::default());
+        assert_eq!(loaded.last_quarantine, None);
+        assert!(!missing.exists(), "load must not create the file");
 
         let dir =
             std::env::temp_dir().join(format!("term-ed-macros-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("macros.txt");
         std::fs::write(&path, "not a macro file at all {{{").unwrap();
-        assert_eq!(MacroStore::load(&path), MacroStore::default());
+        let mut loaded = MacroStore::load(&path);
+        assert!(loaded.is_empty());
+        let quarantined = loaded
+            .take_last_quarantine()
+            .expect("corrupt file is quarantined");
+        assert_eq!(loaded.last_quarantine, None, "take clears the field");
+        assert!(
+            quarantined
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".corrupt-"),
+            "quarantine name: {}",
+            quarantined.display()
+        );
+        assert!(!path.exists(), "original moved aside, not copied");
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "not a macro file at all {{{",
+            "original bytes preserved for recovery"
+        );
+        // A later save writes a fresh file and must not touch the
+        // quarantined original.
+        let mut fresh = MacroStore::default();
+        fresh.add("recovered", steps(&["edit.copy"])).unwrap();
+        fresh.save(&path).unwrap();
+        assert_eq!(MacroStore::load(&path), fresh);
+        assert_eq!(
+            std::fs::read_to_string(&quarantined).unwrap(),
+            "not a macro file at all {{{"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_is_atomic_and_leaves_no_temp_files() {
+        let dir =
+            std::env::temp_dir().join(format!("term-ed-macros-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("nested").join("macros.txt");
+        let mut s = MacroStore::default();
+        s.add("one", steps(&["edit.copy"])).unwrap();
+        s.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), s.serialize());
+        // Overwrite in place: new contents, still no temp leftovers.
+        s.add("two", steps(&["edit.paste"])).unwrap();
+        s.save(&path).unwrap();
+        assert_eq!(MacroStore::load(&path), s);
+        let names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["macros.txt".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -621,11 +768,7 @@ impl MacroStore {
     /// UE-294: export one macro as portable JSON.
     pub fn export_json(&self, name: &str) -> Option<String> {
         let m = self.get(name)?;
-        let steps: Vec<String> = m
-            .steps
-            .iter()
-            .map(|s| format!("{:?}", s))
-            .collect();
+        let steps: Vec<String> = m.steps.iter().map(|s| format!("{:?}", s)).collect();
         Some(format!(
             "{{\n  \"name\": {:?},\n  \"steps\": [{}]\n}}\n",
             m.name,
@@ -719,7 +862,9 @@ mod tests_r15 {
     #[test]
     fn export_import_round_trip() {
         let mut store = MacroStore::new();
-        store.add("demo", vec!["save".into(), "format".into()]).unwrap();
+        store
+            .add("demo", vec!["save".into(), "format".into()])
+            .unwrap();
         let json = store.export_json("demo").unwrap();
         let mut other = MacroStore::new();
         let name = other.import_json(&json).unwrap();
