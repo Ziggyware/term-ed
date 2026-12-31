@@ -2647,6 +2647,46 @@ impl App {
                 self.transform_selected_lines("Quoted lines", quote_lines_markdown)
             }
             CopySelectionAsQuotedString => self.copy_selection_quoted(),
+            // ---- UE round 8 (UE-141..UE-160) ----
+            AlignLinesOnSemicolon => {
+                self.transform_selected_lines("Aligned lines on ;", align_on_semicolon)
+            }
+            CopySelectionAsJsonString => self.copy_selection_json(),
+            CopySelectionAsHtmlBlockquote => self.copy_selection_html_blockquote(),
+            InsertAbsolutePath => self.insert_path_at_caret("absolute"),
+            InsertFileStem => self.insert_path_at_caret("stem"),
+            StripHtmlTagsSelection => {
+                self.transform_selection_text("Stripped HTML tags", strip_html_tags)
+            }
+            SortWordsSelection => self.transform_selection_text("Sorted words", sort_words),
+            ReverseWordsSelection => self.transform_selection_text("Reversed words", reverse_words),
+            DedupeWordsSelection => self.transform_selection_text("Deduped words", dedupe_words),
+            ToggleRustProcMacro => self
+                .toggle_intellisense_pref("rust-analyzer proc macros", |c| &mut c.rust_proc_macro),
+            ToggleRustAutoImport => self
+                .toggle_intellisense_pref("rust-analyzer auto-import", |c| &mut c.rust_autoimport),
+            ToggleRustPostfix => self
+                .toggle_intellisense_pref("rust-analyzer postfix completion", |c| {
+                    &mut c.rust_postfix
+                }),
+            WrapSelectionInAngleBrackets => self.wrap_selection("Angle brackets", '<', '>'),
+            MarkdownListLines => {
+                self.transform_selected_lines("Toggled Markdown list", markdown_list_lines)
+            }
+            SortLinesByLastWord => {
+                self.transform_selected_lines("Sorted lines by last word", sort_lines_by_last_word)
+            }
+            SplitLinesOnSemicolon => {
+                self.transform_selected_lines("Split lines on semicolons", split_lines_on_semicolon)
+            }
+            UnicodeEscapeSelection => {
+                self.transform_selection_text("Unicode escaped", unicode_escape)
+            }
+            UnicodeUnescapeSelection => self.unicode_unescape_selection(),
+            RemoveLineNumbers => {
+                self.transform_selected_lines("Removed line numbers", remove_line_numbers)
+            }
+            InsertLineReference => self.insert_line_reference(),
         }
         if matches!(
             cmd,
@@ -4892,7 +4932,8 @@ impl App {
         self.toast("Copied as Markdown code block", ToastKind::Success);
     }
 
-    /// UE-123/124: insert the file name / workspace-relative path at
+    /// UE-123/124/144/145: insert the file name / workspace-relative
+    /// path / absolute path / file stem at
     /// the caret (the insert analogues of UE-12's copy commands).
     fn insert_path_at_caret(&mut self, variant: &str) {
         let Some(e) = self.editor() else { return };
@@ -4906,6 +4947,20 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| e.doc.name()),
                 "Inserted file name",
+            )
+        } else if variant == "absolute" {
+            // UE-144: the full path, as Copy File Path (UE-12) copies it.
+            (
+                path.to_string_lossy().into_owned(),
+                "Inserted absolute path",
+            )
+        } else if variant == "stem" {
+            // UE-145: file name without extension (`main.rs` -> `main`).
+            (
+                path.file_stem()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| e.doc.name()),
+                "Inserted file stem",
             )
         } else {
             (
@@ -4962,6 +5017,82 @@ impl App {
         let out = format!("{text:?}");
         self.clipboard.set(out.clone(), false);
         self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-142/143: the selection, or the word under the caret, for the
+    /// copy-as commands that work on a word (UE-140's rule).
+    fn selection_or_word_text(&self) -> Option<String> {
+        let e = self.editor()?;
+        if e.sel.is_empty() {
+            let (s, en) = e.word_at(e.sel.head)?;
+            Some(e.doc.rope.slice(s..en).to_string())
+        } else {
+            Some(e.selected_text())
+        }
+    }
+
+    /// UE-142: copy the selection (or word) as a JSON string literal —
+    /// strict JSON escaping (control chars as \u00XX), unlike UE-140's
+    /// Rust-debug quoting.
+    fn copy_selection_json(&mut self) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        let out = json_string(&text);
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-143: copy the selection (or caret line) as an HTML
+    /// blockquote, text escaped (UE-126) and lines joined with <br>.
+    fn copy_selection_html_blockquote(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let text = if e.sel.is_empty() {
+            e.doc.line_str(e.cursor().0)
+        } else {
+            e.selected_text()
+        };
+        if text.trim().is_empty() {
+            self.toast("Nothing to copy", ToastKind::Info);
+            return;
+        }
+        let out = html_blockquote(&text);
+        self.clipboard.set(out, false);
+        self.toast("Copied as HTML blockquote", ToastKind::Success);
+    }
+
+    /// UE-158: decode \uXXXX escapes (with surrogate pairs) in the
+    /// selection/word, validated before the buffer is touched,
+    /// mirroring HTML unescape (UE-127).
+    fn unicode_unescape_selection(&mut self) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        match unicode_unescape(&text) {
+            Some(next) => {
+                self.transform_selection_text("Unicode unescaped", move |_| next.clone());
+            }
+            None => self.toast(
+                "Not valid \\uXXXX escapes (malformed or lone surrogate)",
+                ToastKind::Info,
+            ),
+        }
+    }
+
+    /// UE-160: insert `path:line:col` for the caret at the caret
+    /// (workspace-relative, 1-based) — the insert analogue of Copy
+    /// Line Reference (UE-102). Untitled buffers use their name.
+    fn insert_line_reference(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let (line, col) = e.cursor();
+        let shown = match &e.doc.path {
+            Some(path) => crate::search::relative(&self.explorer.root, path),
+            None => e.doc.name(),
+        };
+        let text = format!("{shown}:{}:{}", line + 1, col + 1);
+        self.insert_at_caret(&text, "Inserted line reference");
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -9382,6 +9513,236 @@ fn quote_lines_markdown(lines: Vec<String>) -> Vec<String> {
     }
 }
 
+/// UE-141: align on the first `;` (CSS/declaration lists).
+fn align_on_semicolon(lines: Vec<String>) -> Vec<String> {
+    align_on_separator(lines, ';', |line| line.find(';'))
+}
+
+/// UE-142: a strict JSON string literal for `text`.
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// UE-143: `text` as an HTML blockquote; trailing newline dropped.
+fn html_blockquote(text: &str) -> String {
+    let body = text.trim_end_matches('\n');
+    let inner = body
+        .lines()
+        .map(html_escape)
+        .collect::<Vec<_>>()
+        .join("<br>\n");
+    format!("<blockquote>\n{inner}\n</blockquote>\n")
+}
+
+/// UE-146: drop HTML tags (and comments), keeping the text between
+/// them. A `<` with no closing `>` is kept literally; entities are
+/// left for HTML Unescape (UE-127).
+fn strip_html_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(end) = tail.find("-->") {
+            if tail.starts_with("<!--") {
+                rest = &tail[end + 3..];
+                continue;
+            }
+        }
+        match tail.find('>') {
+            Some(end) => rest = &tail[end + 1..],
+            None => {
+                out.push_str(tail);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// UE-147: words sorted case-insensitively, rejoined with one space
+/// (the selection's own line breaks are not preserved).
+fn sort_words(text: &str) -> String {
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    words.sort_by_key(|w| w.to_ascii_lowercase());
+    words.join(" ")
+}
+
+/// UE-148: words in reverse order, rejoined with one space.
+fn reverse_words(text: &str) -> String {
+    text.split_whitespace().rev().collect::<Vec<_>>().join(" ")
+}
+
+/// UE-149: first occurrence of each word kept (case-sensitive),
+/// rejoined with one space.
+fn dedupe_words(text: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    text.split_whitespace()
+        .filter(|w| seen.insert(*w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// UE-154: Markdown list toggle — prefix `- ` on non-blank lines, or
+/// strip it when every non-blank line has it (UE-139's rule).
+fn markdown_list_lines(lines: Vec<String>) -> Vec<String> {
+    let listed = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| l.trim_start().starts_with("- "));
+    if listed && lines.iter().any(|l| !l.trim().is_empty()) {
+        lines
+            .into_iter()
+            .map(|l| {
+                let indent = l.len() - l.trim_start().len();
+                let (head, tail) = l.split_at(indent);
+                match tail.strip_prefix("- ") {
+                    Some(rest) => format!("{head}{rest}"),
+                    None => l,
+                }
+            })
+            .collect()
+    } else {
+        lines
+            .into_iter()
+            .map(|l| {
+                if l.trim().is_empty() {
+                    l
+                } else {
+                    format!("- {l}")
+                }
+            })
+            .collect()
+    }
+}
+
+/// UE-155: sort by each line's last word (case-insensitive), so
+/// surname-style lists order by the trailing token.
+fn sort_lines_by_last_word(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| {
+        l.split_whitespace()
+            .last()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    });
+    lines
+}
+
+/// UE-156: split each line on semicolons into trimmed lines (the
+/// UE-136 comma analogue; quoted semicolons are not honoured).
+fn split_lines_on_semicolon(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .flat_map(|l| {
+            l.split(';')
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// UE-157: escape every non-ASCII or control char as \uXXXX
+/// (surrogate pairs past the BMP); printable ASCII passes through.
+fn unicode_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if (' '..='~').contains(&c) {
+            out.push(c);
+        } else {
+            let mut buf = [0u16; 2];
+            for unit in c.encode_utf16(&mut buf) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// UE-158: decode \uXXXX escapes. Every `\u` must be well-formed and
+/// surrogates must pair up, else None and the buffer is untouched.
+/// Other backslashes pass through literally.
+fn unicode_unescape(text: &str) -> Option<String> {
+    fn hex4(chars: &[char]) -> Option<u16> {
+        if chars.len() < 4 {
+            return None;
+        }
+        let mut v: u32 = 0;
+        for c in &chars[..4] {
+            v = v * 16 + c.to_digit(16)?;
+        }
+        Some(v as u16)
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && chars.get(i + 1) == Some(&'u') {
+            let unit = hex4(&chars[i + 2..])?;
+            i += 6;
+            if (0xD800..0xDC00).contains(&unit) {
+                // High surrogate: a \uDC00..\uDFFF must follow.
+                if chars.get(i) != Some(&'\\') || chars.get(i + 1) != Some(&'u') {
+                    return None;
+                }
+                let low = hex4(&chars[i + 2..])?;
+                if !(0xDC00..0xE000).contains(&low) {
+                    return None;
+                }
+                i += 6;
+                let cp = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                out.push(char::from_u32(cp)?);
+            } else if (0xDC00..0xE000).contains(&unit) {
+                return None; // lone low surrogate
+            } else {
+                out.push(char::from_u32(u32::from(unit))?);
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    Some(out)
+}
+
+/// UE-159: strip a leading `1. ` / `2) ` number from each line (the
+/// inverse of Number Lines, UE-138; indented numbers keep indent).
+fn remove_line_numbers(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|l| {
+            let indent = l.len() - l.trim_start().len();
+            let (head, tail) = l.split_at(indent);
+            let digits = tail.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 {
+                return l;
+            }
+            let rest = &tail[digits..];
+            match rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+                Some(rest) => format!("{head}{rest}"),
+                None => l,
+            }
+        })
+        .collect()
+}
+
 /// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
 /// the civil-from-days algorithm — no chrono dependency.
 fn format_unix_utc(secs: u64) -> String {
@@ -10573,6 +10934,88 @@ mod ue_tests {
         app.run(Command::ToggleCargoCompletion);
         assert_eq!(app.preferences.intellisense.enabled, !before.0);
         assert_eq!(app.preferences.intellisense.cargo_completion, !before.1);
+    }
+
+    #[test]
+    fn ue_round_8_transforms() {
+        // UE-141/154/155/156/159 line transforms.
+        let mut app = app_with("color: red; x\nbackground: blue; y");
+        app.run(Command::AlignLinesOnSemicolon);
+        assert_eq!(text(&app), "color: red      ; x\nbackground: blue ; y");
+        let mut app = app_with("one\n\ntwo");
+        app.run(Command::MarkdownListLines);
+        assert_eq!(text(&app), "- one\n\n- two");
+        app.run(Command::MarkdownListLines);
+        assert_eq!(text(&app), "one\n\ntwo");
+        let mut app = app_with("Ada Lovelace\nAlan Turing\nGrace Hopper");
+        app.run(Command::SortLinesByLastWord);
+        assert_eq!(text(&app), "Grace Hopper\nAda Lovelace\nAlan Turing");
+        let mut app = app_with("a; b;; c");
+        app.run(Command::SplitLinesOnSemicolon);
+        assert_eq!(text(&app), "a\nb\nc");
+        let mut app = app_with("1. one\n2) two\n  3. three\nplain");
+        app.run(Command::RemoveLineNumbers);
+        assert_eq!(text(&app), "one\ntwo\n  three\nplain");
+
+        // UE-146..149/153/157/158 selection transforms.
+        let mut app = app_with("<p>Hello <b>wide</b> world</p><!-- note -->");
+        app.run(Command::SelectAll);
+        app.run(Command::StripHtmlTagsSelection);
+        assert_eq!(text(&app), "Hello wide world");
+        let mut app = app_with("pear apple Pear banana apple");
+        app.run(Command::SelectAll);
+        app.run(Command::SortWordsSelection);
+        assert_eq!(text(&app), "apple apple banana pear Pear");
+        app.run(Command::ReverseWordsSelection);
+        assert_eq!(text(&app), "Pear pear banana apple apple");
+        app.run(Command::DedupeWordsSelection);
+        assert_eq!(text(&app), "Pear pear banana apple");
+        let mut app = app_with("div");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInAngleBrackets);
+        assert_eq!(text(&app), "<div>");
+        app.run(Command::WrapSelectionInAngleBrackets);
+        assert_eq!(text(&app), "div");
+        let mut app = app_with("caf\u{e9} \u{1f600}");
+        app.run(Command::SelectAll);
+        app.run(Command::UnicodeEscapeSelection);
+        assert_eq!(text(&app), r"caf\u00e9 \ud83d\ude00");
+        app.run(Command::SelectAll);
+        app.run(Command::UnicodeUnescapeSelection);
+        assert_eq!(text(&app), "caf\u{e9} \u{1f600}");
+
+        // UE-142/143 copy-as, UE-144/145/160 insert, UE-150..152 toggles.
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        let mut app = app_with("say \"hi\"\n<bye>");
+        app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsJsonString);
+        assert_eq!(app.clipboard.get(), r#""say \"hi\"\n<bye>""#);
+        app.run(Command::CopySelectionAsHtmlBlockquote);
+        assert_eq!(
+            app.clipboard.get(),
+            "<blockquote>\nsay &quot;hi&quot;<br>\n&lt;bye&gt;\n</blockquote>\n"
+        );
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::InsertFileStem);
+        assert!(text(&app).starts_with("mainsay"));
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::InsertAbsolutePath);
+        assert!(text(&app).contains("main.rsmainsay"));
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::InsertLineReference);
+        assert!(text(&app).starts_with("src/main.rs:1:1"));
+        let before = (
+            app.preferences.intellisense.rust_proc_macro,
+            app.preferences.intellisense.rust_autoimport,
+            app.preferences.intellisense.rust_postfix,
+        );
+        app.run(Command::ToggleRustProcMacro);
+        app.run(Command::ToggleRustAutoImport);
+        app.run(Command::ToggleRustPostfix);
+        assert_eq!(app.preferences.intellisense.rust_proc_macro, !before.0);
+        assert_eq!(app.preferences.intellisense.rust_autoimport, !before.1);
+        assert_eq!(app.preferences.intellisense.rust_postfix, !before.2);
     }
 
     #[test]

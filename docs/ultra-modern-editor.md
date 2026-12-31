@@ -842,3 +842,71 @@ prefix/suffix lines with a fixed string; delete bookmark from list
 palette; sticky scroll (#3); code folding (#2); split editor
 groups (#1); SCM panel (#46); macro record/playback (#71); user
 keybindings file (#70); explorer create/rename/delete.
+
+## UE round 8 — 20 features (2026-12-30)
+
+Selection: round 7's discovered backlog first (align on `;`, copy as
+JSON string / HTML blockquote, insert absolute path / file stem,
+strip HTML tags, rust-analyzer proc-macro / auto-import toggles, sort
+/ reverse / dedupe words), then nearest missing neighbours in the
+same domains (postfix toggle beside the other rust-analyzer toggles,
+angle-bracket wrap beside the other wraps, Markdown list beside
+blockquote, sort by last word, split on semicolons beside split on
+commas, unicode escape/unescape beside HTML escape/unescape, remove
+line numbers as the inverse of UE-138, insert line reference beside
+copy line reference UE-102). Mix: 11 backlog, 3 preference toggles,
+6 editor-core. 20 new registry commands (285 total), both palettes;
+behaviour in `App`, so TUI and desktop get every item with no
+per-surface code. Tests written, not run (Michael's cadence);
+verification = `cargo build --release` after check-in. Note: rounds
+4–7 were still local-only when this round started (origin at round
+3), so this round's snapshot carries rounds 4–8.
+
+- UE-141 Align lines on `;` (declaration lists).
+- UE-142 Copy selection as JSON string (strict JSON escaping,
+  control chars as `\u00XX`; word under caret when unselected).
+- UE-143 Copy selection as HTML blockquote (escaped, `<br>` line
+  joins; caret line when unselected).
+- UE-144 Insert absolute path at caret.
+- UE-145 Insert file stem at caret.
+- UE-146 Strip HTML tags from selection/word (comments too; a `<`
+  with no closing `>` kept literally, entities untouched).
+- UE-147 Sort words in selection (case-insensitive, stable).
+- UE-148 Reverse words in selection.
+- UE-149 Dedupe words in selection (first occurrence kept).
+- UE-150 Toggle rust-analyzer proc macros (persists
+  `intellisense.rust_proc_macro`).
+- UE-151 Toggle rust-analyzer auto-import (persists
+  `intellisense.rust_autoimport`).
+- UE-152 Toggle rust-analyzer postfix completion (persists
+  `intellisense.rust_postfix`).
+- UE-153 Wrap / unwrap selection in angle brackets.
+- UE-154 Toggle Markdown list (`- ` prefix; blank lines untouched,
+  indent preserved on strip).
+- UE-155 Sort lines by last word (surname-style lists).
+- UE-156 Split lines on semicolons (trimmed parts).
+- UE-157 Unicode escape selection/word (non-ASCII/control to
+  `\uXXXX`, surrogate pairs past the BMP).
+- UE-158 Unicode unescape selection/word (validated, lone
+  surrogates rejected before touching the buffer).
+- UE-159 Remove line numbers (`1. `/`2) ` prefixes, indent kept).
+- UE-160 Insert line reference at caret (`path:line:col`,
+  workspace-relative; untitled buffers use their name).
+
+Partials (honest): word transforms rejoin with single spaces, so a
+multi-line selection's line breaks are not preserved; strip-tags is
+a scanner, not an HTML parser (a `>` inside a quoted attribute ends
+the tag early); split-on-semicolons does not honour quoted
+semicolons; the rust-analyzer toggles take effect on the next LSP
+fetch, they do not restart servers. Still partial from before:
+image/archive preview painting, desktop soft-wrap rendering,
+explorer read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: sort by column; copy selection as
+SQL string / shell-quoted; insert directory path at caret; toggle
+rust-analyzer all-features / check command; wrap in `/* */` comment;
+checkbox list lines (`- [ ]`); sort lines by word count; extract
+URLs / emails from selection; delete bookmark from list palette;
+sticky scroll (#3); code folding (#2); split editor groups (#1);
+SCM panel (#46); macro record/playback (#71); user keybindings file
+(#70); explorer create/rename/delete.

@@ -279,6 +279,27 @@ pub enum Command {
     NumberLines,
     QuoteLinesMarkdown,
     CopySelectionAsQuotedString,
+    // Ultra-modern round 8 UE-141..UE-160.
+    AlignLinesOnSemicolon,
+    CopySelectionAsJsonString,
+    CopySelectionAsHtmlBlockquote,
+    InsertAbsolutePath,
+    InsertFileStem,
+    StripHtmlTagsSelection,
+    SortWordsSelection,
+    ReverseWordsSelection,
+    DedupeWordsSelection,
+    ToggleRustProcMacro,
+    ToggleRustAutoImport,
+    ToggleRustPostfix,
+    WrapSelectionInAngleBrackets,
+    MarkdownListLines,
+    SortLinesByLastWord,
+    SplitLinesOnSemicolon,
+    UnicodeEscapeSelection,
+    UnicodeUnescapeSelection,
+    RemoveLineNumbers,
+    InsertLineReference,
 }
 
 pub struct CommandInfo {
@@ -549,6 +570,26 @@ cmds! {
     NumberLines, "Edit: Number Lines", "";
     QuoteLinesMarkdown, "Edit: Quote / Unquote Lines (Markdown)", "";
     CopySelectionAsQuotedString, "Edit: Copy Selection as Quoted String", "";
+    AlignLinesOnSemicolon, "Edit: Align Lines on ;", "";
+    CopySelectionAsJsonString, "Edit: Copy Selection as JSON String", "";
+    CopySelectionAsHtmlBlockquote, "Edit: Copy Selection as HTML Blockquote", "";
+    InsertAbsolutePath, "Edit: Insert Absolute Path at Caret", "";
+    InsertFileStem, "Edit: Insert File Stem at Caret", "";
+    StripHtmlTagsSelection, "Edit: Strip HTML Tags from Selection", "";
+    SortWordsSelection, "Edit: Sort Words in Selection", "";
+    ReverseWordsSelection, "Edit: Reverse Words in Selection", "";
+    DedupeWordsSelection, "Edit: Dedupe Words in Selection", "";
+    ToggleRustProcMacro, "IntelliSense: Toggle rust-analyzer Proc Macros", "";
+    ToggleRustAutoImport, "IntelliSense: Toggle rust-analyzer Auto-Import", "";
+    ToggleRustPostfix, "IntelliSense: Toggle rust-analyzer Postfix Completion", "";
+    WrapSelectionInAngleBrackets, "Edit: Wrap / Unwrap Selection in Angle Brackets", "";
+    MarkdownListLines, "Edit: Toggle Markdown List (- ) on Lines", "";
+    SortLinesByLastWord, "Edit: Sort Lines by Last Word", "";
+    SplitLinesOnSemicolon, "Edit: Split Lines on Semicolons", "";
+    UnicodeEscapeSelection, "Edit: Unicode Escape Selection", "";
+    UnicodeUnescapeSelection, "Edit: Unicode Unescape Selection", "";
+    RemoveLineNumbers, "Edit: Remove Line Numbers", "";
+    InsertLineReference, "Edit: Insert Line Reference (path:line:col) at Caret", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.
