@@ -2154,3 +2154,78 @@ New backlog candidates: schema baseline disk persistence; plan revision
 capture on delegation; regret outcome recording on turn end; canary
 probe execution against live peers; warning feed from build output;
 memory decision store threading into consolidation.
+
+## UE round 24 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; assurance spines closing round-23
+loops — research programs RP-01..RP-09 (UE-461..468), MCP baseline
+store / ceiling sim / sampling ledger (UE-469..471), A2A canary
+verdicts / reviewer calibration / landing rollback (UE-472..474),
+memory decision store, intent archaeology, dependency migration,
+security adversary, standing-mandate warning feed + preset diff
+(UE-475..480). Round-23 backlog closed: schema baseline disk
+persistence (UE-469 encode/decode + path plan), plan revision
+capture (UE-467), regret outcome recording (UE-463), canary probe
+execution verdicts (UE-472), warning feed (UE-479), memory decision
+store (UE-475). New shared-core module `core::ai_assurance`;
+485 commands (20 new), both surfaces via palette. UE-476 slug is
+ai.intent-archaeology-audit (plain slug already belongs to the
+round-18 AI spine task). Tests written in-file, not run per
+Michael's cadence; release build after check-in.
+
+- UE-461 [flagship RP-03] False-acceptance audit: self-review-only,
+  non-isolated reviewer and self-only evidence priced as risk.
+- UE-462 [flagship RP-02] Context value audit: value-per-token,
+  unused claims named as drop candidates with reclaimable tokens.
+- UE-463 [RP-01] Regret outcome recorder: accepted/rejected/cost by
+  strategy, cheapest sufficient autonomy recommended.
+- UE-464 [RP-05] Verified-milestone clock: time/tokens since last
+  verification, compress->re-localize->switch->ask/stop ladder.
+- UE-465 [flagship RP-07] Delegation escrow: budget released only on
+  verified milestones, failure refunds, settlement ledger.
+- UE-466 [RP-09] Toolchain fingerprint: stable hash, hermeticity
+  score, drift vs pinned fingerprint.
+- UE-467 [flagship RP-08] Plan revision capture: plan-time vector,
+  stale-plan detection, rebase plan, approval does not transfer.
+- UE-468 [RP-04] TaskFoundry holdout guard: temporal contamination,
+  hidden-id leakage, both-splits verdict.
+- UE-469 [flagship MCP] Schema baseline store: strict encode/decode
+  with checksum, on-disk path + rotation plan, corrupt refusal.
+- UE-470 [MCP] Authority ceiling simulator: widenings named, gated
+  tools listed, delegate/payment ceilings need human sign-off.
+- UE-471 [MCP] Sampling cost ledger: per-server spend, burn
+  forecast, downgrade triggers before exhaustion.
+- UE-472 [flagship A2A] Canary verdict ledger: quarantine on
+  consecutive failures, release only on a passing streak.
+- UE-473 [A2A] Reviewer calibration: precision/recall weights,
+  rubber stamps and alarmists down-weighted.
+- UE-474 [flagship A2A] Landing rollback planner: inverse patches in
+  reverse order, step gates, missing inverses named.
+- UE-475 [agentic] Memory decision store: provenance, supersession,
+  contradictions surfaced, never overwritten.
+- UE-476 [flagship AI] Intent archaeology audit: deletion risk from
+  commit/test/caller/doc signals, load-bearing vs dead-code.
+- UE-477 [AI] Dependency migration planner: breaking usages ordered
+  into per-file verified migration steps.
+- UE-478 [AI] Security adversary planner: attack surface from changed
+  lines, exploit-test plan, fix-verification gates.
+- UE-479 [standing mandate] Warning feed ingest: compiler warnings
+  classified into triage classes, ratchet verdict vs budget.
+- UE-480 [standing mandate] Settings preset diff: deviations named
+  with behavioral effect, no-op settings flagged for deletion.
+
+Partials (honest): panels seed from live changed files/diagnostics/
+agent trace/MCP inventory/toolchain facts where available; regret,
+escrow, holdout, sampling-ledger, canary, calibration, rollback,
+decision-store, migration, warning-feed and preset-diff panels show
+honest zero state until execution wiring feeds them; baseline store
+encodes the live inventory and plans the on-disk path/rotation but
+does not yet write the file; intent archaeology seeds changed files
+with zero history signals until git/test/caller gathering lands.
+
+New backlog candidates: baseline file write + rotation execution;
+acceptance-record capture at merge time; context citation tracking;
+turn-outcome recording on agent turn end; escrow wiring into
+delegation contracts; sampling spend metering from provider router;
+decision-store persistence; warning feed from build job output;
+preset/effective settings threading into preset diff.

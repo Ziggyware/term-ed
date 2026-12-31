@@ -363,6 +363,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiHotPathProphecy
         | AiWarningBudget
         | AiSettingsConflicts
+        | AiFalseAcceptanceAudit
+        | AiContextValueAudit
+        | AiRegretOutcomeRecorder
+        | AiMilestoneClock
+        | A2aDelegationEscrow
+        | AiToolchainFingerprint
+        | AgentPlanRevisionCapture
+        | AiFoundryHoldoutGuard
+        | McpSchemaBaselineStore
+        | McpAuthorityCeilingSim
+        | McpSamplingCostLedger
+        | A2aCanaryVerdictLedger
+        | AgentReviewerCalibration
+        | AgentLandingRollback
+        | AgentMemoryDecisionStore
+        | AiIntentArchaeologyAudit
+        | AiDependencyMigrationPlan
+        | AiSecurityAdversaryPlan
+        | AiWarningFeedIngest
+        | AiSettingsPresetDiff
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

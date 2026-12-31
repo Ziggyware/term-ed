@@ -3539,6 +3539,27 @@ impl App {
             AiHotPathProphecy => self.ai_hot_path_prophecy_list(),
             AiWarningBudget => self.ai_warning_budget_list(),
             AiSettingsConflicts => self.ai_settings_conflicts_list(),
+            // UE round 24: AI improvements only (UE-461..UE-480).
+            AiFalseAcceptanceAudit => self.ai_false_acceptance_audit_list(),
+            AiContextValueAudit => self.ai_context_value_audit_list(),
+            AiRegretOutcomeRecorder => self.ai_regret_outcome_recorder_list(),
+            AiMilestoneClock => self.ai_milestone_clock_list(),
+            A2aDelegationEscrow => self.a2a_delegation_escrow_list(),
+            AiToolchainFingerprint => self.ai_toolchain_fingerprint_list(),
+            AgentPlanRevisionCapture => self.agent_plan_revision_capture_list(),
+            AiFoundryHoldoutGuard => self.ai_foundry_holdout_guard_list(),
+            McpSchemaBaselineStore => self.mcp_schema_baseline_store_list(),
+            McpAuthorityCeilingSim => self.mcp_authority_ceiling_sim_list(),
+            McpSamplingCostLedger => self.mcp_sampling_cost_ledger_list(),
+            A2aCanaryVerdictLedger => self.a2a_canary_verdict_ledger_list(),
+            AgentReviewerCalibration => self.agent_reviewer_calibration_list(),
+            AgentLandingRollback => self.agent_landing_rollback_list(),
+            AgentMemoryDecisionStore => self.agent_memory_decision_store_list(),
+            AiIntentArchaeologyAudit => self.ai_intent_archaeology_audit_list(),
+            AiDependencyMigrationPlan => self.ai_dependency_migration_plan_list(),
+            AiSecurityAdversaryPlan => self.ai_security_adversary_plan_list(),
+            AiWarningFeedIngest => self.ai_warning_feed_ingest_list(),
+            AiSettingsPresetDiff => self.ai_settings_preset_diff_list(),
         }
         if matches!(
             cmd,
@@ -6251,6 +6272,264 @@ impl App {
             "🎛 Settings conflict resolver",
             "knob beats preset, legacy mapped losslessly, unmapped named",
             crate::core::ai_synthesis::settings_conflict_lines(
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            ),
+        );
+    }
+
+    // ---- UE round 24: AI improvements only (UE-461..UE-480) ----
+    fn ai_false_acceptance_audit_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let patches: Vec<crate::core::ai_assurance::AcceptedPatch> = changed
+            .iter()
+            .map(|f| crate::core::ai_assurance::AcceptedPatch {
+                id: f.clone(),
+                author: "working-tree".into(),
+                reviewer: String::new(),
+                reviewer_isolated: false,
+                evidence_independent: usize::from(diagnostics == 0),
+                evidence_self: 0,
+                tests_passed: diagnostics == 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🕵 False-acceptance audit (RP-03)",
+            "seeded from changed files; acceptance records feed this audit",
+            crate::core::ai_assurance::false_acceptance_audit_lines(&patches),
+        );
+    }
+    fn ai_context_value_audit_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let claims: Vec<crate::core::ai_assurance::ContextUse> = changed
+            .iter()
+            .map(|f| crate::core::ai_assurance::ContextUse {
+                claim: format!("changed file {f}"),
+                source: format!("{f}@working-tree"),
+                tokens: 120,
+                used: false,
+                citations: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "💎 Context value audit (RP-02)",
+            "value per token; citation feed pending, unused claims named",
+            crate::core::ai_assurance::context_value_audit_lines(&claims),
+        );
+    }
+    fn ai_regret_outcome_recorder_list(&mut self) {
+        self.open_ai_lines(
+            "🧾 Regret outcome recorder (RP-01)",
+            "turn outcomes close the autonomy regret loop",
+            crate::core::ai_assurance::regret_outcome_lines(&[]),
+        );
+    }
+    fn ai_milestone_clock_list(&mut self) {
+        let trace = self.agent_trace.lines(None);
+        let milestones: Vec<String> = trace
+            .iter()
+            .filter(|l| {
+                let lower = l.to_lowercase();
+                lower.contains("verified") || lower.contains("build green")
+            })
+            .cloned()
+            .collect();
+        self.open_ai_lines(
+            "⏱ Verified-milestone clock (RP-05)",
+            "tokens since verification, intervention ladder armed",
+            crate::core::ai_assurance::milestone_clock_lines(
+                0,
+                trace.len() * 250,
+                100_000,
+                &milestones,
+            ),
+        );
+    }
+    fn a2a_delegation_escrow_list(&mut self) {
+        self.open_ai_lines(
+            "🏦 Delegation escrow (RP-07)",
+            "budget released only against verified milestones",
+            crate::core::ai_assurance::delegation_escrow_lines(0, &[]),
+        );
+    }
+    fn ai_toolchain_fingerprint_list(&mut self) {
+        let files = self.root_file_names();
+        let recipe = crate::core::ai_frontier::infer_toolchain(&files);
+        let lockfile = files
+            .iter()
+            .any(|f| f.ends_with(".lock") || f == "package-lock.json" || f == "pnpm-lock.yaml");
+        let mut entries = vec![crate::core::ai_assurance::ToolchainEntry {
+            component: recipe.language.clone(),
+            version: recipe.build.clone(),
+            pinned: None,
+            lockfile,
+        }];
+        for pin in &recipe.pinned {
+            entries.push(crate::core::ai_assurance::ToolchainEntry {
+                component: pin.clone(),
+                version: "pinned".into(),
+                pinned: Some("pinned".into()),
+                lockfile,
+            });
+        }
+        self.open_ai_lines(
+            "🧬 Toolchain fingerprint (RP-09)",
+            "hermeticity scored; environment failure is not product failure",
+            crate::core::ai_assurance::toolchain_fingerprint_lines(&entries, None),
+        );
+    }
+    fn agent_plan_revision_capture_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let revisions: std::collections::BTreeMap<String, u64> =
+            changed.iter().map(|f| (f.clone(), 1)).collect();
+        self.open_ai_lines(
+            "📌 Plan revision capture (RP-08)",
+            "captured now; apply-time compares and rebases stale plans",
+            crate::core::ai_assurance::plan_revision_capture_lines(&revisions, &revisions),
+        );
+    }
+    fn ai_foundry_holdout_guard_list(&mut self) {
+        self.open_ai_lines(
+            "🛡 TaskFoundry holdout guard (RP-04)",
+            "temporal split integrity before any score is trusted",
+            crate::core::ai_assurance::foundry_holdout_guard_lines(&[], 0),
+        );
+    }
+    fn mcp_schema_baseline_store_list(&mut self) {
+        self.mcp_hub_refresh();
+        let current: Vec<crate::core::ai_assurance::BaselineTool> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .flat_map(|srv| {
+                srv.tools
+                    .iter()
+                    .map(move |t| crate::core::ai_assurance::BaselineTool {
+                        server: srv.name.clone(),
+                        tool: t.name.clone(),
+                        params: t.arg_names.clone(),
+                    })
+            })
+            .collect();
+        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        self.open_ai_lines(
+            "🗄 MCP schema baseline store",
+            "corrupt baselines refused, never silently overwritten",
+            crate::core::ai_assurance::schema_baseline_store_lines(&current, "", &workspace),
+        );
+    }
+    fn mcp_authority_ceiling_sim_list(&mut self) {
+        self.mcp_hub_refresh();
+        let tools: Vec<crate::core::ai_assurance::CeilingTool> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .flat_map(|srv| {
+                srv.tools
+                    .iter()
+                    .map(move |t| crate::core::ai_assurance::CeilingTool {
+                        server: srv.name.clone(),
+                        tool: t.name.clone(),
+                        authority: crate::core::research::classify_tool_authority(
+                            &srv.name,
+                            &t.name,
+                            &t.description,
+                        )
+                        .authority
+                        .label(),
+                    })
+            })
+            .collect();
+        self.open_ai_lines(
+            "🎚 MCP authority ceiling simulator",
+            "every widening named before a ceiling is adopted",
+            crate::core::ai_assurance::authority_ceiling_sim_lines(&tools, "write"),
+        );
+    }
+    fn mcp_sampling_cost_ledger_list(&mut self) {
+        self.open_ai_lines(
+            "💸 MCP sampling cost ledger",
+            "per-server spend, burn forecast, downgrade triggers",
+            crate::core::ai_assurance::sampling_cost_ledger_lines(&[]),
+        );
+    }
+    fn a2a_canary_verdict_ledger_list(&mut self) {
+        self.open_ai_lines(
+            "🐥 A2A canary verdict ledger",
+            "quarantine and release decided by verdict history",
+            crate::core::ai_assurance::canary_verdict_ledger_lines(&[]),
+        );
+    }
+    fn agent_reviewer_calibration_list(&mut self) {
+        self.open_ai_lines(
+            "🎯 Reviewer calibration",
+            "reviewers earn tournament weight by being right",
+            crate::core::ai_assurance::reviewer_calibration_lines(&[]),
+        );
+    }
+    fn agent_landing_rollback_list(&mut self) {
+        self.open_ai_lines(
+            "↩ Landing rollback planner",
+            "inverse patches in reverse order, gated step by step",
+            crate::core::ai_assurance::landing_rollback_lines(&[]),
+        );
+    }
+    fn agent_memory_decision_store_list(&mut self) {
+        self.open_ai_lines(
+            "📚 Memory decision store",
+            "provenance and supersession; contradictions never overwritten",
+            crate::core::ai_assurance::memory_decision_store_lines(&[]),
+        );
+    }
+    fn ai_intent_archaeology_audit_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let signals: Vec<crate::core::ai_assurance::IntentSignal> = changed
+            .iter()
+            .map(|f| crate::core::ai_assurance::IntentSignal {
+                symbol: f.clone(),
+                file: f.clone(),
+                commits: 0,
+                test_refs: 0,
+                callers: 0,
+                age_days: 0,
+                doc_mentions: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🏺 Intent archaeology audit",
+            "deletion risk from evidence; history signals feed this next",
+            crate::core::ai_assurance::intent_archaeology_lines(&signals),
+        );
+    }
+    fn ai_dependency_migration_plan_list(&mut self) {
+        self.open_ai_lines(
+            "📦 Dependency migration planner",
+            "breaking usages become per-file verified steps",
+            crate::core::ai_assurance::dependency_migration_lines("", "", "", &[]),
+        );
+    }
+    fn ai_security_adversary_plan_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let lines_in = self.ai_changed_lines(12, 400);
+        self.open_ai_lines(
+            "🥷 Security adversary planner",
+            "prove the exploit, then prove the fix",
+            crate::core::ai_assurance::security_adversary_lines(&changed, &lines_in),
+        );
+    }
+    fn ai_warning_feed_ingest_list(&mut self) {
+        self.open_ai_lines(
+            "📥 Warning feed ingest",
+            "compiler warnings classified into the ratcheting budget",
+            crate::core::ai_assurance::warning_feed_lines(&[], 0),
+        );
+    }
+    fn ai_settings_preset_diff_list(&mut self) {
+        self.open_ai_lines(
+            "🪞 Settings preset diff",
+            "every deviation named with its effect; no-op knobs flagged",
+            crate::core::ai_assurance::settings_preset_diff_lines(
                 &Default::default(),
                 &Default::default(),
                 &Default::default(),

@@ -569,6 +569,27 @@ command_table! {
     AiHotPathProphecy, "ai.hot-path-prophecy", "AI: Performance Prophecy", "";
     AiWarningBudget, "ai.warning-budget", "AI: Warning-Budget Governor", "";
     AiSettingsConflicts, "ai.settings-conflicts", "AI: Settings Conflict Resolver", "";
+    // UE round 24: AI improvements only (UE-461..UE-480).
+    AiFalseAcceptanceAudit, "ai.false-acceptance-audit", "AI: False-Acceptance Audit (RP-03)", "";
+    AiContextValueAudit, "ai.context-value-audit", "AI: Context Value Audit (RP-02)", "";
+    AiRegretOutcomeRecorder, "ai.regret-outcome-recorder", "AI: Regret Outcome Recorder (RP-01)", "";
+    AiMilestoneClock, "ai.milestone-clock", "AI: Verified-Milestone Clock (RP-05)", "";
+    A2aDelegationEscrow, "a2a.delegation-escrow", "A2A: Delegation Escrow and Settlement (RP-07)", "";
+    AiToolchainFingerprint, "ai.toolchain-fingerprint", "AI: Toolchain Fingerprint (RP-09)", "";
+    AgentPlanRevisionCapture, "agent.plan-revision-capture", "Agents: Plan Revision Capture (RP-08)", "";
+    AiFoundryHoldoutGuard, "ai.foundry-holdout-guard", "AI: TaskFoundry Holdout Guard (RP-04)", "";
+    McpSchemaBaselineStore, "mcp.schema-baseline-store", "MCP: Schema Baseline Store", "";
+    McpAuthorityCeilingSim, "mcp.authority-ceiling-sim", "MCP: Authority Ceiling Simulator", "";
+    McpSamplingCostLedger, "mcp.sampling-cost-ledger", "MCP: Sampling Cost Ledger", "";
+    A2aCanaryVerdictLedger, "a2a.canary-verdict-ledger", "A2A: Canary Verdict Ledger", "";
+    AgentReviewerCalibration, "agent.reviewer-calibration", "Agents: Reviewer Calibration", "";
+    AgentLandingRollback, "agent.landing-rollback", "Agents: Landing Rollback Planner", "";
+    AgentMemoryDecisionStore, "agent.memory-decision-store", "Agents: Memory Decision Store", "";
+    AiIntentArchaeologyAudit, "ai.intent-archaeology-audit", "AI: Intent Archaeology Deletion-Risk Audit", "";
+    AiDependencyMigrationPlan, "ai.dependency-migration-plan", "AI: Dependency Migration Planner", "";
+    AiSecurityAdversaryPlan, "ai.security-adversary-plan", "AI: Security Adversary Planner", "";
+    AiWarningFeedIngest, "ai.warning-feed-ingest", "AI: Warning Feed Ingest", "";
+    AiSettingsPresetDiff, "ai.settings-preset-diff", "AI: Settings Preset Diff", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.
