@@ -910,3 +910,65 @@ URLs / emails from selection; delete bookmark from list palette;
 sticky scroll (#3); code folding (#2); split editor groups (#1);
 SCM panel (#46); macro record/playback (#71); user keybindings file
 (#70); explorer create/rename/delete.
+
+## UE round 9 — 20 features (2026-12-30)
+
+Selection: round 8's discovered backlog first (sort by column,
+copy as SQL/shell-quoted, insert directory path, rust-analyzer
+all-features/check toggles, block-comment wrap, checkbox list,
+sort by word count, extract URLs/emails), then nearest missing
+neighbours (CSV row beside the other copy-as, centre/hard-wrap/
+unwrap beside the line transforms, sort by first number beside
+sort by word count, capitalise lines, trailing-semicolon toggle,
+strikethrough/bold beside the other wraps). Mix: 11 backlog,
+2 preference toggles, 7 editor-core. 20 new registry commands
+(305 total), both palettes; behaviour in `App`, so TUI and
+desktop get every item with no per-surface code. Tests written,
+not run (Michael's cadence); verification = `cargo build
+--release` after check-in. Note: rounds 4-8 were still local-only
+when this round started (origin at round 3), so this round's
+snapshot carries rounds 4-9.
+
+- UE-161 Sort lines by word count (stable, ascending).
+- UE-162 Copy selection as SQL string (`''` escaping).
+- UE-163 Copy selection as shell-quoted (POSIX single quotes).
+- UE-164 Insert directory path at caret.
+- UE-165 Toggle rust-analyzer all features (persists
+  `intellisense.rust_all_features`).
+- UE-166 Cycle rust-analyzer check (clippy -> check -> none,
+  persists `intellisense.rust_check`).
+- UE-167 Wrap / unwrap selection in block comment `/* */`.
+- UE-168 Toggle Markdown checkbox (`- [ ] `; `- ` items gain the
+  box, all-boxed strips).
+- UE-169 Extract URLs from selection (replaces selection, one
+  per line; no selection scans the document to the clipboard).
+- UE-170 Extract email addresses from selection (same rules,
+  `mailto:` stripped, shape-checked).
+- UE-171 Sort lines by caret column (text from that column).
+- UE-172 Copy selection as CSV row (RFC 4180 field quoting).
+- UE-173 Center lines (pad to widest line).
+- UE-174 Hard wrap lines at 80 columns (indent preserved).
+- UE-175 Unwrap paragraphs (join wrapped lines, blank-separated).
+- UE-176 Sort lines by first number (numberless lines last).
+- UE-177 Capitalize first letter of lines.
+- UE-178 Toggle trailing semicolon on lines.
+- UE-179 Wrap / unwrap selection in strikethrough `~~`.
+- UE-180 Wrap / unwrap selection in bold `**`.
+
+Partials (honest): extract is whitespace-token scanning, not a
+parser (URLs with spaces/parentheses can truncate); hard wrap
+collapses internal whitespace runs and does not honour comments
+or strings; centre width is counted in chars; sort-by-column
+uses the caret column for every line; the rust-analyzer toggles
+take effect on the next LSP fetch, they do not restart servers.
+Still partial from before: image/archive preview painting,
+desktop soft-wrap rendering, explorer read-only, no
+splits/folding/sticky scroll.
+
+New backlog candidates discovered: copy selection as TOML/YAML
+string; insert extension at caret; wrap in HTML comment;
+ordered-list renumber; sort lines by indent depth; extract
+hex colours / IP addresses; delete bookmark from list palette;
+sticky scroll (#3); code folding (#2); split editor groups
+(#1); SCM panel (#46); macro record/playback (#71); user
+keybindings file (#70); explorer create/rename/delete.

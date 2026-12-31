@@ -2687,6 +2687,42 @@ impl App {
                 self.transform_selected_lines("Removed line numbers", remove_line_numbers)
             }
             InsertLineReference => self.insert_line_reference(),
+            // ---- UE round 9 (UE-161..UE-180) ----
+            SortLinesByWordCount => self
+                .transform_selected_lines("Sorted lines by word count", sort_lines_by_word_count),
+            CopySelectionAsSqlString => self.copy_selection_sql(),
+            CopySelectionAsShellQuoted => self.copy_selection_shell(),
+            InsertDirectoryPath => self.insert_path_at_caret("directory"),
+            ToggleRustAllFeatures => self
+                .toggle_intellisense_pref("rust-analyzer all features", |c| {
+                    &mut c.rust_all_features
+                }),
+            CycleRustCheck => self.cycle_rust_check(),
+            WrapSelectionInBlockComment => self.wrap_selection_str("Block comment", "/* ", " */"),
+            MarkdownCheckboxLines => self
+                .transform_selected_lines("Toggled Markdown checkboxes", markdown_checkbox_lines),
+            ExtractUrlsSelection => self.extract_selection("URLs", extract_urls),
+            ExtractEmailsSelection => self.extract_selection("email addresses", extract_emails),
+            SortLinesByColumn => self.sort_lines_by_column(),
+            CopySelectionAsCsvRow => self.copy_selection_csv_row(),
+            CenterLines => self.transform_selected_lines("Centered lines", center_lines),
+            HardWrapLines80 => {
+                self.transform_selected_lines("Hard wrapped at 80 columns", hard_wrap_lines_80)
+            }
+            UnwrapParagraphs => {
+                self.transform_selected_lines("Unwrapped paragraphs", unwrap_paragraphs)
+            }
+            SortLinesByNumericValue => self.transform_selected_lines(
+                "Sorted lines by first number",
+                sort_lines_by_numeric_value,
+            ),
+            CapitalizeLines => self.transform_selected_lines("Capitalized lines", capitalize_lines),
+            ToggleTrailingSemicolonLines => self.transform_selected_lines(
+                "Toggled trailing semicolons",
+                toggle_trailing_semicolon_lines,
+            ),
+            WrapSelectionInStrikethrough => self.wrap_selection_str("Strikethrough", "~~", "~~"),
+            WrapSelectionInBold => self.wrap_selection_str("Bold", "**", "**"),
         }
         if matches!(
             cmd,
@@ -4954,6 +4990,14 @@ impl App {
                 path.to_string_lossy().into_owned(),
                 "Inserted absolute path",
             )
+        } else if variant == "directory" {
+            // UE-164: containing folder (insert analogue of UE-117).
+            (
+                path.parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                "Inserted directory path",
+            )
         } else if variant == "stem" {
             // UE-145: file name without extension (`main.rs` -> `main`).
             (
@@ -5093,6 +5137,104 @@ impl App {
         };
         let text = format!("{shown}:{}:{}", line + 1, col + 1);
         self.insert_at_caret(&text, "Inserted line reference");
+    }
+
+    /// UE-162: copy selection/word as a SQL string literal.
+    fn copy_selection_sql(&mut self) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        let out = sql_string(&text);
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-163: copy selection/word POSIX shell single-quoted.
+    fn copy_selection_shell(&mut self) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        let out = shell_quote(&text);
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-172: copy the selected lines as one CSV row (word = 1 field).
+    fn copy_selection_csv_row(&mut self) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        let out = csv_row(&text);
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-166: cycle rust-analyzer check clippy -> check -> none.
+    fn cycle_rust_check(&mut self) {
+        let next = match self.preferences.intellisense.rust_check.as_str() {
+            "clippy" => "check",
+            "check" => "none",
+            _ => "clippy",
+        };
+        self.preferences.intellisense.rust_check = next.to_owned();
+        let prefs = self.preferences.clone();
+        match self.save_preferences(prefs) {
+            Ok(()) => self.toast(format!("rust-analyzer check: {next}"), ToastKind::Info),
+            Err(e) => self.toast(
+                format!("rust-analyzer check: {next} (not saved: {e:#})"),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// UE-167/179/180: multi-char wrap/unwrap (wrap_selection is
+    /// single-char only).
+    fn wrap_selection_str(&mut self, label: &str, open: &'static str, close: &'static str) {
+        self.transform_selection_text(label, move |text| wrap_str(text, open, close));
+    }
+
+    /// UE-169/170: extract URLs / emails. With a selection the
+    /// selection is replaced by the matches, one per line; without
+    /// one the whole document is scanned and matches are copied.
+    fn extract_selection(&mut self, label: &str, f: fn(&str) -> Vec<String>) {
+        let Some(e) = self.editor() else { return };
+        let selected = !e.sel.is_empty();
+        let source = if selected {
+            e.selected_text()
+        } else {
+            e.doc.rope.to_string()
+        };
+        let found = f(&source);
+        if found.is_empty() {
+            self.toast(format!("No {label} found"), ToastKind::Info);
+            return;
+        }
+        let joined = found.join("\n");
+        if selected {
+            self.transform_selection_text(&format!("Extracted {}", found.len()), move |_| {
+                joined.clone()
+            });
+        } else {
+            self.clipboard.set(joined, false);
+            self.toast(
+                format!("Copied {} {label} from document", found.len()),
+                ToastKind::Success,
+            );
+        }
+    }
+
+    /// UE-171: sort selected lines by the text starting at the caret
+    /// column (the backlog's sort-by-column, column from the caret).
+    fn sort_lines_by_column(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let col = e.cursor().1;
+        self.transform_selected_lines("Sorted lines by caret column", move |mut lines| {
+            lines.sort_by_key(|l| l.chars().skip(col).collect::<String>().to_ascii_lowercase());
+            lines
+        });
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -9519,6 +9661,254 @@ fn align_on_semicolon(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-142: a strict JSON string literal for `text`.
+
+/// UE-161: sort by word count ascending (stable).
+fn sort_lines_by_word_count(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| l.split_whitespace().count());
+    lines
+}
+
+/// UE-162: SQL string literal (single quotes doubled).
+fn sql_string(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// UE-163: POSIX shell single-quoting (`'\''` for embedded quotes).
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// UE-172: lines as CSV fields (RFC 4180 quoting when needed).
+fn csv_row(text: &str) -> String {
+    text.lines()
+        .map(|field| {
+            if field.contains([',', '"', '\n']) {
+                format!("\"{}\"", field.replace('"', "\"\""))
+            } else {
+                field.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// UE-167/179/180: toggle a multi-char wrap around the text.
+fn wrap_str(text: &str, open: &str, close: &str) -> String {
+    if text.len() >= open.len() + close.len() && text.starts_with(open) && text.ends_with(close) {
+        text[open.len()..text.len() - close.len()].to_owned()
+    } else {
+        format!("{open}{text}{close}")
+    }
+}
+
+/// UE-168: toggle `- [ ] ` checkboxes; existing `- ` items gain the
+/// box, checked/unchecked boxes are stripped when all lines have one.
+fn markdown_checkbox_lines(lines: Vec<String>) -> Vec<String> {
+    let has_box = |l: &str| {
+        let t = l.trim_start();
+        t.starts_with("- [ ] ") || t.starts_with("- [x] ") || t.starts_with("- [X] ")
+    };
+    let all_boxed = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| has_box(l))
+        && lines.iter().any(|l| !l.trim().is_empty());
+    lines
+        .into_iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                return l;
+            }
+            let indent = l.len() - l.trim_start().len();
+            let (head, tail) = l.split_at(indent);
+            if all_boxed {
+                format!("{head}{}", &tail[6..])
+            } else if has_box(&l) {
+                l
+            } else if let Some(rest) = tail.strip_prefix("- ") {
+                format!("{head}- [ ] {rest}")
+            } else {
+                format!("{head}- [ ] {tail}")
+            }
+        })
+        .collect()
+}
+
+/// UE-169: URLs (http/https/www) in order, punctuation trimmed.
+fn extract_urls(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|tok| {
+            tok.trim_start_matches(['(', '<', '"', '\'', '['])
+                .trim_end_matches([')', '>', '"', '\'', ']', '.', ',', ';', ':', '!', '?'])
+        })
+        .filter(|tok| {
+            tok.starts_with("http://") || tok.starts_with("https://") || tok.starts_with("www.")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// UE-170: email addresses in order (shape-checked, mailto: stripped).
+fn extract_emails(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|tok| {
+            tok.trim_start_matches(['(', '<', '"', '\'', '['])
+                .trim_end_matches([')', '>', '"', '\'', ']', '.', ',', ';', ':', '!', '?'])
+                .strip_prefix("mailto:")
+                .unwrap_or_else(|| {
+                    tok.trim_start_matches(['(', '<', '"', '\'', '['])
+                        .trim_end_matches([')', '>', '"', '\'', ']', '.', ',', ';', ':', '!', '?'])
+                })
+        })
+        .filter(|tok| match tok.split_once('@') {
+            Some((local, domain)) => {
+                !local.is_empty()
+                    && domain.contains('.')
+                    && !domain.starts_with('.')
+                    && !domain.ends_with('.')
+                    && tok.matches('@').count() == 1
+            }
+            None => false,
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// UE-173: pad lines on the left so each is centred in the widest.
+fn center_lines(lines: Vec<String>) -> Vec<String> {
+    let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    lines
+        .into_iter()
+        .map(|l| {
+            let trimmed = l.trim();
+            let pad = width.saturating_sub(trimmed.chars().count()) / 2;
+            format!("{}{trimmed}", " ".repeat(pad))
+        })
+        .collect()
+}
+
+/// UE-174: word-wrap lines at 80 columns, indent preserved; a single
+/// word longer than the width stays whole.
+fn hard_wrap_lines_80(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in lines {
+        let indent_len = line.len() - line.trim_start().len();
+        let indent = &line[..indent_len];
+        let mut current = String::new();
+        for word in line.split_whitespace() {
+            if current.is_empty() {
+                current = format!("{indent}{word}");
+            } else if current.chars().count() + 1 + word.chars().count() <= 80 {
+                current.push(' ');
+                current.push_str(word);
+            } else {
+                out.push(std::mem::take(&mut current));
+                current = format!("{indent}{word}");
+            }
+        }
+        out.push(if current.is_empty() { line } else { current });
+    }
+    out
+}
+
+/// UE-175: join consecutive non-blank lines into paragraphs (the
+/// inverse of hard wrap); blank lines separate paragraphs.
+fn unwrap_paragraphs(lines: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut para: Vec<String> = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            if !para.is_empty() {
+                out.push(para.join(" "));
+                para.clear();
+            }
+            out.push(line);
+        } else {
+            para.push(line.trim().to_owned());
+        }
+    }
+    if !para.is_empty() {
+        out.push(para.join(" "));
+    }
+    out
+}
+
+/// UE-176: sort by the first number in each line; numberless lines
+/// keep their relative order at the end.
+fn sort_lines_by_numeric_value(mut lines: Vec<String>) -> Vec<String> {
+    fn first_number(line: &str) -> Option<f64> {
+        let bytes: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < bytes.len() {
+            let start = i;
+            if bytes[i] == '-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i].is_ascii_digit() {
+                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == '.') {
+                    i += 1;
+                }
+                let s: String = bytes[start..i].iter().collect();
+                if let Ok(v) = s.trim_end_matches('.').parse::<f64>() {
+                    return Some(v);
+                }
+            }
+            i = start + 1;
+        }
+        None
+    }
+    lines.sort_by(|a, b| match (first_number(a), first_number(b)) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    lines
+}
+
+/// UE-177: uppercase the first alphabetic char of each line.
+fn capitalize_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|l| {
+            let mut done = false;
+            l.chars()
+                .map(|c| {
+                    if !done && c.is_alphabetic() {
+                        done = true;
+                        c.to_uppercase().collect::<String>()
+                    } else {
+                        c.to_string()
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// UE-178: add `;` to lines lacking it, or strip it when all have it.
+fn toggle_trailing_semicolon_lines(lines: Vec<String>) -> Vec<String> {
+    let all = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| l.trim_end().ends_with(';'))
+        && lines.iter().any(|l| !l.trim().is_empty());
+    lines
+        .into_iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                l
+            } else if all {
+                l.trim_end().trim_end_matches(';').to_owned()
+            } else if l.trim_end().ends_with(';') {
+                l
+            } else {
+                format!("{};", l.trim_end())
+            }
+        })
+        .collect()
+}
+
 fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -11016,6 +11406,92 @@ mod ue_tests {
         assert_eq!(app.preferences.intellisense.rust_proc_macro, !before.0);
         assert_eq!(app.preferences.intellisense.rust_autoimport, !before.1);
         assert_eq!(app.preferences.intellisense.rust_postfix, !before.2);
+    }
+
+    #[test]
+    fn ue_round_9_transforms() {
+        // UE-161/168/173/175/176/177/178 line transforms.
+        let mut app = app_with("three word line\none\ntwo words");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByWordCount);
+        assert_eq!(text(&app), "one\ntwo words\nthree word line");
+        let mut app = app_with("- milk\n- eggs");
+        app.run(Command::SelectAll);
+        app.run(Command::MarkdownCheckboxLines);
+        assert_eq!(text(&app), "- [ ] milk\n- [ ] eggs");
+        app.run(Command::SelectAll);
+        app.run(Command::MarkdownCheckboxLines);
+        assert_eq!(text(&app), "milk\neggs");
+        let mut app = app_with("wrapped line one\ncontinues here\n\nnext para");
+        app.run(Command::SelectAll);
+        app.run(Command::UnwrapParagraphs);
+        assert_eq!(text(&app), "wrapped line one continues here\n\nnext para");
+        let mut app = app_with("item 10\nitem 2\nnone");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByNumericValue);
+        assert_eq!(text(&app), "item 2\nitem 10\nnone");
+        let mut app = app_with("hello\n- world");
+        app.run(Command::SelectAll);
+        app.run(Command::CapitalizeLines);
+        assert_eq!(text(&app), "Hello\n- World");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingSemicolonLines);
+        assert_eq!(text(&app), "Hello;\n- World;");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingSemicolonLines);
+        assert_eq!(text(&app), "Hello\n- World");
+        let mut app = app_with("a\nlonger line");
+        app.run(Command::SelectAll);
+        app.run(Command::CenterLines);
+        assert_eq!(text(&app), "     a\nlonger line");
+
+        // UE-167/179/180 multi-char wraps toggle.
+        let mut app = app_with("note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInBlockComment);
+        assert_eq!(text(&app), "/* note */");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInBlockComment);
+        assert_eq!(text(&app), "note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInBold);
+        assert_eq!(text(&app), "**note**");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInStrikethrough);
+        assert_eq!(text(&app), "~~**note**~~");
+
+        // UE-162/163/172 copy-as, UE-169/170 extract, UE-164/165/166.
+        let mut app = app_with("it's");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsSqlString);
+        assert_eq!(app.clipboard.get(), "'it''s'");
+        app.run(Command::CopySelectionAsShellQuoted);
+        assert_eq!(app.clipboard.get(), r"'it'\''s'");
+        let mut app = app_with("a,b\nplain");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsCsvRow);
+        assert_eq!(app.clipboard.get(), "\"a,b\",plain");
+        let mut app = app_with("see https://example.com/x, or www.test.org and a@b.co!");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractUrlsSelection);
+        assert_eq!(text(&app), "https://example.com/x\nwww.test.org");
+        let mut app = app_with("mail a@b.co or mailto:c@d.org, not x@y");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractEmailsSelection);
+        assert_eq!(text(&app), "a@b.co\nc@d.org");
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        let mut app = app_with("x");
+        app.editors[0].doc.path = Some(root.join("src").join("main.rs"));
+        app.run(Command::InsertDirectoryPath);
+        assert!(text(&app).contains("srcx") || text(&app).contains("src\\x"));
+        let before = app.preferences.intellisense.rust_all_features;
+        app.run(Command::ToggleRustAllFeatures);
+        assert_eq!(app.preferences.intellisense.rust_all_features, !before);
+        app.preferences.intellisense.rust_check = "clippy".into();
+        app.run(Command::CycleRustCheck);
+        assert_eq!(app.preferences.intellisense.rust_check, "check");
+        app.run(Command::CycleRustCheck);
+        assert_eq!(app.preferences.intellisense.rust_check, "none");
     }
 
     #[test]

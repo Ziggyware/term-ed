@@ -300,6 +300,27 @@ pub enum Command {
     UnicodeUnescapeSelection,
     RemoveLineNumbers,
     InsertLineReference,
+    // Ultra-modern round 9 UE-161..UE-180.
+    SortLinesByWordCount,
+    CopySelectionAsSqlString,
+    CopySelectionAsShellQuoted,
+    InsertDirectoryPath,
+    ToggleRustAllFeatures,
+    CycleRustCheck,
+    WrapSelectionInBlockComment,
+    MarkdownCheckboxLines,
+    ExtractUrlsSelection,
+    ExtractEmailsSelection,
+    SortLinesByColumn,
+    CopySelectionAsCsvRow,
+    CenterLines,
+    HardWrapLines80,
+    UnwrapParagraphs,
+    SortLinesByNumericValue,
+    CapitalizeLines,
+    ToggleTrailingSemicolonLines,
+    WrapSelectionInStrikethrough,
+    WrapSelectionInBold,
 }
 
 pub struct CommandInfo {
@@ -590,6 +611,26 @@ cmds! {
     UnicodeUnescapeSelection, "Edit: Unicode Unescape Selection", "";
     RemoveLineNumbers, "Edit: Remove Line Numbers", "";
     InsertLineReference, "Edit: Insert Line Reference (path:line:col) at Caret", "";
+    SortLinesByWordCount, "Edit: Sort Lines by Word Count", "";
+    CopySelectionAsSqlString, "Edit: Copy Selection as SQL String", "";
+    CopySelectionAsShellQuoted, "Edit: Copy Selection as Shell-Quoted", "";
+    InsertDirectoryPath, "Edit: Insert Directory Path at Caret", "";
+    ToggleRustAllFeatures, "IntelliSense: Toggle rust-analyzer All Features", "";
+    CycleRustCheck, "IntelliSense: Cycle rust-analyzer Check (clippy/check/none)", "";
+    WrapSelectionInBlockComment, "Edit: Wrap / Unwrap Selection in Block Comment /* */", "";
+    MarkdownCheckboxLines, "Edit: Toggle Markdown Checkbox (- [ ]) on Lines", "";
+    ExtractUrlsSelection, "Edit: Extract URLs from Selection", "";
+    ExtractEmailsSelection, "Edit: Extract Email Addresses from Selection", "";
+    SortLinesByColumn, "Edit: Sort Lines by Caret Column", "";
+    CopySelectionAsCsvRow, "Edit: Copy Selection as CSV Row", "";
+    CenterLines, "Edit: Center Lines (Pad to Widest)", "";
+    HardWrapLines80, "Edit: Hard Wrap Lines at 80 Columns", "";
+    UnwrapParagraphs, "Edit: Unwrap Paragraphs (Join Wrapped Lines)", "";
+    SortLinesByNumericValue, "Edit: Sort Lines by First Number", "";
+    CapitalizeLines, "Edit: Capitalize First Letter of Lines", "";
+    ToggleTrailingSemicolonLines, "Edit: Toggle Trailing Semicolon on Lines", "";
+    WrapSelectionInStrikethrough, "Edit: Wrap / Unwrap Selection in Strikethrough ~~", "";
+    WrapSelectionInBold, "Edit: Wrap / Unwrap Selection in Bold **", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.
