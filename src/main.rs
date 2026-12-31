@@ -111,6 +111,22 @@ struct Args {
     /// Internal authenticated MCP stdio relay for external ACP agents.
     #[arg(long, hide = true)]
     mcp_bridge: Option<String>,
+    /// Serve term-ed as an MCP server on stdio (path-jailed workspace
+    /// tools; writes/exec off unless the flags below are given).
+    #[arg(long)]
+    mcp_server: bool,
+    /// Workspace root for --mcp-server (default: current directory).
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+    /// Allow write tools in --mcp-server mode.
+    #[arg(long)]
+    mcp_allow_write: bool,
+    /// Allow command execution in --mcp-server mode.
+    #[arg(long)]
+    mcp_allow_exec: bool,
+    /// Print term-ed's A2A agent card JSON and exit.
+    #[arg(long)]
+    a2a_card: bool,
 }
 
 /// CLI overrides for the ONNX runtime configuration (settings JSON holds
@@ -147,6 +163,26 @@ fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(address) = &args.mcp_bridge {
         return termed::tool_bridge::run_stdio(address);
+    }
+    if args.mcp_server {
+        let root = args
+            .workspace
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let mut executor = termed::mcp::server::WorkspaceExecutor::new(root);
+        executor.allow_write = args.mcp_allow_write;
+        executor.allow_exec = args.mcp_allow_exec;
+        termed::mcp::server::serve_stdio(
+            &mut executor,
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        )?;
+        return Ok(());
+    }
+    if args.a2a_card {
+        let card = termed::core::a2a::term_ed_agent_card("http://127.0.0.1:0/a2a", env!("CARGO_PKG_VERSION"));
+        println!("{}", serde_json::to_string_pretty(&card.to_json())?);
+        return Ok(());
     }
     // Reject invalid display options before opening files, starting plugins,
     // or launching a local inference service.

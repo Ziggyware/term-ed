@@ -10,14 +10,6 @@ pub struct McpTool {
     pub input_schema: Value,
 }
 
-/// Request to call an MCP tool.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct McpToolCall {
-    pub id: String,
-    pub name: String,
-    pub arguments: Value,
-}
-
 /// Standard content block in an MCP tool response.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]

@@ -1461,6 +1461,266 @@ fn split_fields(line: &str, line_number: usize) -> Result<Vec<String>, RosterErr
         .map(|f| unescape_field(f, line_number))
         .collect()
 }
+/// Health of an external (A2A) agent as last probed. `Unknown` is
+/// routable only when nothing healthier exists; `Unhealthy` never is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AgentHealth {
+    Healthy,
+    Degraded,
+    Unhealthy,
+    #[default]
+    Unknown,
+}
+impl AgentHealth {
+    pub fn title(self) -> &'static str {
+        match self {
+            AgentHealth::Healthy => "healthy",
+            AgentHealth::Degraded => "degraded",
+            AgentHealth::Unhealthy => "unhealthy",
+            AgentHealth::Unknown => "unknown",
+        }
+    }
+    /// Lower is better; the primary routing key.
+    pub fn rank(self) -> u8 {
+        match self {
+            AgentHealth::Healthy => 0,
+            AgentHealth::Degraded => 1,
+            AgentHealth::Unknown => 2,
+            AgentHealth::Unhealthy => 3,
+        }
+    }
+    pub fn is_routable(self) -> bool {
+        !matches!(self, AgentHealth::Unhealthy)
+    }
+}
+/// One external agent (discovered over A2A) mirrored into the roster:
+/// capability tags + skill ids for routing, health/latency from
+/// probes. Time is caller-supplied unix seconds, as everywhere here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalAgentEntry {
+    pub agent_id: String,
+    pub name: String,
+    pub endpoint: String,
+    pub role: AgentRole,
+    pub capability_tags: Vec<String>,
+    pub skill_ids: Vec<String>,
+    pub protocol_version: String,
+    pub health: AgentHealth,
+    pub latency_ms: Option<u64>,
+    pub consecutive_failures: u32,
+    pub last_seen_unix: Option<i64>,
+}
+impl ExternalAgentEntry {
+    pub fn new(
+        agent_id: impl Into<String>,
+        name: impl Into<String>,
+        endpoint: impl Into<String>,
+    ) -> Self {
+        ExternalAgentEntry {
+            agent_id: agent_id.into(),
+            name: name.into(),
+            endpoint: endpoint.into(),
+            role: AgentRole::Researcher,
+            capability_tags: Vec::new(),
+            skill_ids: Vec::new(),
+            protocol_version: String::new(),
+            health: AgentHealth::Unknown,
+            latency_ms: None,
+            consecutive_failures: 0,
+            last_seen_unix: None,
+        }
+    }
+    pub fn with_role(mut self, role: AgentRole) -> Self {
+        self.role = role;
+        self
+    }
+    pub fn with_tags(mut self, tags: Vec<String>) -> Self {
+        self.capability_tags = tags;
+        self
+    }
+    pub fn with_skills(mut self, skills: Vec<String>) -> Self {
+        self.skill_ids = skills;
+        self
+    }
+    /// Record one probe outcome. Three straight failures mark the
+    /// agent unhealthy; one success restores healthy and clears the
+    /// streak. Latency is an EWMA (3:1) so one spike cannot reroute.
+    pub fn record_probe(&mut self, success: bool, latency_ms: Option<u64>, now_unix: i64) {
+        self.last_seen_unix = Some(now_unix);
+        if success {
+            self.consecutive_failures = 0;
+            self.health = AgentHealth::Healthy;
+            if let Some(sample) = latency_ms {
+                self.latency_ms = Some(match self.latency_ms {
+                    Some(previous) => (previous.saturating_mul(3) + sample) / 4,
+                    None => sample,
+                });
+            }
+        } else {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            self.health = if self.consecutive_failures >= 3 {
+                AgentHealth::Unhealthy
+            } else {
+                AgentHealth::Degraded
+            };
+        }
+    }
+    /// Case-insensitive exact match on skill id or capability tag;
+    /// empty query matches everything (unfiltered routing).
+    pub fn matches_skill(&self, skill: &str) -> bool {
+        let needle = skill.trim();
+        if needle.is_empty() {
+            return true;
+        }
+        self.skill_ids
+            .iter()
+            .chain(self.capability_tags.iter())
+            .any(|candidate| candidate.eq_ignore_ascii_case(needle))
+    }
+    pub fn is_stale(&self, now_unix: i64, max_age_secs: i64) -> bool {
+        match self.last_seen_unix {
+            Some(seen) => now_unix.saturating_sub(seen) > max_age_secs,
+            None => true,
+        }
+    }
+    /// Routing order key: health, then latency (unknown last), then
+    /// id for determinism. Lower wins.
+    pub fn routing_key(&self) -> (u8, u64, &str) {
+        (
+            self.health.rank(),
+            self.latency_ms.unwrap_or(u64::MAX),
+            self.agent_id.as_str(),
+        )
+    }
+    /// The roster node mirroring this entry; tags become permissions
+    /// so both surfaces can show what the external agent may do.
+    pub fn to_agent_node(&self, parent: Option<&str>) -> AgentNode {
+        let mut node = AgentNode::new(self.agent_id.clone(), self.name.clone(), self.role)
+            .with_model_hint(self.endpoint.clone())
+            .with_permissions(self.capability_tags.clone());
+        if let Some(parent_id) = parent {
+            node = node.with_parent(parent_id.to_string());
+        }
+        node.status = match self.health {
+            AgentHealth::Healthy | AgentHealth::Degraded => AgentStatus::Idle,
+            AgentHealth::Unknown => AgentStatus::Blocked("not probed yet".to_string()),
+            AgentHealth::Unhealthy => {
+                AgentStatus::Failed(format!("{} consecutive probe failures", self.consecutive_failures))
+            }
+        };
+        node
+    }
+    pub fn summary_line(&self) -> String {
+        let latency = self
+            .latency_ms
+            .map(|ms| format!("{ms}ms"))
+            .unwrap_or_else(|| "?ms".to_string());
+        format!(
+            "{} [{}] {} {} skills=[{}] tags=[{}] ({})",
+            self.name,
+            self.role.title(),
+            self.health.title(),
+            latency,
+            self.skill_ids.join(","),
+            self.capability_tags.join(","),
+            self.agent_id,
+        )
+    }
+}
+/// Registry of external agents alongside the delegation [`Roster`]:
+/// upsert on rediscovery, route by skill to the healthiest fastest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalRoster {
+    pub entries: Vec<ExternalAgentEntry>,
+}
+impl ExternalRoster {
+    pub fn new() -> Self {
+        ExternalRoster { entries: Vec::new() }
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub fn get(&self, agent_id: &str) -> Option<&ExternalAgentEntry> {
+        self.entries.iter().find(|e| e.agent_id == agent_id)
+    }
+    pub fn get_mut(&mut self, agent_id: &str) -> Option<&mut ExternalAgentEntry> {
+        self.entries.iter_mut().find(|e| e.agent_id == agent_id)
+    }
+    /// Insert or refresh an entry. Rediscovery updates identity,
+    /// tags, skills and endpoint but preserves probe history, so a
+    /// flapping agent cannot launder its failure streak by
+    /// re-announcing its card. Returns true when newly added.
+    pub fn upsert(&mut self, entry: ExternalAgentEntry) -> Result<bool, RosterError> {
+        if entry.agent_id.trim().is_empty() {
+            return Err(RosterError::EmptyId);
+        }
+        match self.get_mut(&entry.agent_id) {
+            Some(existing) => {
+                existing.name = entry.name;
+                existing.endpoint = entry.endpoint;
+                existing.role = entry.role;
+                existing.capability_tags = entry.capability_tags;
+                existing.skill_ids = entry.skill_ids;
+                existing.protocol_version = entry.protocol_version;
+                Ok(false)
+            }
+            None => {
+                self.entries.push(entry);
+                Ok(true)
+            }
+        }
+    }
+    pub fn remove(&mut self, agent_id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.agent_id != agent_id);
+        self.entries.len() != before
+    }
+    /// All routable entries matching `skill`, best first.
+    pub fn route_all(&self, skill: &str) -> Vec<&ExternalAgentEntry> {
+        let mut matches: Vec<&ExternalAgentEntry> = self
+            .entries
+            .iter()
+            .filter(|e| e.health.is_routable() && e.matches_skill(skill))
+            .collect();
+        matches.sort_by(|a, b| a.routing_key().cmp(&b.routing_key()));
+        matches
+    }
+    /// The single best agent for `skill`, if any is routable.
+    pub fn route(&self, skill: &str) -> Option<&ExternalAgentEntry> {
+        self.route_all(skill).into_iter().next()
+    }
+    /// Drop entries not seen within `max_age_secs`; returns count.
+    pub fn prune_stale(&mut self, now_unix: i64, max_age_secs: i64) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|e| !e.is_stale(now_unix, max_age_secs));
+        before - self.entries.len()
+    }
+    /// Mirror every entry into the delegation roster (missing nodes
+    /// added under `parent`; existing nodes keep their budget and
+    /// status history). Returns how many nodes were added.
+    pub fn sync_into_roster(
+        &self,
+        roster: &mut Roster,
+        parent: Option<&str>,
+    ) -> Result<usize, RosterError> {
+        let mut added = 0;
+        for entry in &self.entries {
+            if !roster.contains(&entry.agent_id) {
+                roster.add(entry.to_agent_node(parent))?;
+                added += 1;
+            }
+        }
+        Ok(added)
+    }
+    pub fn summary_lines(&self) -> Vec<String> {
+        let mut sorted: Vec<&ExternalAgentEntry> = self.entries.iter().collect();
+        sorted.sort_by(|a, b| a.routing_key().cmp(&b.routing_key()));
+        sorted.iter().map(|e| e.summary_line()).collect()
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1701,5 +1961,62 @@ mod tests {
             RosterSnapshot::from_text("term-ed-agent-roster v1\n"),
             Err(RosterError::Parse { .. })
         ));
+    }
+}
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    fn entry(id: &str, skills: &[&str], tags: &[&str]) -> ExternalAgentEntry {
+        ExternalAgentEntry::new(id, id, format!("https://{id}.example"))
+            .with_skills(skills.iter().map(|s| s.to_string()).collect())
+            .with_tags(tags.iter().map(|s| s.to_string()).collect())
+    }
+    #[test]
+    fn external_routing_health_and_latency() {
+        let mut external = ExternalRoster::new();
+        assert!(external.upsert(entry("slow", &["review"], &[])).expect("add"));
+        assert!(external.upsert(entry("fast", &["Review"], &["code"])).expect("add"));
+        assert!(external.upsert(entry("sick", &["review"], &[])).expect("add"));
+        // Unknown health + unknown latency: id order decides.
+        assert_eq!(external.route("review").map(|e| e.agent_id.as_str()), Some("fast"));
+        external.get_mut("slow").expect("slow").record_probe(true, Some(900), 100);
+        external.get_mut("fast").expect("fast").record_probe(true, Some(100), 100);
+        for tick in 0..3 {
+            external.get_mut("sick").expect("sick").record_probe(false, None, 100 + tick);
+        }
+        assert_eq!(external.get("sick").expect("sick").health, AgentHealth::Unhealthy);
+        let routed: Vec<&str> = external
+            .route_all("REVIEW")
+            .iter()
+            .map(|e| e.agent_id.as_str())
+            .collect();
+        assert_eq!(routed, vec!["fast", "slow"]); // unhealthy excluded
+        assert_eq!(external.route("code").map(|e| e.agent_id.as_str()), Some("fast"));
+        assert!(external.route("vision").is_none());
+        // EWMA latency: (100*3 + 500) / 4 = 200.
+        external.get_mut("fast").expect("fast").record_probe(true, Some(500), 200);
+        assert_eq!(external.get("fast").expect("fast").latency_ms, Some(200));
+        // Rediscovery refreshes identity, not the failure streak.
+        assert!(!external.upsert(entry("sick", &["review"], &["new"])).expect("refresh"));
+        let sick = external.get("sick").expect("sick");
+        assert_eq!(sick.consecutive_failures, 3);
+        assert_eq!(sick.capability_tags, vec!["new".to_string()]);
+        assert!(matches!(external.upsert(entry(" ", &[], &[])), Err(RosterError::EmptyId)));
+    }
+    #[test]
+    fn external_sync_prune_and_summary() {
+        let mut external = ExternalRoster::new();
+        external.upsert(entry("peer", &["edit"], &["code"])).expect("add");
+        external.get_mut("peer").expect("peer").record_probe(true, Some(42), 1_000);
+        let mut roster = Roster::new();
+        roster.add(AgentNode::new("root", "Root", AgentRole::Root)).expect("root");
+        assert_eq!(external.sync_into_roster(&mut roster, Some("root")).expect("sync"), 1);
+        assert_eq!(external.sync_into_roster(&mut roster, Some("root")).expect("resync"), 0);
+        let node = roster.get("peer").expect("peer node");
+        assert_eq!(node.parent.as_deref(), Some("root"));
+        assert_eq!(node.permissions, vec!["code".to_string()]);
+        assert!(external.summary_lines()[0].contains("healthy 42ms"));
+        assert_eq!(external.prune_stale(1_000 + 3_601, 3_600), 1);
+        assert!(external.is_empty() && !external.remove("peer"));
     }
 }

@@ -2091,6 +2091,34 @@ fn turn_totals(entries: &[Entry]) -> TurnTotals {
     totals
 }
 
+/// AI policy strip: autonomy/verification/budget presets plus live
+/// MCP/A2A counts — the TUI twin of the desktop AI/MCP/A2A panels,
+/// from the same `agent.ai` config and hub/roster state the session
+/// snapshot carries. Hidden on narrow panels.
+fn ai_policy_row(app: &App, w: usize, pal: &Palette) -> Option<Row> {
+    if w < 40 {
+        return None;
+    }
+    let ai = &app.preferences.agent.ai;
+    let mcp_on = app
+        .mcp_hub_view
+        .servers
+        .iter()
+        .filter(|srv| srv.enabled && ai.mcp.server_enabled(&srv.name))
+        .count();
+    let text = format!(
+        "✧ {} · MCP {}/{} servers · A2A {} active task(s)",
+        ai.summary_line(),
+        mcp_on,
+        app.mcp_hub_view.servers.len(),
+        app.agent_roster.active_count(),
+    );
+    Some(Row::text(
+        ellipsize(&text, w),
+        Style::default().fg(pal.popup_dim),
+    ))
+}
+
 /// Footer line under the transcript. While working it extends
 /// the live status line with elapsed seconds, the running tool
 /// count and plan progress; when idle it folds the usage/cost
@@ -3354,6 +3382,9 @@ fn build_rows(app: &mut App, w: usize, panel_bg: Color) -> Vec<Row> {
     }
 
     if !route_shown && let Some(strip) = tx_session_row(app, w, pal) {
+        rows.push(strip);
+    }
+    if let Some(strip) = ai_policy_row(app, w, pal) {
         rows.push(strip);
     }
     rows.append(&mut cached_entry_rows(app, w, panel_bg, working, dim));

@@ -1,9 +1,10 @@
 //! Built-in MCP client: term-ed connects to the MCP servers already
 //! configured on the machine (autodiscovered from .mcp.json, Cursor,
 //! VS Code, Zed, Claude, Windsurf) instead of only passing them to
-//! external agents. Stdio transport, JSON-RPC 2.0, tools/resources/
-//! prompts, and server-initiated sampling/roots/elicitation requests
-//! routed to a host handler with approval left to the caller.
+//! external agents. Stdio and streamable-HTTP transports, JSON-RPC 2.0,
+//! tools/resources/prompts, resource subscriptions, and server-initiated
+//! sampling/roots/elicitation requests routed to a host handler. Every
+//! tool call passes the AuthorityLattice gate (`mcp::authority`) first.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +15,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::core::mcp_hub::{AuthorityLevel, SubscriptionSet, format_resource_context};
+use crate::mcp::authority::AuthorityGate;
+use crate::mcp::http::{HttpTransport, initialize_params};
 use crate::mcp::types::McpTool;
 
 pub const PROTOCOL_VERSION: &str = "2025-03-26";
@@ -22,6 +26,9 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Host answers to server-initiated requests. Sampling and elicitation
 /// are approval-gated by the implementor; roots are informational.
 pub trait McpHost: Send {
+    /// Called before answering a server-initiated request so budget /
+    /// approval accounting can attribute it to the right server.
+    fn set_current_server(&mut self, _server: &str) {}
     fn sampling(&mut self, _params: &Value) -> Result<Value, String> {
         Err("sampling not enabled".into())
     }
@@ -102,12 +109,33 @@ pub struct McpPrompt {
     pub arguments: Vec<(String, String, bool)>,
 }
 
+enum Transport {
+    Stdio {
+        child: Child,
+        stdin: ChildStdin,
+        inbox: Receiver<Value>,
+    },
+    /// `None` only transiently while a request is in flight (borrow dance).
+    Http(Option<Box<HttpTransport>>),
+}
+
+/// A server notification captured off the wire (resource updates,
+/// list-changed, progress, logging…), newest last, capped.
+#[derive(Clone, Debug)]
+pub struct McpNotification {
+    pub method: String,
+    pub params: Value,
+}
+
 pub struct McpClient {
     pub config: McpServerConfig,
-    child: Child,
-    stdin: ChildStdin,
-    inbox: Receiver<Value>,
+    transport: Transport,
     next_id: u64,
+    pub notifications: Vec<McpNotification>,
+    pub subscriptions: SubscriptionSet,
+    pub resource_templates: Vec<McpResource>,
+    /// Raw MCP `annotations` per tool name (authority classification input).
+    pub tool_annotations: HashMap<String, Value>,
     pub server_info: Value,
     pub capabilities: Value,
     pub tools: Vec<McpTool>,
@@ -120,17 +148,22 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    /// Spawn, handshake, and inventory tools/resources/prompts.
+    /// Connect (stdio spawn or streamable HTTP), handshake, and
+    /// inventory tools/resources/prompts. A config with both command and
+    /// URL prefers stdio (local, no network authority).
     pub fn connect(
         config: McpServerConfig,
         cwd: &Path,
         host: &mut dyn McpHost,
     ) -> Result<Self, String> {
         if config.command.is_empty() {
-            return Err(format!(
-                "{}: URL-only MCP servers need the HTTP transport (not yet wired)",
-                config.name
-            ));
+            let Some(url) = config.url.clone() else {
+                return Err(format!("{}: no command or URL configured", config.name));
+            };
+            let transport = HttpTransport::new(url, &config.env_keys, DEFAULT_TIMEOUT);
+            let mut client = Self::bare(config, Transport::Http(Some(Box::new(transport))));
+            client.handshake(host)?;
+            return Ok(client);
         }
         let mut cmd = Command::new(&config.command);
         cmd.args(&config.args)
@@ -164,12 +197,27 @@ impl McpClient {
                 }
             }
         });
-        let mut client = Self {
+        let mut client = Self::bare(
             config,
-            child,
-            stdin,
-            inbox,
+            Transport::Stdio {
+                child,
+                stdin,
+                inbox,
+            },
+        );
+        client.handshake(host)?;
+        Ok(client)
+    }
+
+    fn bare(config: McpServerConfig, transport: Transport) -> Self {
+        Self {
+            config,
+            transport,
             next_id: 0,
+            notifications: Vec::new(),
+            subscriptions: SubscriptionSet::default(),
+            resource_templates: Vec::new(),
+            tool_annotations: HashMap::new(),
             server_info: Value::Null,
             capabilities: Value::Null,
             tools: Vec::new(),
@@ -179,44 +227,76 @@ impl McpClient {
             last_latency: None,
             calls: 0,
             failures: 0,
-        };
-        let init = client.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {
-                    "sampling": {},
-                    "roots": { "listChanged": false },
-                    "elicitation": {}
-                },
-                "clientInfo": { "name": "term-ed", "version": env!("CARGO_PKG_VERSION") }
-            }),
-            host,
-            DEFAULT_TIMEOUT,
-        )?;
-        client.server_info = init.get("serverInfo").cloned().unwrap_or(Value::Null);
-        client.capabilities = init.get("capabilities").cloned().unwrap_or(Value::Null);
-        client.notify("notifications/initialized", json!({}))?;
-        client.refresh_inventory(host)?;
-        Ok(client)
+        }
     }
 
-    fn send(&mut self, value: &Value) -> Result<(), String> {
+    fn handshake(&mut self, host: &mut dyn McpHost) -> Result<(), String> {
+        let init = self.request("initialize", initialize_params(), host, DEFAULT_TIMEOUT)?;
+        self.server_info = init.get("serverInfo").cloned().unwrap_or(Value::Null);
+        self.capabilities = init.get("capabilities").cloned().unwrap_or(Value::Null);
+        if let Transport::Http(Some(http)) = &mut self.transport {
+            // Subsequent requests carry the negotiated protocol version.
+            http.protocol_version = init
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| Some(PROTOCOL_VERSION.to_string()));
+        }
+        self.notify("notifications/initialized", json!({}))?;
+        self.refresh_inventory(host)
+    }
+
+    pub fn is_http(&self) -> bool {
+        matches!(self.transport, Transport::Http(_))
+    }
+
+    fn send_stdio(&mut self, value: &Value) -> Result<(), String> {
+        let Transport::Stdio { stdin, .. } = &mut self.transport else {
+            return Err("send_stdio on HTTP transport".into());
+        };
         let line = serde_json::to_string(value).map_err(|e| e.to_string())?;
-        writeln!(self.stdin, "{line}")
+        writeln!(stdin, "{line}")
             .map_err(|e| format!("{}: write failed: {e}", self.config.name))?;
-        self.stdin
+        stdin
             .flush()
             .map_err(|e| format!("{}: flush failed: {e}", self.config.name))
     }
 
     fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+        match &mut self.transport {
+            Transport::Stdio { .. } => {
+                self.send_stdio(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+            }
+            Transport::Http(Some(http)) => http
+                .notify(method, params)
+                .map_err(|e| format!("{}: {e}", self.config.name)),
+            Transport::Http(None) => Err("HTTP transport busy".into()),
+        }
+    }
+
+    fn record_notification(&mut self, msg: &Value) {
+        let method = msg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let uri = params.get("uri").and_then(Value::as_str);
+        self.subscriptions.on_notification(&method, uri);
+        self.notifications.push(McpNotification { method, params });
+        if self.notifications.len() > 256 {
+            self.notifications.drain(..64);
+        }
+    }
+
+    /// Notifications captured since the last drain.
+    pub fn drain_notifications(&mut self) -> Vec<McpNotification> {
+        std::mem::take(&mut self.notifications)
     }
 
     /// One JSON-RPC round trip. Server-initiated requests arriving while
-    /// waiting are answered through `host`; notifications are dropped
-    /// (inventory refresh is explicit).
+    /// waiting are answered through `host`; notifications are recorded
+    /// (subscriptions/list-changed tracked) and drainable.
     pub fn request(
         &mut self,
         method: &str,
@@ -227,7 +307,41 @@ impl McpClient {
         self.next_id += 1;
         let id = self.next_id;
         let started = Instant::now();
-        self.send(&json!({
+        if matches!(self.transport, Transport::Http(_)) {
+            // Borrow dance: take the transport out so host callbacks and
+            // notification recording can touch `self` freely.
+            let Transport::Http(Some(mut http)) =
+                std::mem::replace(&mut self.transport, Transport::Http(None))
+            else {
+                unreachable!()
+            };
+            let server = self.config.name.clone();
+            let mut pending_notifications: Vec<Value> = Vec::new();
+            let result = {
+                let mut answer = |msg: &Value| {
+                    host.set_current_server(&server);
+                    Self::server_reply(msg, host)
+                };
+                let mut on_notification = |msg: &Value| pending_notifications.push(msg.clone());
+                http.request(id, method, params, &mut answer, &mut on_notification)
+            };
+            self.transport = Transport::Http(Some(http));
+            for msg in &pending_notifications {
+                self.record_notification(msg);
+            }
+            return match result {
+                Ok(value) => {
+                    self.last_latency = Some(started.elapsed());
+                    self.calls += 1;
+                    Ok(value)
+                }
+                Err(e) => {
+                    self.failures += 1;
+                    Err(format!("{}: {e}", self.config.name))
+                }
+            };
+        }
+        self.send_stdio(&json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params
         }))?;
         let deadline = started + timeout;
@@ -241,9 +355,14 @@ impl McpClient {
                     timeout.as_secs()
                 ));
             }
-            match self.inbox.recv_timeout(remaining) {
+            let Transport::Stdio { inbox, .. } = &self.transport else {
+                unreachable!()
+            };
+            match inbox.recv_timeout(remaining) {
                 Ok(msg) => {
-                    if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                    if msg.get("id").and_then(Value::as_u64) == Some(id)
+                        && (msg.get("result").is_some() || msg.get("error").is_some())
+                    {
                         self.last_latency = Some(started.elapsed());
                         self.calls += 1;
                         if let Some(error) = msg.get("error") {
@@ -256,12 +375,16 @@ impl McpClient {
                         }
                         return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
                     }
-                    if let Some(server_method) = msg.get("method").and_then(Value::as_str)
-                        && msg.get("id").is_some()
-                    {
-                        self.answer_server_request(&msg, server_method, host)?;
+                    if let Some(server_method) = msg.get("method").and_then(Value::as_str) {
+                        if msg.get("id").is_some() {
+                            let _ = server_method;
+                            host.set_current_server(&self.config.name.clone());
+                            let reply = Self::server_reply(&msg, host);
+                            self.send_stdio(&reply)?;
+                        } else {
+                            self.record_notification(&msg);
+                        }
                     }
-                    // Notifications and stray responses: ignore.
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     self.failures += 1;
@@ -282,13 +405,11 @@ impl McpClient {
         }
     }
 
-    fn answer_server_request(
-        &mut self,
-        msg: &Value,
-        method: &str,
-        host: &mut dyn McpHost,
-    ) -> Result<(), String> {
+    /// Build the JSON-RPC reply to a server-initiated request (shared by
+    /// stdio, which writes it inline, and HTTP, which POSTs it back).
+    fn server_reply(msg: &Value, host: &mut dyn McpHost) -> Value {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
             "sampling/createMessage" => host.sampling(&params),
@@ -297,20 +418,28 @@ impl McpClient {
             "ping" => Ok(json!({})),
             other => Err(format!("method not supported: {other}")),
         };
-        let reply = match result {
+        match result {
             Ok(value) => json!({ "jsonrpc": "2.0", "id": id, "result": value }),
             Err(message) => json!({
                 "jsonrpc": "2.0", "id": id,
                 "error": { "code": -32601, "message": message }
             }),
-        };
-        self.send(&reply)
+        }
     }
 
     pub fn refresh_inventory(&mut self, host: &mut dyn McpHost) -> Result<(), String> {
         if self.capabilities.get("tools").is_some() {
-            self.tools = self
-                .list_all("tools/list", "tools", host)?
+            let listed = self.list_all("tools/list", "tools", host)?;
+            self.tool_annotations = listed
+                .iter()
+                .filter_map(|t| {
+                    Some((
+                        t.get("name")?.as_str()?.to_string(),
+                        t.get("annotations")?.clone(),
+                    ))
+                })
+                .collect();
+            self.tools = listed
                 .iter()
                 .filter_map(|t| {
                     Some(McpTool {
@@ -353,6 +482,22 @@ impl McpClient {
                     })
                 })
                 .collect();
+        }
+        if self.capabilities.get("resources").is_some() {
+            // Templates are optional; failure here is not fatal.
+            if let Ok(templates) = self.list_all("resources/templates/list", "resourceTemplates", host) {
+                self.resource_templates = templates
+                    .iter()
+                    .filter_map(|r| {
+                        Some(McpResource {
+                            uri: r.get("uriTemplate")?.as_str()?.to_string(),
+                            name: r.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                            description: r.get("description").and_then(Value::as_str).unwrap_or_default().into(),
+                            mime_type: r.get("mimeType").and_then(Value::as_str).unwrap_or_default().into(),
+                        })
+                    })
+                    .collect();
+            }
         }
         if self.capabilities.get("prompts").is_some() {
             self.prompts = self
@@ -444,6 +589,18 @@ impl McpClient {
         )
     }
 
+    pub fn subscribe_resource(&mut self, uri: &str, host: &mut dyn McpHost) -> Result<(), String> {
+        self.request("resources/subscribe", json!({ "uri": uri }), host, DEFAULT_TIMEOUT)?;
+        self.subscriptions.subscribe(uri);
+        Ok(())
+    }
+
+    pub fn unsubscribe_resource(&mut self, uri: &str, host: &mut dyn McpHost) -> Result<(), String> {
+        self.request("resources/unsubscribe", json!({ "uri": uri }), host, DEFAULT_TIMEOUT)?;
+        self.subscriptions.unsubscribe(uri);
+        Ok(())
+    }
+
     pub fn get_prompt(
         &mut self,
         name: &str,
@@ -465,7 +622,11 @@ impl McpClient {
     }
 
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        match &mut self.transport {
+            Transport::Stdio { child, .. } => matches!(child.try_wait(), Ok(None)),
+            // No cheap liveness probe for HTTP; session state is the signal.
+            Transport::Http(_) => true,
+        }
     }
 
     pub fn status_line(&self) -> String {
@@ -486,8 +647,14 @@ impl McpClient {
 
 impl Drop for McpClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        match &mut self.transport {
+            Transport::Stdio { child, .. } => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Transport::Http(Some(http)) => http.terminate(),
+            Transport::Http(None) => {}
+        }
     }
 }
 
@@ -529,16 +696,28 @@ pub struct McpHub {
     pub clients: Vec<McpClient>,
     pub errors: Vec<String>,
     routes: HashMap<String, (usize, String)>,
+    /// AuthorityLattice gate: classifies at connect, authorizes per call.
+    pub authority: AuthorityGate,
 }
 
 impl McpHub {
-    /// Connect every autodiscovered stdio server; failures are recorded,
-    /// never fatal. URL-only servers are reported as pending HTTP.
+    /// Connect every autodiscovered server (stdio or streamable HTTP);
+    /// failures are recorded, never fatal.
     pub fn connect_discovered(entries: &[Value], cwd: &Path, host: &mut dyn McpHost) -> Self {
+        Self::connect_discovered_with_gate(entries, cwd, host, AuthorityGate::default())
+    }
+
+    pub fn connect_discovered_with_gate(
+        entries: &[Value],
+        cwd: &Path,
+        host: &mut dyn McpHost,
+        authority: AuthorityGate,
+    ) -> Self {
         let mut hub = Self {
             clients: Vec::new(),
             errors: Vec::new(),
             routes: HashMap::new(),
+            authority,
         };
         for entry in entries {
             let Some(config) = McpServerConfig::from_discovered(entry) else {
@@ -551,6 +730,12 @@ impl McpHub {
                         hub.routes.insert(
                             namespaced(&config.name, &tool.name),
                             (index, tool.name.clone()),
+                        );
+                        hub.authority.register_tool(
+                            &config.name,
+                            &tool.name,
+                            &tool.description,
+                            client.tool_annotations.get(&tool.name),
                         );
                     }
                     hub.clients.push(client);
@@ -580,17 +765,33 @@ impl McpHub {
         self.routes.contains_key(name)
     }
 
+    /// Call a tool. Reaching here means the caller's permission prompt
+    /// approved this exact call, which satisfies policy approval; the
+    /// authority ceiling still applies (Delegate/Payment denied unless
+    /// raised). Use [`Self::call_with_policy`] to model unapproved calls.
     pub fn call(
         &mut self,
         namespaced_name: &str,
         arguments: Value,
         host: &mut dyn McpHost,
     ) -> Result<String, String> {
+        self.call_with_policy(namespaced_name, arguments, host, true)
+    }
+
+    pub fn call_with_policy(
+        &mut self,
+        namespaced_name: &str,
+        arguments: Value,
+        host: &mut dyn McpHost,
+        policy_approved: bool,
+    ) -> Result<String, String> {
         let (index, tool) = self
             .routes
             .get(namespaced_name)
             .cloned()
             .ok_or_else(|| format!("unknown MCP tool {namespaced_name}"))?;
+        let server = self.clients[index].config.name.clone();
+        self.authority.authorize(&server, &tool, policy_approved)?;
         let result = self.clients[index].call_tool(&tool, arguments, host)?;
         let text = tool_result_text(&result);
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
@@ -601,6 +802,138 @@ impl McpHub {
             });
         }
         Ok(text)
+    }
+
+    pub fn authority_level(&self, namespaced_name: &str) -> Option<AuthorityLevel> {
+        self.authority.level_of(namespaced_name)
+    }
+
+    pub fn authority_decisions(&self) -> &[String] {
+        self.authority.decision_log()
+    }
+
+    fn client_index(&self, server: &str) -> Result<usize, String> {
+        self.clients
+            .iter()
+            .position(|c| c.config.name == server)
+            .ok_or_else(|| format!("unknown MCP server {server}"))
+    }
+
+    /// `(server, resource)` for every connected server, templates included.
+    pub fn all_resources(&self) -> Vec<(&str, &McpResource)> {
+        self.clients
+            .iter()
+            .flat_map(|c| {
+                c.resources
+                    .iter()
+                    .chain(c.resource_templates.iter())
+                    .map(move |r| (c.config.name.as_str(), r))
+            })
+            .collect()
+    }
+
+    /// Read a resource and frame it as untrusted context (provenance +
+    /// data-not-instruction framing, capped). This is the attach path.
+    pub fn read_resource_context(
+        &mut self,
+        server: &str,
+        uri: &str,
+        host: &mut dyn McpHost,
+        max_chars: usize,
+    ) -> Result<String, String> {
+        let index = self.client_index(server)?;
+        let result = self.clients[index].read_resource(uri, host)?;
+        let mut parts = Vec::new();
+        if let Some(contents) = result.get("contents").and_then(Value::as_array) {
+            for item in contents {
+                let mime = item
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("text/plain");
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    parts.push(format_resource_context(server, uri, mime, text, max_chars));
+                } else if item.get("blob").is_some() {
+                    parts.push(format!(
+                        "[binary MCP resource {uri} from {server} ({mime}) not attached as text]"
+                    ));
+                }
+            }
+        }
+        if parts.is_empty() {
+            return Err(format!("{server}: resource {uri} returned no contents"));
+        }
+        Ok(parts.join("\n"))
+    }
+
+    pub fn subscribe_resource(
+        &mut self,
+        server: &str,
+        uri: &str,
+        host: &mut dyn McpHost,
+    ) -> Result<(), String> {
+        let index = self.client_index(server)?;
+        self.clients[index].subscribe_resource(uri, host)
+    }
+
+    /// `(server, prompt)` for every connected server.
+    pub fn all_prompts(&self) -> Vec<(&str, &McpPrompt)> {
+        self.clients
+            .iter()
+            .flat_map(|c| c.prompts.iter().map(move |p| (c.config.name.as_str(), p)))
+            .collect()
+    }
+
+    /// Fetch a prompt and flatten its messages to `role: text` lines,
+    /// framed as server-supplied (untrusted) prompt text.
+    pub fn get_prompt_text(
+        &mut self,
+        server: &str,
+        name: &str,
+        arguments: Value,
+        host: &mut dyn McpHost,
+    ) -> Result<String, String> {
+        let index = self.client_index(server)?;
+        let prompt = self.clients[index]
+            .prompts
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+            .ok_or_else(|| format!("{server}: unknown prompt {name}"))?;
+        let supplied: Vec<String> = arguments
+            .as_object()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        for (arg, _, required) in &prompt.arguments {
+            if *required && !supplied.iter().any(|s| s == arg) {
+                return Err(format!("{server} prompt {name}: missing required argument {arg}"));
+            }
+        }
+        let result = self.clients[index].get_prompt(name, arguments, host)?;
+        let mut lines = vec![format!(
+            "[MCP prompt {name} from server {server} — server-supplied text]"
+        )];
+        if let Some(messages) = result.get("messages").and_then(Value::as_array) {
+            for message in messages {
+                let role = message.get("role").and_then(Value::as_str).unwrap_or("user");
+                let content = message.get("content").cloned().unwrap_or(Value::Null);
+                let text = match content.get("type").and_then(Value::as_str) {
+                    Some("text") => content
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    Some("resource") => content
+                        .pointer("/resource/text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("[resource]")
+                        .to_string(),
+                    Some(other) => format!("[{other} content]"),
+                    None => String::new(),
+                };
+                lines.push(format!("{role}: {text}"));
+            }
+        }
+        Ok(lines.join("\n"))
     }
 
     pub fn summary(&self) -> String {
@@ -711,5 +1044,49 @@ for line in sys.stdin:
             .unwrap();
         assert_eq!(out, "ping");
         let _ = config;
+    }
+    #[test]
+    fn http_round_trip_against_own_server() {
+        // term-ed as MCP server (loopback HTTP + token) consumed by the
+        // streamable-HTTP client: the two halves of this packet meet.
+        let dir = std::env::temp_dir().join(format!("term-ed-mcp-http-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("note.txt"), "via http").unwrap();
+        let token = crate::mcp::server::generate_token();
+        std::env::set_var("TERM_ED_TEST_MCP_TOKEN", &token);
+        let executor = Box::new(crate::mcp::server::WorkspaceExecutor::new(dir.clone()));
+        let (address, shutdown, handle) =
+            crate::mcp::server::spawn_loopback_http(executor, 0, token).unwrap();
+        let mut host = NullHost;
+        let mut hub = McpHub::connect_discovered(
+            &[json!({
+                "name": "self",
+                "url": format!("http://{address}/mcp"),
+                "env_keys": ["TERM_ED_TEST_MCP_TOKEN"]
+            })],
+            Path::new("."),
+            &mut host,
+        );
+        assert_eq!(hub.clients.len(), 1, "errors: {:?}", hub.errors);
+        assert!(hub.clients[0].is_http());
+        assert!(hub.is_mcp_tool("self__read_file"));
+        let out = hub
+            .call("self__read_file", json!({ "path": "note.txt" }), &mut host)
+            .unwrap();
+        assert_eq!(out, "via http");
+        // Authority gate saw and logged the (read) call.
+        assert_eq!(
+            hub.authority_level("self__read_file"),
+            Some(crate::core::mcp_hub::AuthorityLevel::Read)
+        );
+        assert!(!hub.authority_decisions().is_empty());
+        let ctx = hub
+            .read_resource_context("self", "term-ed://workspace", &mut host, 4000)
+            .unwrap();
+        assert!(ctx.contains("Untrusted data"));
+        shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop(hub);
+        let _ = handle.join();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

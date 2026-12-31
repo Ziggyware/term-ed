@@ -4,7 +4,9 @@
 //! Doctrine: features flagship editors implement with compiler-grade
 //! machinery — semantic diff review, self-healing builds, intent
 //! archaeology, counterfactual simulation, adversarial review,
-//! specification mining, security red-teaming, performance prophecy —
+//! specification mining, security red-teaming, performance prophecy,
+//! architecture oracle, dependency omniscience, time-travel
+//! debugging, program synthesis, living documentation —
 //! are composed here from three deterministic parts around one AI
 //! reasoning step:
 //!
@@ -71,11 +73,31 @@ pub enum AiTaskKind {
     /// Predict hot paths and performance regressions from code shape
     /// before profiling, verified by benchmarks.
     PerformanceProphecy,
+    /// Maintain a living model of modules, boundaries, coupling, and
+    /// architectural drift; flag changes that violate the architecture
+    /// the codebase itself implies and propose the conforming design.
+    ArchitectureOracle,
+    /// Know every dependency's API, changelog, and breaking changes;
+    /// map the impact onto this codebase's call sites and migrate
+    /// proactively, with verification at every step.
+    DependencyOmniscience,
+    /// Reconstruct the exact execution that produced a bug and the
+    /// commit that introduced it, from a stack trace, diff, and
+    /// history — bisect by reasoning, verified by checkout and test.
+    TimeTravelDebug,
+    /// Infer a function from input/output examples and property
+    /// tests in the selection or context, then verify the synthesis
+    /// by executing it against every example and property.
+    ProgramSynthesis,
+    /// Regenerate documentation from observed behavior and detect
+    /// drift: docs that diverge from the code fail the gate instead
+    /// of silently rotting.
+    LivingDocumentation,
 }
 
 impl AiTaskKind {
     /// Every task kind, in declaration order.
-    pub const ALL: [AiTaskKind; 8] = [
+    pub const ALL: [AiTaskKind; 13] = [
         AiTaskKind::SemanticDiffReview,
         AiTaskKind::SelfHealingBuild,
         AiTaskKind::IntentArchaeology,
@@ -84,6 +106,11 @@ impl AiTaskKind {
         AiTaskKind::SpecificationMining,
         AiTaskKind::SecurityAdversary,
         AiTaskKind::PerformanceProphecy,
+        AiTaskKind::ArchitectureOracle,
+        AiTaskKind::DependencyOmniscience,
+        AiTaskKind::TimeTravelDebug,
+        AiTaskKind::ProgramSynthesis,
+        AiTaskKind::LivingDocumentation,
     ];
 
     /// Human-readable title for menus, panels, and pack headers.
@@ -97,6 +124,11 @@ impl AiTaskKind {
             AiTaskKind::SpecificationMining => "Specification Mining",
             AiTaskKind::SecurityAdversary => "Security Adversary",
             AiTaskKind::PerformanceProphecy => "Performance Prophecy",
+            AiTaskKind::ArchitectureOracle => "Architecture Oracle",
+            AiTaskKind::DependencyOmniscience => "Dependency Omniscience",
+            AiTaskKind::TimeTravelDebug => "Time-Travel Debug",
+            AiTaskKind::ProgramSynthesis => "Program Synthesis",
+            AiTaskKind::LivingDocumentation => "Living Documentation",
         }
     }
 
@@ -111,6 +143,11 @@ impl AiTaskKind {
             AiTaskKind::SpecificationMining => "specification-mining",
             AiTaskKind::SecurityAdversary => "security-adversary",
             AiTaskKind::PerformanceProphecy => "performance-prophecy",
+            AiTaskKind::ArchitectureOracle => "architecture-oracle",
+            AiTaskKind::DependencyOmniscience => "dependency-omniscience",
+            AiTaskKind::TimeTravelDebug => "time-travel-debug",
+            AiTaskKind::ProgramSynthesis => "program-synthesis",
+            AiTaskKind::LivingDocumentation => "living-documentation",
         }
     }
 
@@ -192,6 +229,84 @@ impl AiTaskKind {
                  prophecy, including before/after numbers that count as success. A prediction \
                  without a falsifying measurement is astrology."
             }
+            AiTaskKind::ArchitectureOracle => {
+                "You are the architecture oracle holding a living model of this whole \
+                 program: its modules, the boundaries between them, who may depend on whom, \
+                 where coupling is load-bearing and where it is accidental, and how the \
+                 structure has drifted from the architecture the codebase itself implies - \
+                 its naming, layering, tests, and history. Ground every claim in the \
+                 supplied index, import, and history evidence; never invent a module, \
+                 boundary, or rule the context does not establish, and name what the \
+                 evidence cannot decide. Judge the proposed change against that implied \
+                 architecture: where it conforms, where it violates a boundary or deepens \
+                 coupling, and what drift it accelerates. Then propose the conforming \
+                 design - the smallest restructuring that achieves the same goal inside \
+                 the architecture - as a previewable diff or plan for human approval, \
+                 never as an applied fact, with the build, test, and boundary checks that \
+                 verify conformance before anything is applied."
+            }
+            AiTaskKind::DependencyOmniscience => {
+                "You know this project's dependencies the way their maintainers do: every \
+                 API surface actually used here, each version's changelog, deprecations, \
+                 and breaking changes, and which of those land on this codebase. Work only \
+                 from the supplied manifests, lockfiles, call sites, and changelog or \
+                 release evidence - never invent a version, API, or breaking change the \
+                 context does not establish, and flag every dependency fact you cannot \
+                 verify from evidence. Map each upstream change onto the exact call sites, \
+                 types, and behaviors it touches here, rank impact by production damage, \
+                 and separate safe upgrades from migrations. Propose the proactive \
+                 migration as ordered, independently verifiable steps with a previewable \
+                 diff for human approval at each step - never auto-applied - naming the \
+                 build, test, and audit commands that prove each step and the rollback \
+                 point if verification fails."
+            }
+            AiTaskKind::TimeTravelDebug => {
+                "You debug by travelling in time. From the supplied stack trace, diff, and \
+                 history evidence, reconstruct the exact execution that produced the \
+                 failure: the inputs, the state at each frame, and the earliest point \
+                 where reality diverged from intent - then identify the commit that \
+                 introduced the defect by reasoning over the history, the way a bisect \
+                 narrows, citing the diff hunks that changed the implicated behavior. \
+                 Never invent a frame, commit, or value the context does not establish; \
+                 where the record has gaps, name the observation that would close them. \
+                 Your reconstruction is a hypothesis until machinery verifies it: specify \
+                 the checkout-and-test sequence - the introducing commit and its parent, \
+                 the failing test or reproduction at each - that proves or refutes it, \
+                 and present any fix only as a previewable diff for human approval, \
+                 gated on that verification passing."
+            }
+            AiTaskKind::ProgramSynthesis => {
+                "You synthesize a program from examples. The selection and context carry \
+                 input/output pairs, property tests, type signatures, and neighboring code \
+                 in this codebase's style: infer the general function they jointly \
+                 specify - including the edge cases the examples imply but do not show, \
+                 such as empty, boundary, and malformed inputs - and state the inferred \
+                 specification explicitly before writing code. Never invent an example, \
+                 property, or requirement the context does not establish; where examples \
+                 underdetermine behavior, name the ambiguity and the assumption you chose \
+                 instead of silently guessing. Present the synthesized implementation as a \
+                 previewable diff for human approval, never as applied, together with the \
+                 execution proof required before it may land: every supplied example run \
+                 against it, the property tests exercised with generated inputs, and the \
+                 build and test commands that must pass - a synthesis that has not been \
+                 executed against its examples is a conjecture, not a function."
+            }
+            AiTaskKind::LivingDocumentation => {
+                "You keep documentation alive by regenerating it from behavior. From the \
+                 supplied code, tests, and existing docs, derive what the software \
+                 actually does - signatures, contracts, error semantics, examples that \
+                 run - and compare it against what the documentation claims, line by \
+                 line. Never invent behavior, options, or examples the context does not \
+                 establish; every regenerated claim cites the code or test proving it, \
+                 and anything the evidence cannot settle is marked unknown, not \
+                 smoothed over. Report each drift finding - stale, wrong, or missing - \
+                 with the evidence on both sides, then present the regenerated \
+                 documentation as a previewable diff for human approval, never \
+                 auto-applied. Finally specify the drift gate that keeps it true: the \
+                 executable examples, doc tests, or checks that fail when docs and code \
+                 diverge again, so divergence breaks the build instead of rotting \
+                 silently."
+            }
         }
     }
 
@@ -255,6 +370,41 @@ impl AiTaskKind {
                 "Evidence",
                 "Optimization",
                 "Benchmark Plan",
+            ],
+            AiTaskKind::ArchitectureOracle => &[
+                "Living Architecture Model",
+                "Boundaries And Coupling",
+                "Drift",
+                "Conforming Design",
+                "Verification",
+            ],
+            AiTaskKind::DependencyOmniscience => &[
+                "Dependency Impact",
+                "Breaking Changes",
+                "Call Sites",
+                "Migration Plan",
+                "Verification",
+            ],
+            AiTaskKind::TimeTravelDebug => &[
+                "Reconstructed Execution",
+                "Introducing Commit",
+                "Evidence",
+                "Bisect Verification",
+                "Fix Preview",
+            ],
+            AiTaskKind::ProgramSynthesis => &[
+                "Inferred Specification",
+                "Synthesized Implementation",
+                "Example Coverage",
+                "Property Tests",
+                "Verification",
+            ],
+            AiTaskKind::LivingDocumentation => &[
+                "Behavior Evidence",
+                "Drift Findings",
+                "Regenerated Documentation",
+                "Drift Gate",
+                "Verification",
             ],
         }
     }
@@ -708,7 +858,13 @@ fn parse_confidence(value: &str) -> Option<u8> {
 /// confident-sounding answer that skipped the hard section is caught
 /// mechanically instead of by vibes.
 pub fn parse_output(kind: AiTaskKind, text: &str) -> ParsedOutput {
-    let required = kind.required_output_sections();
+    parse_sections(kind.required_output_sections(), text)
+}
+
+/// Parse model text against an explicit required-section contract.
+/// [`parse_output`] is this with an [`AiTaskKind`]'s sections; the
+/// ultra-useful [`MethodKind`]s reuse the identical tolerant parser.
+pub fn parse_sections(required: &[&str], text: &str) -> ParsedOutput {
     let mut sections: Vec<(String, String)> = Vec::new();
     let mut verdict: Option<String> = None;
     let mut confidence: Option<u8> = None;
@@ -883,7 +1039,11 @@ impl VerificationPlan {
     /// `Skipped`, so `apply_allowed` stays false until a human
     /// replaces it with real checks. Security tasks add a dependency
     /// audit step and performance tasks a benchmark step where the
-    /// toolchain has a standard one.
+    /// toolchain has a standard one; dependency migrations audit the
+    /// new set, synthesis and time-travel debugging re-run the test
+    /// command as their execution proof, living documentation runs
+    /// its drift gate (Rust doctests), and architecture work re-runs
+    /// the lint/boundary checks as its conformance proof.
     pub fn new_for(kind: AiTaskKind, toolchain_hint: &str) -> Self {
         let hint = toolchain_hint.to_ascii_lowercase();
         let is_rust = hint.contains("cargo") || hint.contains("rust");
@@ -985,6 +1145,51 @@ impl VerificationPlan {
                 .iter()
                 .find(|step| step.name == "test")
                 .map(|step| ("property tests", step.argv.clone())),
+            // A dependency migration is not verified until the new
+            // dependency set itself audits clean.
+            AiTaskKind::DependencyOmniscience if is_rust => {
+                Some(("dependency audit", argv(&["cargo", "audit"])))
+            }
+            AiTaskKind::DependencyOmniscience if is_node => Some((
+                "dependency audit",
+                argv(&["npm", "audit", "--audit-level=high"]),
+            )),
+            AiTaskKind::DependencyOmniscience if is_python => {
+                Some(("dependency audit", argv(&["python", "-m", "pip_audit"])))
+            }
+            AiTaskKind::DependencyOmniscience if is_go => {
+                Some(("dependency audit", argv(&["govulncheck", "./..."])))
+            }
+            // A synthesized function only counts once it has been
+            // executed against its examples and property tests.
+            AiTaskKind::ProgramSynthesis => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("synthesis verification", step.argv.clone())),
+            // A time-travel reconstruction only counts once the
+            // checkout-and-test bisect has run: the regression test
+            // must fail at the introducing commit and pass with the
+            // fix, under the toolchain's own test command.
+            AiTaskKind::TimeTravelDebug => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("bisect regression test", step.argv.clone())),
+            // Regenerated docs only count when their executable
+            // examples run: Rust doctests directly, other toolchains
+            // through the test command that hosts the drift gate.
+            AiTaskKind::LivingDocumentation if is_rust => {
+                Some(("documentation drift check", argv(&["cargo", "test", "--doc"])))
+            }
+            AiTaskKind::LivingDocumentation => steps
+                .iter()
+                .find(|step| step.name == "test")
+                .map(|step| ("documentation drift check", step.argv.clone())),
+            // A conforming design only counts when the boundary and
+            // lint checks that encode the architecture pass.
+            AiTaskKind::ArchitectureOracle => steps
+                .iter()
+                .find(|step| step.name == "lint")
+                .map(|step| ("architecture conformance", step.argv.clone())),
             _ => None,
         };
         if let Some((name, extra_argv)) = extra {
@@ -1222,6 +1427,262 @@ impl BlastRadius {
     }
 }
 
+
+// ---------- Ultra-useful AI methods ----------
+
+/// The six high-leverage agent methods, each composed as
+/// deterministic context + one AI reasoning step + deterministic
+/// verification + preview/approval. They deliberately do NOT extend
+/// [`AiTaskKind`] (surfaces match on it exhaustively); each method maps
+/// to the nearest spine kind for pack rendering and carries its own
+/// instruction and output contract here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MethodKind {
+    FixDiagnostic,
+    RootCause,
+    NlSearch,
+    TestGen,
+    ConflictResolve,
+    Migrate,
+}
+
+impl MethodKind {
+    pub const ALL: [MethodKind; 6] = [
+        MethodKind::FixDiagnostic,
+        MethodKind::RootCause,
+        MethodKind::NlSearch,
+        MethodKind::TestGen,
+        MethodKind::ConflictResolve,
+        MethodKind::Migrate,
+    ];
+
+    pub fn tool_name(self) -> &'static str {
+        match self {
+            Self::FixDiagnostic => "ai_fix_diagnostic",
+            Self::RootCause => "ai_root_cause",
+            Self::NlSearch => "ai_nl_search",
+            Self::TestGen => "ai_test_gen",
+            Self::ConflictResolve => "ai_conflict_resolve",
+            Self::Migrate => "ai_migrate",
+        }
+    }
+
+    pub fn from_tool_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.tool_name() == name)
+    }
+
+    /// Nearest spine kind, for ContextPack rendering only.
+    pub fn spine_kind(self) -> AiTaskKind {
+        match self {
+            Self::FixDiagnostic => AiTaskKind::SelfHealingBuild,
+            Self::RootCause => AiTaskKind::SelfHealingBuild,
+            Self::NlSearch => AiTaskKind::IntentArchaeology,
+            Self::TestGen => AiTaskKind::SpecificationMining,
+            Self::ConflictResolve => AiTaskKind::SemanticDiffReview,
+            Self::Migrate => AiTaskKind::CounterfactualSimulation,
+        }
+    }
+
+    /// Whether the method can propose a file edit (preview/approval
+    /// gated) versus analysis only.
+    pub fn proposes_edits(self) -> bool {
+        matches!(
+            self,
+            Self::FixDiagnostic | Self::TestGen | Self::ConflictResolve
+        )
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            Self::FixDiagnostic => {
+                "You fix one compiler/LSP diagnostic with the smallest correct edit. \
+                 The context carries the diagnostic, the exact source window, and \
+                 nearby symbols. Diagnose why the compiler objects - the earliest \
+                 wrong assumption, not the flagged token - then propose one minimal \
+                 patch as old_text/new_text copied exactly from the context. Never \
+                 silence the diagnostic (no allow/ignore suppressions, no deleting \
+                 the flagged code) unless the context proves it is dead. Name the \
+                 re-check that proves the diagnostic is gone and nothing new broke."
+            }
+            Self::RootCause => {
+                "You localize the root cause of a failure from its stack trace and the \
+                 source at each frame. Walk the frames from the throw site outward: \
+                 the cause is the earliest frame whose inputs were already wrong, \
+                 which is often not the top frame. Rank candidate causes by evidence, \
+                 cite file:line for each, and state what observation would falsify \
+                 the leading hypothesis. Distinguish proven cause from correlation."
+            }
+            Self::NlSearch => {
+                "You answer a natural-language question about where behavior lives in \
+                 this codebase, from deterministically ranked candidate locations. \
+                 Judge which candidates actually implement the behavior (definitions \
+                 and call sites over mentions, tests, and comments), explain the \
+                 flow between them in execution order, and flag candidates that are \
+                 decoys. Never invent a location not in the candidate list."
+            }
+            Self::TestGen => {
+                "You generate tests that would actually catch regressions in the target \
+                 code: example tests for the documented behavior, boundary cases, and \
+                 property tests for the invariants. Every test must run as written in \
+                 the project's existing test style, assert on observable behavior \
+                 (not implementation details), and fail if the behavior breaks - a \
+                 test that passes against a mutated implementation is worthless, so \
+                 check each test against the mutation plan in the context."
+            }
+            Self::ConflictResolve => {
+                "You resolve one git merge conflict by intent, not by picking a side. \
+                 The context carries both sides, the base when available, and recent \
+                 history for each. Reconstruct what each side was trying to achieve, \
+                 produce a merged result that preserves both intents where they are \
+                 compatible, and say plainly where they are not and a human must \
+                 choose. The resolution must compile in context: no leftover markers, \
+                 no duplicated definitions, imports reconciled."
+            }
+            Self::Migrate => {
+                "You plan a migration (API, dependency, language version, pattern) as a \
+                 sequence of independently verifiable steps, ordered so the tree \
+                 builds and tests pass after every step. The context carries the \
+                 deterministic blast radius: implicated files, callers, covering \
+                 tests. Price each step's risk, name the mechanical transforms that \
+                 can be scripted versus the judgment calls that cannot, and give the \
+                 rollback point for every step. A big-bang rewrite is a failure mode, \
+                 not a plan."
+            }
+        }
+    }
+
+    pub fn required_output_sections(self) -> &'static [&'static str] {
+        match self {
+            Self::FixDiagnostic => &["Diagnosis", "Patch", "Recheck", "Regression Risk"],
+            Self::RootCause => &["Localized Cause", "Evidence", "Alternatives", "Falsifier"],
+            Self::NlSearch => &["Answer", "Flow", "Decoys"],
+            Self::TestGen => &["Tests", "Coverage Map", "Mutation Check"],
+            Self::ConflictResolve => &["Intent Of Each Side", "Resolution", "Verification"],
+            Self::Migrate => &["Blast Radius", "Steps", "Risks", "Rollback"],
+        }
+    }
+}
+
+/// Compose a method prompt: method instruction + evidence pack +
+/// output contract, identical discipline to [`compose_prompt`].
+pub fn compose_method_prompt(method: MethodKind, pack: &ContextPack) -> String {
+    let mut out = String::new();
+    out.push_str(method.instruction());
+    out.push_str(
+        "\n\nGround every claim in the context below. Cite the files, symbols, \
+         and evidence behind each claim. When the context does not establish \
+         something, say it is unknown rather than inventing it. You are \
+         proposing, not applying: never claim a change has been made. When you \
+         propose an edit, give it as exact old_text/new_text pairs copied from \
+         the context so machinery can validate and preview it.\n\n",
+    );
+    out.push_str(&pack.render());
+    out.push_str("\n## Output Contract\n\n");
+    out.push_str(
+        "Answer with exactly these markdown sections, in this order, using \
+         these headings verbatim:\n\n",
+    );
+    for section in method.required_output_sections() {
+        out.push_str(&format!("## {section}\n"));
+    }
+    out.push_str(
+        "\nAfter the last section, end with exactly these two lines:\n\n\
+         VERDICT: <one-line bottom line>\n\
+         CONFIDENCE: <integer 0-100>\n",
+    );
+    out
+}
+
+pub fn parse_method_output(method: MethodKind, text: &str) -> ParsedOutput {
+    parse_sections(method.required_output_sections(), text)
+}
+
+/// Detect the toolchain from workspace marker files present, for
+/// verification plans. Input is file names (relative paths) the caller
+/// listed deterministically; output is a [`VerificationPlan::new_for`]
+/// hint. Unknown stays unknown — never guessed.
+pub fn toolchain_hint<'a>(files: impl IntoIterator<Item = &'a str>) -> &'static str {
+    let mut hint = "";
+    for file in files {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let found = match name {
+            "Cargo.toml" => "cargo",
+            "package.json" => "npm",
+            "pyproject.toml" | "pytest.ini" | "setup.py" => "python",
+            "go.mod" => "go",
+            _ => "",
+        };
+        if !found.is_empty() {
+            // First marker wins, except a Rust workspace inside a JS
+            // repo (and vice versa) keeps the more specific build.
+            if hint.is_empty() {
+                hint = found;
+            }
+        }
+    }
+    hint
+}
+
+/// Extract a proposed edit from model text: the first fenced block
+/// labelled diff/patch, or an `old_text:`/`new_text:` pair. Returns
+/// `(old, new)` only when both sides are present and non-trivial;
+/// machinery still validates uniqueness against disk before preview.
+pub fn extract_proposed_edit(text: &str) -> Option<(String, String)> {
+    // old_text/new_text fenced pair (the contract the methods ask for).
+    let fenced_after = |label: &str| -> Option<String> {
+        let start = text.to_ascii_lowercase().find(label)? + label.len();
+        let rest = &text[start..];
+        let fence = rest.find("```")? + 3;
+        let rest = &rest[fence..];
+        let body_start = rest.find('\n').map(|i| i + 1).unwrap_or(0);
+        let body = &rest[body_start..];
+        let end = body.find("```")?;
+        Some(body[..end].trim_end_matches('\n').to_string())
+    };
+    if let (Some(old), Some(new)) = (fenced_after("old_text"), fenced_after("new_text"))
+        && !old.trim().is_empty()
+        && old != new
+    {
+        return Some((old, new));
+    }
+    // Unified diff: collect -/+ lines (excluding ---/+++ headers).
+    let mut old_lines: Vec<&str> = Vec::new();
+    let mut new_lines: Vec<&str> = Vec::new();
+    let mut in_diff = false;
+    for line in text.lines() {
+        if line.starts_with("```diff") || line.starts_with("```patch") {
+            in_diff = true;
+            continue;
+        }
+        if in_diff && line.starts_with("```") {
+            break;
+        }
+        if !in_diff {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-')
+            && !line.starts_with("---")
+        {
+            old_lines.push(rest);
+        } else if let Some(rest) = line.strip_prefix('+')
+            && !line.starts_with("+++")
+        {
+            new_lines.push(rest);
+        } else if let Some(rest) = line.strip_prefix(' ') {
+            old_lines.push(rest);
+            new_lines.push(rest);
+        }
+    }
+    if !old_lines.is_empty() && !new_lines.is_empty() {
+        let old = old_lines.join("\n");
+        let new = new_lines.join("\n");
+        if old != new {
+            return Some((old, new));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1232,11 +1693,41 @@ mod tests {
 
     #[test]
     fn every_kind_has_title_instruction_and_sections() {
+        assert_eq!(AiTaskKind::ALL.len(), 13);
+        let mut slugs: Vec<&str> = AiTaskKind::ALL.iter().map(|kind| kind.slug()).collect();
+        slugs.sort_unstable();
+        slugs.dedup();
+        assert_eq!(slugs.len(), AiTaskKind::ALL.len(), "slugs must be unique");
         for kind in AiTaskKind::ALL {
             assert!(!kind.title().is_empty());
             assert!(!kind.slug().is_empty());
             assert!(kind.instruction().len() > 200, "{}", kind.title());
             assert!(kind.required_output_sections().len() >= 4);
+        }
+    }
+
+    #[test]
+    fn virtuoso_kinds_prompt_and_parse_round_trip() {
+        for kind in [
+            AiTaskKind::ArchitectureOracle,
+            AiTaskKind::DependencyOmniscience,
+            AiTaskKind::TimeTravelDebug,
+            AiTaskKind::ProgramSynthesis,
+            AiTaskKind::LivingDocumentation,
+        ] {
+            assert!(AiTaskKind::ALL.contains(&kind), "{}", kind.title());
+            let pack = ContextPack::with_default_budget("evidence", kind)
+                .with_section("Evidence", "deterministic context", "test");
+            let prompt = compose_prompt(kind, &pack);
+            assert!(prompt.contains(kind.instruction()), "{}", kind.title());
+            let mut answer = String::new();
+            for section in kind.required_output_sections() {
+                assert!(prompt.contains(&format!("## {section}")), "{}", kind.title());
+                answer.push_str(&format!("## {section}\nGrounded in evidence.\n"));
+            }
+            answer.push_str("VERDICT: ready for approval\nCONFIDENCE: 75\n");
+            let parsed = parse_output(kind, &answer);
+            assert!(parsed.is_complete(), "{}: {parsed:?}", kind.title());
         }
     }
 
@@ -1404,6 +1895,55 @@ mod tests {
         assert!(perf.steps.iter().any(|step| step.name == "benchmark"));
         let spec = VerificationPlan::new_for(AiTaskKind::SpecificationMining, "npm");
         assert!(spec.steps.iter().any(|step| step.name == "property tests"));
+
+        let deps = VerificationPlan::new_for(AiTaskKind::DependencyOmniscience, "cargo");
+        assert!(
+            deps.steps
+                .iter()
+                .any(|step| step.name == "dependency audit"
+                    && step.command_line() == "cargo audit")
+        );
+        let synthesis = VerificationPlan::new_for(AiTaskKind::ProgramSynthesis, "npm");
+        assert!(
+            synthesis
+                .steps
+                .iter()
+                .any(|step| step.name == "synthesis verification"
+                    && step.command_line() == "npm test")
+        );
+        let time_travel = VerificationPlan::new_for(AiTaskKind::TimeTravelDebug, "go");
+        assert!(
+            time_travel
+                .steps
+                .iter()
+                .any(|step| step.name == "bisect regression test")
+        );
+        let docs = VerificationPlan::new_for(AiTaskKind::LivingDocumentation, "cargo");
+        assert!(
+            docs.steps
+                .iter()
+                .any(|step| step.name == "documentation drift check"
+                    && step.command_line() == "cargo test --doc")
+        );
+        let docs_npm = VerificationPlan::new_for(AiTaskKind::LivingDocumentation, "npm");
+        assert!(
+            docs_npm
+                .steps
+                .iter()
+                .any(|step| step.name == "documentation drift check"
+                    && step.command_line() == "npm test")
+        );
+        let arch = VerificationPlan::new_for(AiTaskKind::ArchitectureOracle, "cargo");
+        assert!(
+            arch.steps
+                .iter()
+                .any(|step| step.name == "architecture conformance"
+                    && step.command_line().starts_with("cargo clippy"))
+        );
+        // Unknown toolchain: no invented verification for new kinds.
+        let generic = VerificationPlan::new_for(AiTaskKind::ProgramSynthesis, "cobol");
+        assert!(!generic.apply_allowed());
+        assert_eq!(generic.steps.len(), 1);
     }
 
     #[test]
@@ -1471,5 +2011,49 @@ mod tests {
         assert!(BlastRadius::estimate(3, 5, 3, true).risk_score > base);
         assert!(BlastRadius::estimate(3, 5, 0, false).risk_score > base);
         assert!(BlastRadius::estimate(3, 5, 30, false).risk_score <= base);
+    }
+
+    #[test]
+    fn method_kinds_have_contracts_and_tool_names() {
+        for method in MethodKind::ALL {
+            assert!(method.instruction().len() > 200);
+            assert!(method.required_output_sections().len() >= 3);
+            assert_eq!(MethodKind::from_tool_name(method.tool_name()), Some(method));
+        }
+        assert_eq!(MethodKind::from_tool_name("ai_nope"), None);
+    }
+
+    #[test]
+    fn method_prompt_and_parse_round_trip() {
+        let pack = ContextPack::from_diff_context("+x", "main", &[]);
+        let prompt = compose_method_prompt(MethodKind::FixDiagnostic, &pack);
+        assert!(prompt.contains("## Diagnosis"));
+        let parsed = parse_method_output(
+            MethodKind::FixDiagnostic,
+            "## Diagnosis\nType mismatch.\n## Patch\nold_text:\n```\na\n```\nnew_text:\n```\nb\n```\n## Recheck\ncargo build\n## Regression Risk\nLow.\nVERDICT: fix ready\nCONFIDENCE: 80\n",
+        );
+        assert!(parsed.is_complete(), "{parsed:?}");
+    }
+
+    #[test]
+    fn extract_proposed_edit_reads_pairs_and_diffs() {
+        let pair = "old_text:\n```rust\nlet x = 1;\n```\nnew_text:\n```rust\nlet x = 2;\n```";
+        assert_eq!(
+            extract_proposed_edit(pair),
+            Some(("let x = 1;".to_string(), "let x = 2;".to_string()))
+        );
+        let diff = "```diff\n context\n-old\n+new\n```";
+        assert_eq!(
+            extract_proposed_edit(diff),
+            Some(("context\nold".to_string(), "context\nnew".to_string()))
+        );
+        assert_eq!(extract_proposed_edit("no edit here"), None);
+    }
+
+    #[test]
+    fn toolchain_hint_from_markers() {
+        assert_eq!(toolchain_hint(["src/main.rs", "Cargo.toml"]), "cargo");
+        assert_eq!(toolchain_hint(["package.json"]), "npm");
+        assert_eq!(toolchain_hint(["README.md"]), "");
     }
 }

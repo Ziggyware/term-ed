@@ -356,6 +356,12 @@ pub struct SessionView {
     pub debug: DebugView,
     /// UE-347: task output channel snapshot.
     pub task_output: Vec<String>,
+    /// AI policy settings rows (presets + knobs), shared model.
+    pub ai_settings: AiSettingsView,
+    /// MCP hub: servers, health/latency, policy, trace.
+    pub mcp: McpView,
+    /// A2A: peers, roster/task states, contracts, defaults.
+    pub a2a: A2aView,
 }
 
 /// UE-345: parsed table for the desktop grid panel.
@@ -374,6 +380,258 @@ pub struct DebugView {
     pub stopped: Option<String>,
     pub breakpoints: Vec<String>,
     pub watches: Vec<String>,
+}
+
+/// AI settings snapshot: the shared row model from
+/// `config::AiConfig::rows`, so desktop and TUI render identical
+/// presets/knobs and cycle them through `AiConfig::cycle`.
+#[derive(Clone, Debug, Default)]
+pub struct AiSettingsView {
+    pub summary: String,
+    pub rows: Vec<crate::config::AiSettingRow>,
+}
+
+/// One MCP tool row in the hub panel.
+#[derive(Clone, Debug, Default)]
+pub struct McpToolRow {
+    pub name: String,
+    pub namespaced: String,
+    pub description: String,
+    pub enabled: bool,
+    pub required_args: Vec<String>,
+}
+
+/// One MCP server row: identity, health/latency, persisted policy
+/// (enable, authority ceiling, sampling budget) and tool inventory.
+#[derive(Clone, Debug, Default)]
+pub struct McpServerRow {
+    pub name: String,
+    pub transport: String,
+    pub status: String,
+    pub connected: bool,
+    pub latency_ms: Option<u64>,
+    pub enabled: bool,
+    pub authority_ceiling: String,
+    pub sampling_budget: String,
+    pub sampling_remaining: String,
+    pub tools: Vec<McpToolRow>,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+    /// Env var names only, never values.
+    pub env_keys: Vec<String>,
+}
+
+/// MCP hub snapshot: servers + sampling gate + recent trace lines.
+#[derive(Clone, Debug, Default)]
+pub struct McpView {
+    pub health: String,
+    pub sampling_line: String,
+    pub servers: Vec<McpServerRow>,
+    /// Recent agent-trace lines (tool calls/results), newest last,
+    /// bounded by the configured trace capacity.
+    pub trace_lines: Vec<String>,
+    pub slowest_tools: Vec<String>,
+}
+
+/// One configured A2A peer (agent-card info + persisted policy).
+#[derive(Clone, Debug, Default)]
+pub struct A2aPeerRow {
+    pub id: String,
+    pub name: String,
+    pub endpoint: String,
+    pub enabled: bool,
+    pub authority_ceiling: String,
+    pub skills: Vec<String>,
+}
+
+/// One roster agent (local delegation graph node).
+#[derive(Clone, Debug, Default)]
+pub struct A2aAgentRow {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub status: String,
+    pub active: bool,
+    pub parent: Option<String>,
+    pub budget_line: String,
+    pub budget_bar: String,
+    pub over_budget: bool,
+}
+
+/// One delegation contract and its lifecycle state.
+#[derive(Clone, Debug, Default)]
+pub struct A2aContractRow {
+    pub id: String,
+    pub agent_id: String,
+    pub title: String,
+    pub state: String,
+    pub terminal: bool,
+    pub budget_line: String,
+    pub criteria: Vec<String>,
+}
+
+/// A2A snapshot: peers, roster/task states, contracts, defaults.
+#[derive(Clone, Debug, Default)]
+pub struct A2aView {
+    pub peers: Vec<A2aPeerRow>,
+    pub agents: Vec<A2aAgentRow>,
+    pub contracts: Vec<A2aContractRow>,
+    pub contract_defaults_line: String,
+}
+
+fn budget_line(budget: &crate::core::agent_roster::AgentBudget) -> String {
+    let tokens = if budget.max_tokens > 0 {
+        format!("{}/{} tokens", budget.used_tokens, budget.max_tokens)
+    } else {
+        format!("{} tokens", budget.used_tokens)
+    };
+    let cost = if budget.max_cost_cents > 0 {
+        format!(
+            "{}/{}",
+            crate::core::mcp_hub::format_cents(budget.used_cost_cents),
+            crate::core::mcp_hub::format_cents(budget.max_cost_cents)
+        )
+    } else {
+        crate::core::mcp_hub::format_cents(budget.used_cost_cents)
+    };
+    format!("{tokens} · {cost}")
+}
+
+/// MCP snapshot with persisted policy overlaid on the discovered hub:
+/// a server/tool disabled in settings renders disabled even before
+/// the live client reconciles, and the sampling gate shows the
+/// configured budget with runtime spend carried over.
+fn mcp_view(app: &App) -> McpView {
+    use crate::core::mcp_hub::{ServerStatus, format_cents};
+    let cfg = &app.preferences.agent.ai.mcp;
+    let mut hub = app.mcp_hub_view.clone();
+    cfg.apply_to_hub(&mut hub);
+    let mut policy = cfg.sampling_policy();
+    policy.spent.clone_from(&app.mcp_sampling.spent);
+    let servers = hub
+        .servers
+        .iter()
+        .map(|server| {
+            let budget = cfg.sampling_budget_for(&server.name);
+            McpServerRow {
+                name: server.name.clone(),
+                transport: server.transport.label(),
+                status: server.status.label(),
+                connected: server.status.is_connected(),
+                latency_ms: match server.status {
+                    ServerStatus::Connected { latency_ms } => Some(latency_ms),
+                    _ => None,
+                },
+                enabled: server.enabled,
+                authority_ceiling: cfg.ceiling(&server.name).label().to_string(),
+                sampling_budget: format_cents(budget),
+                sampling_remaining: format_cents(
+                    budget.saturating_sub(policy.spent_for(&server.name)),
+                ),
+                tools: server
+                    .tools
+                    .iter()
+                    .map(|tool| McpToolRow {
+                        name: tool.name.clone(),
+                        namespaced: server.namespaced_tool(&tool.name),
+                        description: tool.description.clone(),
+                        enabled: server.tool_enabled(&tool.name)
+                            && cfg.tool_enabled(&server.name, &tool.name),
+                        required_args: tool.required_args.clone(),
+                    })
+                    .collect(),
+                resource_count: server.resources.len(),
+                prompt_count: server.prompts.len(),
+                env_keys: server.env_keys.clone(),
+            }
+        })
+        .collect();
+    let trace = app.agent_trace.lines(None);
+    let keep = cfg.trace_log_capacity.min(50);
+    let trace_lines = trace[trace.len().saturating_sub(keep)..].to_vec();
+    McpView {
+        health: hub.health_summary(),
+        sampling_line: policy.summary_line(),
+        servers,
+        trace_lines,
+        slowest_tools: app
+            .agent_trace
+            .slowest_tools(5)
+            .iter()
+            .map(|t| t.line())
+            .collect(),
+    }
+}
+
+/// A2A snapshot: configured peers, live roster/task states and
+/// contracts, plus the defaults new contracts are stamped with.
+fn a2a_view(app: &App) -> A2aView {
+    let cfg = &app.preferences.agent.ai.a2a;
+    let d = &cfg.contract;
+    A2aView {
+        peers: cfg
+            .peers
+            .iter()
+            .map(|peer| A2aPeerRow {
+                id: peer.id.clone(),
+                name: peer.name.clone(),
+                endpoint: peer.endpoint.clone(),
+                enabled: peer.enabled,
+                authority_ceiling: peer.authority_ceiling.label().to_string(),
+                skills: peer.skills.clone(),
+            })
+            .collect(),
+        agents: app
+            .agent_roster
+            .nodes
+            .iter()
+            .map(|node| A2aAgentRow {
+                id: node.id.clone(),
+                name: node.name.clone(),
+                role: node.role.title().to_string(),
+                status: node.status.title(),
+                active: node.status.is_active(),
+                parent: node.parent.clone(),
+                budget_line: budget_line(&node.budget),
+                budget_bar: node.budget.bar(),
+                over_budget: node.over_budget(),
+            })
+            .collect(),
+        contracts: app
+            .agent_contracts
+            .iter()
+            .map(|contract| A2aContractRow {
+                id: contract.id.clone(),
+                agent_id: contract.agent_id.clone(),
+                title: contract.title.clone(),
+                state: contract.state.title(),
+                terminal: contract.state.is_terminal(),
+                budget_line: budget_line(&contract.budget),
+                criteria: contract.verification_criteria.clone(),
+            })
+            .collect(),
+        contract_defaults_line: format!(
+            "deadline {} · subdelegation {} · approval {} · max depth {} · budget {} tokens / {}",
+            if d.deadline_secs == 0 {
+                "none".to_string()
+            } else {
+                format!("{}s", d.deadline_secs)
+            },
+            if d.allow_subdelegation { "on" } else { "off" },
+            if d.require_approval { "required" } else { "not required" },
+            d.max_depth,
+            d.budget_tokens,
+            crate::core::mcp_hub::format_cents(d.budget_cost_cents),
+        ),
+    }
+}
+
+fn ai_settings_view(app: &App) -> AiSettingsView {
+    let ai = &app.preferences.agent.ai;
+    AiSettingsView {
+        summary: ai.summary_line(),
+        rows: ai.rows(),
+    }
 }
 
 fn palette_title(mode: PaletteMode, list_kind: crate::app::ListKind) -> &'static str {
@@ -954,6 +1212,9 @@ pub fn snapshot(app: &App) -> SessionView {
         data_grid: data_grid_view(app),
         debug: debug_view(app),
         task_output: app.task_output_lines.clone(),
+        ai_settings: ai_settings_view(app),
+        mcp: mcp_view(app),
+        a2a: a2a_view(app),
     }
 }
 
@@ -1392,6 +1653,41 @@ mod tests {
         assert_eq!(view.theme_name, app.theme.name);
         assert_eq!(view.status.theme, app.theme.name);
         assert!(view.palette.is_none());
+        // AI/MCP/A2A snapshot views are populated from config + hub
+        // state even with nothing discovered or delegated yet.
+        assert!(!view.ai_settings.rows.is_empty());
+        assert!(view.ai_settings.summary.contains("autonomy"));
+        assert!(view.mcp.servers.is_empty());
+        assert!(view.mcp.sampling_line.contains("sampling"));
+        assert!(view.a2a.peers.is_empty());
+        assert!(view.a2a.contract_defaults_line.contains("deadline"));
+    }
+
+    #[test]
+    fn mcp_snapshot_overlays_persisted_policy() {
+        use crate::core::mcp_hub::{McpServerView, McpToolView, Transport};
+        let root = std::env::temp_dir().join("termed-core-session-mcp-test");
+        let _ = std::fs::create_dir_all(&root);
+        let mut app = App::new(root, Vec::new(), "Visual Studio Dark", false);
+        let mut server = McpServerView::new(
+            "fs",
+            Transport::Stdio {
+                command: "mcp-fs".into(),
+            },
+        );
+        server.tools.push(McpToolView::new("read_file", "read"));
+        server.tools.push(McpToolView::new("write_file", "write"));
+        app.mcp_hub_view.add_server(server);
+        app.preferences.agent.ai.mcp.toggle_tool("fs", "write_file");
+        app.preferences.agent.ai.mcp.cycle_sampling_budget("fs");
+        let view = snapshot(&app);
+        assert_eq!(view.mcp.servers.len(), 1);
+        let row = &view.mcp.servers[0];
+        assert!(row.enabled);
+        assert!(row.tools[0].enabled);
+        assert!(!row.tools[1].enabled);
+        assert_eq!(row.sampling_budget, "$1.00");
+        assert_eq!(row.authority_ceiling, "execute");
     }
 }
 

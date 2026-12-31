@@ -113,7 +113,17 @@ pub fn render_palette(
             | PaletteMode::LspList
             | PaletteMode::OptionPicker
     );
-    let footer_h = if managed { 3 } else { 0 };
+    // AI settings palettes carry one extra footer line: the live
+    // autonomy/verification/budget/MCP/A2A policy summary.
+    let ai_footer = matches!(
+        p.mode,
+        PaletteMode::AgentSettings | PaletteMode::SubAgentSettings
+    );
+    let footer_h = if managed {
+        if ai_footer { 4 } else { 3 }
+    } else {
+        0
+    };
     // Phones: edge-to-edge sheet just under the title bar.
     let (w, x, top) = if compact {
         let w = screen.width.saturating_sub(2).max(10);
@@ -481,6 +491,17 @@ pub fn render_palette(
                 y + 1 + row as u16,
                 &line,
                 fgbg(pal.popup_dim, pal.popup_bg),
+                list.right(),
+            );
+        }
+        if ai_footer {
+            let summary = format!("✧ {}", app.preferences.agent.ai.summary_line());
+            put(
+                buf,
+                list.x + 2,
+                y + 3,
+                &ellipsize(&summary, list.width.saturating_sub(4) as usize),
+                fgbg(pal.accent, pal.popup_bg),
                 list.right(),
             );
         }

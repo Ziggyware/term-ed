@@ -28,6 +28,17 @@ use crate::decisions::{
     DecisionContext, DecisionEngine, ModelSelector, PermissionPolicy, PermissionVerdict,
     default_engine, engine_for,
 };
+use crate::core::ai_spine::{
+    BlastRadius, ContextPack, MethodKind, VerificationPlan, compose_method_prompt,
+    extract_proposed_edit, parse_method_output, toolchain_hint,
+};
+use crate::core::research::{
+    AutonomyDecision, AutonomyLevel, ClaimKind, PatchProof, RepoContext, RouteOutcome,
+    RoutingLog, RunEconomics, TrajectoryAction, TrajectoryMonitor, VerificationKind,
+    classify_task, content_hash, mentioned_paths, parse_conflicts, parse_stack_frames,
+    rank_locations, resolve_conflict_deterministic, revision_of, route_autonomy, search_tokens,
+    test_strengthening_plan,
+};
 use crate::shell::{ShellAnalysis, analyze_command, build_shell_command_with};
 
 /// Output cap for on-device ONNX inference: small CPU models are slow, and a
@@ -402,6 +413,42 @@ fn tools_schema(options: &AgentConfig) -> Value {
             }),
             &["operation", "input"],
         ),
+        f(
+            "ai_fix_diagnostic",
+            "Fix one compiler/LSP diagnostic: deterministic context (source window, symbols, related hits) + AI minimal patch + deterministic validation (old_text must match exactly once). Preview by default; apply=true writes through the normal write-approval policy and optionally re-runs the toolchain check (verify=true, command approval still applies). Honest no-model state: returns the gathered context and verification plan without inventing a patch.",
+            json!({"path":{"type":"string"},"line":{"type":"integer"},"message":{"type":"string","description":"Diagnostic message"},"severity":{"type":"string"},"code":{"type":"string","description":"Diagnostic code, e.g. E0308"},"apply":{"type":"boolean","default":false},"verify":{"type":"boolean","default":true}}),
+            &["path", "line", "message"],
+        ),
+        f(
+            "ai_root_cause",
+            "Localize the root cause of a failure from a stack trace: frames are parsed deterministically, workspace source at each frame is gathered as evidence, and the model ranks candidate causes with a falsifier. Without a model, returns the parsed frames and evidence windows ranked by proximity to the throw site.",
+            json!({"trace":{"type":"string","description":"Full stack trace / panic / traceback text"},"question":{"type":"string"}}),
+            &["trace"],
+        ),
+        f(
+            "ai_nl_search",
+            "Natural-language code search: deterministic candidate gathering + BM25-lite ranking (plus embedding retrieval when enabled), every returned location re-verified against disk, with an optional model explanation of the flow. Prefer this over guessing file names for 'where is X handled' questions.",
+            json!({"query":{"type":"string"},"limit":{"type":"integer","default":10},"explain":{"type":"boolean","default":true}}),
+            &["query"],
+        ),
+        f(
+            "ai_test_gen",
+            "Generate tests for a file/symbol in the project's existing test style, with a mutation/property strengthening plan. Deterministic checks: tests must assert, reference the target, and balance delimiters. Preview by default; apply=true appends to test_path through write approval and optionally runs the test command (verify=true).",
+            json!({"path":{"type":"string"},"symbol":{"type":"string"},"test_path":{"type":"string","description":"Required when apply=true"},"apply":{"type":"boolean","default":false},"verify":{"type":"boolean","default":true}}),
+            &["path"],
+        ),
+        f(
+            "ai_conflict_resolve",
+            "Resolve git merge conflicts in a file: hunks are parsed deterministically, provably-safe hunks (identical sides, one side unchanged from base) resolve without a model, the rest get a model proposal verified to contain no markers and balanced delimiters. Preview by default; apply=true writes through write approval.",
+            json!({"path":{"type":"string"},"apply":{"type":"boolean","default":false}}),
+            &["path"],
+        ),
+        f(
+            "ai_migrate",
+            "Plan a migration (API/dependency/pattern) with deterministic blast radius: implicated files, callers, and covering tests are counted from the workspace before the model sequences independently-verifiable steps with rollback points. Plan only; never edits.",
+            json!({"goal":{"type":"string"},"pattern":{"type":"string","description":"Literal/regex pattern identifying implicated code; defaults to goal keywords"}}),
+            &["goal"],
+        ),
     ];
     tools.retain(|tool| {
         let name = tool
@@ -714,6 +761,34 @@ fn length_recovery_nudge(
     )
 }
 
+/// Per-turn research wiring state: the autonomy route chosen for this
+/// task, the verifier-carrying proof bundle assembled from everything
+/// the turn actually did, and the trajectory monitor watching the tool
+/// loop. Session-level context/log/economics live on the Worker.
+struct TurnResearch {
+    decision: AutonomyDecision,
+    record_index: usize,
+    proof: PatchProof,
+    monitor: TrajectoryMonitor,
+    /// Effective step cap after routing (deterministic/agentless turns
+    /// are pipelines, not open-ended exploration).
+    step_cap: usize,
+    tokens: u64,
+    /// Max provider usage reported within the current step, so repeated
+    /// usage events in one stream are not double-counted.
+    step_usage_max: u64,
+    /// Interventions already fired this turn (re-armed on milestone).
+    fired: HashSet<&'static str>,
+    /// Independent verification demanded (multi-trajectory route or
+    /// trajectory oscillation) before the result may be accepted.
+    verifier_required: bool,
+    /// Hints queued for injection after the current tool batch, so
+    /// history ordering (assistant -> tool results -> user) stays valid.
+    pending_hints: Vec<String>,
+    stop_reason: Option<String>,
+    escalated: bool,
+}
+
 struct Worker {
     cwd: PathBuf,
     options: AgentConfig,
@@ -791,6 +866,16 @@ struct Worker {
     /// connected on first tool-schema build. Their tools join the agent
     /// surface namespaced `server__tool`, permission-gated per call.
     mcp: Option<crate::mcp::McpHub>,
+    /// Compiled, provenance-bearing context claims accumulated from
+    /// exploration across turns (RP-02). Injected compactly each turn;
+    /// invalidated when a claimed file changes under the agent.
+    repo_context: RepoContext,
+    /// Autonomy routing decisions + outcomes for regret analysis.
+    routing_log: RoutingLog,
+    /// Session run economics: attempts, accepted, tokens, review.
+    economics: RunEconomics,
+    /// Research state for the turn in flight, if any.
+    turn_research: Option<TurnResearch>,
 }
 
 enum Step {
@@ -843,6 +928,10 @@ impl Worker {
             turn_deadline: None,
             runtime: crate::ai::Runtime::new(false),
             mcp: None,
+            repo_context: RepoContext::default(),
+            routing_log: RoutingLog::default(),
+            economics: RunEconomics::default(),
+            turn_research: None,
         }
     }
 
@@ -958,6 +1047,8 @@ impl Worker {
                     self.dynamic_tools.clear();
                 }
                 self.used_tool_ids.clear();
+                self.repo_context = RepoContext::default();
+                self.turn_research = None;
                 // The always-allow grant is deliberately NOT cleared
                 // here: it is shared across the delegation tree, and a
                 // sub-agent's fresh session must not revoke the grant the
@@ -1502,8 +1593,169 @@ impl Worker {
         prompt
     }
 
-    /// One user turn: loop model → tools until the model stops calling tools.
+    /// One user turn, wrapped in research wiring: route autonomy before
+    /// the first model call, assemble PatchProof/trajectory/economics
+    /// during it, and report honestly at the end whatever path the
+    /// turn took (completion, cancellation, provider failure).
     fn turn(&mut self, p: &Value) -> &'static str {
+        let reason = self.turn_inner(p);
+        self.finish_turn_research(reason);
+        reason
+    }
+
+    /// Classify the task, choose the cheapest sufficient autonomy,
+    /// surface the decision, and inject the level's strategy plus
+    /// compiled RepoContext claims into the user content.
+    fn begin_turn_research(&mut self, raw_prompt: &str, user_content: &mut String) {
+        let implicated: Vec<String> = mentioned_paths(raw_prompt)
+            .into_iter()
+            .filter(|path| {
+                self.resolve(path)
+                    .is_ok_and(|resolved| resolved.is_file())
+            })
+            .collect();
+        let lower = raw_prompt.to_ascii_lowercase();
+        let workspace_files = if ["refactor", "migrat", "rename", "everywhere", "across"]
+            .iter()
+            .any(|k| lower.contains(k))
+        {
+            ignore::WalkBuilder::new(&self.cwd)
+                .hidden(false)
+                .build()
+                .flatten()
+                .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+                .take(4000)
+                .count()
+        } else {
+            0
+        };
+        // The worker has no live LSP diagnostics feed; open_diagnostics
+        // stays 0 and failing-test/panic keywords carry that signal.
+        let features = classify_task(raw_prompt, &implicated, 0, workspace_files);
+        let decision = route_autonomy(&features);
+        let record_index = self.routing_log.record(&decision);
+        let step_cap = match decision.level {
+            AutonomyLevel::Deterministic => 12,
+            AutonomyLevel::Agentless => 25,
+            AutonomyLevel::SingleAgent | AutonomyLevel::MultiTrajectory => {
+                self.options.max_steps
+            }
+        }
+        .min(self.options.max_steps.max(1));
+        self.status(&format!(
+            "Autonomy route: {} — {}",
+            decision.level.label(),
+            decision.rationale
+        ));
+        self.agui.emit(
+            "research:routed",
+            "builtin",
+            json!({
+                "level": decision.level.label(),
+                "rationale": decision.rationale,
+                "escalate_if": decision.escalate_if,
+                "implicated_files": implicated,
+                "blast_radius": features.blast_radius,
+                "step_cap": step_cap,
+            }),
+        );
+        let claims = self.repo_context.render_compact(3000);
+        user_content.push_str(&format!(
+            "\n\n<termed_research>\n{}\nEscalation trigger: {}.{} \n</termed_research>",
+            decision.level.strategy_prompt(),
+            decision.escalate_if,
+            if claims.is_empty() {
+                String::new()
+            } else {
+                format!("\n{claims}")
+            }
+        ));
+        let requirement: String = raw_prompt
+            .lines()
+            .next()
+            .unwrap_or("agent turn")
+            .chars()
+            .take(120)
+            .collect();
+        self.turn_research = Some(TurnResearch {
+            verifier_required: decision.level == AutonomyLevel::MultiTrajectory,
+            decision,
+            record_index,
+            proof: PatchProof {
+                requirement,
+                ..PatchProof::default()
+            },
+            monitor: TrajectoryMonitor::default(),
+            step_cap,
+            tokens: 0,
+            step_usage_max: 0,
+            fired: HashSet::new(),
+            pending_hints: Vec::new(),
+            stop_reason: None,
+            escalated: false,
+        });
+    }
+
+    /// Close the turn's research state: PatchProof report when files
+    /// changed, economics + routing regret always (trace/status).
+    fn finish_turn_research(&mut self, reason: &str) {
+        let Some(turn) = self.turn_research.take() else {
+            return;
+        };
+        let accepted = reason == "end_turn"
+            && (turn.proof.files_changed.is_empty() || turn.proof.ready_for_review());
+        let outcome = if reason == "cancelled" {
+            RouteOutcome::Failed
+        } else if accepted && !turn.escalated {
+            RouteOutcome::Accepted
+        } else if reason == "end_turn" {
+            RouteOutcome::Escalated
+        } else {
+            RouteOutcome::Failed
+        };
+        self.routing_log.close(turn.record_index, outcome, turn.tokens);
+        // Provider cost is not reported to the worker; tokens are real,
+        // cost stays 0 and is labelled unreported rather than invented.
+        self.economics.record_turn(turn.tokens, 0.0, accepted);
+        let economics = format!(
+            "{} · cost unreported by provider · {}",
+            self.economics.report(),
+            self.routing_log.regret_summary()
+        );
+        self.agui.emit(
+            "research:turn_end",
+            "builtin",
+            json!({
+                "level": turn.decision.level.label(),
+                "outcome": format!("{outcome:?}"),
+                "tokens": turn.tokens,
+                "files_changed": turn.proof.files_changed,
+                "proof_confidence": turn.proof.confidence(),
+                "proof_ready": turn.proof.ready_for_review(),
+                "missing_evidence": turn.proof.missing_evidence(),
+                "economics": economics,
+            }),
+        );
+        if !turn.proof.files_changed.is_empty() || turn.verifier_required {
+            let missing = turn.proof.missing_evidence();
+            self.notice(
+                &format!(
+                    "{}{}\n{}",
+                    turn.proof.report(),
+                    if missing.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n  missing: {}", missing.join("; "))
+                    },
+                    economics
+                ),
+                !turn.proof.ready_for_review() && !turn.proof.files_changed.is_empty(),
+            );
+        }
+        self.status(&economics);
+    }
+
+    fn turn_inner(&mut self, p: &Value) -> &'static str {
         self.turn_deadline =
             Some(Instant::now() + Duration::from_secs(self.options.task_timeout_secs.max(1)));
         // Replay protection is scoped to one agent turn.  A later user turn
@@ -1608,6 +1860,7 @@ impl Worker {
                 "\n\n<untrusted_workspace_context>\n{context}\n</untrusted_workspace_context>"
             ));
         }
+        self.begin_turn_research(&text, &mut user_content);
         self.history
             .push(json!({"role":"user","content":user_content.trim()}));
         // A failover covers one outage, not the rest of the session: retry
@@ -1654,7 +1907,12 @@ impl Worker {
             }
             // Out of budget: one tool-free round turns the gathered evidence
             // into an answer instead of returning nothing to the caller.
-            let finalize = steps >= self.options.max_steps;
+            let step_cap = self
+                .turn_research
+                .as_ref()
+                .map(|t| t.step_cap)
+                .unwrap_or(self.options.max_steps);
+            let finalize = steps >= step_cap;
             if finalize && resets == 0 && tried_models.len() == 1 {
                 self.notice(
                     "Step budget reached; requesting a final answer from the evidence gathered.",
@@ -1758,6 +2016,13 @@ impl Worker {
                     if !self.backoff(Duration::from_millis(400 << resets)) {
                         return "cancelled";
                     }
+                }
+                // 409: deliberate stop (repeated-call loop, trajectory
+                // oscillation). Not a provider failure: no failover,
+                // one clear notice, turn ends.
+                Err(Step::Failed(msg, Some(409))) => {
+                    self.notice(&msg, true);
+                    return "end_turn";
                 }
                 Err(Step::Failed(msg, status)) => {
                     resets = 0;
@@ -2077,6 +2342,12 @@ impl Worker {
         }
         if finalize && self.history.last().is_none_or(|m| m["role"] != "user") {
             self.history.push(json!({"role":"user","content":"Your step budget is exhausted and tools are now unavailable. Using only the evidence already gathered above, give your final answer now. State explicitly what you could not inspect or verify."}));
+        }
+        if !finalize {
+            self.check_external_changes();
+        }
+        if let Some(turn) = &mut self.turn_research {
+            turn.step_usage_max = 0;
         }
         let system = self.system_prompt();
         compact_history(&mut self.history, system.len(), &self.options);
@@ -2503,13 +2774,15 @@ impl Worker {
                     // answer repeats from the first result with an
                     // explicit note, and hard-stop the turn at the cap
                     // instead of executing the same read forever.
-                    const READ_ONLY: [&str; 6] = [
+                    const READ_ONLY: [&str; 8] = [
                         "read_file",
                         "read_files",
                         "list_files",
                         "search",
                         "read_editor",
                         "outline",
+                        "ai_nl_search",
+                        "ai_root_cause",
                     ];
                     if READ_ONLY.contains(&name.as_str()) {
                         let key = format!("{name}:{args}");
@@ -2549,6 +2822,26 @@ impl Worker {
                 json!({"role":"tool","tool_call_id":id,"content":result.unwrap_or_default()}),
             );
         }
+        // Trajectory/dual-control hints land after tool results so the
+        // assistant -> tool -> user ordering stays provider-valid.
+        let hints: Vec<String> = self
+            .turn_research
+            .as_mut()
+            .map(|t| std::mem::take(&mut t.pending_hints))
+            .unwrap_or_default();
+        for hint in hints {
+            self.history.push(json!({"role":"user","content":hint}));
+        }
+        if let Some(reason) = self
+            .turn_research
+            .as_ref()
+            .and_then(|t| t.stop_reason.clone())
+        {
+            return Err(Step::Failed(
+                format!("Trajectory monitor stopped the turn: {reason}. The edits so far are in the PatchProof report; re-send with a narrower task or review the oscillation manually."),
+                Some(409),
+            ));
+        }
         if let Some(reason) = repeat_overflow {
             // 409 = not a busy/provider failure: the turn loop ends it
             // with one clear notice instead of failing over and looping.
@@ -2584,7 +2877,7 @@ impl Worker {
     }
 
     fn accept_model_event(
-        &self,
+        &mut self,
         response: &mut crate::model_response::ModelResponse,
         value: &Value,
         key: Option<&crate::credentials::Secret>,
@@ -2593,6 +2886,12 @@ impl Worker {
             Step::Failed(crate::provider::sanitize(&e.message, key), Some(e.status))
         })?;
         if let Some(used) = update.used {
+            if let Some(turn) = &mut self.turn_research
+                && used > turn.step_usage_max
+            {
+                turn.tokens += used - turn.step_usage_max;
+                turn.step_usage_max = used;
+            }
             self.update(json!({"sessionUpdate":"usage_update","used":used,"size":0,"cost":{"amount":0,"currency":"USD"}}));
         }
         if let Some(reasoning) = update.reasoning {
@@ -2746,7 +3045,11 @@ impl Worker {
                 | "delegate_task"
                 | "call_function"
         ) || (name == "ai_patch"
-            && !a.get("dry_run").and_then(Value::as_bool).unwrap_or(true));
+            && !a.get("dry_run").and_then(Value::as_bool).unwrap_or(true))
+            || (matches!(
+                name,
+                "ai_fix_diagnostic" | "ai_test_gen" | "ai_conflict_resolve"
+            ) && a.get("apply").and_then(Value::as_bool).unwrap_or(false));
         if replayable && let Some(cached) = self.runtime.idempotency.replay(name, a) {
             let ok = !cached.starts_with("Error:") && !cached.starts_with("Denied:");
             self.tool_start(id, name, "other", None);
@@ -2793,7 +3096,290 @@ impl Worker {
             self.runtime.idempotency.remember(name, a, result.clone());
         }
         self.runtime.record_tool(name, ok);
+        self.observe_tool(name, a, &result, ok);
         result
+    }
+
+    fn file_revision(&self, rel: &str) -> Option<String> {
+        let path = self.resolve(rel).ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+            return None;
+        }
+        let (_, text) = read_text(&path).ok()?;
+        Some(revision_of(&text))
+    }
+
+    /// Research observer for every tool call: trajectory shape,
+    /// PatchProof evidence, RepoContext claims, and interventions
+    /// that are actually acted on (compaction, relocalize/verifier
+    /// hints, human escalation, oscillation stop) and surfaced.
+    fn observe_tool(&mut self, name: &str, a: &Value, result: &str, ok: bool) {
+        if self.turn_research.is_none() {
+            return;
+        }
+        let arg = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let path = arg("path");
+        let is_edit = ok
+            && (matches!(name, "edit_file" | "write_file" | "append_file")
+                || (name == "ai_patch"
+                    && !a.get("dry_run").and_then(Value::as_bool).unwrap_or(true))
+                || (matches!(name, "ai_fix_diagnostic" | "ai_conflict_resolve")
+                    && a.get("apply").and_then(Value::as_bool).unwrap_or(false))
+                || (name == "ai_test_gen"
+                    && a.get("apply").and_then(Value::as_bool).unwrap_or(false)));
+        // --- claims (RepoContext) ---
+        if ok && name == "read_file" && !path.is_empty() {
+            let revision = self.file_revision(&path);
+            self.repo_context.add(
+                ClaimKind::Fact,
+                format!("read {path} ({} lines shown)", result.lines().count()),
+                revision.map(|rev| (path.clone(), rev)),
+            );
+        }
+        if ok && name == "search" {
+            let first = result.lines().next().unwrap_or("no matches");
+            self.repo_context.add(
+                ClaimKind::Evidence,
+                format!("search `{}`: {}", arg("pattern"), first.chars().take(140).collect::<String>()),
+                None,
+            );
+        }
+        if is_edit {
+            let mut edited: Vec<String> = Vec::new();
+            if name == "ai_patch" {
+                if let Some(patches) = a.get("patches").and_then(Value::as_array) {
+                    for patch in patches {
+                        if let Some(p) = patch.get("path").and_then(Value::as_str) {
+                            edited.push(p.to_string());
+                        }
+                    }
+                }
+            } else if name == "ai_test_gen" {
+                edited.push(arg("test_path"));
+            } else {
+                edited.push(path.clone());
+            }
+            for file in edited.into_iter().filter(|f| !f.is_empty()) {
+                // Dual-control: claims resting on the pre-edit revision
+                // are stale the moment we change the file ourselves.
+                self.repo_context.invalidate_path(&file);
+                let revision = self.file_revision(&file);
+                self.repo_context.add(
+                    ClaimKind::Fact,
+                    format!("edited {file} this session"),
+                    revision.map(|rev| (file.clone(), rev)),
+                );
+                if let Some(turn) = &mut self.turn_research {
+                    turn.proof.add_file(&file);
+                }
+            }
+        }
+        // --- proof evidence + trajectory ---
+        let mut milestone = is_edit;
+        if let Some(turn) = &mut self.turn_research {
+            let key = format!(
+                "{name}:{}",
+                [path.as_str(), &arg("pattern"), &arg("command")]
+                    .into_iter()
+                    .find(|v| !v.is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+            );
+            turn.monitor.observe(&key);
+            if is_edit {
+                let material = format!(
+                    "{name}:{path}:{}",
+                    [arg("new_text"), arg("content")]
+                        .into_iter()
+                        .find(|v| !v.is_empty())
+                        .unwrap_or_else(|| result.chars().take(400).collect())
+                );
+                turn.monitor.record_patch(content_hash(&material));
+            }
+            if ok && matches!(name, "run_command" | "run_code") {
+                let command = if name == "run_command" {
+                    arg("command")
+                } else {
+                    arg("code").chars().take(80).collect()
+                };
+                let lower = command.to_ascii_lowercase();
+                let passed = result.starts_with("exit code 0");
+                let kind = if lower.contains("test") {
+                    Some(VerificationKind::RegressionTests)
+                } else if ["build", "check", "clippy", "lint", "tsc", "vet", "compile"]
+                    .iter()
+                    .any(|k| lower.contains(k))
+                {
+                    Some(VerificationKind::StaticAnalysis)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    turn.proof.add_result(
+                        kind,
+                        passed,
+                        format!("`{}` -> {}", command.chars().take(100).collect::<String>(), result.lines().next().unwrap_or("")),
+                    );
+                    milestone = milestone || passed;
+                }
+            }
+            if ok && name == "ai_review" {
+                let findings = serde_json::from_str::<Value>(result)
+                    .ok()
+                    .and_then(|v| v.get("findings").and_then(Value::as_array).map(|f| f.len()))
+                    .unwrap_or(0);
+                turn.proof.add_result(
+                    VerificationKind::StaticAnalysis,
+                    findings == 0,
+                    format!("offline adversarial review: {findings} finding(s)"),
+                );
+            }
+            if ok && name == "delegate_task" {
+                let agent = arg("agent").to_ascii_lowercase();
+                if agent.contains("review") || agent.contains("test") {
+                    turn.proof.add_result(
+                        VerificationKind::IndependentReview,
+                        true,
+                        format!("delegated {} completed", arg("agent")),
+                    );
+                    milestone = true;
+                }
+            }
+            if milestone {
+                turn.monitor.milestone();
+                turn.fired.clear();
+            }
+        }
+        // --- intervention ---
+        let total = self.options.task_timeout_secs.max(1) as f64;
+        let budget_used = 1.0 - (self.remaining_budget().as_secs_f64() / total).clamp(0.0, 1.0);
+        let action = self
+            .turn_research
+            .as_ref()
+            .map(|t| t.monitor.action(budget_used))
+            .unwrap_or(TrajectoryAction::Continue);
+        if action == TrajectoryAction::Continue {
+            return;
+        }
+        let label = match action {
+            TrajectoryAction::CompressContext => "compress",
+            TrajectoryAction::Relocalize => "relocalize",
+            TrajectoryAction::AddVerifier => "verifier",
+            TrajectoryAction::AskHuman => "ask-human",
+            TrajectoryAction::Stop => "stop",
+            TrajectoryAction::Continue => unreachable!(),
+        };
+        let already = self
+            .turn_research
+            .as_ref()
+            .is_some_and(|t| t.fired.contains(label));
+        if already {
+            return;
+        }
+        let intervention = TrajectoryMonitor::intervention(action);
+        self.notice(&format!("Trajectory monitor: {intervention}"), action == TrajectoryAction::Stop);
+        self.agui.emit(
+            "research:trajectory",
+            "builtin",
+            json!({"action": label, "intervention": intervention}),
+        );
+        match action {
+            TrajectoryAction::CompressContext => {
+                let system_len = self.system_prompt().len();
+                compact_history(&mut self.history, system_len, &self.options);
+                let claims = self.repo_context.render_compact(3000);
+                if let Some(turn) = &mut self.turn_research {
+                    turn.pending_hints.push(format!(
+                        "[termed] {intervention}. Re-ground on these compiled claims instead of re-reading:\n{claims}"
+                    ));
+                }
+            }
+            TrajectoryAction::Relocalize => {
+                if let Some(turn) = &mut self.turn_research {
+                    turn.pending_hints.push(format!(
+                        "[termed] {intervention}. Use ai_nl_search or a targeted search to re-localize the exact file/symbol before any further edit, and state the localized cause."
+                    ));
+                }
+            }
+            TrajectoryAction::AddVerifier => {
+                if let Some(turn) = &mut self.turn_research {
+                    turn.verifier_required = true;
+                    turn.escalated = true;
+                    turn.pending_hints.push(format!(
+                        "[termed] {intervention}. Delegate an independent reviewer (delegate_task) or run the test suite before finishing; self-review does not count as verification."
+                    ));
+                }
+            }
+            TrajectoryAction::AskHuman => {
+                if let Some(turn) = &mut self.turn_research {
+                    turn.escalated = true;
+                    turn.pending_hints.push(format!(
+                        "[termed] {intervention}. Stop exploring: summarize what is proven, what is blocked, and ask the user the single deciding question."
+                    ));
+                }
+            }
+            TrajectoryAction::Stop => {
+                if let Some(turn) = &mut self.turn_research {
+                    turn.escalated = true;
+                    turn.stop_reason = Some(intervention.to_string());
+                }
+            }
+            TrajectoryAction::Continue => {}
+        }
+        if let Some(turn) = &mut self.turn_research {
+            turn.fired.insert(label);
+        }
+    }
+
+    /// Dual-control check at each step boundary: if a file the
+    /// compiled context rests on changed outside this agent's edits,
+    /// invalidate those claims and tell the model before it acts on
+    /// a stale picture.
+    fn check_external_changes(&mut self) {
+        // Collect claimed (path, revision) pairs first; RepoContext
+        // exposes live claims per kind.
+        let mut claimed: Vec<(String, String)> = Vec::new();
+        for kind in [ClaimKind::Fact, ClaimKind::Evidence, ClaimKind::Decision] {
+            for claim in self.repo_context.live(kind) {
+                if let Some((path, rev)) = &claim.source
+                    && !claimed.iter().any(|(p, _)| p == path)
+                {
+                    claimed.push((path.clone(), rev.clone()));
+                }
+            }
+        }
+        let mut changed: Vec<String> = Vec::new();
+        for (path, rev) in claimed.into_iter().take(32) {
+            let ours = self
+                .turn_research
+                .as_ref()
+                .is_some_and(|t| t.proof.files_changed.contains(&path));
+            if ours {
+                continue;
+            }
+            if let Some(current) = self.file_revision(&path)
+                && current != rev
+            {
+                changed.push(path);
+            }
+        }
+        for path in changed {
+            let marked = self.repo_context.invalidate_path(&path);
+            if marked > 0 {
+                self.notice(
+                    &format!("{path} changed outside the agent; {marked} context claim(s) invalidated."),
+                    false,
+                );
+                if let Some(turn) = &mut self.turn_research {
+                    turn.pending_hints.push(format!(
+                        "[termed] Dual-control: {path} changed on disk outside your edits. Claims based on its old revision are stale; re-read it before relying on earlier conclusions."
+                    ));
+                }
+            }
+        }
     }
 
     fn run_tool_uncached(&mut self, id: &str, name: &str, a: &Value) -> String {
@@ -2857,6 +3443,12 @@ impl Worker {
             "ai_compact" => self.ai_compact(id, a),
             "ai_evaluate" => self.ai_evaluate(id, a),
             "ai_cognition" => self.ai_cognition(id, a),
+            "ai_fix_diagnostic" => self.ai_fix_diagnostic(id, a),
+            "ai_root_cause" => self.ai_root_cause(id, a),
+            "ai_nl_search" => self.ai_nl_search(id, a),
+            "ai_test_gen" => self.ai_test_gen(id, a),
+            "ai_conflict_resolve" => self.ai_conflict_resolve(id, a),
+            "ai_migrate" => self.ai_migrate(id, a),
             mcp_tool
                 if self
                     .mcp
@@ -3735,6 +4327,952 @@ impl Worker {
         }
     }
 
+
+    // ---------- Ultra-useful AI methods ----------
+    // Each method: deterministic context gathering -> one model call
+    // (honest unavailable state, never invented output) ->
+    // deterministic verification -> preview by default, apply only
+    // through govern_write. See core::ai_spine::MethodKind.
+
+    fn method_model(
+        &mut self,
+        method: MethodKind,
+        pack: &ContextPack,
+    ) -> Result<(String, crate::core::ai_spine::ParsedOutput), String> {
+        if self.options.uses_local() && self.local.is_none() {
+            return Err(
+                "local model is not running (start it with local_inference action=start)"
+                    .into(),
+            );
+        }
+        let endpoint = match &self.local {
+            Some(local) => local.endpoint.clone(),
+            None => crate::provider::endpoint(&self.options),
+        };
+        if endpoint.trim().is_empty() {
+            return Err("no model endpoint configured".into());
+        }
+        if self.model.is_empty() && self.local.is_none() {
+            self.models = custom_models(&self.http, &self.options).map_err(|step| match step {
+                Step::Cancelled => "model discovery was cancelled".to_string(),
+                Step::Failed(message, _) => message,
+            })?;
+            self.model = self.models[0].0.clone();
+        }
+        let model = match &self.local {
+            Some(local) => local.model.clone(),
+            None => self.model.clone(),
+        };
+        if model.trim().is_empty() {
+            return Err("no model configured".into());
+        }
+        let key = if self.local.is_some() {
+            None
+        } else {
+            crate::provider::authorization(&self.options, &endpoint)?
+        };
+        let prompt = compose_method_prompt(method, pack);
+        let body = json!({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": self.options.max_output_tokens.min(4096),
+            "stream": false
+        });
+        let mut request = self
+            .http
+            .post(format!("{}/chat/completions", endpoint.trim_end_matches('/')))
+            .config()
+            .timeout_per_call(Some(self.call_timeout()))
+            .max_redirects(0)
+            .build()
+            .header("Content-Type", "application/json");
+        if let Some(key) = &key {
+            request = request.header("Authorization", format!("Bearer {}", key.expose()));
+        }
+        let response = request
+            .send(body.to_string())
+            .map_err(|e| crate::provider::sanitize(&e.to_string(), key.as_ref()))?;
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| crate::provider::sanitize(&e.to_string(), key.as_ref()))?;
+        if status != 200 {
+            let message = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            return Err(crate::provider::sanitize(&message, key.as_ref()));
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "model returned invalid JSON".to_string())?;
+        if let Some(used) = value
+            .pointer("/usage/total_tokens")
+            .and_then(Value::as_u64)
+            && let Some(turn) = &mut self.turn_research
+        {
+            turn.tokens += used;
+        }
+        let content = value
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if content.trim().is_empty() {
+            return Err("model returned an empty reply".into());
+        }
+        let parsed = parse_method_output(method, &content);
+        Ok((content, parsed))
+    }
+
+    fn workspace_files_capped(&self, limit: usize) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for entry in ignore::WalkBuilder::new(&self.cwd)
+            .hidden(false)
+            .build()
+            .flatten()
+        {
+            if entry.file_name() == ".git"
+                || !entry.file_type().is_some_and(|t| t.is_file())
+                || crate::credentials::is_private_path(entry.path())
+            {
+                continue;
+            }
+            files.push(entry.path().to_path_buf());
+            if files.len() >= limit {
+                break;
+            }
+        }
+        files
+    }
+
+    fn toolchain(&self) -> &'static str {
+        let names: Vec<String> = std::fs::read_dir(&self.cwd)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        toolchain_hint(names.iter().map(String::as_str))
+    }
+
+    fn line_window(text: &str, line: usize, radius: usize) -> String {
+        let start = line.saturating_sub(radius).max(1);
+        text.lines()
+            .enumerate()
+            .skip(start - 1)
+            .take(radius * 2 + 1)
+            .map(|(i, l)| format!("{}: {l}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn balanced_delimiters(text: &str) -> bool {
+        let mut depth = [0i32; 3];
+        for ch in text.chars() {
+            match ch {
+                '{' => depth[0] += 1,
+                '}' => depth[0] -= 1,
+                '(' => depth[1] += 1,
+                ')' => depth[1] -= 1,
+                '[' => depth[2] += 1,
+                ']' => depth[2] -= 1,
+                _ => {}
+            }
+            if depth.iter().any(|d| *d < 0) {
+                return false;
+            }
+        }
+        depth.iter().all(|d| *d == 0)
+    }
+
+    fn fenced_blocks(text: &str) -> Vec<String> {
+        let mut blocks = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("```") {
+            let after = &rest[start + 3..];
+            let Some(nl) = after.find('\n') else { break };
+            let body = &after[nl + 1..];
+            let Some(end) = body.find("```") else { break };
+            blocks.push(body[..end].trim_end_matches('\n').to_string());
+            rest = &body[end + 3..];
+        }
+        blocks
+    }
+
+    /// Run the toolchain's build/test step as post-apply verification
+    /// through the normal command-approval path. Records PatchProof
+    /// evidence directly (nested call bypasses the run_tool observer).
+    fn run_verification(&mut self, id: &str, method: MethodKind) -> Value {
+        if self.options.read_only || self.options.commands == CommandPolicy::Deny {
+            return json!({"ran": false, "reason": "commands unavailable in this agent mode"});
+        }
+        let hint = self.toolchain();
+        let plan = VerificationPlan::new_for(method.spine_kind(), hint);
+        let Some(step) = plan
+            .steps
+            .iter()
+            .find(|s| s.name == "test" || s.name == "build")
+            .filter(|s| !s.argv.is_empty())
+        else {
+            return json!({"ran": false, "reason": format!("no recognized toolchain (hint '{hint}'); run your build/test manually"), "plan": plan.summary()});
+        };
+        let command = step.command_line();
+        let kind = if step.name == "test" {
+            VerificationKind::RegressionTests
+        } else {
+            VerificationKind::StaticAnalysis
+        };
+        match self.run_command(&format!("{id}-verify"), &command) {
+            Ok(out) => {
+                let passed = out.starts_with("exit code 0");
+                if let Some(turn) = &mut self.turn_research {
+                    turn.proof.add_result(
+                        kind,
+                        passed,
+                        format!("{command} -> {}", out.lines().next().unwrap_or("")),
+                    );
+                }
+                json!({"ran": true, "command": command, "passed": passed,
+                       "output_tail": out.chars().rev().take(2000).collect::<String>().chars().rev().collect::<String>()})
+            }
+            Err(e) => json!({"ran": false, "command": command, "reason": e}),
+        }
+    }
+
+    fn method_json(
+        parsed: &crate::core::ai_spine::ParsedOutput,
+    ) -> Value {
+        json!({
+            "sections": parsed.sections.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<String, Value>>(),
+            "verdict": parsed.verdict,
+            "confidence": parsed.confidence,
+            "missing_sections": parsed.missing_sections,
+            "contract_complete": parsed.is_complete(),
+        })
+    }
+
+    fn ai_fix_diagnostic(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Fix diagnostic", "edit", None);
+        let result = self.ai_fix_diagnostic_inner(id, a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_fix_diagnostic_inner(&mut self, id: &str, a: &Value) -> Result<Value, String> {
+        let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (path, message) = (s("path"), s("message"));
+        let line = a.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if path.is_empty() || message.is_empty() || line == 0 {
+            return Err("ai_fix_diagnostic requires path, line, and message".into());
+        }
+        let resolved = self.resolve(&path)?;
+        let (_, text) = read_text(&resolved)?;
+        let total_lines = text.lines().count();
+        if line > total_lines {
+            return Err(format!(
+                "diagnostic line {line} is past end of {path} ({total_lines} lines); re-check the diagnostic"
+            ));
+        }
+        let mut pack = ContextPack::with_default_budget(
+            format!("Diagnostic at {path}:{line}"),
+            MethodKind::FixDiagnostic.spine_kind(),
+        );
+        pack.add_section(
+            "Diagnostic",
+            format!(
+                "{path}:{line} {} {}: {message}",
+                s("severity"),
+                s("code")
+            ),
+            "LSP/compiler diagnostic supplied by caller",
+        );
+        pack.add_section(
+            "Source Window",
+            Self::line_window(&text, line, 40),
+            "workspace file",
+        );
+        pack.add_section("Symbols", outline_lines(&text), "workspace index (outline)");
+        let plan = VerificationPlan::new_for(
+            MethodKind::FixDiagnostic.spine_kind(),
+            self.toolchain(),
+        );
+        let apply = a.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let (raw, parsed) = match self.method_model(MethodKind::FixDiagnostic, &pack) {
+            Ok(pair) => pair,
+            Err(e) => {
+                return Ok(json!({
+                    "model": format!("unavailable: {e}"),
+                    "diagnostic": {"path": path, "line": line, "message": message},
+                    "context_sections": pack.section_labels(),
+                    "source_window": Self::line_window(&text, line, 10),
+                    "verification_plan": plan.summary(),
+                    "applied": false,
+                    "note": "deterministic context gathered; no patch invented without a model",
+                }));
+            }
+        };
+        let edit = extract_proposed_edit(&raw);
+        let (validation, applicable) = match &edit {
+            Some((old, _)) => {
+                let count = text.matches(old.as_str()).count();
+                (
+                    format!("old_text matches {count} time(s) in {path}"),
+                    count == 1,
+                )
+            }
+            None => ("model proposed no extractable old_text/new_text edit".into(), false),
+        };
+        let mut out = json!({
+            "model": "ok",
+            "analysis": Self::method_json(&parsed),
+            "proposed_edit": edit.as_ref().map(|(old, new)| json!({"path": path, "old_text": old, "new_text": new})),
+            "deterministic_validation": validation,
+            "applicable": applicable,
+            "verification_plan": plan.summary(),
+            "applied": false,
+        });
+        if apply {
+            if self.options.read_only {
+                return Err("Denied: this agent is read-only; preview only".into());
+            }
+            let Some((old, new)) = edit.filter(|_| applicable) else {
+                out["apply_refused"] = json!("edit missing or not uniquely applicable; preview only");
+                return Ok(out);
+            };
+            let rel = self.rel(&resolved);
+            self.govern_write(id, &rel, "edit")?;
+            // Re-read to close the check/use gap, then write.
+            let (encoding, current) = read_text(&resolved)?;
+            if current.matches(old.as_str()).count() != 1 {
+                return Err(format!("{rel} changed since validation; re-run ai_fix_diagnostic"));
+            }
+            let updated = current.replacen(old.as_str(), &new, 1);
+            std::fs::write(&resolved, crate::text_encoding::encode(encoding, &updated))
+                .map_err(|e| e.to_string())?;
+            out["applied"] = json!(true);
+            out["recheck"] = json!({
+                "old_text_gone": !updated.contains(old.as_str()),
+                "diagnostic_line_now": updated.lines().nth(line - 1).unwrap_or(""),
+            });
+            if a.get("verify").and_then(Value::as_bool).unwrap_or(true) {
+                out["verification"] = self.run_verification(id, MethodKind::FixDiagnostic);
+            }
+        }
+        Ok(out)
+    }
+
+    fn ai_root_cause(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Root cause localization", "other", None);
+        let result = self.ai_root_cause_inner(a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_root_cause_inner(&mut self, a: &Value) -> Result<Value, String> {
+        let trace = a.get("trace").and_then(Value::as_str).unwrap_or("");
+        if trace.trim().is_empty() || trace.len() > 256 * 1024 {
+            return Err("ai_root_cause requires a bounded trace".into());
+        }
+        let frames = parse_stack_frames(trace);
+        if frames.is_empty() {
+            return Err("no stack frames (path:line) found in trace".into());
+        }
+        let files = self.workspace_files_capped(2000);
+        let mut evidence: Vec<Value> = Vec::new();
+        let mut pack = ContextPack::with_default_budget(
+            "Root cause localization",
+            MethodKind::RootCause.spine_kind(),
+        );
+        pack.add_section(
+            "Trace",
+            trace.chars().take(6000).collect::<String>(),
+            "caller-supplied stack trace",
+        );
+        for frame in frames.iter().take(16) {
+            let normalized = frame.path.replace('\\', "/");
+            let resolved = self.resolve(&normalized).ok().filter(|p| p.is_file()).or_else(|| {
+                files
+                    .iter()
+                    .find(|f| {
+                        let rel = self.rel(f);
+                        rel == normalized
+                            || normalized.ends_with(&format!("/{rel}"))
+                            || rel.ends_with(&normalized)
+                    })
+                    .cloned()
+            });
+            let Some(resolved) = resolved else {
+                evidence.push(json!({"frame": frame.path, "line": frame.line,
+                    "function": frame.function, "in_workspace": false}));
+                continue;
+            };
+            if evidence.iter().filter(|e| e["in_workspace"] == json!(true)).count() >= 8 {
+                continue;
+            }
+            let rel = self.rel(&resolved);
+            let window = read_text(&resolved)
+                .map(|(_, text)| Self::line_window(&text, frame.line, 12))
+                .unwrap_or_default();
+            pack.add_section(
+                format!("Frame {rel}:{}", frame.line),
+                format!("function: {}\n{window}", frame.function),
+                "workspace file at frame",
+            );
+            evidence.push(json!({"frame": rel, "line": frame.line,
+                "function": frame.function, "in_workspace": true}));
+        }
+        let throw_site = evidence
+            .iter()
+            .find(|e| e["in_workspace"] == json!(true))
+            .cloned();
+        match self.method_model(MethodKind::RootCause, &pack) {
+            Ok((_, parsed)) => Ok(json!({
+                "model": "ok",
+                "frames": evidence,
+                "throw_site_candidate": throw_site,
+                "analysis": Self::method_json(&parsed),
+            })),
+            Err(e) => Ok(json!({
+                "model": format!("unavailable: {e}"),
+                "frames": evidence,
+                "throw_site_candidate": throw_site,
+                "note": "frames parsed and workspace evidence gathered; cause ranking needs a model",
+            })),
+        }
+    }
+
+    fn ai_nl_search(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Natural-language code search", "search", None);
+        let result = self.ai_nl_search_inner(a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_nl_search_inner(&mut self, a: &Value) -> Result<Value, String> {
+        let query = a.get("query").and_then(Value::as_str).unwrap_or("").trim();
+        if query.is_empty() || query.len() > 2000 {
+            return Err("ai_nl_search requires a bounded query".into());
+        }
+        let limit = a
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|n| (n as usize).clamp(1, 50))
+            .unwrap_or(10);
+        let terms: Vec<String> = search_tokens(query)
+            .into_iter()
+            .filter(|t| t.len() >= 3)
+            .collect();
+        if terms.is_empty() {
+            return Err("query has no searchable terms".into());
+        }
+        let mut candidates: Vec<(String, usize, String)> = Vec::new();
+        for file in self.workspace_files_capped(1500) {
+            if candidates.len() >= 600 {
+                break;
+            }
+            if std::fs::metadata(&file).is_ok_and(|m| m.len() > 512 * 1024) {
+                continue;
+            }
+            let Ok((_, text)) = read_text(&file) else {
+                continue;
+            };
+            let rel = self.rel(&file);
+            for (i, line) in text.lines().enumerate() {
+                let tokens = search_tokens(line);
+                if terms.iter().any(|t| tokens.contains(t)) {
+                    candidates.push((rel.clone(), i + 1, line.to_string()));
+                    if candidates.len() >= 600 {
+                        break;
+                    }
+                }
+            }
+        }
+        let ranked = rank_locations(query, &candidates, limit);
+        // Deterministic verification: every returned location exists
+        // on disk at the stated line with matching content.
+        let locations: Vec<Value> = ranked
+            .iter()
+            .map(|loc| {
+                let verified = self
+                    .resolve(&loc.path)
+                    .ok()
+                    .and_then(|p| read_text(&p).ok())
+                    .is_some_and(|(_, text)| {
+                        text.lines()
+                            .nth(loc.line - 1)
+                            .is_some_and(|l| l.trim().starts_with(loc.text.trim_end_matches('…').trim()))
+                    });
+                json!({"path": loc.path, "line": loc.line, "text": loc.text,
+                       "score": (loc.score * 100.0).round() / 100.0,
+                       "matched_terms": loc.matched_terms, "verified_on_disk": verified})
+            })
+            .collect();
+        // Embedding retrieval only when the local server is already
+        // running; never stall a search starting one implicitly.
+        let (embeddings, snippets) = if self.local.is_some()
+            && self.options.retrieval.agent_context
+        {
+            let found = crate::embeddings::context_snippets_cached(
+                &mut self.retrieval_cache,
+                &self.http,
+                &self.options,
+                &self.cwd,
+                query,
+                &|_| {},
+            );
+            (if found.is_empty() { "no hits" } else { "used" }, found)
+        } else {
+            ("unavailable (embedding server not running); lexical ranking only", Vec::new())
+        };
+        let mut out = json!({
+            "query": query,
+            "candidates_considered": candidates.len(),
+            "locations": locations,
+            "embeddings": embeddings,
+        });
+        if a.get("explain").and_then(Value::as_bool).unwrap_or(true) {
+            let mut pack = ContextPack::with_default_budget(
+                format!("Where is: {query}"),
+                MethodKind::NlSearch.spine_kind(),
+            );
+            pack.add_section(
+                "Ranked Locations",
+                ranked
+                    .iter()
+                    .map(|l| format!("{}:{}: {}", l.path, l.line, l.text))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                "deterministic BM25-lite ranking, verified on disk",
+            );
+            if !snippets.is_empty() {
+                pack.add_section(
+                    "Retrieved Context",
+                    snippets.join("\n\n"),
+                    "embedding retrieval",
+                );
+            }
+            match self.method_model(MethodKind::NlSearch, &pack) {
+                Ok((_, parsed)) => {
+                    out["model"] = json!("ok");
+                    out["analysis"] = Self::method_json(&parsed);
+                }
+                Err(e) => {
+                    out["model"] = json!(format!("unavailable: {e}"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn ai_test_gen(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Generate tests", "edit", None);
+        let result = self.ai_test_gen_inner(id, a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_test_gen_inner(&mut self, id: &str, a: &Value) -> Result<Value, String> {
+        let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (path, symbol) = (s("path"), s("symbol"));
+        if path.is_empty() {
+            return Err("ai_test_gen requires path".into());
+        }
+        let resolved = self.resolve(&path)?;
+        let (_, text) = read_text(&resolved)?;
+        let language = resolved
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| match ext {
+                "rs" => "rust",
+                "py" => "python",
+                "ts" | "tsx" => "typescript",
+                "js" | "jsx" => "javascript",
+                "go" => "go",
+                other => other,
+            })
+            .unwrap_or("unknown")
+            .to_string();
+        let target = if !symbol.is_empty()
+            && let Some((i, _)) = text
+                .lines()
+                .enumerate()
+                .find(|(_, l)| l.contains(&symbol))
+        {
+            Self::line_window(&text, i + 1, 60)
+        } else {
+            format!(
+                "{}\n{}",
+                outline_lines(&text),
+                text.lines().take(200).collect::<Vec<_>>().join("\n")
+            )
+        };
+        // Existing test style: files with test in the path that mention
+        // the symbol or file stem.
+        let stem = resolved
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let needle = if symbol.is_empty() { stem.clone() } else { symbol.clone() };
+        let mut style_samples: Vec<String> = Vec::new();
+        for file in self.workspace_files_capped(1500) {
+            let rel = self.rel(&file);
+            if !rel.to_ascii_lowercase().contains("test") || rel == path {
+                continue;
+            }
+            if let Ok((_, sample)) = read_text(&file)
+                && sample.contains(&needle)
+            {
+                style_samples.push(format!(
+                    "=== {rel} ===\n{}",
+                    sample.lines().take(60).collect::<Vec<_>>().join("\n")
+                ));
+                if style_samples.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        let (mutations, properties) = test_strengthening_plan(&language);
+        let mut pack = ContextPack::with_default_budget(
+            format!("Tests for {path}"),
+            MethodKind::TestGen.spine_kind(),
+        );
+        pack.add_section("Target Code", target, "workspace file");
+        pack.add_list_section(
+            "Existing Test Style",
+            &style_samples,
+            "workspace tests referencing the target",
+        );
+        pack.add_section(
+            "Mutation Plan",
+            mutations.join("\n"),
+            "deterministic strengthening plan",
+        );
+        pack.add_section(
+            "Property Plan",
+            properties.join("\n"),
+            "deterministic strengthening plan",
+        );
+        let plan = VerificationPlan::new_for(MethodKind::TestGen.spine_kind(), self.toolchain());
+        let apply = a.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let (raw, parsed) = match self.method_model(MethodKind::TestGen, &pack) {
+            Ok(pair) => pair,
+            Err(e) => {
+                return Ok(json!({
+                    "model": format!("unavailable: {e}"),
+                    "target": path, "language": language,
+                    "existing_test_style_found": !style_samples.is_empty(),
+                    "mutation_plan": mutations, "property_plan": properties,
+                    "verification_plan": plan.summary(), "applied": false,
+                }));
+            }
+        };
+        let tests_section = parsed.section("Tests").unwrap_or(&raw);
+        let code = Self::fenced_blocks(tests_section)
+            .into_iter()
+            .max_by_key(|b| b.len())
+            .unwrap_or_default();
+        let checks = json!({
+            "has_code_block": !code.trim().is_empty(),
+            "asserts": ["assert", "#[test]", "def test", "it(", "test(", "expect("]
+                .iter().any(|k| code.contains(k)),
+            "references_target": code.contains(&needle) || code.contains(&stem),
+            "balanced_delimiters": Self::balanced_delimiters(&code),
+        });
+        let sound = checks["has_code_block"] == json!(true)
+            && checks["asserts"] == json!(true)
+            && checks["balanced_delimiters"] == json!(true);
+        let mut out = json!({
+            "model": "ok",
+            "analysis": Self::method_json(&parsed),
+            "generated_tests": code,
+            "deterministic_checks": checks,
+            "mutation_plan": mutations, "property_plan": properties,
+            "verification_plan": plan.summary(), "applied": false,
+        });
+        if apply {
+            if self.options.read_only {
+                return Err("Denied: this agent is read-only; preview only".into());
+            }
+            let test_path = s("test_path");
+            if test_path.is_empty() {
+                return Err("ai_test_gen apply=true requires test_path".into());
+            }
+            if !sound {
+                out["apply_refused"] = json!("generated tests failed deterministic checks; preview only");
+                return Ok(out);
+            }
+            let target_path = self.resolve(&test_path)?;
+            let rel = self.rel(&target_path);
+            let exists = target_path.is_file();
+            self.govern_write(id, &rel, if exists { "append" } else { "create" })?;
+            if let Some(dir) = target_path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let existing = if exists {
+                read_text(&target_path).map(|(_, t)| t).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let separator = if existing.is_empty() || existing.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            std::fs::write(&target_path, format!("{existing}{separator}{code}\n"))
+                .map_err(|e| e.to_string())?;
+            out["applied"] = json!(true);
+            out["test_path"] = json!(rel);
+            if a.get("verify").and_then(Value::as_bool).unwrap_or(true) {
+                out["verification"] = self.run_verification(id, MethodKind::TestGen);
+            }
+        }
+        Ok(out)
+    }
+
+    fn ai_conflict_resolve(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Resolve merge conflict", "edit", None);
+        let result = self.ai_conflict_resolve_inner(id, a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_conflict_resolve_inner(&mut self, id: &str, a: &Value) -> Result<Value, String> {
+        let path = a.get("path").and_then(Value::as_str).unwrap_or("");
+        if path.is_empty() {
+            return Err("ai_conflict_resolve requires path".into());
+        }
+        let resolved = self.resolve(path)?;
+        let (encoding, text) = read_text(&resolved)?;
+        let hunks = parse_conflicts(&text);
+        if hunks.is_empty() {
+            return Err(format!("no git conflict markers in {path}"));
+        }
+        let mut resolutions: Vec<Option<String>> = hunks
+            .iter()
+            .map(resolve_conflict_deterministic)
+            .collect();
+        let unresolved: Vec<usize> = resolutions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.is_none())
+            .map(|(i, _)| i)
+            .collect();
+        let mut model_status = "not needed (all hunks deterministic)".to_string();
+        let mut analysis = Value::Null;
+        if !unresolved.is_empty() {
+            let mut pack = ContextPack::with_default_budget(
+                format!("Merge conflict in {path}"),
+                MethodKind::ConflictResolve.spine_kind(),
+            );
+            for &i in &unresolved {
+                let hunk = &hunks[i];
+                pack.add_section(
+                    format!("Conflict Hunk {}", i + 1),
+                    format!(
+                        "ours ({}):\n{}\nbase:\n{}\ntheirs ({}):\n{}\nReturn each hunk's resolution as its own fenced block in the Resolution section, in hunk order.",
+                        hunk.ours_label,
+                        hunk.ours,
+                        hunk.base.as_deref().unwrap_or("(no base; two-way conflict)"),
+                        hunk.theirs_label,
+                        hunk.theirs
+                    ),
+                    "git conflict markers in workspace file",
+                );
+            }
+            match self.method_model(MethodKind::ConflictResolve, &pack) {
+                Ok((raw, parsed)) => {
+                    model_status = "ok".into();
+                    analysis = Self::method_json(&parsed);
+                    let blocks =
+                        Self::fenced_blocks(parsed.section("Resolution").unwrap_or(&raw));
+                    if blocks.len() == unresolved.len() {
+                        for (&i, block) in unresolved.iter().zip(blocks) {
+                            resolutions[i] = Some(format!("{block}\n"));
+                        }
+                    } else {
+                        model_status = format!(
+                            "model returned {} resolution block(s) for {} unresolved hunk(s); preview only",
+                            blocks.len(),
+                            unresolved.len()
+                        );
+                    }
+                }
+                Err(e) => model_status = format!("unavailable: {e}"),
+            }
+        }
+        // Reconstruct the file with whatever resolutions exist.
+        let complete = resolutions.iter().all(|r| r.is_some());
+        let reconstructed = if complete {
+            let mut out = String::new();
+            let mut hunk_index = 0usize;
+            let mut in_conflict = false;
+            for line in text.lines() {
+                if line.starts_with("<<<<<<<") {
+                    in_conflict = true;
+                    if let Some(Some(resolution)) = resolutions.get(hunk_index) {
+                        out.push_str(resolution);
+                    }
+                    hunk_index += 1;
+                } else if line.starts_with(">>>>>>>") {
+                    in_conflict = false;
+                } else if !in_conflict {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            Some(out)
+        } else {
+            None
+        };
+        let verification = reconstructed.as_ref().map(|content| {
+            json!({
+                "no_markers": !content.contains("<<<<<<<") && !content.contains(">>>>>>>"),
+                "balanced_delimiters": Self::balanced_delimiters(content),
+            })
+        });
+        let sound = verification.as_ref().is_some_and(|v| {
+            v["no_markers"] == json!(true) && v["balanced_delimiters"] == json!(true)
+        });
+        let mut out = json!({
+            "path": path,
+            "hunks": hunks.len(),
+            "deterministic_hunks": hunks.len() - unresolved.len(),
+            "model": model_status,
+            "analysis": analysis,
+            "complete": complete,
+            "verification": verification,
+            "resolved_preview": reconstructed.as_ref().map(|c| c.chars().take(4000).collect::<String>()),
+            "applied": false,
+        });
+        if a.get("apply").and_then(Value::as_bool).unwrap_or(false) {
+            if self.options.read_only {
+                return Err("Denied: this agent is read-only; preview only".into());
+            }
+            let Some(content) = reconstructed.filter(|_| sound) else {
+                out["apply_refused"] =
+                    json!("resolution incomplete or failed verification; preview only");
+                return Ok(out);
+            };
+            let rel = self.rel(&resolved);
+            self.govern_write(id, &rel, "edit")?;
+            std::fs::write(&resolved, crate::text_encoding::encode(encoding, &content))
+                .map_err(|e| e.to_string())?;
+            out["applied"] = json!(true);
+        }
+        Ok(out)
+    }
+
+    fn ai_migrate(&mut self, id: &str, a: &Value) -> Result<String, String> {
+        self.tool_start(id, "Migration plan", "other", None);
+        let result = self.ai_migrate_inner(a);
+        self.ai_json_tool(id, result)
+    }
+
+    fn ai_migrate_inner(&mut self, a: &Value) -> Result<Value, String> {
+        let goal = a.get("goal").and_then(Value::as_str).unwrap_or("").trim();
+        if goal.is_empty() || goal.len() > 2000 {
+            return Err("ai_migrate requires a bounded goal".into());
+        }
+        let pattern = a.get("pattern").and_then(Value::as_str).unwrap_or("").trim();
+        let terms: Vec<String> = if pattern.is_empty() {
+            search_tokens(goal)
+                .into_iter()
+                .filter(|t| t.len() >= 4)
+                .take(6)
+                .collect()
+        } else {
+            vec![pattern.to_string()]
+        };
+        if terms.is_empty() {
+            return Err("ai_migrate needs a pattern or searchable goal terms".into());
+        }
+        let mut per_file: Vec<(String, usize)> = Vec::new();
+        let mut callers = 0usize;
+        let mut covering_tests = 0usize;
+        for file in self.workspace_files_capped(2000) {
+            if std::fs::metadata(&file).is_ok_and(|m| m.len() > 512 * 1024) {
+                continue;
+            }
+            let Ok((_, text)) = read_text(&file) else {
+                continue;
+            };
+            let hits: usize = terms.iter().map(|t| text.matches(t.as_str()).count()).sum();
+            if hits == 0 {
+                continue;
+            }
+            let rel = self.rel(&file);
+            if rel.to_ascii_lowercase().contains("test") {
+                covering_tests += 1;
+            } else {
+                callers += hits;
+            }
+            per_file.push((rel, hits));
+        }
+        per_file.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
+        let public_api = goal.to_ascii_lowercase().contains("public")
+            || goal.to_ascii_lowercase().contains("api")
+            || pattern.contains("pub ");
+        let blast = BlastRadius::estimate(
+            per_file.len(),
+            callers,
+            covering_tests,
+            public_api,
+        );
+        let implicated: Vec<String> = per_file
+            .iter()
+            .take(20)
+            .map(|(path, hits)| format!("{path}: {hits} match(es)"))
+            .collect();
+        let mut pack = ContextPack::with_default_budget(
+            format!("Migration: {goal}"),
+            MethodKind::Migrate.spine_kind(),
+        );
+        pack.add_section(
+            "Goal",
+            format!("{goal}\nSearch terms: {}", terms.join(", ")),
+            "caller",
+        );
+        pack.add_section(
+            "Deterministic Blast Radius",
+            format!("{}\n{}", blast.summary(), blast.notes.join("\n")),
+            "workspace scan",
+        );
+        pack.add_list_section("Implicated Files", &implicated, "workspace scan");
+        let mut out = json!({
+            "goal": goal,
+            "terms": terms,
+            "blast_radius": {
+                "files": blast.files, "callers": blast.callers,
+                "covering_tests": blast.tests, "risk_score": blast.risk_score,
+                "risk_band": blast.risk_band(), "notes": blast.notes,
+            },
+            "implicated_files": implicated,
+            "applied": false,
+            "note": "plan only; ai_migrate never edits",
+        });
+        match self.method_model(MethodKind::Migrate, &pack) {
+            Ok((_, parsed)) => {
+                out["model"] = json!("ok");
+                out["analysis"] = Self::method_json(&parsed);
+            }
+            Err(e) => {
+                out["model"] = json!(format!("unavailable: {e}"));
+                out["deterministic_skeleton"] = json!([
+                    "1. Add the new form alongside the old; verify build+tests",
+                    "2. Migrate implicated files in risk order (fewest callers first), verifying after each",
+                    "3. Migrate covering tests; run the full suite",
+                    "4. Remove the old form only when the scan shows zero matches",
+                ]);
+            }
+        }
+        Ok(out)
+    }
+
     fn edit_file(&mut self, id: &str, path: &str, old: &str, new: &str) -> Result<String, String> {
         let p = self.resolve(path)?;
         let rel = self.rel(&p);
@@ -3890,6 +5428,7 @@ impl Worker {
                        {"optionId":"always","name":"Always allow","kind":"allow_always"},
                        {"optionId":"no","name":"Reject","kind":"reject_once"}]}}),
         );
+        let review_started = Instant::now();
         // A parked approval gets its own deadline — the remaining turn
         // budget — so it cannot hang the worker forever if nobody answers
         // (cancel/disconnect were the only exits before). Expiry rejects.
@@ -3909,6 +5448,8 @@ impl Worker {
             }
             match self.replies.recv_timeout(Duration::from_millis(200)) {
                 Ok(v) if v.get("id").and_then(Value::as_u64) == Some(rid) => {
+                    self.economics.human_review_minutes +=
+                        review_started.elapsed().as_secs_f64() / 60.0;
                     let choice = v
                         .pointer("/result/outcome/optionId")
                         .and_then(Value::as_str)
@@ -5451,5 +6992,104 @@ mod ai_tool_tests {
         let small = history_budget(&opts);
         assert!(small < base, "{small} !< {base}");
         assert!(small >= 48 * 1024, "{small}");
+    }
+
+    #[test]
+    fn research_routing_proof_and_claims_wire_into_turn_state() {
+        let dir = std::env::temp_dir().join(format!("termed-research-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/parse.rs"), "fn parse() -> i32 { 1 }\n").unwrap();
+        let mut worker = worker(&dir);
+        let mut content = "Fix src/parse.rs; it must return 2 as documented in the acceptance notes for this change.".to_string();
+        worker.begin_turn_research(&content.clone(), &mut content);
+        let turn = worker.turn_research.as_ref().unwrap();
+        assert_eq!(turn.decision.level, AutonomyLevel::Deterministic);
+        assert_eq!(turn.step_cap, 12);
+        assert!(content.contains("DETERMINISTIC"), "{content}");
+        // Tool observation assembles claims + proof.
+        let read = worker.run_tool("r1", "read_file", &json!({"path": "src/parse.rs"}));
+        assert!(read.contains("fn parse"), "{read}");
+        assert_eq!(worker.repo_context.live(ClaimKind::Fact).len(), 1);
+        let edit = worker.run_tool(
+            "e1",
+            "edit_file",
+            &json!({"path": "src/parse.rs", "old_text": "{ 1 }", "new_text": "{ 2 }"}),
+        );
+        assert!(edit.contains("Edited"), "{edit}");
+        let turn = worker.turn_research.as_ref().unwrap();
+        assert_eq!(turn.proof.files_changed, vec!["src/parse.rs".to_string()]);
+        assert!(!turn.proof.ready_for_review(), "no execution evidence yet");
+        assert!(
+            turn.proof
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("self-review never suffices"))
+        );
+        worker.finish_turn_research("end_turn");
+        assert_eq!(worker.economics.attempts, 1);
+        assert!(worker.routing_log.regret_summary().contains("routed-too-low"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ultra_useful_methods_degrade_honestly_without_model() {
+        let dir = std::env::temp_dir().join(format!("termed-methods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/net.rs"),
+            "pub fn retry_backoff(attempt: u32) -> u64 { 1 << attempt }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/conflict.rs"),
+            "fn a() {}\n<<<<<<< HEAD\nfn b() {}\n=======\nfn b() {}\n>>>>>>> branch\n",
+        )
+        .unwrap();
+        let mut worker = worker(&dir);
+        // Default options use local inference with no server running:
+        // every method must return deterministic evidence, not invent.
+        let search = worker.run_tool(
+            "s1",
+            "ai_nl_search",
+            &json!({"query": "where is retry backoff handled"}),
+        );
+        assert!(search.contains("src/net.rs"), "{search}");
+        assert!(search.contains("verified_on_disk"), "{search}");
+        let cause = worker.run_tool(
+            "c1",
+            "ai_root_cause",
+            &json!({"trace": "thread panicked at src/net.rs:1:5:\nboom"}),
+        );
+        assert!(cause.contains("throw_site_candidate"), "{cause}");
+        let conflict = worker.run_tool(
+            "k1",
+            "ai_conflict_resolve",
+            &json!({"path": "src/conflict.rs", "apply": true}),
+        );
+        assert!(conflict.contains("\\\"applied\\\":true"), "{conflict}");
+        let resolved = std::fs::read_to_string(dir.join("src/conflict.rs")).unwrap();
+        assert!(!resolved.contains("<<<<<<<"), "{resolved}");
+        let migrate = worker.run_tool(
+            "m1",
+            "ai_migrate",
+            &json!({"goal": "migrate retry_backoff to async", "pattern": "retry_backoff"}),
+        );
+        assert!(migrate.contains("blast_radius"), "{migrate}");
+        let fix = worker.run_tool(
+            "f1",
+            "ai_fix_diagnostic",
+            &json!({"path": "src/net.rs", "line": 1, "message": "mismatched types"}),
+        );
+        assert!(fix.contains("unavailable"), "{fix}");
+        assert!(fix.contains("verification_plan"), "{fix}");
+        let tests = worker.run_tool(
+            "t1",
+            "ai_test_gen",
+            &json!({"path": "src/net.rs", "symbol": "retry_backoff"}),
+        );
+        assert!(tests.contains("mutation_plan"), "{tests}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
