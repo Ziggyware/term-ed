@@ -6543,14 +6543,20 @@ impl App {
             }
             ListKind::AgentContracts => {
                 // Enter approves a proposed contract (UE-355).
-                if let Some(contract) = self.agent_contracts.iter_mut().find(|c| c.id == payload) {
-                    match contract.approve() {
-                        Ok(()) => self.toast(
-                            format!("Contract {} approved", contract.id),
-                            ToastKind::Success,
-                        ),
-                        Err(e) => self.toast(e.to_string(), ToastKind::Error),
+                let outcome = self
+                    .agent_contracts
+                    .iter_mut()
+                    .find(|c| c.id == payload)
+                    .map(|contract| {
+                        let id = contract.id.clone();
+                        contract.approve().map(|()| id)
+                    });
+                match outcome {
+                    Some(Ok(id)) => {
+                        self.toast(format!("Contract {id} approved"), ToastKind::Success)
                     }
+                    Some(Err(e)) => self.toast(e.to_string(), ToastKind::Error),
+                    None => {}
                 }
             }
             ListKind::McpServers => {
