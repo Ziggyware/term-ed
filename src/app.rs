@@ -2723,6 +2723,49 @@ impl App {
             ),
             WrapSelectionInStrikethrough => self.wrap_selection_str("Strikethrough", "~~", "~~"),
             WrapSelectionInBold => self.wrap_selection_str("Bold", "**", "**"),
+            // ---- UE round 10 (UE-181..UE-200) ----
+            CopySelectionAsTomlString => self.copy_selection_formatted("TOML string", toml_string),
+            CopySelectionAsYamlString => self.copy_selection_formatted("YAML string", yaml_string),
+            InsertFileExtension => self.insert_path_at_caret("extension"),
+            WrapSelectionInHtmlComment => self.wrap_selection_str("HTML comment", "<!-- ", " -->"),
+            RenumberOrderedList => {
+                self.transform_selected_lines("Renumbered ordered list", renumber_ordered_list)
+            }
+            SortLinesByIndentDepth => {
+                self.transform_selected_lines("Sorted lines by indent depth", sort_lines_by_indent)
+            }
+            ExtractHexColorsSelection => self.extract_selection("hex colours", extract_hex_colors),
+            ExtractIpAddressesSelection => {
+                self.extract_selection("IP addresses", extract_ip_addresses)
+            }
+            WrapSelectionInItalic => self.wrap_selection_str("Italic", "*", "*"),
+            WrapSelectionInUnderline => self.wrap_selection_str("Underline", "<u>", "</u>"),
+            CopyFileExtension => self.copy_path_variant("extension"),
+            ToggleTrailingCommaLines => self
+                .transform_selected_lines("Toggled trailing commas", toggle_trailing_comma_lines),
+            CycleMarkdownHeadingLines => self
+                .transform_selected_lines("Cycled Markdown heading", cycle_markdown_heading_lines),
+            ExtractNumbersSelection => self.extract_selection("numbers", extract_numbers),
+            RegexEscapeSelection => self.transform_selection_text("Regex escaped", regex_escape),
+            RegexUnescapeSelection => {
+                self.transform_selection_text("Regex unescaped", regex_unescape)
+            }
+            SortLinesByExtension => {
+                self.transform_selected_lines("Sorted lines by extension", sort_lines_by_extension)
+            }
+            InsertUnixTimestamp => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                self.insert_at_caret(&secs.to_string(), "Inserted Unix timestamp");
+            }
+            LowercaseLines => self.transform_selected_lines("Lowercased lines", |lines| {
+                lines.into_iter().map(|l| l.to_lowercase()).collect()
+            }),
+            UppercaseLines => self.transform_selected_lines("Uppercased lines", |lines| {
+                lines.into_iter().map(|l| l.to_uppercase()).collect()
+            }),
         }
         if matches!(
             cmd,
@@ -3893,8 +3936,17 @@ impl App {
                 .file_stem()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| e.doc.name()),
+            // UE-191: extension with its dot (`.rs`), empty if none.
+            "extension" => path
+                .extension()
+                .map(|n| format!(".{}", n.to_string_lossy()))
+                .unwrap_or_default(),
             _ => path.to_string_lossy().into_owned(),
         };
+        if text.is_empty() {
+            self.toast("This file has no extension", ToastKind::Info);
+            return;
+        }
         self.clipboard.set(text.clone(), false);
         self.toast(format!("Copied {text}"), ToastKind::Success);
     }
@@ -4998,6 +5050,14 @@ impl App {
                     .unwrap_or_default(),
                 "Inserted directory path",
             )
+        } else if variant == "extension" {
+            // UE-183: extension with its dot (`.rs`), empty if none.
+            (
+                path.extension()
+                    .map(|n| format!(".{}", n.to_string_lossy()))
+                    .unwrap_or_default(),
+                "Inserted file extension",
+            )
         } else if variant == "stem" {
             // UE-145: file name without extension (`main.rs` -> `main`).
             (
@@ -5012,6 +5072,10 @@ impl App {
                 "Inserted relative path",
             )
         };
+        if text.is_empty() {
+            self.toast("This file has no extension", ToastKind::Info);
+            return;
+        }
         self.insert_at_caret(&text, label);
     }
 
@@ -5170,6 +5234,17 @@ impl App {
         let out = csv_row(&text);
         self.clipboard.set(out.clone(), false);
         self.toast(format!("Copied {out}"), ToastKind::Success);
+    }
+
+    /// UE-181/182: copy selection/word through a string formatter.
+    fn copy_selection_formatted(&mut self, label: &str, f: fn(&str) -> String) {
+        let Some(text) = self.selection_or_word_text() else {
+            self.toast("Select text or put the cursor on a word", ToastKind::Info);
+            return;
+        };
+        let out = f(&text);
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {label} {out}"), ToastKind::Success);
     }
 
     /// UE-166: cycle rust-analyzer check clippy -> check -> none.
@@ -9888,10 +9963,14 @@ fn capitalize_lines(lines: Vec<String>) -> Vec<String> {
 
 /// UE-178: add `;` to lines lacking it, or strip it when all have it.
 fn toggle_trailing_semicolon_lines(lines: Vec<String>) -> Vec<String> {
+    toggle_trailing_char_lines(lines, ';')
+}
+
+fn toggle_trailing_char_lines(lines: Vec<String>, ch: char) -> Vec<String> {
     let all = lines
         .iter()
         .filter(|l| !l.trim().is_empty())
-        .all(|l| l.trim_end().ends_with(';'))
+        .all(|l| l.trim_end().ends_with(ch))
         && lines.iter().any(|l| !l.trim().is_empty());
     lines
         .into_iter()
@@ -9899,14 +9978,239 @@ fn toggle_trailing_semicolon_lines(lines: Vec<String>) -> Vec<String> {
             if l.trim().is_empty() {
                 l
             } else if all {
-                l.trim_end().trim_end_matches(';').to_owned()
-            } else if l.trim_end().ends_with(';') {
+                l.trim_end().trim_end_matches(ch).to_owned()
+            } else if l.trim_end().ends_with(ch) {
                 l
             } else {
-                format!("{};", l.trim_end())
+                format!("{}{ch}", l.trim_end())
             }
         })
         .collect()
+}
+
+/// UE-181: TOML basic string (escapes incl. \uXXXX for controls/DEL).
+fn toml_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\u{:04X}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// UE-182: YAML single-quoted string (quotes doubled; newlines are
+/// kept literal, which YAML folds to spaces on read).
+fn yaml_string(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// UE-185: renumber `1.` / `2)` list items sequentially per indent
+/// level; non-list lines pass through and do not reset a level.
+fn renumber_ordered_list(lines: Vec<String>) -> Vec<String> {
+    let mut counters: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    lines
+        .into_iter()
+        .map(|l| {
+            let indent = l.len() - l.trim_start().len();
+            let rest = &l[indent..];
+            let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 {
+                return l;
+            }
+            let after = &rest[digits..];
+            if !(after.starts_with(". ") || after.starts_with(") ")) {
+                return l;
+            }
+            let n = counters.entry(indent).or_insert(0);
+            *n += 1;
+            format!("{}{}{}", &l[..indent], n, after)
+        })
+        .collect()
+}
+
+/// UE-186: sort by leading-indent depth (tab counts 4), stable.
+fn sort_lines_by_indent(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| {
+        l.chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum::<usize>()
+    });
+    lines
+}
+
+/// UE-187: `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa` colours in order;
+/// a longer hex run is not a colour and is skipped whole.
+fn extract_hex_colors(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '#' {
+            let start = i + 1;
+            let mut j = start;
+            while j < chars.len() && chars[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            if matches!(j - start, 3 | 4 | 6 | 8) {
+                out.push(chars[i..j].iter().collect());
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// UE-188: dotted-quad IPv4 addresses, each octet validated 0-255.
+fn extract_ip_addresses(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                i += 1;
+            }
+            let tok: String = chars[start..i].iter().collect();
+            let tok = tok.trim_end_matches('.');
+            let parts: Vec<&str> = tok.split('.').collect();
+            if parts.len() == 4
+                && parts.iter().all(|p| {
+                    !p.is_empty() && p.len() <= 3 && p.parse::<u16>().is_ok_and(|v| v <= 255)
+                })
+            {
+                out.push(tok.to_owned());
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// UE-192: trailing-comma toggle (UE-178's rule, comma).
+fn toggle_trailing_comma_lines(lines: Vec<String>) -> Vec<String> {
+    toggle_trailing_char_lines(lines, ',')
+}
+
+/// UE-193: cycle heading level none -> # -> ... -> ###### -> none,
+/// per line, indent preserved.
+fn cycle_markdown_heading_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                return l;
+            }
+            let indent = l.len() - l.trim_start().len();
+            let (head, rest) = l.split_at(indent);
+            let hashes = rest.chars().take_while(|c| *c == '#').count();
+            if hashes > 0 && hashes <= 6 && rest[hashes..].starts_with(' ') {
+                if hashes == 6 {
+                    format!("{head}{}", &rest[7..])
+                } else {
+                    format!("{head}{} {}", "#".repeat(hashes + 1), &rest[hashes + 1..])
+                }
+            } else {
+                format!("{head}# {rest}")
+            }
+        })
+        .collect()
+}
+
+/// UE-194: numbers (optional sign, one decimal point) in order.
+fn extract_numbers(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let signed = chars[i] == '-'
+            && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())
+            && (i == 0 || !chars[i - 1].is_ascii_digit());
+        if chars[i].is_ascii_digit() || signed {
+            let start = i;
+            if signed {
+                i += 1;
+            }
+            let mut dot = false;
+            while i < chars.len() && (chars[i].is_ascii_digit() || (chars[i] == '.' && !dot)) {
+                dot |= chars[i] == '.';
+                i += 1;
+            }
+            let tok: String = chars[start..i].iter().collect();
+            out.push(tok.trim_end_matches('.').to_owned());
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// UE-195: escape regex metacharacters for a literal search.
+fn regex_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// UE-196: undo regex escaping (`\n`/`\t`/`\r` become the control
+/// chars, `\` + punctuation becomes the punctuation, anything else
+/// keeps both characters).
+fn regex_unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            None => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some(p) if p.is_ascii_punctuation() => out.push(p),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+/// UE-197: sort by file extension (after the last dot of the last
+/// path segment, case-insensitive); extensionless lines first.
+fn sort_lines_by_extension(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort_by_key(|l| {
+        let name = l.trim().rsplit(['/', '\\']).next().unwrap_or("");
+        match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => ext.to_ascii_lowercase(),
+            _ => String::new(),
+        }
+    });
+    lines
 }
 
 fn json_string(text: &str) -> String {
@@ -11492,6 +11796,102 @@ mod ue_tests {
         assert_eq!(app.preferences.intellisense.rust_check, "check");
         app.run(Command::CycleRustCheck);
         assert_eq!(app.preferences.intellisense.rust_check, "none");
+    }
+
+    #[test]
+    fn ue_round_10_transforms() {
+        // UE-185/186/192/193/197 line transforms.
+        let mut app = app_with("3. a\n7. b\n  9) sub\nplain");
+        app.run(Command::SelectAll);
+        app.run(Command::RenumberOrderedList);
+        assert_eq!(text(&app), "1. a\n2. b\n  1) sub\nplain");
+        let mut app = app_with("    deep\ntop\n  mid");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByIndentDepth);
+        assert_eq!(text(&app), "top\n  mid\n    deep");
+        let mut app = app_with("a\nb,");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingCommaLines);
+        assert_eq!(text(&app), "a,\nb,");
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleTrailingCommaLines);
+        assert_eq!(text(&app), "a\nb");
+        let mut app = app_with("title\n###### deep");
+        app.run(Command::SelectAll);
+        app.run(Command::CycleMarkdownHeadingLines);
+        assert_eq!(text(&app), "# title\ndeep");
+        let mut app = app_with("b.rs\na.md\nREADME\nc.RS");
+        app.run(Command::SelectAll);
+        app.run(Command::SortLinesByExtension);
+        assert_eq!(text(&app), "README\na.md\nb.rs\nc.RS");
+        let mut app = app_with("AbC\nDeF");
+        app.run(Command::SelectAll);
+        app.run(Command::LowercaseLines);
+        assert_eq!(text(&app), "abc\ndef");
+        app.run(Command::SelectAll);
+        app.run(Command::UppercaseLines);
+        assert_eq!(text(&app), "ABC\nDEF");
+
+        // UE-184/189/190 wraps toggle.
+        let mut app = app_with("note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInHtmlComment);
+        assert_eq!(text(&app), "<!-- note -->");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInHtmlComment);
+        assert_eq!(text(&app), "note");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInItalic);
+        assert_eq!(text(&app), "*note*");
+        app.run(Command::SelectAll);
+        app.run(Command::WrapSelectionInUnderline);
+        assert_eq!(text(&app), "<u>*note*</u>");
+
+        // UE-181/182 copy-as, UE-187/188/194 extract, UE-195/196.
+        let mut app = app_with("it's \"x\"");
+        app.run(Command::SelectAll);
+        app.run(Command::CopySelectionAsTomlString);
+        assert_eq!(app.clipboard.get(), r#""it's \"x\"""#);
+        app.run(Command::CopySelectionAsYamlString);
+        assert_eq!(app.clipboard.get(), "'it''s \"x\"'");
+        let mut app =
+            app_with("bg #fff fg #12ab34 bad #12345 ip 10.0.0.1 no 999.1.1.1 n -3.5 and 42");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractHexColorsSelection);
+        assert_eq!(text(&app), "#fff\n#12ab34");
+        let mut app = app_with("a 10.0.0.1 b 999.1.1.1 c 192.168.1.254.");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractIpAddressesSelection);
+        assert_eq!(text(&app), "10.0.0.1\n192.168.1.254");
+        let mut app = app_with("x -3.5 y 42 z 1.2.3");
+        app.run(Command::SelectAll);
+        app.run(Command::ExtractNumbersSelection);
+        assert_eq!(text(&app), "-3.5\n42\n1.2\n3");
+        let mut app = app_with("a.b (c)");
+        app.run(Command::SelectAll);
+        app.run(Command::RegexEscapeSelection);
+        assert_eq!(text(&app), r"a\.b \(c\)");
+        app.run(Command::SelectAll);
+        app.run(Command::RegexUnescapeSelection);
+        assert_eq!(text(&app), "a.b (c)");
+
+        // UE-183/191 extension, UE-198 timestamp shape.
+        let root = std::env::temp_dir().join("termed-ue-tests");
+        let mut app = app_with("x");
+        app.editors[0].doc.path = Some(root.join("main.rs"));
+        app.run(Command::CopyFileExtension);
+        assert_eq!(app.clipboard.get(), ".rs");
+        app.run(Command::InsertFileExtension);
+        assert!(text(&app).contains(".rs"));
+        let mut app = app_with("x");
+        app.run(Command::InsertUnixTimestamp);
+        assert!(
+            text(&app)
+                .trim_end_matches('x')
+                .chars()
+                .all(|c| c.is_ascii_digit())
+        );
+        assert!(text(&app).len() > 10);
     }
 
     #[test]

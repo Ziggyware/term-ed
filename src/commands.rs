@@ -321,6 +321,27 @@ pub enum Command {
     ToggleTrailingSemicolonLines,
     WrapSelectionInStrikethrough,
     WrapSelectionInBold,
+    // Ultra-modern round 10 UE-181..UE-200.
+    CopySelectionAsTomlString,
+    CopySelectionAsYamlString,
+    InsertFileExtension,
+    WrapSelectionInHtmlComment,
+    RenumberOrderedList,
+    SortLinesByIndentDepth,
+    ExtractHexColorsSelection,
+    ExtractIpAddressesSelection,
+    WrapSelectionInItalic,
+    WrapSelectionInUnderline,
+    CopyFileExtension,
+    ToggleTrailingCommaLines,
+    CycleMarkdownHeadingLines,
+    ExtractNumbersSelection,
+    RegexEscapeSelection,
+    RegexUnescapeSelection,
+    SortLinesByExtension,
+    InsertUnixTimestamp,
+    LowercaseLines,
+    UppercaseLines,
 }
 
 pub struct CommandInfo {
@@ -631,6 +652,26 @@ cmds! {
     ToggleTrailingSemicolonLines, "Edit: Toggle Trailing Semicolon on Lines", "";
     WrapSelectionInStrikethrough, "Edit: Wrap / Unwrap Selection in Strikethrough ~~", "";
     WrapSelectionInBold, "Edit: Wrap / Unwrap Selection in Bold **", "";
+    CopySelectionAsTomlString, "Edit: Copy Selection as TOML String", "";
+    CopySelectionAsYamlString, "Edit: Copy Selection as YAML String", "";
+    InsertFileExtension, "Edit: Insert File Extension at Caret", "";
+    WrapSelectionInHtmlComment, "Edit: Wrap / Unwrap Selection in HTML Comment", "";
+    RenumberOrderedList, "Edit: Renumber Ordered List", "";
+    SortLinesByIndentDepth, "Edit: Sort Lines by Indent Depth", "";
+    ExtractHexColorsSelection, "Edit: Extract Hex Colours from Selection", "";
+    ExtractIpAddressesSelection, "Edit: Extract IP Addresses from Selection", "";
+    WrapSelectionInItalic, "Edit: Wrap / Unwrap Selection in Italic *", "";
+    WrapSelectionInUnderline, "Edit: Wrap / Unwrap Selection in Underline <u>", "";
+    CopyFileExtension, "Edit: Copy File Extension", "";
+    ToggleTrailingCommaLines, "Edit: Toggle Trailing Comma on Lines", "";
+    CycleMarkdownHeadingLines, "Edit: Cycle Markdown Heading Level on Lines", "";
+    ExtractNumbersSelection, "Edit: Extract Numbers from Selection", "";
+    RegexEscapeSelection, "Edit: Regex Escape Selection", "";
+    RegexUnescapeSelection, "Edit: Regex Unescape Selection", "";
+    SortLinesByExtension, "Edit: Sort Lines by File Extension", "";
+    InsertUnixTimestamp, "Edit: Insert Unix Timestamp at Caret", "";
+    LowercaseLines, "Edit: Lowercase Lines", "";
+    UppercaseLines, "Edit: Uppercase Lines", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

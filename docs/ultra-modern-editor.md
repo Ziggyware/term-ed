@@ -972,3 +972,68 @@ hex colours / IP addresses; delete bookmark from list palette;
 sticky scroll (#3); code folding (#2); split editor groups
 (#1); SCM panel (#46); macro record/playback (#71); user
 keybindings file (#70); explorer create/rename/delete.
+
+## UE round 10 — 20 features (2026-12-30)
+
+Selection: round 9's discovered backlog first (copy as TOML/YAML
+string, insert extension, wrap in HTML comment, ordered-list
+renumber, sort by indent depth, extract hex colours / IP
+addresses), then nearest missing neighbours (italic/underline
+beside bold/strikethrough, copy extension beside insert
+extension, trailing comma beside trailing semicolon, heading
+cycle beside the Markdown toggles, extract numbers beside the
+other extracts, regex escape/unescape beside HTML/unicode
+escape, sort by extension beside sort by indent, Unix timestamp
+beside the other inserts, line-wise lower/upper beside
+capitalize lines). Mix: 8 backlog, 12 editor-core neighbours.
+20 new registry commands (325 total), both palettes; behaviour
+in `App`, so TUI and desktop get every item with no per-surface
+code. Tests written, not run (Michael's cadence); verification
+= `cargo build --release` after check-in.
+
+- UE-181 Copy selection as TOML string (basic string, `\uXXXX`
+  for control/DEL).
+- UE-182 Copy selection as YAML string (single-quoted, quotes
+  doubled).
+- UE-183 Insert file extension at caret (with dot, `.rs`).
+- UE-184 Wrap / unwrap selection in HTML comment `<!-- -->`.
+- UE-185 Renumber ordered list (sequential per indent level,
+  `1.`/`1)`; non-list lines untouched, no reset).
+- UE-186 Sort lines by indent depth (tab counts 4, stable).
+- UE-187 Extract hex colours (`#rgb`/`#rgba`/`#rrggbb`/
+  `#rrggbbaa`; longer hex runs skipped whole).
+- UE-188 Extract IP addresses (dotted quad, octets validated
+  0-255).
+- UE-189 Wrap / unwrap selection in italic `*`.
+- UE-190 Wrap / unwrap selection in underline `<u>`.
+- UE-191 Copy file extension (with dot; toast when none).
+- UE-192 Toggle trailing comma on lines.
+- UE-193 Cycle Markdown heading level (none -> `#` -> ... ->
+  `######` -> none, indent preserved).
+- UE-194 Extract numbers (optional sign, one decimal point).
+- UE-195 Regex escape selection/word.
+- UE-196 Regex unescape selection/word (`\n`/`\t`/`\r` become
+  controls, escaped punctuation unescapes, other backslashes
+  kept).
+- UE-197 Sort lines by file extension (extensionless first).
+- UE-198 Insert Unix timestamp at caret (seconds).
+- UE-199 Lowercase lines.
+- UE-200 Uppercase lines.
+
+Partials (honest): YAML single-quoted newlines fold to spaces
+on read, so multi-line selections do not round-trip; renumber
+does not reset a level at blank/prose lines or honour start
+attributes; extract is scanning, not parsing (numbers inside
+identifiers/versions split, IPv6 not extracted); italic wrap
+on `**bold**` strips one asterisk per side. Still partial from
+before: image/archive preview painting, desktop soft-wrap
+rendering, explorer read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: copy selection as Python/
+Rust raw string; insert parent directory name at caret; wrap
+in `[[wikilink]]`; sort lines by first word length; extract
+UUIDs / semver versions; toggle trailing period/comma already
+done — trailing colon; delete bookmark from list palette;
+sticky scroll (#3); code folding (#2); split editor groups
+(#1); SCM panel (#46); macro record/playback (#71); user
+keybindings file (#70); explorer create/rename/delete.
