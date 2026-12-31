@@ -52,3 +52,6 @@ pub mod agent_roster;
 pub mod agent_trace;
 pub mod ai_spine;
 pub mod mcp_hub;
+// Research-grade systems: autonomy routing, PatchProof, RepoContext,
+// trajectory monitor, MCP authority lattice, run economics.
+pub mod research;
