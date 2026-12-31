@@ -1811,3 +1811,42 @@ gate execution (run plan steps, mark pass/fail, gate apply);
 AI output parse-back into review list; collab socket transport;
 notebook rich MIME + cell-op surface; extension marketplace;
 contributed syntax token painting.
+
+## Ultra-modern AI upgrade (2026-12-31, Michael: "focus on implementing the ultra modern ai improvements")
+
+- MCP protocol complete: streamable HTTP transport (session id, SSE
+  responses, bearer env auth), AuthorityLattice gate on every call
+  (classification + overrides, Delegate/Payment denied by default),
+  resources with provenance/untrusted framing + subscriptions,
+  prompts with slash/menu entries, sampling ProviderHost (approval +
+  cent budget + ledger), roots/elicitation validation, term-ed AS
+  MCP server (stdio via `--mcp-server`, loopback HTTP bearer auth,
+  path-jailed executor, registration writers for Claude/Cursor/
+  VSCode/Zed with backups). Partial: no standalone GET SSE stream,
+  no OAuth, ProviderHost installation in builtin_agent pending,
+  prompt/authority surface rendering pending.
+- A2A protocol: agent card discovery (well-known + legacy fallback,
+  auth/version typed errors), term-ed card (`--a2a-card`), task
+  lifecycle client + SSE parser, delegation contracts enforced
+  (budgets/deadline/idempotency/depth/approval/evidence gate,
+  narrowing only tightens), external roster routing by skill with
+  health/EWMA, failure handling (dedupe, cancel tree, budget
+  exhaustion terminal), server handler core. Partial: no socket
+  listener mounted, streaming body read whole, push/OAuth parsed
+  not executed, UI wiring via settings panel only.
+- AI methods + research wiring: AutonomyRouter per turn (strategy
+  prompt, step caps, verifier requirement, regret log), PatchProof
+  from real evidence at turn end, RepoContext claims with
+  provenance + dual-control invalidation, TrajectoryMonitor
+  interventions acted on, RunEconomics (cost unreported, labelled),
+  six tools: ai_fix_diagnostic, ai_root_cause, ai_nl_search,
+  ai_test_gen, ai_conflict_resolve, ai_migrate — preview-first,
+  govern_write apply, honest no-model fallbacks.
+- AI settings + UI: `agent.ai` config (autonomy/verification/
+  budget/trajectory/context/MCP/A2A presets + knobs, delegation
+  narrowing, old configs parse), desktop AI/MCP/A2A panels
+  snapshot-only with persisted toggles/ceilings/test-call staging/
+  trace, TUI policy strip. Consumption-pending sites: builtin_agent
+  autonomy/trajectory/budget/verification from config, app.rs MCP
+  sampling/ceiling seeding, ai_spine context budget, A2A peer
+  delegate targets, TUI management FIELDS rows.
