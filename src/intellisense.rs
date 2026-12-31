@@ -722,11 +722,11 @@ impl App {
             return;
         }
         let Some((client, path, _)) = self.lsp_client_for_active() else {
-            if manual {
-                self.toast(
-                    "No language server for this file; built-in intelligence only",
-                    ToastKind::Info,
-                );
+            // No server is not "no completions": built-in intelligence
+            // completes from the document, open editors, workspace
+            // index, members, keywords, and snippets.
+            if !self.builtin_completion() && manual {
+                self.toast("No completions at this position", ToastKind::Info);
             }
             return;
         };
@@ -1361,20 +1361,39 @@ impl App {
                 let value = match result {
                     Ok(value) => value,
                     Err(err) => {
-                        if manual {
+                        // Server error still completes from built-in
+                        // intelligence; only report when even that is empty.
+                        if !self.builtin_completion() && manual {
                             self.toast(format!("Completion failed: {err}"), ToastKind::Error);
                         }
                         return;
                     }
                 };
                 let max = self.lsp_config().completion_max_items;
-                let items = crate::lsp::parse_completion_items(&value, max);
+                let mut items = crate::lsp::parse_completion_items(&value, max);
                 if items.is_empty() {
-                    self.lsp.completion = None;
-                    if manual {
-                        self.toast("No completions at this position", ToastKind::Info);
+                    // An empty server answer (still indexing, wrong
+                    // position, member access it cannot resolve) falls
+                    // back to built-in completion instead of a toast.
+                    if !self.builtin_completion() {
+                        self.lsp.completion = None;
+                        if manual {
+                            self.toast("No completions at this position", ToastKind::Info);
+                        }
                     }
                     return;
+                }
+                // Merge built-in candidates the server did not return
+                // (document symbols, members, snippets) after its own.
+                let known: std::collections::HashSet<String> =
+                    items.iter().map(|i| i.label.clone()).collect();
+                for item in self.builtin_completion_items(max) {
+                    if items.len() >= max {
+                        break;
+                    }
+                    if !known.contains(&item.label) {
+                        items.push(item);
+                    }
                 }
                 let mut state = CompletionState {
                     items,
@@ -1848,18 +1867,23 @@ impl App {
 }
 
 fn refilter_completion(state: &mut CompletionState) {
-    let prefix = state.prefix.to_ascii_lowercase();
-    state.filtered = state
+    // Fuzzy, ranked: exact/prefix/camel/subsequence against filter text
+    // and label, best first. Server order breaks ties, so its own
+    // ranking survives inside a quality tier.
+    let mut scored: Vec<(i64, usize)> = state
         .items
         .iter()
         .enumerate()
-        .filter(|(_, item)| {
-            prefix.is_empty()
-                || item.filter_text.to_ascii_lowercase().starts_with(&prefix)
-                || item.label.to_ascii_lowercase().contains(&prefix)
+        .filter_map(|(i, item)| {
+            let score = prefix_score(&item.filter_text, &state.prefix)
+                .into_iter()
+                .chain(prefix_score(&item.label, &state.prefix))
+                .max()?;
+            Some((score, i))
         })
-        .map(|(i, _)| i)
         .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    state.filtered = scored.into_iter().map(|(_, i)| i).collect();
     state.selected = state.selected.min(state.filtered.len().saturating_sub(1));
 }
 
@@ -1984,5 +2008,607 @@ impl App {
             .request_blocking(method, params, Duration::from_secs(5))
             .ok()?;
         Some(crate::lsp::parse_locations(&result))
+    }
+}
+
+// ============================================================ built-in completion
+//
+// The language server is an enhancement, never a prerequisite. When no
+// server exists for the file, when it is still indexing, or when it
+// answers with an empty list, completion still works from what the
+// editor already knows: definitions and identifiers in this document,
+// symbols in other open editors, the workspace symbol index when built,
+// member names harvested after `.`/`::`/`->`, and the language's
+// keywords and snippets. Server items are merged with these, never
+// replaced by an empty toast.
+
+/// One scored built-in candidate before it becomes a CompletionItem.
+struct BuiltinCandidate {
+    label: String,
+    kind: u64,
+    detail: String,
+    insert_text: String,
+    snippet: bool,
+    score: i64,
+}
+
+fn completion_language(path: Option<&Path>) -> &'static str {
+    if let Some(path) = path {
+        if let Some(language) = crate::lsp::language_for_path(path) {
+            return language;
+        }
+        return match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "md" | "markdown" => "markdown",
+            "sh" | "bash" | "zsh" => "shell",
+            "ps1" => "powershell",
+            "html" | "htm" => "html",
+            "css" | "scss" => "css",
+            "sql" => "sql",
+            "java" => "java",
+            "php" => "php",
+            "rb" => "ruby",
+            "lua" => "lua",
+            "swift" => "swift",
+            "kt" | "kts" => "kotlin",
+            _ => "text",
+        };
+    }
+    "text"
+}
+
+/// Prefix match quality: exact > case-sensitive prefix > insensitive
+/// prefix > camel-case initials > subsequence. `None` = no match.
+/// An empty prefix matches everything at base quality (member lists
+/// right after `.` start empty).
+fn prefix_score(label: &str, prefix: &str) -> Option<i64> {
+    if prefix.is_empty() {
+        return Some(100);
+    }
+    if label == prefix {
+        return Some(1_000);
+    }
+    if label.starts_with(prefix) {
+        return Some(900 - (label.len() - prefix.len()) as i64);
+    }
+    let label_l = label.to_ascii_lowercase();
+    let prefix_l = prefix.to_ascii_lowercase();
+    if label_l.starts_with(&prefix_l) {
+        return Some(800 - (label.len() - prefix.len()) as i64);
+    }
+    // Camel initials: "fb" matches "foo_bar" and "FooBar".
+    let initials: String = label
+        .chars()
+        .enumerate()
+        .filter(|(i, c)| {
+            *i == 0
+                || c.is_ascii_uppercase()
+                || label.chars().nth(i - 1).is_some_and(|p| p == '_')
+        })
+        .map(|(_, c)| c.to_ascii_lowercase())
+        .collect();
+    if initials.starts_with(&prefix_l) {
+        return Some(600);
+    }
+    // Subsequence.
+    let mut rest = label_l.chars();
+    for want in prefix_l.chars() {
+        if !rest.any(|c| c == want) {
+            return None;
+        }
+    }
+    Some(400 - label.len() as i64)
+}
+
+/// Identifiers in `text` with use counts and nearest line distance to
+/// the caret. Bounded scan so completion stays instant on huge files.
+fn harvest_identifiers(
+    text: &str,
+    caret_line: usize,
+) -> HashMap<String, (usize, usize)> {
+    let mut out: HashMap<String, (usize, usize)> = HashMap::new();
+    for (line_no, line) in text.lines().enumerate().take(20_000) {
+        let mut current = String::new();
+        let mut flush = |current: &mut String, out: &mut HashMap<String, (usize, usize)>| {
+            if current.len() >= 2
+                && !current.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
+                let entry = out
+                    .entry(std::mem::take(current))
+                    .or_insert((0, usize::MAX));
+                entry.0 += 1;
+                entry.1 = entry.1.min(line_no.abs_diff(caret_line));
+            } else {
+                current.clear();
+            }
+        };
+        for c in line.chars() {
+            if c.is_alphanumeric() || c == '_' {
+                current.push(c);
+            } else {
+                flush(&mut current, &mut out);
+            }
+        }
+        flush(&mut current, &mut out);
+        if out.len() > 8_000 {
+            break;
+        }
+    }
+    out
+}
+
+/// Member names used after `.`, `::`, or `->` anywhere in `text`, with
+/// use counts. This is what makes `value.` complete even with no server.
+fn harvest_members(text: &str) -> HashMap<String, usize> {
+    let mut out: HashMap<String, usize> = HashMap::new();
+    let chars: Vec<char> = text.chars().take(2_000_000).collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let member_start = if chars[i] == '.' && chars.get(i + 1).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+            Some(i + 1)
+        } else if chars[i] == ':'
+            && chars.get(i + 1) == Some(&':')
+            && chars.get(i + 2).is_some_and(|c| c.is_alphabetic() || *c == '_')
+        {
+            Some(i + 2)
+        } else if chars[i] == '-'
+            && chars.get(i + 1) == Some(&'>')
+            && chars.get(i + 2).is_some_and(|c| c.is_alphabetic() || *c == '_')
+        {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(start) = member_start {
+            let mut end = start;
+            while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+                end += 1;
+            }
+            if end - start >= 2 {
+                *out.entry(chars[start..end].iter().collect()).or_insert(0) += 1;
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn symbol_kind_number(kind: crate::code_intel::SymbolKind) -> u64 {
+    use crate::code_intel::SymbolKind;
+    match kind {
+        SymbolKind::Function => 3,
+        SymbolKind::Type => 7,
+        SymbolKind::Constant => 21,
+        SymbolKind::Macro => 15,
+        _ => 6,
+    }
+}
+
+/// Keywords and snippets per language: (keywords, [(label, detail, insert)]).
+fn language_vocabulary(
+    language: &str,
+) -> (&'static [&'static str], &'static [(&'static str, &'static str, &'static str)]) {
+    match language {
+        "rust" => (
+            &[
+                "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "match", "if",
+                "else", "for", "while", "loop", "return", "break", "continue", "use", "mod",
+                "const", "static", "ref", "move", "async", "await", "dyn", "where", "type",
+                "unsafe", "crate", "self", "Self", "super", "in", "as", "true", "false",
+            ],
+            &[
+                ("fn", "function", "fn ${1:name}(${2}) {\n    $0\n}"),
+                ("pfn", "pub fn", "pub fn ${1:name}(${2}) {\n    $0\n}"),
+                ("impl", "impl block", "impl ${1:Type} {\n    $0\n}"),
+                ("match", "match expression", "match ${1:value} {\n    ${2:pattern} => $0,\n    _ => {}\n}"),
+                ("for", "for loop", "for ${1:item} in ${2:iter} {\n    $0\n}"),
+                ("iflet", "if let", "if let Some(${1:value}) = ${2:option} {\n    $0\n}"),
+                ("test", "unit test", "#[test]\nfn ${1:name}() {\n    $0\n}"),
+                ("derive", "derive attribute", "#[derive(${1:Debug, Clone})]"),
+                ("println", "println!", "println!(\"$0\");"),
+                ("todo", "todo!", "todo!(\"$0\")"),
+            ],
+        ),
+        "python" => (
+            &[
+                "def", "class", "return", "if", "elif", "else", "for", "while", "import",
+                "from", "as", "with", "try", "except", "finally", "raise", "lambda", "yield",
+                "async", "await", "pass", "break", "continue", "and", "or", "not", "in", "is",
+                "None", "True", "False", "global", "nonlocal", "assert", "del",
+            ],
+            &[
+                ("def", "function", "def ${1:name}(${2}):\n    $0"),
+                ("class", "class", "class ${1:Name}:\n    def __init__(self${2}):\n        $0"),
+                ("for", "for loop", "for ${1:item} in ${2:iterable}:\n    $0"),
+                ("with", "with block", "with ${1:expr} as ${2:name}:\n    $0"),
+                ("try", "try/except", "try:\n    $1\nexcept ${2:Exception} as ${3:e}:\n    $0"),
+                ("main", "main guard", "if __name__ == \"__main__\":\n    $0"),
+                ("print", "print", "print($0)"),
+            ],
+        ),
+        "javascript" | "typescript" => (
+            &[
+                "const", "let", "var", "function", "return", "if", "else", "for", "while",
+                "class", "extends", "new", "import", "export", "from", "default", "async",
+                "await", "try", "catch", "finally", "throw", "typeof", "instanceof", "in",
+                "of", "switch", "case", "break", "continue", "this", "null", "undefined",
+                "true", "false", "interface", "type", "enum", "implements", "readonly",
+            ],
+            &[
+                ("fn", "function", "function ${1:name}(${2}) {\n  $0\n}"),
+                ("afn", "arrow function", "const ${1:name} = (${2}) => {\n  $0\n};"),
+                ("forof", "for..of", "for (const ${1:item} of ${2:items}) {\n  $0\n}"),
+                ("try", "try/catch", "try {\n  $1\n} catch (${2:error}) {\n  $0\n}"),
+                ("clg", "console.log", "console.log($0);"),
+                ("class", "class", "class ${1:Name} {\n  constructor(${2}) {\n    $0\n  }\n}"),
+            ],
+        ),
+        "csharp" => (
+            &[
+                "public", "private", "protected", "internal", "static", "void", "class",
+                "interface", "struct", "enum", "namespace", "using", "return", "if", "else",
+                "for", "foreach", "while", "new", "var", "async", "await", "Task", "string",
+                "int", "bool", "null", "true", "false", "this", "base", "override", "virtual",
+                "abstract", "sealed", "readonly", "const", "switch", "case", "break",
+            ],
+            &[
+                ("cw", "Console.WriteLine", "Console.WriteLine($0);"),
+                ("prop", "auto property", "public ${1:string} ${2:Name} { get; set; }"),
+                ("foreach", "foreach loop", "foreach (var ${1:item} in ${2:items})\n{\n    $0\n}"),
+                ("class", "class", "public class ${1:Name}\n{\n    $0\n}"),
+                ("try", "try/catch", "try\n{\n    $1\n}\ncatch (${2:Exception} ${3:ex})\n{\n    $0\n}"),
+            ],
+        ),
+        "go" => (
+            &[
+                "func", "var", "const", "type", "struct", "interface", "map", "chan", "go",
+                "defer", "return", "if", "else", "for", "range", "switch", "case", "select",
+                "package", "import", "break", "continue", "fallthrough", "nil", "true",
+                "false",
+            ],
+            &[
+                ("func", "function", "func ${1:name}(${2}) ${3:error} {\n\t$0\n}"),
+                ("forr", "for range", "for ${1:i}, ${2:v} := range ${3:items} {\n\t$0\n}"),
+                ("iferr", "if err != nil", "if err != nil {\n\treturn $0\n}"),
+                ("fmt", "fmt.Println", "fmt.Println($0)"),
+            ],
+        ),
+        "c" | "cpp" => (
+            &[
+                "int", "void", "char", "float", "double", "bool", "struct", "class", "enum",
+                "return", "if", "else", "for", "while", "do", "switch", "case", "break",
+                "continue", "static", "const", "unsigned", "sizeof", "typedef", "namespace",
+                "template", "typename", "public", "private", "virtual", "override", "nullptr",
+                "true", "false", "new", "delete", "auto", "include",
+            ],
+            &[
+                ("main", "main function", "int main() {\n    $0\n    return 0;\n}"),
+                ("for", "for loop", "for (int ${1:i} = 0; $1 < ${2:n}; ++$1) {\n    $0\n}"),
+                ("printf", "printf", "printf(\"$0\\n\");"),
+                ("struct", "struct", "struct ${1:Name} {\n    $0\n};"),
+            ],
+        ),
+        "shell" => (
+            &[
+                "if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case",
+                "esac", "function", "return", "local", "export", "echo", "read", "shift",
+                "exit", "set", "source",
+            ],
+            &[
+                ("if", "if block", "if [[ ${1:condition} ]]; then\n  $0\nfi"),
+                ("for", "for loop", "for ${1:item} in ${2:items}; do\n  $0\ndone"),
+                ("fn", "function", "${1:name}() {\n  $0\n}"),
+            ],
+        ),
+        "sql" => (
+            &[
+                "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "ON", "GROUP", "BY",
+                "ORDER", "HAVING", "LIMIT", "INSERT", "INTO", "VALUES", "UPDATE", "SET",
+                "DELETE", "CREATE", "TABLE", "INDEX", "DROP", "ALTER", "AS", "AND", "OR",
+                "NOT", "NULL", "COUNT", "DISTINCT",
+            ],
+            &[
+                ("sel", "select query", "SELECT ${1:*}\nFROM ${2:table}\nWHERE $0;"),
+                ("ins", "insert", "INSERT INTO ${1:table} (${2:columns})\nVALUES ($0);"),
+            ],
+        ),
+        "markdown" => (
+            &[],
+            &[
+                ("link", "link", "[${1:text}](${2:url})"),
+                ("img", "image", "![${1:alt}](${2:path})"),
+                ("code", "code block", "```${1:language}\n$0\n```"),
+                ("table", "table", "| ${1:Column} | ${2:Column} |\n| --- | --- |\n| $0 |  |"),
+            ],
+        ),
+        _ => (&[], &[]),
+    }
+}
+
+impl App {
+    /// Built-in completion items for the caret, ranked. Always returns
+    /// something useful when the document or language has any vocabulary
+    /// at all; empty only for a truly empty context.
+    fn builtin_completion_items(&self, max_items: usize) -> Vec<CompletionItem> {
+        let Some(editor) = self.editor() else {
+            return Vec::new();
+        };
+        let (caret_line, caret_col) = editor.cursor();
+        let (prefix_start, prefix) = self.word_prefix();
+        let line_text = editor.doc.line_str(caret_line);
+        let before: String = line_text.chars().take(prefix_start).collect();
+        let member_context = before.ends_with('.')
+            || before.ends_with("::")
+            || before.ends_with("->");
+        let path = editor.doc.path.clone();
+        let language = completion_language(path.as_deref());
+        let text: String = editor.doc.rope.to_string().chars().take(1_000_000).collect();
+        let mut candidates: Vec<BuiltinCandidate> = Vec::new();
+        let mut push = |candidate: BuiltinCandidate, candidates: &mut Vec<BuiltinCandidate>| {
+            if candidate.label != prefix {
+                candidates.push(candidate);
+            }
+        };
+
+        // Definitions in this document: the strongest signal.
+        for symbol in crate::code_intel::outline(&text) {
+            let Some(score) = prefix_score(&symbol.text, &prefix) else {
+                continue;
+            };
+            let is_fn = symbol.kind == crate::code_intel::SymbolKind::Function;
+            push(
+                BuiltinCandidate {
+                    label: symbol.text.clone(),
+                    kind: symbol_kind_number(symbol.kind),
+                    detail: format!(
+                        "{} · {}",
+                        symbol.kind.label(),
+                        symbol.preview.chars().take(90).collect::<String>()
+                    ),
+                    insert_text: if is_fn {
+                        format!("{}($1)$0", symbol.text)
+                    } else {
+                        symbol.text.clone()
+                    },
+                    snippet: is_fn,
+                    score: score + 300 + if member_context && is_fn { 200 } else { 0 },
+                },
+                &mut candidates,
+            );
+        }
+
+        // Member names actually used after ./::/-> in this document.
+        if member_context {
+            for (name, uses) in harvest_members(&text) {
+                let Some(score) = prefix_score(&name, &prefix) else {
+                    continue;
+                };
+                push(
+                    BuiltinCandidate {
+                        label: name.clone(),
+                        kind: 2,
+                        detail: format!("member · used {uses}× in this file"),
+                        insert_text: name,
+                        snippet: false,
+                        score: score + 250 + (uses.min(20) as i64) * 5,
+                    },
+                    &mut candidates,
+                );
+            }
+        }
+
+        // Identifiers in this document, by frequency and proximity.
+        for (name, (uses, distance)) in harvest_identifiers(&text, caret_line) {
+            let Some(score) = prefix_score(&name, &prefix) else {
+                continue;
+            };
+            let proximity = if distance == usize::MAX {
+                0
+            } else {
+                (60i64 - (distance.min(60) as i64)).max(0)
+            };
+            push(
+                BuiltinCandidate {
+                    label: name.clone(),
+                    kind: 6,
+                    detail: format!("in this file · {uses} use{}", if uses == 1 { "" } else { "s" }),
+                    insert_text: name,
+                    snippet: false,
+                    score: score + (uses.min(30) as i64) * 4 + proximity,
+                },
+                &mut candidates,
+            );
+        }
+
+        // Symbols from other open editors.
+        for (index, other) in self.editors.iter().enumerate() {
+            if index == self.active {
+                continue;
+            }
+            let other_text: String =
+                other.doc.rope.to_string().chars().take(400_000).collect();
+            let source = other
+                .doc
+                .path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "open editor".into());
+            for symbol in crate::code_intel::outline(&other_text) {
+                let Some(score) = prefix_score(&symbol.text, &prefix) else {
+                    continue;
+                };
+                let is_fn = symbol.kind == crate::code_intel::SymbolKind::Function;
+                push(
+                    BuiltinCandidate {
+                        label: symbol.text.clone(),
+                        kind: symbol_kind_number(symbol.kind),
+                        detail: format!("{} · {source}", symbol.kind.label()),
+                        insert_text: if is_fn {
+                            format!("{}($1)$0", symbol.text)
+                        } else {
+                            symbol.text.clone()
+                        },
+                        snippet: is_fn,
+                        score: score + 150,
+                    },
+                    &mut candidates,
+                );
+            }
+        }
+
+        // Workspace symbol index, when it has been built.
+        if let Some(index) = &self.workspace_index {
+            for entry in index.search(&prefix, 200) {
+                let Some(score) = prefix_score(&entry.name, &prefix) else {
+                    continue;
+                };
+                let is_fn = matches!(entry.kind.as_str(), "fn" | "func" | "def" | "function" | "method");
+                push(
+                    BuiltinCandidate {
+                        label: entry.name.clone(),
+                        kind: if is_fn { 3 } else { 7 },
+                        detail: format!("{} · {}:{}", entry.kind, entry.path, entry.line + 1),
+                        insert_text: if is_fn {
+                            format!("{}($1)$0", entry.name)
+                        } else {
+                            entry.name.clone()
+                        },
+                        snippet: is_fn,
+                        score: score + 120,
+                    },
+                    &mut candidates,
+                );
+            }
+        }
+
+        // Language keywords and snippets (not in member position).
+        if !member_context {
+            let (keywords, snippets) = language_vocabulary(language);
+            for keyword in keywords {
+                let Some(score) = prefix_score(keyword, &prefix) else {
+                    continue;
+                };
+                push(
+                    BuiltinCandidate {
+                        label: keyword.to_string(),
+                        kind: 14,
+                        detail: format!("{language} keyword"),
+                        insert_text: keyword.to_string(),
+                        snippet: false,
+                        score: score + 40,
+                    },
+                    &mut candidates,
+                );
+            }
+            if self.lsp_config().completion_snippets {
+                for (label, detail, insert) in snippets {
+                    let Some(score) = prefix_score(label, &prefix) else {
+                        continue;
+                    };
+                    push(
+                        BuiltinCandidate {
+                            label: label.to_string(),
+                            kind: 15,
+                            detail: format!("snippet · {detail}"),
+                            insert_text: insert.to_string(),
+                            snippet: true,
+                            score: score + 80,
+                        },
+                        &mut candidates,
+                    );
+                }
+            }
+        }
+
+        // Dedupe by label keeping the best-scored source, then rank.
+        candidates.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.label.cmp(&b.label)));
+        let mut seen = std::collections::HashSet::new();
+        candidates.retain(|c| seen.insert(c.label.clone()));
+        candidates.truncate(max_items.max(1));
+        let _ = caret_col;
+        candidates
+            .into_iter()
+            .map(|c| CompletionItem {
+                label: c.label.clone(),
+                kind: c.kind,
+                detail: c.detail,
+                documentation: String::new(),
+                insert_text: c.insert_text,
+                snippet: c.snippet,
+                filter_text: c.label,
+                edit: None,
+                additional_edits: Vec::new(),
+                raw: Value::Null,
+            })
+            .collect()
+    }
+
+    /// Show built-in completions. True when a popup is now open.
+    fn builtin_completion(&mut self) -> bool {
+        let Some(editor) = self.editor() else {
+            return false;
+        };
+        let (line, _) = editor.cursor();
+        let path = editor.doc.path.clone().unwrap_or_default();
+        let (prefix_start, prefix) = self.word_prefix();
+        let max = self.lsp_config().completion_max_items;
+        let items = self.builtin_completion_items(max);
+        if items.is_empty() {
+            return false;
+        }
+        let mut state = CompletionState {
+            items,
+            filtered: Vec::new(),
+            selected: 0,
+            path,
+            line,
+            prefix_start,
+            prefix,
+        };
+        refilter_completion(&mut state);
+        if state.filtered.is_empty() {
+            return false;
+        }
+        self.lsp.completion = Some(state);
+        self.lsp.status = "built-in completion".into();
+        true
+    }
+}
+
+#[cfg(test)]
+mod builtin_completion_tests {
+    use super::*;
+
+    #[test]
+    fn prefix_scoring_ranks_exact_then_prefix_then_fuzzy() {
+        assert!(prefix_score("render", "render") > prefix_score("render_frame", "render"));
+        assert!(prefix_score("render_frame", "ren") > prefix_score("frame_render", "ren"));
+        assert!(prefix_score("foo_bar", "fb").is_some());
+        assert!(prefix_score("FooBar", "fb").is_some());
+        assert!(prefix_score("alpha", "zz").is_none());
+        assert!(prefix_score("anything", "").is_some());
+    }
+
+    #[test]
+    fn member_harvest_finds_dot_colon_and_arrow_members() {
+        let members = harvest_members("a.render(); b::parse(); c->update(); x.render();");
+        assert_eq!(members.get("render"), Some(&2));
+        assert_eq!(members.get("parse"), Some(&1));
+        assert_eq!(members.get("update"), Some(&1));
+    }
+
+    #[test]
+    fn identifier_harvest_counts_and_proximity() {
+        let ids = harvest_identifiers("alpha beta\nalpha gamma\nalpha", 2);
+        assert_eq!(ids.get("alpha").map(|(n, d)| (*n, *d)), Some((3, 0)));
+        assert_eq!(ids.get("beta").map(|(n, _)| *n), Some(1));
     }
 }
