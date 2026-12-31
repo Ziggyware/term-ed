@@ -611,6 +611,27 @@ command_table! {
     AiDocsDrift, "ai.docs-drift", "AI: Living Documentation Drift", "";
     AiWarningRatchet, "ai.warning-ratchet", "AI: Build Warning Ratchet", "";
     AiSettingsEffective, "ai.settings-effective", "AI: Settings Effective-Value Explainer", "";
+    // UE round 26: AI improvements only (UE-501..UE-520).
+    AgentApprovalHashCapture, "agent.approval-hash-capture", "Agents: Approval-Hash Capture Audit (RP-08)", "";
+    AiContextStaleness, "ai.context-staleness-invalidation", "AI: Context Staleness Invalidation (RP-02)", "";
+    AiAutonomyEscalationAudit, "ai.autonomy-escalation-audit", "AI: Autonomy Escalation Audit (RP-01)", "";
+    AiTrajectoryBudgetGovernor, "ai.trajectory-budget-governor", "AI: Trajectory Budget Governor (RP-05)", "";
+    A2aDelegationRollbackPlan, "a2a.delegation-rollback-plan", "A2A: Delegation Rollback Plan (RP-07)", "";
+    AiEnvironmentScorecard, "ai.environment-scorecard", "AI: Environment Competence Scorecard (RP-09)", "";
+    AiMutationGate, "ai.mutation-adequacy-gate", "AI: Mutation Adequacy Gate (RP-03)", "";
+    AiFoundryEnvValidity, "ai.foundry-env-validity", "AI: TaskFoundry Environment Validity (RP-04)", "";
+    McpBaselineRotationReceipt, "mcp.baseline-rotation-receipt", "MCP: Baseline Rotation Receipt", "";
+    McpSamplingMeterReconciliation, "mcp.sampling-meter-reconciliation", "MCP: Sampling Meter Reconciliation", "";
+    McpElicitationAuthority, "mcp.elicitation-authority-gate", "MCP: Elicitation Authority Gate (RP-06)", "";
+    A2aContractAmendmentAudit, "a2a.contract-amendment-audit", "A2A: Contract Amendment Audit", "";
+    A2aSubdelegationGovernor, "a2a.subdelegation-governor", "A2A: Subdelegation Depth Governor", "";
+    AgentWorktreeLease, "agent.worktree-lease-planner", "Agents: Worktree Lease Planner", "";
+    AgentMemoryFileIntegrity, "agent.memory-file-integrity", "Agents: Memory Store File Integrity", "";
+    AiBlastRadiusSimulator, "ai.blast-radius-simulator", "AI: Blast-Radius Simulator (Verified)", "";
+    AiSynthesisVerifier, "ai.synthesis-verifier", "AI: Program Synthesis Verifier", "";
+    AiSelfHealingGovernor, "ai.self-healing-governor", "AI: Self-Healing Build Governor", "";
+    AiDeadCodeWiringAudit, "ai.dead-code-wiring-audit", "AI: Dead-Code Wiring Audit", "";
+    AiSettingsMigrationValidator, "ai.settings-migration-validator", "AI: Settings Migration Validator", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

@@ -68,4 +68,6 @@ pub mod ai_synthesis;
 pub mod ai_assurance;
 // UE round 25: AI governance spines (UE-481..UE-500).
 pub mod ai_governance;
+// UE round 26: AI stewardship spines (UE-501..UE-520).
+pub mod ai_stewardship;
 pub mod edit_transactions;

@@ -2302,3 +2302,107 @@ baseline rotation execution; turn-outcome feed from agent loop;
 sampling meter feed from provider router; warning feed from jobs
 runner output; architecture edge extraction from workspace index;
 doc-claim extraction from docs; memory store file write.
+
+## UE round 26 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; stewardship spines closing
+round-25 loops — research programs RP-01..RP-09 (UE-501..508), MCP
+baseline-rotation receipt / sampling-meter reconciliation /
+elicitation authority (UE-509..511), A2A contract-amendment audit /
+subdelegation governor, worktree leases, memory file integrity
+(UE-512..515), blast-radius simulation, synthesis verification,
+self-healing governance (UE-516..518), standing-mandate dead-code
+wiring audit + settings migration validator (UE-519..520). Quotas:
+8 flagship (UE-501, 502, 505, 507, 509, 512, 514, 516), A2A/agentic
+UE-512..515, MCP UE-509..511, research-program UE-501..508,
+standing mandate UE-519..520. Round-25 backlog closed:
+approval-hash capture (UE-501), baseline rotation execution receipt
+(UE-509), sampling meter reconciliation (UE-510), memory store file
+integrity (UE-515), warning/dead-code audit (UE-519). Still open
+from round 25: turn-outcome feed from agent loop, architecture edge
+extraction from workspace index, doc-claim extraction from docs.
+New shared-core module `core::ai_stewardship`; 525 commands (20
+new), both surfaces via palette. Slugs ai.blast-radius-simulator,
+a2a.contract-amendment-audit and ai.settings-migration-validator
+avoid collisions with earlier commands (ai.blast-radius,
+a2a.contract-amendment, ai.settings-migration). Tests written
+in-file (2 per feature), not run per Michael's cadence; release
+build after check-in.
+
+- UE-501 [flagship RP-08] Approval-hash capture audit: hash
+  strength, captured-by/at, scope coverage, expiry; missing, weak
+  or expired capture voids approval.
+- UE-502 [flagship RP-02] Context staleness invalidation: moved
+  revisions invalidate claims and dependents transitively,
+  reclaimable tokens named.
+- UE-503 [RP-01] Autonomy escalation audit: each rung up must cite
+  failure evidence; level skips and unjustified steps priced as
+  regret.
+- UE-504 [RP-05] Trajectory budget governor: burn-rate forecast,
+  compress/switch/ask/stop chosen before budget death.
+- UE-505 [flagship RP-07] Delegation rollback execution plan:
+  inverse steps in reverse order, idempotency keys, per-step
+  gates, missing inverses block.
+- UE-506 [RP-09] Environment competence scorecard: toolchain,
+  deps, services, network scored separately; environment failure
+  never counted as agent failure.
+- UE-507 [flagship RP-03] Mutation adequacy gate: mutation score
+  vs threshold, equivalents excluded, survivors in changed code
+  block acceptance.
+- UE-508 [RP-04] TaskFoundry environment-validity separator:
+  env-invalid tasks excluded from the agent score by name;
+  >25% invalid indicts the foundry.
+- UE-509 [flagship MCP] Baseline rotation execution receipt:
+  temp/fsync/rename/backup steps in order, checksum-after must
+  match, partial rotation flagged for recovery.
+- UE-510 [MCP] Sampling meter reconciliation: router spend vs
+  meter records; gaps, duplicates, mismatches named with amounts.
+- UE-511 [MCP RP-06] Elicitation authority gate: secret fields
+  never elicited, payment/identity need explicit approval,
+  unclassified treated as sensitive.
+- UE-512 [flagship A2A] Delegation contract amendment audit:
+  scope/budget/deadline amendments need re-approval; silent
+  widening is a violation.
+- UE-513 [A2A] Subdelegation depth governor: depth/fanout limits,
+  budget conservation across children, cycles and orphans refused.
+- UE-514 [flagship agentic] Agent worktree lease planner:
+  per-agent file/region leases with expiry; overlapping write
+  leases conflict, read leases share.
+- UE-515 [agentic] Memory store file integrity: checksum before
+  load, backup-before-write, corrupt file quarantined, never
+  overwritten.
+- UE-516 [flagship AI] Counterfactual blast-radius simulator:
+  changed symbols predict callers/tests/types risk-ordered;
+  predicted failures listed before applying.
+- UE-517 [AI] Program synthesis verifier: candidates checked
+  against example pairs plus property cases; only fully-passing
+  candidates presented, failures named per case.
+- UE-518 [AI] Self-healing build loop governor: iteration cap,
+  sandbox-only, oscillation detection, green-only diffs, stop
+  conditions.
+- UE-519 [standing mandate] Dead-code wiring audit (AI paths):
+  wire/delete/keep-with-reason classification, warning
+  contribution priced against budget.
+- UE-520 [standing mandate] Settings migration validator:
+  renames/removals named, lossless-or-flagged, unknown keys
+  preserved, target collisions loud.
+
+Partials (honest): panels seed from live changed files, agent trace
+length, inferred toolchain, workspace paths and the human working-
+tree lease where available; escalation, rollback, mutation,
+foundry, sampling, elicitation, amendment, subdelegation,
+synthesis, self-healing, dead-code and settings-migration panels
+show honest zero state until execution wiring feeds them; approval
+captures seed changed files with no captured hash until approval
+capture lands; blast radius seeds changed files with unknown
+symbols/callers until index extraction feeds it; baseline receipt
+and memory-file panels plan against the workspace path without
+reading or writing the files.
+
+New backlog candidates: turn-outcome feed from agent loop;
+architecture edge extraction from workspace index; doc-claim
+extraction from docs; approval capture writing at approval time;
+blast-radius caller/test extraction from workspace index; mutation
+runner feed; elicitation request feed from MCP client; dead-code
+feed from build warnings; settings legacy-key feed from config
+load.

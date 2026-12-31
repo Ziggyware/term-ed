@@ -403,6 +403,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDocsDrift
         | AiWarningRatchet
         | AiSettingsEffective
+        | AgentApprovalHashCapture
+        | AiContextStaleness
+        | AiAutonomyEscalationAudit
+        | AiTrajectoryBudgetGovernor
+        | A2aDelegationRollbackPlan
+        | AiEnvironmentScorecard
+        | AiMutationGate
+        | AiFoundryEnvValidity
+        | McpBaselineRotationReceipt
+        | McpSamplingMeterReconciliation
+        | McpElicitationAuthority
+        | A2aContractAmendmentAudit
+        | A2aSubdelegationGovernor
+        | AgentWorktreeLease
+        | AgentMemoryFileIntegrity
+        | AiBlastRadiusSimulator
+        | AiSynthesisVerifier
+        | AiSelfHealingGovernor
+        | AiDeadCodeWiringAudit
+        | AiSettingsMigrationValidator
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
