@@ -1170,7 +1170,7 @@ pub fn merge_with_next(mut notebook: Notebook, index: usize) -> Notebook {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"{
+    const SAMPLE: &str = r##"{
         "cells": [
             {"cell_type": "markdown", "id": "a1", "metadata": {},
              "source": ["# Title\n", "\n", "Intro text."]},
@@ -1195,7 +1195,7 @@ mod tests {
             "language_info": {"name": "python", "version": "3.12.1", "file_extension": ".py"}
         },
         "nbformat": 4, "nbformat_minor": 5
-    }"#;
+    }"##;
 
     #[test]
     fn parses_cells_outputs_and_metadata() {

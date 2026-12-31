@@ -3161,6 +3161,33 @@ impl App {
             SplitLayoutSave => self.split_layout_save(),
             SplitLayoutRestore => self.split_layout_restore(),
             SplitFocusPrev => self.split_focus_prev(),
+            ReverseLines => self.transform_selected_lines("Reversed lines", |mut lines| {
+                lines.reverse();
+                lines
+            }),
+            CollapseBlankLines => self.transform_selected_lines("Collapsed blank lines", |lines| {
+                let mut out: Vec<String> = Vec::new();
+                let mut prev_blank = false;
+                for l in lines {
+                    let blank = l.trim().is_empty();
+                    if blank && prev_blank {
+                        continue;
+                    }
+                    prev_blank = blank;
+                    out.push(l);
+                }
+                out
+            }),
+            CopyGitRemoteUrl => match git_remote_url(&self.explorer.root) {
+                Some(url) => {
+                    self.clipboard.set(url.clone(), false);
+                    self.toast(format!("Copied remote {url}"), ToastKind::Success);
+                }
+                None => self.toast("No git remote found for this workspace", ToastKind::Info),
+            },
+            CopyDiagnostics => self.copy_diagnostics(),
+            ToggleHover => self.toggle_intellisense_pref("Hover", |c| &mut c.hover),
+            ToggleBoolean => self.transform_selection_text("Toggled boolean", toggle_boolean),
             TransformSelection => self.transform_list(),
             NotebookCells => self.notebook_cells(),
             NotebookExport => self.notebook_export_list(),
@@ -3415,8 +3442,8 @@ impl App {
         for func in file.uncovered_functions() {
             rows.push((
                 format!("uncovered function {}", func.name),
-                format!("line {}", func.line),
-                func.line.to_string(),
+                format!("line {}", func.start_line.unwrap_or(0)),
+                func.start_line.unwrap_or(0).to_string(),
             ));
         }
         self.open_list(ListKind::Coverage, rows);
@@ -3514,7 +3541,7 @@ impl App {
     fn remote_hosts_list(&mut self) {
         let config_path = dirs_home().join(".ssh/config");
         let text = std::fs::read_to_string(&config_path).unwrap_or_default();
-        let config = crate::core::remote::parse_ssh_config(&text);
+        let config = crate::core::remote::parse_ssh_config(&text).unwrap_or_default();
         let mut rows = vec![(
             format!("🌐 {} SSH host(s)", config.known_aliases().len()),
             config_path.display().to_string(),
@@ -3543,7 +3570,7 @@ impl App {
         }
         let config_path = dirs_home().join(".ssh/config");
         let text = std::fs::read_to_string(&config_path).unwrap_or_default();
-        let config = crate::core::remote::parse_ssh_config(&text);
+        let config = crate::core::remote::parse_ssh_config(&text).unwrap_or_default();
         let host = if let Ok(uri) = crate::core::remote::RemoteUri::parse(target) {
             let mut resolved = config.resolve(&uri.host);
             if uri.user.is_some() {
@@ -3686,7 +3713,7 @@ impl App {
                         format!(
                             "{} {}",
                             if r.passed { "✓" } else { "✗" },
-                            r.assertion.describe()
+                            r.assertion
                         ),
                         r.detail,
                         String::new(),

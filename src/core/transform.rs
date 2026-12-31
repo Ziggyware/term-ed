@@ -67,7 +67,7 @@ const fn info(
     }
 }
 
-use TransformKind::{Copy, Extract, Replace};
+use TransformKind::{Extract, Replace};
 
 /// The full transform catalog, in picker display order (grouped by
 /// category). This table is the single declaration site: ids, titles and
@@ -192,20 +192,20 @@ static CATALOG: &[TransformInfo] = &[
     info("extract-mentions", "Extract @mentions", "Extract", Extract),
     info("extract-file-paths", "Extract file paths", "Extract", Extract),
     // -- Copy As ----------------------------------------------------------
-    info("copy-as-json", "Copy as JSON string", "Copy As", Copy),
-    info("copy-as-sql", "Copy as SQL string", "Copy As", Copy),
-    info("copy-as-shell", "Copy as shell-quoted", "Copy As", Copy),
-    info("copy-as-csv", "Copy as CSV field", "Copy As", Copy),
-    info("copy-as-toml", "Copy as TOML string", "Copy As", Copy),
-    info("copy-as-yaml", "Copy as YAML scalar", "Copy As", Copy),
-    info("copy-as-python", "Copy as Python string", "Copy As", Copy),
-    info("copy-as-c", "Copy as C string", "Copy As", Copy),
-    info("copy-as-go-raw", "Copy as Go raw string", "Copy As", Copy),
-    info("copy-as-rust-raw", "Copy as Rust raw string", "Copy As", Copy),
-    info("copy-as-markdown-block", "Copy as markdown code block", "Copy As", Copy),
-    info("copy-as-blockquote", "Copy as markdown blockquote", "Copy As", Copy),
-    info("copy-as-quoted", "Copy as \"quoted\"", "Copy As", Copy),
-    info("copy-as-xml", "Copy as XML-escaped text", "Copy As", Copy),
+    info("copy-as-json", "Copy as JSON string", "Copy As", TransformKind::Copy),
+    info("copy-as-sql", "Copy as SQL string", "Copy As", TransformKind::Copy),
+    info("copy-as-shell", "Copy as shell-quoted", "Copy As", TransformKind::Copy),
+    info("copy-as-csv", "Copy as CSV field", "Copy As", TransformKind::Copy),
+    info("copy-as-toml", "Copy as TOML string", "Copy As", TransformKind::Copy),
+    info("copy-as-yaml", "Copy as YAML scalar", "Copy As", TransformKind::Copy),
+    info("copy-as-python", "Copy as Python string", "Copy As", TransformKind::Copy),
+    info("copy-as-c", "Copy as C string", "Copy As", TransformKind::Copy),
+    info("copy-as-go-raw", "Copy as Go raw string", "Copy As", TransformKind::Copy),
+    info("copy-as-rust-raw", "Copy as Rust raw string", "Copy As", TransformKind::Copy),
+    info("copy-as-markdown-block", "Copy as markdown code block", "Copy As", TransformKind::Copy),
+    info("copy-as-blockquote", "Copy as markdown blockquote", "Copy As", TransformKind::Copy),
+    info("copy-as-quoted", "Copy as \"quoted\"", "Copy As", TransformKind::Copy),
+    info("copy-as-xml", "Copy as XML-escaped text", "Copy As", TransformKind::Copy),
 ];
 
 /// The full transform catalog, in picker display order.
