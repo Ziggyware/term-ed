@@ -4977,10 +4977,12 @@ impl Worker {
             .into_iter()
             .max_by_key(|b| b.len())
             .unwrap_or_default();
+        let asserts = ["assert", "#[test]", "def test", "it(", "test(", "expect("]
+            .iter()
+            .any(|k| code.contains(k));
         let checks = json!({
             "has_code_block": !code.trim().is_empty(),
-            "asserts": ["assert", "#[test]", "def test", "it(", "test(", "expect("]
-                .iter().any(|k| code.contains(k)),
+            "asserts": asserts,
             "references_target": code.contains(&needle) || code.contains(&stem),
             "balanced_delimiters": Self::balanced_delimiters(&code),
         });
