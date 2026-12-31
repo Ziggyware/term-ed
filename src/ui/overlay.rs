@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Widget};
 use unicode_width::UnicodeWidthChar;
 
 use super::util::{bold, ellipsize, fg, fgbg, fill, put, put_char, shadow, width, wrap_text};
-use crate::app::{App, Focus, PaletteMode, ToastKind};
+use crate::app::{App, Focus, ListKind, PaletteMode, ToastKind};
 use crate::icons;
 use crate::theme::mix;
 
@@ -90,6 +90,7 @@ pub fn render_palette(
     // Rows taken at the bottom by the toolbar and status bar.
     let reserved = 1 + if app.toolbar_visible() { 2 } else { 0 };
     let edit = app.management.edit.clone();
+    let list_kind = app.list_kind;
     let p = app.palette.as_mut()?;
     let managed = matches!(
         p.mode,
@@ -186,6 +187,23 @@ pub fn render_palette(
         PaletteMode::Bookmarks => "Bookmarks · Enter jumps",
         PaletteMode::OpenEditors => "Open Editors · Enter switches",
         PaletteMode::AiMenu => "Invented AI Actions · Enter runs via agent",
+        PaletteMode::List => "List · Enter to open · Esc to close",
+        PaletteMode::List => match list_kind {
+            ListKind::Info => "Info · Enter selects",
+            ListKind::Scm => "Source Control · Enter selects",
+            ListKind::Branches => "Branches · Enter switches",
+            ListKind::Stash => "Stash · Enter selects",
+            ListKind::History => "History · Enter selects",
+            ListKind::Macros => "Macros · Enter plays",
+            ListKind::MacroDelete => "Delete Macro · Enter deletes",
+            ListKind::Keybindings => "User Keybindings · Enter selects",
+            ListKind::Symbols => "Workspace Symbols · Enter jumps",
+            ListKind::Tests => "Tests · Enter runs",
+            ListKind::Breakpoints => "Breakpoints · Enter jumps",
+            ListKind::Launch => "Launch Configurations · Enter selects",
+            ListKind::DataColumns => "Data Columns · Enter selects",
+            ListKind::Perf => "Performance · Enter selects",
+        },
     };
     panel(buf, r, pal.accent, pal.popup_bg, Some(title));
 

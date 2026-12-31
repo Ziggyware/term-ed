@@ -194,7 +194,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         0
     };
     app.layout.sticky_lines = sticky.iter().take(sticky_n).map(|(l, _)| *l).collect();
-    for (i, (ln, text)) in sticky.iter().take(sticky_n).enumerate() {
+    for (i, (ln, line_text)) in sticky.iter().take(sticky_n).enumerate() {
         let y = text.y + i as u16;
         fill(buf, Rect::new(area.x, y, area.width, 1), pal.line_highlight);
         if show_numbers {
@@ -212,7 +212,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
             buf,
             text.x,
             y,
-            text.trim_start(),
+            line_text.trim_start(),
             Style::default().fg(pal.fg).bg(pal.line_highlight),
             text.right(),
         );
