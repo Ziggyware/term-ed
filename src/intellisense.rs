@@ -2114,7 +2114,7 @@ fn harvest_identifiers(
     let mut out: HashMap<String, (usize, usize)> = HashMap::new();
     for (line_no, line) in text.lines().enumerate().take(20_000) {
         let mut current = String::new();
-        let mut flush = |current: &mut String, out: &mut HashMap<String, (usize, usize)>| {
+        let flush = |current: &mut String, out: &mut HashMap<String, (usize, usize)>| {
             if current.len() >= 2
                 && !current.chars().next().is_some_and(|c| c.is_ascii_digit())
             {
@@ -2351,7 +2351,7 @@ impl App {
         let language = completion_language(path.as_deref());
         let text: String = editor.doc.rope.to_string().chars().take(1_000_000).collect();
         let mut candidates: Vec<BuiltinCandidate> = Vec::new();
-        let mut push = |candidate: BuiltinCandidate, candidates: &mut Vec<BuiltinCandidate>| {
+        let push = |candidate: BuiltinCandidate, candidates: &mut Vec<BuiltinCandidate>| {
             if candidate.label != prefix {
                 candidates.push(candidate);
             }

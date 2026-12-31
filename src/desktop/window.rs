@@ -31,6 +31,12 @@ pub struct DesktopApp {
     caret_rect: Rect,
     font_size: f32,
     wheel_accum: f32,
+    /// Selection identities last revealed by scrolling; a list reveals
+    /// its selection only when the identity changes, never per frame.
+    last_explorer_selected: Option<usize>,
+    last_palette_selected: Option<usize>,
+    last_completion_selected: Option<usize>,
+    last_tab_revealed: usize,
     /// UE-232: cached egui texture for the active image preview, keyed
     /// by (path, width, height); rebuilt only when the key changes.
     image_tex: Option<(std::path::PathBuf, u32, u32, egui::TextureHandle)>,
@@ -61,6 +67,10 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 caret_rect: Rect::NOTHING,
                 font_size: 14.0,
                 wheel_accum: 0.0,
+                last_explorer_selected: None,
+                last_palette_selected: None,
+                last_completion_selected: None,
+                last_tab_revealed: usize::MAX,
                 image_tex: None,
             }))
         }),
@@ -112,6 +122,7 @@ fn row(
     selected: bool,
     active: bool,
     focused: bool,
+    reveal: bool,
     height: f32,
     paint: impl FnOnce(&egui::Painter, Rect),
 ) -> egui::Response {
@@ -134,7 +145,10 @@ fn row(
         );
     }
     paint(ui.painter(), rect);
-    if selected {
+    // Reveal only when the selection just changed. Scrolling the
+    // selected row into view every frame pins the list to it and makes
+    // it impossible to scroll away from the focused file.
+    if selected && reveal {
         resp.scroll_to_me(Some(egui::Align::Center));
     }
     resp
@@ -584,6 +598,9 @@ impl DesktopApp {
         let page = ((ui.available_height() / 22.0) as u16).max(1);
         self.app.layout.sidebar_list.height = page;
         let focused = view.focus == Focus::Explorer;
+        let explorer_selected = view.explorer.iter().find(|r| r.selected).map(|r| r.index);
+        let explorer_reveal = explorer_selected != self.last_explorer_selected;
+        self.last_explorer_selected = explorer_selected;
         let mut open: Option<std::path::PathBuf> = None;
         let mut toggle: Option<usize> = None;
         let mut reveal: Option<std::path::PathBuf> = None;
@@ -612,6 +629,7 @@ impl DesktopApp {
                     r.selected,
                     r.active,
                     focused,
+                    explorer_reveal,
                     22.0,
                     |painter, rect| {
                         let mut x = rect.left() + 6.0 + depth as f32 * 14.0;
@@ -782,7 +800,7 @@ impl DesktopApp {
             } else {
                 value.clone()
             };
-            let resp = row(ui, &pal, focused, false, focused, 24.0, |painter, rect| {
+            let resp = row(ui, &pal, focused, false, focused, false, 24.0, |painter, rect| {
                 painter.text(
                     Pos2::new(rect.left() + 8.0, rect.center().y),
                     Align2::LEFT_CENTER,
@@ -876,6 +894,7 @@ impl DesktopApp {
                         r.selected,
                         false,
                         focused,
+                        false,
                         22.0,
                         |painter, rect| {
                             painter.text(
@@ -899,6 +918,7 @@ impl DesktopApp {
                         r.selected,
                         false,
                         focused,
+                        false,
                         22.0,
                         |painter, rect| {
                             painter.text(
@@ -1085,7 +1105,7 @@ impl DesktopApp {
             format!("{before}▏{after}")
         };
         let focused = view.focus == Focus::Agent;
-        let resp = row(ui, &pal, focused, false, focused, 30.0, |painter, rect| {
+        let resp = row(ui, &pal, focused, false, focused, false, 30.0, |painter, rect| {
             painter.text(
                 Pos2::new(rect.left() + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -1166,7 +1186,7 @@ impl DesktopApp {
                 });
             let prompt = format!("> {}▏", term.input);
             let focused = view.focus == Focus::Terminal;
-            let resp = row(ui, &pal, focused, false, focused, 26.0, |painter, rect| {
+            let resp = row(ui, &pal, focused, false, focused, false, 26.0, |painter, rect| {
                 painter.text(
                     Pos2::new(rect.left() + 8.0, rect.center().y),
                     Align2::LEFT_CENTER,
@@ -1203,7 +1223,8 @@ impl DesktopApp {
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|| tab.title.clone()),
                     );
-                    if tab.active {
+                    if tab.active && self.last_tab_revealed != tab.index {
+                        self.last_tab_revealed = tab.index;
                         resp.scroll_to_me(Some(egui::Align::Center));
                     }
                     if resp.clicked() {
@@ -2365,6 +2386,10 @@ impl DesktopApp {
         // IntelliSense: completion / hover / signature anchored at the caret.
         if view.palette.is_none() && self.caret_rect != Rect::NOTHING {
             let anchor = Pos2::new(self.caret_rect.left(), self.caret_rect.bottom() + 4.0);
+            let completion_reveal =
+                view.intelli.completion.as_ref().map(|c| c.selected) != self.last_completion_selected;
+            self.last_completion_selected =
+                view.intelli.completion.as_ref().map(|c| c.selected);
             if let Some(comp) = &view.intelli.completion {
                 let mut chosen: Option<usize> = None;
                 egui::Area::new(egui::Id::new("completion"))
@@ -2394,6 +2419,7 @@ impl DesktopApp {
                                                 i == comp.selected,
                                                 false,
                                                 true,
+                                                completion_reveal,
                                                 22.0,
                                                 |painter, rect| {
                                                     painter.text(
@@ -2472,6 +2498,12 @@ impl DesktopApp {
                     });
             }
         }
+        let palette_selected = view
+            .palette
+            .as_ref()
+            .and_then(|p| p.items.iter().position(|i| i.selected));
+        let palette_reveal = palette_selected != self.last_palette_selected;
+        self.last_palette_selected = palette_selected;
         if let Some(palette) = &view.palette {
             let screen = ctx.content_rect();
             let mut dismiss = false;
@@ -2509,7 +2541,7 @@ impl DesktopApp {
                         let after: String = chars[cursor..].iter().collect();
                         (format!("› {before}▏{after}"), false)
                     };
-                    let resp = row(ui, &pal, true, false, true, 30.0, |painter, rect| {
+                    let resp = row(ui, &pal, true, false, true, false, 30.0, |painter, rect| {
                         painter.text(
                             Pos2::new(rect.left() + 8.0, rect.center().y),
                             Align2::LEFT_CENTER,
@@ -2556,6 +2588,7 @@ impl DesktopApp {
                                     item.selected,
                                     false,
                                     true,
+                                    palette_reveal,
                                     24.0,
                                     |painter, rect| {
                                         // Label with fuzzy-match highlighting.
