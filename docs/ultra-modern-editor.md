@@ -1850,3 +1850,81 @@ contributed syntax token painting.
   autonomy/trajectory/budget/verification from config, app.rs MCP
   sampling/ceiling seeding, ai_spine context budget, A2A peer
   delegate targets, TUI management FIELDS rows.
+
+## UE round 19 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-improvements-only order (02:36 CST) — every
+item is an ultra-modern AI improvement; no random software. Six
+research-program wirings (RP-01/02/03/05/06 + economics, UE-361..366),
+A2A contract enforcement + shared memory + edit transactions
+(UE-367..370), MCP authority/inventory/test-call (UE-365/371/372),
+eight virtuoso AI spine tasks (UE-373..380). 385 commands (20 new).
+Concurrent main commits landed the MCP/A2A protocol, research wiring
+in the built-in agent, and six AI methods underneath this round;
+preserved. Tests written in-file, not run per Michael's cadence;
+release build after check-in.
+
+- UE-361 [flagship: RP-01] AutonomyRouter surface: live signals
+  (changed files, diagnostics) -> TaskFeatures::from_signals ->
+  route decision with rationale + escalation trigger, both surfaces.
+- UE-362 [flagship: RP-02] RepoContext panel: claims compiled from
+  live branch/working-tree/diagnostic evidence, facts separated from
+  evidence, provenance + stale marking in core lines().
+- UE-363 [flagship: RP-03] PatchProof bundle for the working tree:
+  static-analysis result from live diagnostics, confidence,
+  missing-evidence list naming exactly what readiness requires.
+- UE-364 [RP-05] TrajectoryMonitor wired: spine tasks feed
+  observations; panel shows action/intervention/counters.
+- UE-365 [flagship: RP-06 MCP] Authority Lattice panel: every
+  discovered MCP tool classified deterministically (payment/delegate
+  escalate, word-boundary safe), Enter runs the gate at Write
+  ceiling without policy approval, decisions logged.
+- UE-366 [evaluation] Run economics panel: attempts recorded per
+  spine task, cost per accepted result, trace alongside.
+- UE-367 [A2A RP-07] Contract enforcement against the real working
+  tree: scope-creep + budget-burn breach check with live changed
+  paths and trace token totals.
+- UE-368 [flagship: A2A] Shared agent memory: persistent
+  per-workspace store (.term-ed/agent-memory.json, atomic save,
+  corrupt quarantine, dedupe, cap with decision-preserving eviction),
+  grouped panel both surfaces.
+- UE-369 [A2A] Remember selection/agent input as a Decision in
+  shared memory, saved immediately, duplicate-safe.
+- UE-370 [flagship: A2A RP-08] Edit-transaction ledger: proposed/
+  approved/applied/rejected/rolled-back states with validated
+  transitions, conflict detection across open transactions,
+  provenance + verification per edit, persistent; spine tasks
+  propose transactions, Enter approves.
+- UE-371 [MCP] Live inventory panel: servers with status, tools
+  with argument names, resources, prompts as advertised.
+- UE-372 [MCP] Tool test-call staging: authority-classified tool
+  list; Enter composes an approval-gated call into agent input and
+  reports the lattice verdict — nothing executes unapproved.
+- UE-373 [flagship: AI] Specification mining command (implicit spec
+  -> property tests/fuzzers/contracts) via spine.
+- UE-374 [flagship: AI] Security adversary command (prove exploit,
+  fix, prove fix) via spine.
+- UE-375 [AI] Performance prophecy command via spine.
+- UE-376 [flagship: AI] Architecture oracle: new spine kind —
+  living architecture model, boundaries/coupling/drift, conforming
+  design, conformance verification step.
+- UE-377 [flagship: AI] Dependency omniscience: new spine kind —
+  breaking-change impact, call sites, migration plan, audit step.
+- UE-378 [AI] Time-travel debugging: new spine kind — reconstructed
+  execution, introducing commit, bisect verification step.
+- UE-379 [AI] Program synthesis from examples: new spine kind —
+  inferred spec, synthesized implementation, example/property proof.
+- UE-380 [AI] Living documentation: new spine kind — behavior
+  evidence, drift findings, regenerated docs, drift-gate step.
+
+Partials (honest): UE-362 claims compile on panel open, not yet
+injected into every prompt from the app layer (built-in agent does
+its own extraction); UE-363 execution evidence joins when
+verification steps run; UE-366 cost/token recording is attempt-level
+until provider usage is threaded through; UE-371 inventory is as
+advertised by discovery/hub view, live ping joins with client state.
+
+New backlog candidates: verification-gate execution marking PatchProof
+results; economics fed by provider usage; RepoContext prompt
+injection from app layer; transaction mark-applied on agent edit
+events; MCP sampling request routing through authority lattice.

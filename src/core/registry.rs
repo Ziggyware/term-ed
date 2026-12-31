@@ -263,6 +263,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | McpPrompts
         | McpResources
         | McpSampling
+        | AiAutonomyRoute
+        | AiRepoContext
+        | AiPatchProof
+        | AiTrajectoryMonitor
+        | McpAuthorityLattice
+        | AiRunEconomics
+        | AgentContractEnforce
+        | AgentMemoryPanel
+        | AgentMemoryRemember
+        | AgentEditTransactions
+        | McpLiveInventory
+        | McpToolTestCall
+        | AiSpecificationMining
+        | AiSecurityAdversary
+        | AiPerformanceProphecy
+        | AiArchitectureOracle
+        | AiDependencyOmniscience
+        | AiTimeTravelDebug
+        | AiProgramSynthesis
+        | AiLivingDocumentation
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

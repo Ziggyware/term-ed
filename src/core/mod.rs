@@ -56,3 +56,6 @@ pub mod mcp_hub;
 // Research-grade systems: autonomy routing, PatchProof, RepoContext,
 // trajectory monitor, MCP authority lattice, run economics.
 pub mod research;
+// UE round 19: A2A shared memory + edit-transaction provenance.
+pub mod agent_memory;
+pub mod edit_transactions;

@@ -462,6 +462,29 @@ command_table! {
     TaskOutputPanel, "tasks.output", "Tasks: Output Channel", "";
     DataGridPanel, "data.grid", "Data: Table Grid Panel", "";
     DebugPanel, "debug.panel", "Debug: Session, Breakpoints and Watch Panel", "";
+    // UE round 19: AI improvements only — research-grade systems wired
+    // (RP-01/02/03/05/06 + economics), A2A memory/transactions/contracts,
+    // MCP authority/inventory/test-call, virtuoso AI spine tasks.
+    AiAutonomyRoute, "ai.autonomy-route", "AI: Autonomy Router — Least Autonomy Necessary", "";
+    AiRepoContext, "ai.repo-context", "AI: RepoContext Claims and Provenance", "";
+    AiPatchProof, "ai.patch-proof", "AI: PatchProof Bundle for Working Tree", "";
+    AiTrajectoryMonitor, "ai.trajectory", "AI: Trajectory Monitor and Failure Prediction", "";
+    McpAuthorityLattice, "mcp.authority", "MCP: Authority Lattice and Decision Log", "";
+    AiRunEconomics, "ai.economics", "AI: Run Economics — Cost per Accepted Result", "";
+    AgentContractEnforce, "agent.contract-enforce", "Agents: Enforce Contracts Against Working Tree", "";
+    AgentMemoryPanel, "agent.memory", "Agents: Shared Memory — Decisions and Conventions", "";
+    AgentMemoryRemember, "agent.remember", "Agents: Remember Selection as Decision", "";
+    AgentEditTransactions, "agent.transactions", "Agents: Edit Transactions and Provenance", "";
+    McpLiveInventory, "mcp.inventory", "MCP: Live Inventory — Tools, Resources, Prompts", "";
+    McpToolTestCall, "mcp.test-call", "MCP: Test-Call a Tool (Authority Checked)", "";
+    AiSpecificationMining, "ai.spec-mining", "AI: Specification Mining and Property Tests", "";
+    AiSecurityAdversary, "ai.security-adversary", "AI: Security Adversary — Prove and Fix Exploits", "";
+    AiPerformanceProphecy, "ai.performance-prophecy", "AI: Performance Prophecy for Symbol", "";
+    AiArchitectureOracle, "ai.architecture-oracle", "AI: Architecture Oracle — Drift and Boundaries", "";
+    AiDependencyOmniscience, "ai.dependency-omniscience", "AI: Dependency Omniscience and Migration Impact", "";
+    AiTimeTravelDebug, "ai.time-travel-debug", "AI: Time-Travel Debugging by Reasoning", "";
+    AiProgramSynthesis, "ai.program-synthesis", "AI: Program Synthesis from Examples", "";
+    AiLivingDocumentation, "ai.living-docs", "AI: Living Documentation Drift Check", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

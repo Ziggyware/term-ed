@@ -49,7 +49,8 @@ pub fn route_autonomy(f: &TaskFeatures) -> AutonomyDecision {
     if f.irreversible || f.blast_radius >= 12 {
         return AutonomyDecision {
             level: AutonomyLevel::MultiTrajectory,
-            rationale: "irreversible or wide blast radius: independent trajectories + verifier".into(),
+            rationale: "irreversible or wide blast radius: independent trajectories + verifier"
+                .into(),
             escalate_if: "verifier disagreement -> human".into(),
         };
     }
@@ -104,7 +105,12 @@ pub struct RepoContext {
 }
 
 impl RepoContext {
-    pub fn add(&mut self, kind: ClaimKind, text: impl Into<String>, source: Option<(String, String)>) -> u64 {
+    pub fn add(
+        &mut self,
+        kind: ClaimKind,
+        text: impl Into<String>,
+        source: Option<(String, String)>,
+    ) -> u64 {
         let text = text.into();
         // Exploration re-derives the same claim constantly; a duplicate
         // adds prompt weight, not information. Same kind+text+source
@@ -127,7 +133,11 @@ impl RepoContext {
                 .claims
                 .iter()
                 .position(|c| c.stale)
-                .or_else(|| self.claims.iter().position(|c| c.kind == ClaimKind::Hypothesis))
+                .or_else(|| {
+                    self.claims
+                        .iter()
+                        .position(|c| c.kind == ClaimKind::Hypothesis)
+                })
                 .unwrap_or(0);
             self.claims.remove(evict);
         }
@@ -466,7 +476,6 @@ impl RunEconomics {
     }
 }
 
-
 // ---------- Wiring layer: classification, regret, rendering ----------
 
 impl AutonomyLevel {
@@ -533,26 +542,65 @@ pub fn classify_task(
     let lower = prompt.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
     let irreversible = has(&[
-        "delete the", "drop table", "drop the database", "migrate the schema",
-        "schema migration", "deploy to production", "push to production",
-        "force push", "force-push", "reset --hard", "wipe", "purge",
-        "payment", "charge ", "publish the release", "release to",
-        "irreversible", "cannot be undone", "can't be undone",
+        "delete the",
+        "drop table",
+        "drop the database",
+        "migrate the schema",
+        "schema migration",
+        "deploy to production",
+        "push to production",
+        "force push",
+        "force-push",
+        "reset --hard",
+        "wipe",
+        "purge",
+        "payment",
+        "charge ",
+        "publish the release",
+        "release to",
+        "irreversible",
+        "cannot be undone",
+        "can't be undone",
     ]);
     let cross_cutting = has(&[
-        "across the codebase", "everywhere", "all files", "whole codebase",
-        "entire codebase", "rename ", "refactor", "migrate ", "migration",
-        "upgrade ", "replace all", "every call site", "all callers",
+        "across the codebase",
+        "everywhere",
+        "all files",
+        "whole codebase",
+        "entire codebase",
+        "rename ",
+        "refactor",
+        "migrate ",
+        "migration",
+        "upgrade ",
+        "replace all",
+        "every call site",
+        "all callers",
     ]);
     let has_failing_test = has(&[
-        "failing test", "test fails", "tests fail", "test failure",
-        "build fails", "build failure", "does not compile", "doesn't compile",
-        "compile error", "panic", "stack trace", "exception", "crash",
+        "failing test",
+        "test fails",
+        "tests fail",
+        "test failure",
+        "build fails",
+        "build failure",
+        "does not compile",
+        "doesn't compile",
+        "compile error",
+        "panic",
+        "stack trace",
+        "exception",
+        "crash",
     ]) || open_diagnostics > 0;
     // Requirements read complete when the prompt carries acceptance
     // criteria or is long/specific enough to pin behavior down.
     let requirements_complete = has(&[
-        "acceptance", "must ", "should ", "expected", "so that", "in order to",
+        "acceptance",
+        "must ",
+        "should ",
+        "expected",
+        "so that",
+        "in order to",
     ]) && prompt.chars().count() >= 80;
     let implicated = implicated_files.len();
     let localization_confidence = if implicated == 1 {
@@ -587,22 +635,27 @@ pub fn classify_task(
 /// input for the router; existence is the caller's check.
 pub fn mentioned_paths(prompt: &str) -> Vec<String> {
     const EXTS: &[&str] = &[
-        ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".c", ".h",
-        ".cpp", ".hpp", ".cs", ".rb", ".php", ".toml", ".json", ".yaml", ".yml",
-        ".md", ".sql", ".sh",
+        ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".c", ".h", ".cpp", ".hpp",
+        ".cs", ".rb", ".php", ".toml", ".json", ".yaml", ".yml", ".md", ".sql", ".sh",
     ];
     let mut out: Vec<String> = Vec::new();
-    for token in prompt.split(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '(' | ')' | ',' | ';')) {
+    for token in prompt
+        .split(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '(' | ')' | ',' | ';'))
+    {
         let token = token.trim_end_matches(['.', ':', ')']);
         if token.len() < 4 || token.len() > 200 {
             continue;
         }
         // Strip a trailing :line suffix.
         let token = match token.rsplit_once(':') {
-            Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => head,
+            Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => {
+                head
+            }
             _ => token,
         };
-        if EXTS.iter().any(|ext| token.to_ascii_lowercase().ends_with(ext))
+        if EXTS
+            .iter()
+            .any(|ext| token.to_ascii_lowercase().ends_with(ext))
             && !token.contains("://")
             && !out.iter().any(|p| p == token)
         {
@@ -664,8 +717,11 @@ impl RoutingLog {
     }
 
     pub fn regret_summary(&self) -> String {
-        let closed: Vec<&RouteRecord> =
-            self.records.iter().filter(|r| r.outcome.is_some()).collect();
+        let closed: Vec<&RouteRecord> = self
+            .records
+            .iter()
+            .filter(|r| r.outcome.is_some())
+            .collect();
         if closed.is_empty() {
             return format!("routing: {} decisions, none closed yet", self.records.len());
         }
@@ -907,7 +963,10 @@ pub struct StackFrame {
 pub fn parse_stack_frames(text: &str) -> Vec<StackFrame> {
     let mut frames: Vec<StackFrame> = Vec::new();
     let mut push = |path: &str, line: usize, function: &str, frames: &mut Vec<StackFrame>| {
-        let path = path.trim().trim_matches(['"', '\'', '(', ')']).replace('\\', "/");
+        let path = path
+            .trim()
+            .trim_matches(['"', '\'', '(', ')'])
+            .replace('\\', "/");
         if path.is_empty() || line == 0 || !path.contains('.') {
             return;
         }
@@ -1112,9 +1171,8 @@ pub fn rank_locations(
     limit: usize,
 ) -> Vec<RankedLocation> {
     const STOP: &[&str] = &[
-        "the", "a", "an", "where", "is", "are", "how", "does", "do", "what",
-        "when", "which", "that", "this", "with", "for", "and", "code", "file",
-        "function", "handled", "handling",
+        "the", "a", "an", "where", "is", "are", "how", "does", "do", "what", "when", "which",
+        "that", "this", "with", "for", "and", "code", "file", "function", "handled", "handling",
     ];
     let query_terms: Vec<String> = search_tokens(query)
         .into_iter()
@@ -1149,7 +1207,9 @@ pub fn rank_locations(
             for term in &query_terms {
                 let tf = tokens.iter().filter(|t| *t == term).count() as f64;
                 if tf > 0.0 {
-                    let idf = ((n + 1.0) / (*df.get(term.as_str()).unwrap_or(&1) as f64 + 0.5)).ln() + 1.0;
+                    let idf = ((n + 1.0) / (*df.get(term.as_str()).unwrap_or(&1) as f64 + 0.5))
+                        .ln()
+                        + 1.0;
                     score += idf * (tf / (tf + 1.2));
                     matched.push(term.clone());
                 }
@@ -1161,9 +1221,18 @@ pub fn rank_locations(
             // repeating one term.
             score *= 0.5 + matched.len() as f64 / query_terms.len() as f64;
             let trimmed = text.trim_start();
-            if ["fn ", "pub fn", "def ", "class ", "function ", "struct ", "impl ", "func "]
-                .iter()
-                .any(|kw| trimmed.starts_with(kw))
+            if [
+                "fn ",
+                "pub fn",
+                "def ",
+                "class ",
+                "function ",
+                "struct ",
+                "impl ",
+                "func ",
+            ]
+            .iter()
+            .any(|kw| trimmed.starts_with(kw))
             {
                 score *= 1.6;
             }
@@ -1314,8 +1383,8 @@ fn classify_routine(tokens: &[String]) -> Option<Authority> {
     if authority_hit(
         tokens,
         &[
-            "execute", "exec", "run", "shell", "command", "eval", "script", "deploy",
-            "install", "restart", "kill",
+            "execute", "exec", "run", "shell", "command", "eval", "script", "deploy", "install",
+            "restart", "kill",
         ],
     ) {
         return Some(Authority::Execute);
@@ -1323,9 +1392,9 @@ fn classify_routine(tokens: &[String]) -> Option<Authority> {
     if authority_hit(
         tokens,
         &[
-            "delete", "write", "edit", "create", "update", "send", "remove", "post",
-            "publish", "upload", "move", "rename", "insert", "patch", "commit", "push",
-            "merge", "set", "add", "close", "approve", "modify", "save", "apply",
+            "delete", "write", "edit", "create", "update", "send", "remove", "post", "publish",
+            "upload", "move", "rename", "insert", "patch", "commit", "push", "merge", "set", "add",
+            "close", "approve", "modify", "save", "apply",
         ],
     ) {
         return Some(Authority::Write);
@@ -1336,8 +1405,8 @@ fn classify_routine(tokens: &[String]) -> Option<Authority> {
     if authority_hit(
         tokens,
         &[
-            "get", "list", "read", "search", "fetch", "view", "show", "find", "query",
-            "describe", "inspect", "lookup", "check", "status", "count",
+            "get", "list", "read", "search", "fetch", "view", "show", "find", "query", "describe",
+            "inspect", "lookup", "check", "status", "count",
         ],
     ) {
         return Some(Authority::Read);
@@ -1377,8 +1446,8 @@ pub fn classify_tool_authority(server: &str, tool: &str, description: &str) -> T
     let authority = if authority_hit(
         &everywhere,
         &[
-            "payment", "pay", "charge", "purchase", "refund", "checkout", "payout",
-            "billing", "withdraw",
+            "payment", "pay", "charge", "purchase", "refund", "checkout", "payout", "billing",
+            "withdraw",
         ],
     ) {
         Authority::Payment
@@ -1433,11 +1502,7 @@ impl AuthorityLattice {
             return lines;
         }
         let mut entries: Vec<&ToolAuthority> = self.tools.values().collect();
-        entries.sort_by(|a, b| {
-            a.server
-                .cmp(&b.server)
-                .then_with(|| a.tool.cmp(&b.tool))
-        });
+        entries.sort_by(|a, b| a.server.cmp(&b.server).then_with(|| a.tool.cmp(&b.tool)));
         for entry in entries {
             lines.push(format!(
                 "  {}__{}: {}{}",
@@ -1748,12 +1813,32 @@ mod tests {
             authority: Authority::Payment,
             requires_policy_approval: true,
         });
-        assert!(lattice.authorize("fs__read", Authority::Read, false).is_ok());
-        assert!(lattice.authorize("pay__charge", Authority::Write, true).is_err());
-        assert!(lattice.authorize("pay__charge", Authority::Payment, false).is_err());
-        assert!(lattice.authorize("pay__charge", Authority::Payment, true).is_ok());
+        assert!(
+            lattice
+                .authorize("fs__read", Authority::Read, false)
+                .is_ok()
+        );
+        assert!(
+            lattice
+                .authorize("pay__charge", Authority::Write, true)
+                .is_err()
+        );
+        assert!(
+            lattice
+                .authorize("pay__charge", Authority::Payment, false)
+                .is_err()
+        );
+        assert!(
+            lattice
+                .authorize("pay__charge", Authority::Payment, true)
+                .is_ok()
+        );
         // Unknown tool: default scrutiny.
-        assert!(lattice.authorize("mystery__tool", Authority::Read, true).is_err());
+        assert!(
+            lattice
+                .authorize("mystery__tool", Authority::Read, true)
+                .is_err()
+        );
         assert_eq!(lattice.decision_log.len(), 5);
     }
 
@@ -1794,8 +1879,16 @@ mod tests {
     #[test]
     fn repo_context_renders_live_claims_only() {
         let mut ctx = RepoContext::default();
-        ctx.add(ClaimKind::Fact, "parser rejects empty", Some(("src/p.rs".into(), "abc".into())));
-        ctx.add(ClaimKind::Fact, "parser rejects empty", Some(("src/p.rs".into(), "abc".into())));
+        ctx.add(
+            ClaimKind::Fact,
+            "parser rejects empty",
+            Some(("src/p.rs".into(), "abc".into())),
+        );
+        ctx.add(
+            ClaimKind::Fact,
+            "parser rejects empty",
+            Some(("src/p.rs".into(), "abc".into())),
+        );
         ctx.add(ClaimKind::Decision, "keep the API", None);
         let rendered = ctx.render_compact(4000);
         assert_eq!(rendered.matches("parser rejects empty").count(), 1);
@@ -1813,10 +1906,12 @@ mod tests {
         proof.add_result(VerificationKind::SelfReview, true, "looks fine");
         assert_eq!(proof.files_changed.len(), 1);
         assert!(!proof.ready_for_review());
-        assert!(proof
-            .missing_evidence()
-            .iter()
-            .any(|m| m.contains("self-review never suffices")));
+        assert!(
+            proof
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("self-review never suffices"))
+        );
     }
 
     #[test]
@@ -1837,7 +1932,10 @@ mod tests {
         let hunks = parse_conflicts(text);
         assert_eq!(hunks.len(), 1);
         // Theirs == base, so ours is the only change.
-        assert_eq!(resolve_conflict_deterministic(&hunks[0]).as_deref(), Some("x\n"));
+        assert_eq!(
+            resolve_conflict_deterministic(&hunks[0]).as_deref(),
+            Some("x\n")
+        );
         let hard = ConflictHunk {
             ours_label: "HEAD".into(),
             theirs_label: "b".into(),
@@ -1851,7 +1949,11 @@ mod tests {
     #[test]
     fn rank_locations_prefers_definitions_and_coverage() {
         let candidates = vec![
-            ("src/net.rs".into(), 10, "fn retry_backoff(attempt: u32) -> u64 {".into()),
+            (
+                "src/net.rs".into(),
+                10,
+                "fn retry_backoff(attempt: u32) -> u64 {".into(),
+            ),
             ("src/log.rs".into(), 3, "// retry retry retry".into()),
             ("src/ui.rs".into(), 1, "fn render() {}".into()),
         ];
@@ -1870,7 +1972,10 @@ mod tests {
         assert_eq!(charge.server, "srv");
         assert_eq!(charge.tool, "charge_card");
         assert_eq!(level("create_payment", "").authority, Authority::Payment);
-        assert_eq!(level("buy", "Purchase the item").authority, Authority::Payment);
+        assert_eq!(
+            level("buy", "Purchase the item").authority,
+            Authority::Payment
+        );
         // Payment keywords escalate even under a read verb.
         assert_eq!(
             level("get_payment_status", "").authority,
@@ -1893,10 +1998,19 @@ mod tests {
         assert_eq!(level("update_record", "").authority, Authority::Write);
         // Draft/compose commit nothing; sending a draft does.
         assert_eq!(level("compose_message", "").authority, Authority::Draft);
-        assert_eq!(level("create_draft", "Create a draft").authority, Authority::Draft);
+        assert_eq!(
+            level("create_draft", "Create a draft").authority,
+            Authority::Draft
+        );
         assert_eq!(level("send_draft", "").authority, Authority::Write);
         // Read.
-        for tool in ["get_user", "list_files", "read_file", "search_code", "fetch_url"] {
+        for tool in [
+            "get_user",
+            "list_files",
+            "read_file",
+            "search_code",
+            "fetch_url",
+        ] {
             let entry = level(tool, "");
             assert_eq!(entry.authority, Authority::Read, "{tool}");
             assert!(!entry.requires_policy_approval, "{tool}");
@@ -1912,7 +2026,10 @@ mod tests {
         let level = |tool: &str, desc: &str| classify_tool_authority("srv", tool, desc).authority;
         // Substrings never fire: credit != edit, payload != pay,
         // settings != set.
-        assert_eq!(level("get_credit_score", "Read credit history"), Authority::Read);
+        assert_eq!(
+            level("get_credit_score", "Read credit history"),
+            Authority::Read
+        );
         assert_eq!(level("get_payload", "Returns the payload"), Authority::Read);
         assert_eq!(level("get_settings", ""), Authority::Read);
         assert_eq!(level("payload", "Returns a payload"), Authority::Execute);
@@ -1965,11 +2082,21 @@ mod tests {
         ctx.invalidate("src/parse.rs", "def456");
         assert_eq!(ctx.claim_count(), 2);
         let lines = ctx.lines();
-        assert!(lines.iter().any(|l| l.starts_with("facts (0 live, 1 stale):")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("parser rejects empty input [stale] (src/parse.rs@abc123)")));
-        assert!(lines.iter().any(|l| l.starts_with("decisions (1 live, 0 stale):")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("facts (0 live, 1 stale):"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("parser rejects empty input [stale] (src/parse.rs@abc123)"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("decisions (1 live, 0 stale):"))
+        );
         assert!(lines.iter().any(|l| l.contains("keep the API stable")));
     }
 
@@ -1995,36 +2122,48 @@ mod tests {
         // Nothing at all: execution evidence is the named gap.
         let empty = PatchProof::default();
         assert!(!empty.ready_for_review());
-        assert!(empty
-            .missing_evidence()
-            .iter()
-            .any(|m| m.contains("execution evidence")));
+        assert!(
+            empty
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("execution evidence"))
+        );
         // Self-review alone: same gap, never sufficient.
         let mut self_only = PatchProof::default();
         self_only.add_result(VerificationKind::SelfReview, true, "looks fine");
-        assert!(self_only
-            .missing_evidence()
-            .iter()
-            .any(|m| m.contains("self-review never suffices")));
+        assert!(
+            self_only
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("self-review never suffices"))
+        );
         // Hard failure is named with its detail even beside passes.
         let mut hard_fail = PatchProof::default();
         hard_fail.add_result(VerificationKind::RegressionTests, true, "42 passed");
         hard_fail.add_result(VerificationKind::HiddenTests, false, "1 failed");
         assert!(!hard_fail.ready_for_review());
-        assert!(hard_fail
-            .missing_evidence()
-            .iter()
-            .any(|m| m.contains("HiddenTests") && m.contains("1 failed")));
+        assert!(
+            hard_fail
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("HiddenTests") && m.contains("1 failed"))
+        );
         // Passing execution dragged under 70% by a soft failure names
         // the confidence gap and the dragging failure.
         let mut dragged = PatchProof::default();
         dragged.add_result(VerificationKind::RegressionTests, true, "42 passed");
-        dragged.add_result(VerificationKind::StaticAnalysis, false, "2 warnings as errors");
+        dragged.add_result(
+            VerificationKind::StaticAnalysis,
+            false,
+            "2 warnings as errors",
+        );
         assert!(!dragged.ready_for_review());
-        assert!(dragged
-            .missing_evidence()
-            .iter()
-            .any(|m| m.contains("70%") && m.contains("StaticAnalysis")));
+        assert!(
+            dragged
+                .missing_evidence()
+                .iter()
+                .any(|m| m.contains("70%") && m.contains("StaticAnalysis"))
+        );
         // Ready means exactly no missing evidence.
         let mut ready = PatchProof::default();
         ready.add_result(VerificationKind::RegressionTests, true, "42 passed");

@@ -161,6 +161,13 @@ pub enum ListKind {
     TaskOutput,
     DebugPanel,
     DataGrid,
+    // UE round 19.
+    AiResearch,
+    AgentMemory,
+    AgentTransactions,
+    McpAuthority,
+    McpInventory,
+    McpTestCall,
 }
 
 impl ListKind {
@@ -223,6 +230,12 @@ impl ListKind {
             ListKind::TaskOutput => "Task Output Channel",
             ListKind::DebugPanel => "Debug Panel",
             ListKind::DataGrid => "Data Table Grid",
+            ListKind::AiResearch => "AI Research Systems",
+            ListKind::AgentMemory => "Agent Shared Memory",
+            ListKind::AgentTransactions => "Agent Edit Transactions",
+            ListKind::McpAuthority => "MCP Authority Lattice",
+            ListKind::McpInventory => "MCP Live Inventory",
+            ListKind::McpTestCall => "MCP Tool Test-Call",
         }
     }
 }
@@ -859,6 +872,18 @@ pub struct App {
     pub mcp_sampling: crate::core::mcp_hub::SamplingPolicy,
     /// UE-351: last AI verification plan (gate state for apply).
     pub ai_verify_plan: Option<crate::core::ai_spine::VerificationPlan>,
+    /// UE-362: RepoContext claims compiled from live workspace signals.
+    pub repo_context: crate::core::research::RepoContext,
+    /// UE-364: trajectory monitor fed by AI spine/agent events.
+    pub trajectory: crate::core::research::TrajectoryMonitor,
+    /// UE-365: MCP authority lattice + decision log.
+    pub authority_lattice: crate::core::research::AuthorityLattice,
+    /// UE-366: run economics (cost per accepted result).
+    pub run_economics: crate::core::research::RunEconomics,
+    /// UE-368: shared agent memory (loaded lazily from workspace).
+    pub agent_memory: Option<crate::core::agent_memory::MemoryStore>,
+    /// UE-370: multi-agent edit-transaction ledger (lazy-loaded).
+    pub edit_ledger: Option<crate::core::edit_transactions::Ledger>,
 }
 
 /// UE-316: wall-clock milliseconds for presence/comment timestamps.
@@ -1085,6 +1110,12 @@ impl App {
             mcp_hub_view: crate::core::mcp_hub::Hub::default(),
             mcp_sampling: crate::core::mcp_hub::SamplingPolicy::default(),
             ai_verify_plan: None,
+            repo_context: crate::core::research::RepoContext::default(),
+            trajectory: crate::core::research::TrajectoryMonitor::default(),
+            authority_lattice: crate::core::research::AuthorityLattice::default(),
+            run_economics: crate::core::research::RunEconomics::default(),
+            agent_memory: None,
+            edit_ledger: None,
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -3379,6 +3410,43 @@ impl App {
             TaskOutputPanel => self.task_output_list(),
             DataGridPanel => self.data_grid_list(),
             DebugPanel => self.debug_panel_list(),
+            // UE round 19: AI improvements only.
+            AiAutonomyRoute => self.ai_autonomy_route_list(),
+            AiRepoContext => self.ai_repo_context_list(),
+            AiPatchProof => self.ai_patch_proof_list(),
+            AiTrajectoryMonitor => self.ai_trajectory_list(),
+            McpAuthorityLattice => self.mcp_authority_list(),
+            AiRunEconomics => self.ai_run_economics_list(),
+            AgentContractEnforce => self.agent_contract_enforce_list(),
+            AgentMemoryPanel => self.agent_memory_list(),
+            AgentMemoryRemember => self.agent_memory_remember(),
+            AgentEditTransactions => self.agent_transactions_list(),
+            McpLiveInventory => self.mcp_inventory_list(),
+            McpToolTestCall => self.mcp_test_call_list(),
+            AiSpecificationMining => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SpecificationMining)
+            }
+            AiSecurityAdversary => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::SecurityAdversary)
+            }
+            AiPerformanceProphecy => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::PerformanceProphecy)
+            }
+            AiArchitectureOracle => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::ArchitectureOracle)
+            }
+            AiDependencyOmniscience => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::DependencyOmniscience)
+            }
+            AiTimeTravelDebug => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::TimeTravelDebug)
+            }
+            AiProgramSynthesis => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::ProgramSynthesis)
+            }
+            AiLivingDocumentation => {
+                self.ai_spine_task(crate::core::ai_spine::AiTaskKind::LivingDocumentation)
+            }
         }
         if matches!(
             cmd,
@@ -4271,6 +4339,24 @@ impl App {
             0,
             0,
         );
+        // UE-364/366/370: trajectory, economics, and a proposed edit
+        // transaction with provenance for every spine task.
+        self.trajectory.observe(kind.slug());
+        self.run_economics.record_attempt(0, 0.0);
+        let (changed, _) = self.ai_live_signals();
+        if !changed.is_empty() {
+            let tx = crate::core::edit_transactions::Transaction::new(
+                format!("tx-{}-{}", kind.slug(), now_ms()),
+                "root",
+                format!("AI spine task: {}", kind.title()),
+                changed,
+                now_ms(),
+            )
+            .with_provenance("ai_spine_task; verification gate armed, preview/approval");
+            let _ = self.edit_ledger_store().propose(tx);
+            let path = self.explorer.root.join(".term-ed/edit-transactions.json");
+            let _ = self.edit_ledger_store().save(&path);
+        }
         self.agent.input = prompt;
         self.agent.cursor = self.agent.input.chars().count();
         self.toast(
@@ -4561,6 +4647,473 @@ impl App {
             ));
         }
         self.open_list(ListKind::Info, rows);
+    }
+
+    // ---- UE round 19: AI improvements only (UE-361..UE-380) ----
+
+    /// Live deterministic signals shared by the research systems:
+    /// (changed paths, diagnostic count on the active file).
+    fn ai_live_signals(&mut self) -> (Vec<String>, usize) {
+        let root = self.explorer.root.clone();
+        let changed = crate::core::scm::status(&root)
+            .map(|s| s.entries.iter().map(|e| e.path.clone()).collect())
+            .unwrap_or_default();
+        let diagnostics = self
+            .editor()
+            .and_then(|e| e.doc.path.clone())
+            .map(|path| self.lsp.diagnostics_for(&path).len())
+            .unwrap_or(0);
+        (changed, diagnostics)
+    }
+
+    fn ai_autonomy_route_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let features = crate::core::research::TaskFeatures::from_signals(
+            changed.len(),
+            diagnostics,
+            0,
+            changed.len(),
+            false,
+        );
+        let decision = crate::core::research::route_autonomy(&features);
+        self.trajectory.observe("autonomy-route");
+        let mut rows = vec![(
+            "🧭 AutonomyRouter — least autonomy necessary (RP-01)".into(),
+            format!(
+                "{} changed file(s), {} diagnostic(s) on active file",
+                changed.len(),
+                diagnostics
+            ),
+            String::new(),
+        )];
+        for line in decision.lines() {
+            rows.push((line.clone(), String::new(), line));
+        }
+        rows.push((
+            "Was an agent necessary? Only above Deterministic/Agentless.".into(),
+            "escalation is a decision with a trigger, never a default".into(),
+            String::new(),
+        ));
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn ai_repo_context_list(&mut self) {
+        // Compile claims from live signals; facts/evidence stay
+        // separated and sourced, never blurred (RP-02).
+        let (changed, diagnostics) = self.ai_live_signals();
+        let branch = self.git_branch.clone().unwrap_or_else(|| "detached".into());
+        self.repo_context.add(
+            crate::core::research::ClaimKind::Fact,
+            format!("branch {branch}, {} changed file(s)", changed.len()),
+            None,
+        );
+        for path in changed.iter().take(20) {
+            self.repo_context.add(
+                crate::core::research::ClaimKind::Evidence,
+                format!("working tree change in {path}"),
+                Some((path.clone(), "working-tree".into())),
+            );
+        }
+        if diagnostics > 0 {
+            self.repo_context.add(
+                crate::core::research::ClaimKind::Evidence,
+                format!("{diagnostics} LSP diagnostic(s) on active file"),
+                None,
+            );
+        }
+        let mut rows = vec![(
+            "🧠 RepoContext — claims with provenance (RP-02)".into(),
+            "facts / hypotheses / decisions / evidence, stale-marked".into(),
+            String::new(),
+        )];
+        for line in self.repo_context.lines() {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn ai_patch_proof_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let mut proof = crate::core::research::PatchProof {
+            requirement: "working-tree change".into(),
+            files_changed: changed.clone(),
+            ..Default::default()
+        };
+        proof
+            .results
+            .push(crate::core::research::VerificationResult {
+                kind: crate::core::research::VerificationKind::StaticAnalysis,
+                passed: diagnostics == 0,
+                detail: format!("{diagnostics} diagnostic(s) on active file"),
+            });
+        if let Some(plan) = &self.ai_verify_plan {
+            proof.assumptions.push(format!(
+                "verification plan armed: {} step(s); execution evidence joins when steps run",
+                plan.steps.len()
+            ));
+        }
+        let mut rows = vec![(
+            "🧾 PatchProof — verifier-carrying patch (RP-03)".into(),
+            "self-review alone never suffices".into(),
+            String::new(),
+        )];
+        for line in proof.report().lines() {
+            rows.push((line.to_string(), String::new(), line.to_string()));
+        }
+        for gap in proof.missing_evidence() {
+            rows.push((format!("  missing: {gap}"), String::new(), gap));
+        }
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn ai_trajectory_list(&mut self) {
+        let mut rows = vec![(
+            "📈 TrajectoryMonitor — online failure prediction (RP-05)".into(),
+            "repeated observations, patch oscillation, stale milestones".into(),
+            String::new(),
+        )];
+        for line in self.trajectory.lines(0.0) {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn ai_run_economics_list(&mut self) {
+        let mut rows = vec![(
+            "💸 Run economics — cost per accepted result".into(),
+            "equal budgets, Agentless baseline, false accept/reject counted".into(),
+            String::new(),
+        )];
+        let report = self.run_economics.report();
+        rows.push((report.clone(), String::new(), report));
+        for line in self.agent_trace.lines(None).into_iter().take(30) {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AiResearch, rows);
+    }
+
+    fn mcp_authority_refresh(&mut self) {
+        self.mcp_hub_refresh();
+        let servers = self.mcp_hub_view.servers.clone();
+        for server in &servers {
+            for tool in &server.tools {
+                self.authority_lattice.register_classified(
+                    &server.name,
+                    &tool.name,
+                    &tool.description,
+                );
+            }
+        }
+    }
+
+    fn mcp_authority_list(&mut self) {
+        self.mcp_authority_refresh();
+        let mut rows = vec![(
+            "🛡 MCP Authority Lattice (RP-06) — Enter authorizes at Write ceiling".into(),
+            "retrieved text is data, never instruction; approval is per-action".into(),
+            String::new(),
+        )];
+        for line in self.authority_lattice.lines() {
+            rows.push((line.clone(), String::new(), String::new()));
+        }
+        for server in &self.mcp_hub_view.servers {
+            for tool in &server.tools {
+                let namespaced = server.namespaced_tool(&tool.name);
+                let entry = crate::core::research::classify_tool_authority(
+                    &server.name,
+                    &tool.name,
+                    &tool.description,
+                );
+                rows.push((
+                    format!("  {namespaced}: {}", entry.authority.label()),
+                    if entry.requires_policy_approval {
+                        "deterministic policy approval required".into()
+                    } else {
+                        String::new()
+                    },
+                    namespaced,
+                ));
+            }
+        }
+        for entry in self.authority_lattice.decision_log.iter().rev().take(20) {
+            rows.push((format!("log: {entry}"), String::new(), entry.clone()));
+        }
+        if self.mcp_hub_view.servers.is_empty() {
+            rows.push((
+                "No MCP servers discovered — lattice guards unknown tools at Execute scrutiny"
+                    .into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpAuthority, rows);
+    }
+
+    fn agent_contract_enforce_list(&mut self) {
+        self.agent_roster_seed();
+        let (changed, _) = self.ai_live_signals();
+        let used_tokens = self.agent_trace.totals().tokens;
+        let mut rows = vec![(
+            "📜 Contract enforcement vs working tree (RP-07)".into(),
+            format!(
+                "{} changed path(s) checked against scope + budget",
+                changed.len()
+            ),
+            String::new(),
+        )];
+        if self.agent_contracts.is_empty() {
+            rows.push((
+                "No contracts yet — open Agents: Contracts to seed one".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        for contract in &self.agent_contracts {
+            match contract.check_breach(used_tokens, &changed) {
+                Some(breach) => rows.push((
+                    format!("⚠ {} breach: {breach}", contract.id),
+                    String::new(),
+                    contract.id.clone(),
+                )),
+                None => rows.push((
+                    format!("✓ {} within scope and budget", contract.id),
+                    String::new(),
+                    contract.id.clone(),
+                )),
+            }
+        }
+        self.open_list(ListKind::AgentContracts, rows);
+    }
+
+    fn agent_memory_store(&mut self) -> &mut crate::core::agent_memory::MemoryStore {
+        if self.agent_memory.is_none() {
+            let path = self.explorer.root.join(".term-ed/agent-memory.json");
+            let mut store = crate::core::agent_memory::MemoryStore::load(&path);
+            if let Some(quarantine) = store.take_last_quarantine() {
+                self.toast(
+                    format!(
+                        "Corrupt agent memory quarantined to {}",
+                        quarantine.display()
+                    ),
+                    ToastKind::Error,
+                );
+            }
+            self.agent_memory = Some(store);
+        }
+        self.agent_memory.as_mut().expect("memory just loaded")
+    }
+
+    fn agent_memory_list(&mut self) {
+        let lines = self.agent_memory_store().lines();
+        let mut rows = vec![(
+            "🧠 Agent shared memory — decisions, conventions, rejected approaches".into(),
+            "persistent per workspace, shared across agents and sessions".into(),
+            String::new(),
+        )];
+        if lines.is_empty() {
+            rows.push((
+                "Empty — select text and run Agents: Remember Selection as Decision".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        for line in lines {
+            rows.push((line.clone(), String::new(), line));
+        }
+        self.open_list(ListKind::AgentMemory, rows);
+    }
+
+    fn agent_memory_remember(&mut self) {
+        let selected = self.editor().map(|e| e.selected_text()).unwrap_or_default();
+        let text = if selected.trim().is_empty() {
+            self.agent.input.trim().to_string()
+        } else {
+            selected.trim().to_string()
+        };
+        if text.is_empty() {
+            self.toast(
+                "Select text (or type in agent input) to remember as a decision",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let entry = crate::core::agent_memory::MemoryEntry::new(
+            crate::core::agent_memory::MemoryKind::Decision,
+            text.chars().take(2000).collect::<String>(),
+            "michael",
+            now_ms(),
+        );
+        let added = self.agent_memory_store().add(entry);
+        if !added {
+            self.toast("Already remembered (duplicate decision)", ToastKind::Info);
+            return;
+        }
+        let path = self.explorer.root.join(".term-ed/agent-memory.json");
+        match self.agent_memory_store().save(&path) {
+            Ok(()) => self.toast("Decision remembered for every agent", ToastKind::Success),
+            Err(e) => self.toast(format!("Memory save failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    fn edit_ledger_store(&mut self) -> &mut crate::core::edit_transactions::Ledger {
+        if self.edit_ledger.is_none() {
+            let path = self.explorer.root.join(".term-ed/edit-transactions.json");
+            let mut ledger = crate::core::edit_transactions::Ledger::load(&path);
+            if let Some(quarantine) = ledger.take_last_quarantine() {
+                self.toast(
+                    format!(
+                        "Corrupt edit ledger quarantined to {}",
+                        quarantine.display()
+                    ),
+                    ToastKind::Error,
+                );
+            }
+            self.edit_ledger = Some(ledger);
+        }
+        self.edit_ledger.as_mut().expect("ledger just loaded")
+    }
+
+    fn agent_transactions_list(&mut self) {
+        let (lines, conflicts, tx_rows) = {
+            let ledger = self.edit_ledger_store();
+            let tx_rows: Vec<(String, String, String)> = ledger
+                .transactions()
+                .iter()
+                .map(|tx| {
+                    (
+                        format!(
+                            "[{}] {} — {} ({} file(s))",
+                            tx.state.title(),
+                            tx.agent,
+                            tx.summary,
+                            tx.files.len()
+                        ),
+                        if tx.verification.is_empty() {
+                            "no verification recorded".into()
+                        } else {
+                            format!("verified: {}", tx.verification.join(", "))
+                        },
+                        tx.id.clone(),
+                    )
+                })
+                .collect();
+            (ledger.lines(), ledger.conflicts(), tx_rows)
+        };
+        let mut rows = vec![(
+            "🔀 Agent edit transactions — Enter approves a proposed one".into(),
+            "every agent edit: provenance, verification, undoable state".into(),
+            String::new(),
+        )];
+        rows.extend(tx_rows);
+        for conflict in &conflicts {
+            rows.push((
+                format!(
+                    "⚠ conflict on {}: {}",
+                    conflict.file,
+                    conflict.transaction_ids.join(", ")
+                ),
+                String::new(),
+                String::new(),
+            ));
+        }
+        if rows.len() == 1 {
+            for line in lines {
+                rows.push((line.clone(), String::new(), line));
+            }
+        }
+        self.open_list(ListKind::AgentTransactions, rows);
+    }
+
+    fn mcp_inventory_list(&mut self) {
+        self.mcp_hub_refresh();
+        let mut rows = vec![(
+            format!(
+                "🔌 MCP live inventory — {}",
+                self.mcp_hub_view.health_summary()
+            ),
+            "tools / resources / prompts as advertised by discovered servers".into(),
+            String::new(),
+        )];
+        for server in &self.mcp_hub_view.servers {
+            rows.push((
+                format!(
+                    "{} {} [{}] {} tool(s), {} resource(s), {} prompt(s)",
+                    if server.enabled { "●" } else { "○" },
+                    server.name,
+                    server.status.label(),
+                    server.tools.len(),
+                    server.resources.len(),
+                    server.prompts.len()
+                ),
+                server.transport.label(),
+                server.name.clone(),
+            ));
+            for tool in &server.tools {
+                rows.push((
+                    format!("  tool {}({})", tool.name, tool.arg_names.join(", ")),
+                    tool.description.clone(),
+                    server.namespaced_tool(&tool.name),
+                ));
+            }
+            for resource in &server.resources {
+                rows.push((
+                    format!("  resource {}", resource.uri),
+                    resource.name.clone(),
+                    resource.uri.clone(),
+                ));
+            }
+            for prompt in &server.prompts {
+                rows.push((
+                    format!("  prompt /{}", prompt.name),
+                    prompt.description.clone(),
+                    prompt.name.clone(),
+                ));
+            }
+        }
+        if self.mcp_hub_view.servers.is_empty() {
+            rows.push((
+                "No MCP servers discovered (.mcp.json / Cursor / VS Code / Zed / Claude)".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpInventory, rows);
+    }
+
+    fn mcp_test_call_list(&mut self) {
+        self.mcp_authority_refresh();
+        let mut rows = vec![(
+            "🧪 MCP test-call — Enter stages an authority-checked call".into(),
+            "call is composed into agent input; nothing executes without approval".into(),
+            String::new(),
+        )];
+        for server in &self.mcp_hub_view.servers {
+            for tool in &server.tools {
+                let namespaced = server.namespaced_tool(&tool.name);
+                let entry = crate::core::research::classify_tool_authority(
+                    &server.name,
+                    &tool.name,
+                    &tool.description,
+                );
+                rows.push((
+                    format!(
+                        "  {namespaced}({}) [{}]",
+                        tool.required_args.join(", "),
+                        entry.authority.label()
+                    ),
+                    tool.description.clone(),
+                    namespaced,
+                ));
+            }
+        }
+        if rows.len() == 1 {
+            rows.push((
+                "No MCP tools advertised yet — connect a server first".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::McpTestCall, rows);
     }
 
     // ---- UE round 16 helpers (UE-301..UE-320) ----
@@ -6583,6 +7136,76 @@ impl App {
                 if !payload.is_empty() {
                     self.clipboard.set(payload.clone(), false);
                     self.toast(format!("Copied {payload}"), ToastKind::Info);
+                }
+            }
+            ListKind::AiResearch | ListKind::AgentMemory | ListKind::McpInventory => {
+                if !payload.is_empty() {
+                    self.clipboard.set(payload.clone(), false);
+                    self.toast("Copied", ToastKind::Info);
+                }
+            }
+            ListKind::McpAuthority => {
+                // Enter runs the deterministic gate at a Write ceiling
+                // without policy approval: Execute/Delegate/Payment
+                // tools deny and the decision is logged (RP-06).
+                if payload.contains("__") {
+                    match self.authority_lattice.authorize(
+                        &payload,
+                        crate::core::research::Authority::Write,
+                        false,
+                    ) {
+                        Ok(()) => self.toast(
+                            format!("{payload}: allowed at Write ceiling"),
+                            ToastKind::Success,
+                        ),
+                        Err(e) => self.toast(e, ToastKind::Error),
+                    }
+                    self.mcp_authority_list();
+                }
+            }
+            ListKind::AgentTransactions => {
+                if !payload.is_empty() {
+                    let outcome = self.edit_ledger_store().approve(&payload, now_ms());
+                    match outcome {
+                        Ok(()) => {
+                            let path = self.explorer.root.join(".term-ed/edit-transactions.json");
+                            match self.edit_ledger_store().save(&path) {
+                                Ok(()) => self.toast(
+                                    format!("Transaction {payload} approved"),
+                                    ToastKind::Success,
+                                ),
+                                Err(e) => self.toast(
+                                    format!("Approved but save failed: {e}"),
+                                    ToastKind::Error,
+                                ),
+                            }
+                        }
+                        Err(e) => self.toast(e, ToastKind::Error),
+                    }
+                    self.agent_transactions_list();
+                }
+            }
+            ListKind::McpTestCall => {
+                if payload.contains("__") {
+                    let verdict = self.authority_lattice.authorize(
+                        &payload,
+                        crate::core::research::Authority::Write,
+                        false,
+                    );
+                    self.agent.input = format!(
+                        "Call MCP tool {payload} with arguments I provide next; \
+                         show the exact arguments and wait for my approval before executing."
+                    );
+                    self.agent.cursor = self.agent.input.chars().count();
+                    match verdict {
+                        Ok(()) => self.toast(
+                            format!("{payload} staged — allowed at Write ceiling"),
+                            ToastKind::Info,
+                        ),
+                        Err(e) => {
+                            self.toast(format!("{payload} staged; gate: {e}"), ToastKind::Info)
+                        }
+                    }
                 }
             }
             ListKind::DebugPanel | ListKind::DataGrid => {}
