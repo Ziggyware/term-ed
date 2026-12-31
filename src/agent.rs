@@ -507,7 +507,15 @@ impl Agent {
     }
 
     pub fn idle_for(&self) -> Duration {
-        self.last_activity.elapsed()
+        // Measure from the later of last activity and turn start: a
+        // prompt sent after minutes idle must not inherit that idle age
+        // (cold-start false stall — Overwatch killed the turn on its
+        // first frame while the agent was still Starting).
+        let since = match self.turn_started {
+            Some(started) if started > self.last_activity => started,
+            _ => self.last_activity,
+        };
+        since.elapsed()
     }
 
     /// A tool card still in progress is real work, not silence: a release
@@ -591,6 +599,7 @@ impl Agent {
         if self.running() {
             return;
         }
+        self.last_activity = Instant::now();
         self.local_inference = None;
         let Some(spec) = self.spec.clone() else {
             self.state = State::NoAgent;
@@ -875,6 +884,8 @@ impl Agent {
         blocks.push(json!({ "type": "text", "text": text }));
         blocks.extend(context);
         self.turn_started = Some(Instant::now());
+        self.last_activity = Instant::now();
+        self.stall_noted = false;
         self.status_text = Some("Preparing request & attaching workspace context…".into());
         if self.session_id.is_some() && self.state == State::Ready {
             self.send_prompt(blocks);
@@ -1267,6 +1278,7 @@ impl Agent {
     }
 
     fn on_result(&mut self, kind: Pending, r: Value, events: &mut Vec<AgentEvent>) {
+        self.last_activity = Instant::now();
         match kind {
             Pending::Initialize => {
                 if let Some(name) = r
@@ -1442,13 +1454,15 @@ impl Agent {
 
     fn on_update(&mut self, u: &Value, events: &mut Vec<AgentEvent>) {
         let kind = u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
-        if !matches!(
-            kind,
-            "available_commands_update"
-                | "usage_update"
-                | "config_option_update"
-                | "session_info_update"
-        ) {
+        if u.get("heartbeat").and_then(Value::as_bool) != Some(true)
+            && !matches!(
+                kind,
+                "available_commands_update"
+                    | "usage_update"
+                    | "config_option_update"
+                    | "session_info_update"
+            )
+        {
             self.turn_updates += 1;
             self.last_activity = Instant::now();
         }
@@ -1879,6 +1893,25 @@ mod tests {
         a.respond_error(json!(9), "Child cancelled");
         assert!(a.idle_for() < Duration::from_secs(1));
         assert_eq!(a.model.as_deref(), Some("mock/first-free"));
+    }
+
+    #[test]
+    fn prompt_after_long_idle_does_not_inherit_idle_age() {
+        let mut a = agent();
+        // Agent idle for ten minutes, then a new turn starts: idle_for
+        // must measure from the turn, not the ancient last activity.
+        a.last_activity = Instant::now() - Duration::from_secs(600);
+        a.turn_started = Some(Instant::now());
+        assert!(a.idle_for() < Duration::from_secs(1));
+        // A heartbeat status update is display-only, not progress.
+        a.last_activity = Instant::now() - Duration::from_secs(600);
+        a.turn_started = None;
+        let mut ev = Vec::new();
+        a.on_update(
+            &json!({"sessionUpdate": "status", "text": "Running x… 15s elapsed", "heartbeat": true}),
+            &mut ev,
+        );
+        assert!(a.idle_for() > Duration::from_secs(500));
     }
 
     #[test]

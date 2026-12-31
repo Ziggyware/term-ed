@@ -1506,7 +1506,7 @@ impl Worker {
                 &move |text| {
                     out(
                         json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
-                        "update":{"sessionUpdate":"status","text":text}}}),
+                        "update":{"sessionUpdate":"status","text":text,"heartbeat":true}}}),
                     );
                 },
             );
@@ -3797,10 +3797,10 @@ impl Worker {
                         .pointer("/result/outcome/optionId")
                         .and_then(Value::as_str)
                         .unwrap_or("no");
-                    if matches!(choice, "always" | "never") {
+                    if choice == "always" {
                         self.always_allow_commands.store(true, Ordering::SeqCst);
                     }
-                    return matches!(choice, "once" | "always" | "never");
+                    return matches!(choice, "once" | "always");
                 }
                 Ok(v) => self.stash(v),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
