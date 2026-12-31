@@ -558,3 +558,173 @@ mod tests {
         assert!(hex_decode("ff").is_err()); // invalid UTF-8
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE round 15 (UE-294): macro step editing, repeat planning, import/export.
+// ---------------------------------------------------------------------------
+
+impl Macro {
+    /// Remove step at `index`; returns it when in range.
+    pub fn remove_step(&mut self, index: usize) -> Option<String> {
+        if index < self.steps.len() {
+            Some(self.steps.remove(index))
+        } else {
+            None
+        }
+    }
+
+    /// Move a step up/down by one; false at the edges.
+    pub fn move_step(&mut self, index: usize, delta: i64) -> bool {
+        let target = index as i64 + delta;
+        if index >= self.steps.len() || target < 0 || target as usize >= self.steps.len() {
+            return false;
+        }
+        self.steps.swap(index, target as usize);
+        true
+    }
+
+    /// Duplicate a step in place (insert copy after it).
+    pub fn duplicate_step(&mut self, index: usize) -> bool {
+        if index >= self.steps.len() || self.steps.len() >= MAX_STEPS {
+            return false;
+        }
+        let step = self.steps[index].clone();
+        self.steps.insert(index + 1, step);
+        true
+    }
+
+    /// Numbered step listing for the editor surface.
+    pub fn step_lines(&self) -> Vec<String> {
+        self.steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("{:>3}. {s}", i + 1))
+            .collect()
+    }
+}
+
+/// UE-294: expand steps for repeat-N playback, capped so a repeat can
+/// never run away (total executed steps ≤ MAX_STEPS).
+pub fn repeat_plan(steps: &[String], times: usize) -> Vec<String> {
+    if steps.is_empty() || times == 0 {
+        return Vec::new();
+    }
+    let reps = times.min(MAX_STEPS / steps.len().max(1)).max(1);
+    let mut out = Vec::with_capacity(steps.len() * reps);
+    for _ in 0..reps {
+        out.extend(steps.iter().cloned());
+    }
+    out
+}
+
+impl MacroStore {
+    /// UE-294: export one macro as portable JSON.
+    pub fn export_json(&self, name: &str) -> Option<String> {
+        let m = self.get(name)?;
+        let steps: Vec<String> = m
+            .steps
+            .iter()
+            .map(|s| format!("{:?}", s))
+            .collect();
+        Some(format!(
+            "{{\n  \"name\": {:?},\n  \"steps\": [{}]\n}}\n",
+            m.name,
+            steps.join(", ")
+        ))
+    }
+
+    /// UE-294: import a macro from JSON (`{"name":..,"steps":[..]}`).
+    /// Hand-rolled tolerant extraction (std-only module): finds the
+    /// name string and every quoted step in the steps array.
+    pub fn import_json(&mut self, text: &str) -> Result<String, String> {
+        fn quoted_after(text: &str, key: &str) -> Option<String> {
+            let idx = text.find(key)?;
+            let rest = &text[idx + key.len()..];
+            let start = rest.find('"')? + 1;
+            let mut out = String::new();
+            let mut chars = rest[start..].chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => return Some(out),
+                    '\\' => match chars.next() {
+                        Some('n') => out.push('\n'),
+                        Some('t') => out.push('\t'),
+                        Some(other) => out.push(other),
+                        None => return None,
+                    },
+                    _ => out.push(c),
+                }
+            }
+            None
+        }
+        let name = quoted_after(text, "\"name\"")
+            .ok_or_else(|| "macro JSON has no \"name\"".to_string())?;
+        let steps_at = text
+            .find("\"steps\"")
+            .ok_or_else(|| "macro JSON has no \"steps\"".to_string())?;
+        let array = &text[steps_at..];
+        let open = array.find('[').ok_or("steps is not an array")?;
+        let close = array.rfind(']').ok_or("steps array is unclosed")?;
+        let inner = &array[open + 1..close];
+        let mut steps = Vec::new();
+        let mut rest = inner;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let mut step = String::new();
+            let mut consumed = None;
+            let mut chars = after.char_indices();
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '"' => {
+                        consumed = Some(i);
+                        break;
+                    }
+                    '\\' => {
+                        if let Some((_, esc)) = chars.next() {
+                            step.push(esc);
+                        }
+                    }
+                    _ => step.push(c),
+                }
+            }
+            let Some(end) = consumed else { break };
+            if !step.is_empty() {
+                steps.push(step);
+            }
+            rest = &after[end + 1..];
+        }
+        if steps.is_empty() {
+            return Err("macro JSON has no steps".to_string());
+        }
+        self.add(&name, steps)?;
+        Ok(name)
+    }
+}
+
+#[cfg(test)]
+mod tests_r15 {
+    use super::*;
+
+    #[test]
+    fn step_editing_and_repeat_cap() {
+        let mut m = Macro::new("x", vec!["a".into(), "b".into(), "c".into()]);
+        assert!(m.move_step(2, -1));
+        assert_eq!(m.steps, vec!["a", "c", "b"]);
+        assert!(m.duplicate_step(0));
+        assert_eq!(m.remove_step(0).as_deref(), Some("a"));
+        assert_eq!(repeat_plan(&m.steps, 2).len(), 6);
+        assert!(repeat_plan(&m.steps, usize::MAX).len() <= MAX_STEPS);
+    }
+
+    #[test]
+    fn export_import_round_trip() {
+        let mut store = MacroStore::new();
+        store.add("demo", vec!["save".into(), "format".into()]).unwrap();
+        let json = store.export_json("demo").unwrap();
+        let mut other = MacroStore::new();
+        let name = other.import_json(&json).unwrap();
+        assert_eq!(name, "demo");
+        assert_eq!(other.get("demo").unwrap().steps, vec!["save", "format"]);
+        assert!(other.import_json("{}").is_err());
+    }
+}

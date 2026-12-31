@@ -92,6 +92,15 @@ pub(crate) enum EditTarget {
         path: String,
         line: usize,
     },
+    /// UE round 15 prompts.
+    DebugEvaluate,
+    WorkspaceRename { old: String },
+    DataTableQuery,
+    DataTablePivot,
+    MacroRepeat,
+    ProfileSave,
+    FoldToLevel,
+    KeybindingRecord { keys: String },
 }
 
 #[derive(Clone, Copy)]
@@ -2610,7 +2619,15 @@ impl App {
                 | EditTarget::ScmCommit
                 | EditTarget::ScmCreateBranch
                 | EditTarget::MacroSaveLast
-                | EditTarget::BreakpointCondition { .. },
+                | EditTarget::BreakpointCondition { .. }
+                | EditTarget::DebugEvaluate
+                | EditTarget::WorkspaceRename { .. }
+                | EditTarget::DataTableQuery
+                | EditTarget::DataTablePivot
+                | EditTarget::MacroRepeat
+                | EditTarget::ProfileSave
+                | EditTarget::FoldToLevel
+                | EditTarget::KeybindingRecord { .. },
             ) => None,
             Some(EditTarget::Ludicrous(_)) => None,
             Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
@@ -2915,6 +2932,46 @@ impl App {
             EditTarget::BreakpointCondition { path, line } => {
                 self.management.edit = None;
                 self.breakpoint_condition_set(&path, line, input);
+                return Ok(());
+            }
+            EditTarget::DebugEvaluate => {
+                self.management.edit = None;
+                self.debug_evaluate_expr(input);
+                return Ok(());
+            }
+            EditTarget::WorkspaceRename { old } => {
+                self.management.edit = None;
+                self.workspace_rename_preview(&old, input);
+                return Ok(());
+            }
+            EditTarget::DataTableQuery => {
+                self.management.edit = None;
+                self.data_table_query_sql(input);
+                return Ok(());
+            }
+            EditTarget::DataTablePivot => {
+                self.management.edit = None;
+                self.data_table_pivot_spec(input);
+                return Ok(());
+            }
+            EditTarget::MacroRepeat => {
+                self.management.edit = None;
+                self.macro_repeat_n(input);
+                return Ok(());
+            }
+            EditTarget::ProfileSave => {
+                self.management.edit = None;
+                self.profile_save_named(input);
+                return Ok(());
+            }
+            EditTarget::FoldToLevel => {
+                self.management.edit = None;
+                self.fold_to_level(input);
+                return Ok(());
+            }
+            EditTarget::KeybindingRecord { keys } => {
+                self.management.edit = None;
+                self.keybinding_record_bind(&keys, input);
                 return Ok(());
             }
             EditTarget::CreateSkill => {

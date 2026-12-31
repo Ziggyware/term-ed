@@ -831,3 +831,226 @@ FAILED tests/test_engine.py::test_starts - AssertionError: boom
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE round 15 (UE-288): structured per-test results + rerun-failed.
+// ---------------------------------------------------------------------------
+
+/// Per-test outcome from a structured run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestStatus {
+    Passed,
+    Failed,
+    Ignored,
+    Unknown,
+}
+
+impl TestStatus {
+    pub fn glyph(self) -> &'static str {
+        match self {
+            TestStatus::Passed => "✓",
+            TestStatus::Failed => "✗",
+            TestStatus::Ignored => "○",
+            TestStatus::Unknown => "?",
+        }
+    }
+}
+
+/// One test's structured result, with duration when the runner reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestResult {
+    pub name: String,
+    pub status: TestStatus,
+    pub duration_ms: Option<f64>,
+    /// Failure detail lines (panic/assert message), when captured.
+    pub detail: String,
+}
+
+/// Parse per-test results from runner output (cargo libtest, pytest -v,
+/// go test -v, jest). Unlike [`parse_output`] counts, this keeps every
+/// test's individual status so the explorer can paint ✓/✗ per test and
+/// rerun only failures. Later lines for the same test win.
+pub fn parse_results(framework: &str, text: &str) -> Vec<TestResult> {
+    let mut results: Vec<TestResult> = Vec::new();
+    let mut upsert = |name: &str, status: TestStatus, detail: &str| {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(r) = results.iter_mut().find(|r| r.name == name) {
+            r.status = status;
+            if !detail.is_empty() {
+                r.detail = detail.to_string();
+            }
+        } else {
+            results.push(TestResult {
+                name,
+                status,
+                duration_ms: None,
+                detail: detail.to_string(),
+            });
+        }
+    };
+    match framework {
+        "pytest" => {
+            for line in text.lines() {
+                // path::test_name PASSED [ 50%]  /  FAILED / SKIPPED / ERROR
+                for (marker, status) in [
+                    (" PASSED", TestStatus::Passed),
+                    (" FAILED", TestStatus::Failed),
+                    (" SKIPPED", TestStatus::Ignored),
+                    (" ERROR", TestStatus::Failed),
+                ] {
+                    if let Some(idx) = line.find(marker) {
+                        let name = line[..idx].trim();
+                        if name.contains("::") || name.starts_with("test") {
+                            upsert(name, status, "");
+                        }
+                    }
+                }
+            }
+        }
+        "go" => {
+            for line in text.lines() {
+                let line = line.trim();
+                for (prefix, status) in [
+                    ("--- PASS: ", TestStatus::Passed),
+                    ("--- FAIL: ", TestStatus::Failed),
+                    ("--- SKIP: ", TestStatus::Ignored),
+                ] {
+                    if let Some(rest) = line.strip_prefix(prefix) {
+                        let name = rest.split_whitespace().next().unwrap_or(rest);
+                        upsert(name, status, "");
+                    }
+                }
+            }
+        }
+        "jest" => {
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some(rest) = line.strip_prefix("✓ ").or_else(|| line.strip_prefix("√ ")) {
+                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Passed, "");
+                } else if let Some(rest) = line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× ")) {
+                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Failed, "");
+                } else if let Some(rest) = line.strip_prefix("○ ") {
+                    upsert(rest.split('(').next().unwrap_or(rest), TestStatus::Ignored, "");
+                }
+            }
+        }
+        _ => {
+            // cargo libtest: `test module::name ... ok|FAILED|ignored`
+            let mut current_failure: Option<String> = None;
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some(rest) = line.strip_prefix("test ")
+                    && let Some((name, outcome)) = rest.rsplit_once(" ... ")
+                {
+                    let status = match outcome.trim() {
+                        "ok" => TestStatus::Passed,
+                        "FAILED" => TestStatus::Failed,
+                        "ignored" => TestStatus::Ignored,
+                        _ => continue,
+                    };
+                    upsert(name, status, "");
+                    continue;
+                }
+                // Failure detail block: `---- module::name stdout ----`
+                if let Some(rest) = line.strip_prefix("---- ")
+                    && let Some(name) = rest.strip_suffix(" stdout ----")
+                {
+                    current_failure = Some(name.trim().to_string());
+                    continue;
+                }
+                if let Some(name) = &current_failure
+                    && (line.contains("panicked at") || line.starts_with("assertion"))
+                {
+                    let name = name.clone();
+                    upsert(&name, TestStatus::Failed, line);
+                }
+            }
+        }
+    }
+    results
+}
+
+/// Argv to rerun only the failed tests, per framework. Empty when there
+/// are no failures or the framework cannot filter by name list.
+pub fn rerun_failed_argv(framework: &str, results: &[TestResult]) -> Vec<String> {
+    let failed: Vec<&str> = results
+        .iter()
+        .filter(|r| r.status == TestStatus::Failed)
+        .map(|r| r.name.as_str())
+        .collect();
+    if failed.is_empty() {
+        return Vec::new();
+    }
+    match framework {
+        "cargo" => {
+            let mut argv = vec!["cargo".into(), "test".into(), "--".into()];
+            // libtest accepts multiple substring filters.
+            argv.extend(failed.iter().map(|n| {
+                n.rsplit("::").next().unwrap_or(n).to_string()
+            }));
+            argv
+        }
+        "pytest" => {
+            let mut argv = vec!["python3".into(), "-m".into(), "pytest".into(), "-v".into()];
+            argv.extend(failed.iter().map(|n| n.to_string()));
+            argv
+        }
+        "go" => vec![
+            "go".into(),
+            "test".into(),
+            "./...".into(),
+            "-run".into(),
+            format!("^({})$", failed.join("|")),
+            "-v".into(),
+        ],
+        "jest" => {
+            let mut argv = vec!["npx".into(), "jest".into(), "-t".into()];
+            argv.push(failed.join("|"));
+            argv
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Merge structured results into discovered cases: status by name match
+/// (exact, or discovered name is the last `::` segment of result name).
+pub fn status_for(case: &TestCase, results: &[TestResult]) -> TestStatus {
+    for r in results {
+        if r.name == case.name
+            || r.name.rsplit("::").next() == Some(case.name.as_str())
+            || r.name.ends_with(&format!("::{}", case.name))
+        {
+            return r.status;
+        }
+    }
+    TestStatus::Unknown
+}
+
+#[cfg(test)]
+mod tests_r15 {
+    use super::*;
+
+    #[test]
+    fn cargo_results_and_rerun() {
+        let text = "test a::one ... ok\ntest a::two ... FAILED\ntest a::three ... ignored\n---- a::two stdout ----\nthread panicked at src/lib.rs:1:1:\nassertion failed\n";
+        let results = parse_results("cargo", text);
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[1].status, TestStatus::Failed);
+        assert!(results[1].detail.contains("assertion"));
+        let argv = rerun_failed_argv("cargo", &results);
+        assert_eq!(argv, vec!["cargo", "test", "--", "two"]);
+    }
+
+    #[test]
+    fn pytest_and_go_results() {
+        let py = parse_results("pytest", "tests/t.py::test_a PASSED [ 50%]\ntests/t.py::test_b FAILED [100%]\n");
+        assert_eq!(py.len(), 2);
+        assert_eq!(py[1].status, TestStatus::Failed);
+        let go = parse_results("go", "--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\n");
+        assert_eq!(go.len(), 2);
+        assert_eq!(rerun_failed_argv("go", &go)[4], "^(TestB)$");
+    }
+}

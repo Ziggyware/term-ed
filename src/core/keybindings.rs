@@ -512,3 +512,135 @@ mod tests {
         assert!(template().contains("ctrl+shift+p"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE round 15 (UE-293): chord-sequence dispatch + recorder persistence.
+// ---------------------------------------------------------------------------
+
+/// Outcome of feeding one chord into a [`ChordDispatcher`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChordOutcome {
+    /// No binding matches or prefixes this input.
+    NoMatch,
+    /// Input is a prefix of a multi-chord binding; waiting for more.
+    Pending { prefix: String, candidates: usize },
+    /// A binding fired; carries its command id.
+    Fired(String),
+}
+
+/// UE-293: stateful multi-chord dispatcher (`ctrl+k ctrl+c` style).
+/// Feed each pressed chord; exact single-chord bindings fire
+/// immediately unless they also prefix a longer sequence, in which
+/// case the dispatcher waits — call [`ChordDispatcher::timeout`] when
+/// the wait expires to fire the shorter binding.
+#[derive(Debug, Default)]
+pub struct ChordDispatcher {
+    pending: Vec<String>,
+}
+
+impl ChordDispatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn pending_prefix(&self) -> String {
+        self.pending.join(" ")
+    }
+
+    pub fn reset(&mut self) {
+        self.pending.clear();
+    }
+
+    pub fn feed(&mut self, bindings: &[KeyBinding], chord: &str) -> ChordOutcome {
+        let chord = normalize_keys(chord);
+        if chord.is_empty() {
+            return ChordOutcome::NoMatch;
+        }
+        self.pending.push(chord);
+        let joined = self.pending.join(" ");
+        let exact = bindings.iter().find(|b| b.keys == joined);
+        let prefix_of_longer = bindings
+            .iter()
+            .filter(|b| b.keys.len() > joined.len() && b.keys.starts_with(&joined)
+                && b.keys[joined.len()..].starts_with(' '))
+            .count();
+        if prefix_of_longer > 0 {
+            return ChordOutcome::Pending {
+                prefix: joined,
+                candidates: prefix_of_longer,
+            };
+        }
+        self.pending.clear();
+        match exact {
+            Some(b) => ChordOutcome::Fired(b.command_id.clone()),
+            None => ChordOutcome::NoMatch,
+        }
+    }
+
+    /// The pending wait expired: fire an exact binding for the pending
+    /// prefix if one exists, else NoMatch. Always clears pending.
+    pub fn timeout(&mut self, bindings: &[KeyBinding]) -> ChordOutcome {
+        let joined = self.pending.join(" ");
+        self.pending.clear();
+        match bindings.iter().find(|b| b.keys == joined) {
+            Some(b) => ChordOutcome::Fired(b.command_id.clone()),
+            None => ChordOutcome::NoMatch,
+        }
+    }
+}
+
+/// UE-293: append one binding to keybindings file text, replacing any
+/// existing binding for the same normalized keys. Returns new text.
+pub fn upsert_binding_text(text: &str, keys: &str, command_id: &str) -> String {
+    let normalized = normalize_keys(keys);
+    let (existing, _) = parse(text);
+    let mut lines: Vec<String> = vec![
+        "# term-ed user keybindings — \"keys\" = \"command.id\"".to_string(),
+    ];
+    for b in &existing {
+        if b.keys != normalized {
+            lines.push(format!("\"{}\" = \"{}\"", b.keys, b.command_id));
+        }
+    }
+    lines.push(format!("\"{normalized}\" = \"{command_id}\""));
+    lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests_r15 {
+    use super::*;
+
+    fn bindings() -> Vec<KeyBinding> {
+        parse("\"ctrl+k ctrl+c\" = \"edit.comment\"\n\"ctrl+k\" = \"view.keys\"\n\"ctrl+s\" = \"save\"\n").0
+    }
+
+    #[test]
+    fn chord_sequence_dispatch() {
+        let b = bindings();
+        let mut d = ChordDispatcher::new();
+        assert_eq!(d.feed(&b, "ctrl+s"), ChordOutcome::Fired("save".into()));
+        // ctrl+k prefixes a longer sequence: pending, then fires longer.
+        assert!(matches!(d.feed(&b, "ctrl+k"), ChordOutcome::Pending { .. }));
+        assert_eq!(
+            d.feed(&b, "ctrl+c"),
+            ChordOutcome::Fired("edit.comment".into())
+        );
+        // Timeout fires the shorter binding.
+        assert!(matches!(d.feed(&b, "ctrl+k"), ChordOutcome::Pending { .. }));
+        assert_eq!(d.timeout(&b), ChordOutcome::Fired("view.keys".into()));
+        assert_eq!(d.feed(&b, "ctrl+z"), ChordOutcome::NoMatch);
+    }
+
+    #[test]
+    fn upsert_replaces_same_keys() {
+        let text = upsert_binding_text("\"ctrl+s\" = \"save\"\n", "ctrl+s", "save-all");
+        let (b, errors) = parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].command_id, "save-all");
+    }
+}

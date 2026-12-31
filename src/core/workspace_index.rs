@@ -51,6 +51,10 @@ pub struct WorkspaceIndex {
     pub entries: Vec<IndexEntry>,
     pub files_scanned: usize,
     pub bytes_scanned: u64,
+    /// UE-287: per-file (mtime_secs, mtime_nanos, len) stamps captured at
+    /// build/refresh time, keyed by root-relative path. Powers
+    /// incremental refresh: unchanged files are never re-read.
+    pub stamps: BTreeMap<String, (u64, u32, u64)>,
 }
 
 impl WorkspaceIndex {
@@ -76,6 +80,9 @@ impl WorkspaceIndex {
             }
             index.files_scanned += 1;
             index.bytes_scanned += bytes.len() as u64;
+            if let Ok(meta) = std::fs::metadata(&full) {
+                index.stamps.insert(rel.clone(), file_stamp(&meta));
+            }
             let text = String::from_utf8_lossy(&bytes);
             index.entries.extend(extract_symbols(rel, &text));
         }
@@ -1018,6 +1025,340 @@ public enum Status { Ok, Failed }
             vec![("fn", "alpha", 0), ("fn", "beta", 1), ("def", "gamma", 0)]
         );
         assert_eq!(index.entries[0].path, "src/a.rs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UE round 15 (UE-287/292): incremental refresh, indexed references,
+// workspace rename planning.
+// ---------------------------------------------------------------------------
+
+/// (mtime secs, mtime nanos, len) for one file; zeroes when unavailable.
+pub fn file_stamp(meta: &std::fs::Metadata) -> (u64, u32, u64) {
+    let (secs, nanos) = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()))
+        .unwrap_or((0, 0));
+    (secs, nanos, meta.len())
+}
+
+/// Outcome of an incremental refresh, for status reporting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefreshReport {
+    pub added: usize,
+    pub changed: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+}
+
+impl RefreshReport {
+    pub fn summary(&self) -> String {
+        format!(
+            "index refreshed: {} added, {} changed, {} removed, {} unchanged",
+            self.added, self.changed, self.removed, self.unchanged
+        )
+    }
+}
+
+/// One whole-word occurrence of a symbol across the workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reference {
+    pub path: String,
+    /// 0-based line.
+    pub line: usize,
+    /// 0-based char column of the match start.
+    pub col: usize,
+    pub text: String,
+    /// True when this occurrence is a declaration site in the index.
+    pub is_definition: bool,
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Every whole-word occurrence of `name` in `text` as (line, char col).
+pub fn word_occurrences(text: &str, name: &str) -> Vec<(usize, usize)> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (ln, line) in text.lines().enumerate() {
+        let chars: Vec<char> = line.chars().collect();
+        let needle: Vec<char> = name.chars().collect();
+        if needle.len() > chars.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i + needle.len() <= chars.len() {
+            if chars[i..i + needle.len()] == needle[..] {
+                let before_ok = i == 0 || !is_ident_char(chars[i - 1]);
+                let after = i + needle.len();
+                let after_ok = after >= chars.len() || !is_ident_char(chars[after]);
+                if before_ok && after_ok {
+                    out.push((ln, i));
+                }
+                i += needle.len().max(1);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+impl WorkspaceIndex {
+    /// UE-287: re-scan only files whose stamp changed since the last
+    /// build/refresh; drop entries for vanished files; add new files.
+    /// Unchanged files are stat'ed but never read, so refresh over a
+    /// large tree is milliseconds when nothing changed.
+    pub fn refresh_incremental(&mut self, root: &Path, files: &[String]) -> RefreshReport {
+        let mut report = RefreshReport::default();
+        let current: std::collections::BTreeSet<&str> =
+            files.iter().take(MAX_FILES).map(String::as_str).collect();
+        // Removed files: drop entries + stamps.
+        let removed: Vec<String> = self
+            .stamps
+            .keys()
+            .filter(|p| !current.contains(p.as_str()))
+            .cloned()
+            .collect();
+        for path in &removed {
+            self.stamps.remove(path);
+            self.entries.retain(|e| &e.path != path);
+            report.removed += 1;
+        }
+        for rel in files.iter().take(MAX_FILES) {
+            let full = root.join(rel);
+            let Ok(meta) = std::fs::metadata(&full) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let stamp = file_stamp(&meta);
+            match self.stamps.get(rel) {
+                Some(&old) if old == stamp => {
+                    report.unchanged += 1;
+                    continue;
+                }
+                Some(_) => report.changed += 1,
+                None => report.added += 1,
+            }
+            self.entries.retain(|e| &e.path != rel);
+            if let Ok(bytes) = std::fs::read(&full)
+                && (bytes.len() as u64) <= MAX_FILE_BYTES
+                && !looks_binary(&bytes)
+            {
+                let text = String::from_utf8_lossy(&bytes);
+                self.entries.extend(extract_symbols(rel, &text));
+            }
+            self.stamps.insert(rel.clone(), stamp);
+        }
+        self.entries
+            .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+        self.files_scanned = self.stamps.len();
+        report
+    }
+
+    /// Declaration sites for `name` (exact, case-sensitive).
+    pub fn definitions(&self, name: &str) -> Vec<&IndexEntry> {
+        self.entries.iter().filter(|e| e.name == name).collect()
+    }
+
+    /// UE-287: all whole-word references to `name` across indexed
+    /// files, definitions first-class flagged. Bounded by MAX_FILES
+    /// and a result cap; files are read fresh so results reflect disk.
+    pub fn references(&self, root: &Path, name: &str, limit: usize) -> Vec<Reference> {
+        let defs: std::collections::BTreeSet<(&str, usize)> = self
+            .definitions(name)
+            .iter()
+            .map(|e| (e.path.as_str(), e.line))
+            .collect();
+        let mut out = Vec::new();
+        for rel in self.stamps.keys() {
+            if out.len() >= limit {
+                break;
+            }
+            let full = root.join(rel);
+            let Ok(bytes) = std::fs::read(&full) else {
+                continue;
+            };
+            if (bytes.len() as u64) > MAX_FILE_BYTES || looks_binary(&bytes) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let lines: Vec<&str> = text.lines().collect();
+            for (line, col) in word_occurrences(&text, name) {
+                out.push(Reference {
+                    path: rel.clone(),
+                    line,
+                    col,
+                    text: lines.get(line).map(|l| l.trim().to_string()).unwrap_or_default(),
+                    is_definition: defs.contains(&(rel.as_str(), line)),
+                });
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// UE-292: one file's planned rename edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameFilePlan {
+    pub path: String,
+    pub occurrences: usize,
+    /// (0-based line, trimmed preview with the new name applied).
+    pub previews: Vec<(usize, String)>,
+}
+
+/// UE-292: plan a workspace rename: every whole-word occurrence grouped
+/// by file, with previews. Nothing is written until
+/// [`apply_rename_plan`] is called after user confirmation.
+pub fn plan_rename(
+    index: &WorkspaceIndex,
+    root: &Path,
+    old: &str,
+    new: &str,
+) -> Result<Vec<RenameFilePlan>, String> {
+    if old.is_empty() || !old.chars().all(is_ident_char) {
+        return Err(format!("`{old}` is not a valid identifier"));
+    }
+    if new.is_empty()
+        || !new.chars().all(is_ident_char)
+        || new.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        return Err(format!("`{new}` is not a valid identifier"));
+    }
+    if old == new {
+        return Err("new name is the same as the old name".to_string());
+    }
+    let refs = index.references(root, old, 100_000);
+    let mut by_file: BTreeMap<String, Vec<Reference>> = BTreeMap::new();
+    for r in refs {
+        by_file.entry(r.path.clone()).or_default().push(r);
+    }
+    let mut plans = Vec::new();
+    for (path, occurrences) in by_file {
+        let previews = occurrences
+            .iter()
+            .take(3)
+            .map(|r| (r.line, replace_word(&r.text, old, new)))
+            .collect();
+        plans.push(RenameFilePlan {
+            path,
+            occurrences: occurrences.len(),
+            previews,
+        });
+    }
+    Ok(plans)
+}
+
+/// Replace whole-word occurrences of `old` with `new` in one line.
+pub fn replace_word(line: &str, old: &str, new: &str) -> String {
+    let occ = word_occurrences(line, old);
+    if occ.is_empty() {
+        return line.to_string();
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let old_len = old.chars().count();
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    for (_, col) in occ {
+        out.extend(&chars[cursor..col]);
+        out.push_str(new);
+        cursor = col + old_len;
+    }
+    out.extend(&chars[cursor..]);
+    out
+}
+
+/// UE-292: apply a confirmed rename plan. Each file is rewritten with
+/// whole-word replacement; returns (files changed, occurrences
+/// replaced). Files that fail to read/write are reported, not fatal.
+pub fn apply_rename_plan(
+    root: &Path,
+    plans: &[RenameFilePlan],
+    old: &str,
+    new: &str,
+) -> (usize, usize, Vec<String>) {
+    let mut files_changed = 0;
+    let mut replaced = 0;
+    let mut errors = Vec::new();
+    for plan in plans {
+        let full = root.join(&plan.path);
+        match std::fs::read_to_string(&full) {
+            Ok(text) => {
+                let count = word_occurrences(&text, old).len();
+                if count == 0 {
+                    continue;
+                }
+                let updated: Vec<String> = text
+                    .lines()
+                    .map(|l| replace_word(l, old, new))
+                    .collect();
+                let mut joined = updated.join("\n");
+                if text.ends_with('\n') {
+                    joined.push('\n');
+                }
+                match std::fs::write(&full, joined) {
+                    Ok(()) => {
+                        files_changed += 1;
+                        replaced += count;
+                    }
+                    Err(e) => errors.push(format!("{}: {e}", plan.path)),
+                }
+            }
+            Err(e) => errors.push(format!("{}: {e}", plan.path)),
+        }
+    }
+    (files_changed, replaced, errors)
+}
+
+#[cfg(test)]
+mod tests_r15 {
+    use super::*;
+
+    #[test]
+    fn word_occurrences_whole_word_only() {
+        let occ = word_occurrences("foo foobar foo_bar\nxfoo foo", "foo");
+        assert_eq!(occ, vec![(0, 0), (1, 5)]);
+    }
+
+    #[test]
+    fn replace_word_keeps_substrings() {
+        assert_eq!(replace_word("foo foobar foo", "foo", "bar"), "bar foobar bar");
+    }
+
+    #[test]
+    fn incremental_refresh_and_rename_round_trip() {
+        let dir = std::env::temp_dir().join(format!("termed-idx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn alpha() {}\nfn beta() { alpha(); }\n").unwrap();
+        let files = vec!["a.rs".to_string()];
+        let mut ix = WorkspaceIndex::build(&dir, &files);
+        let report = ix.refresh_incremental(&dir, &files);
+        assert_eq!(report.unchanged, 1);
+        assert_eq!(report.changed, 0);
+        let refs = ix.references(&dir, "alpha", 100);
+        assert_eq!(refs.len(), 2);
+        assert!(refs[0].is_definition);
+        let plans = plan_rename(&ix, &dir, "alpha", "omega").unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].occurrences, 2);
+        let (changed, replaced, errors) = apply_rename_plan(&dir, &plans, "alpha", "omega");
+        assert_eq!((changed, replaced), (1, 2));
+        assert!(errors.is_empty());
+        let text = std::fs::read_to_string(dir.join("a.rs")).unwrap();
+        assert!(text.contains("fn omega()"));
+        assert!(plan_rename(&ix, &dir, "alpha", "9bad").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -83,6 +83,25 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         .as_deref()
         .map(|p| app.bookmark_lines(p))
         .unwrap_or_default();
+    // UE-297: breakpoint gutter dots + debug stopped-line marker.
+    let bp_lines: Vec<usize> = intel_path
+        .as_deref()
+        .map(|p| {
+            let rel = crate::search::relative(&app.explorer.root, p);
+            app.breakpoints
+                .for_file(&rel)
+                .iter()
+                .map(|b| b.line)
+                .collect()
+        })
+        .unwrap_or_default();
+    let stopped_line: Option<usize> = app.dap_stopped.as_ref().and_then(|(path, line)| {
+        let rel = intel_path
+            .as_deref()
+            .map(|p| crate::search::relative(&app.explorer.root, p));
+        (rel.as_deref() == Some(path.as_str()) || path.ends_with(&rel.unwrap_or_default()))
+            .then_some(*line)
+    });
     let bg = pal.bg;
     // UE-278/279: TUI fold hiding + sticky-scroll band (parity with
     // desktop). Computed before the editor borrow.
@@ -281,7 +300,27 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                 gutter.right(),
             );
         }
-        if k == 0 && foldable_headers.contains(&line) {
+        if k == 0 && bp_lines.contains(&line) {
+            put(
+                buf,
+                gutter.x,
+                y,
+                "●",
+                Style::default().fg(pal.error).bg(bg),
+                gutter.right(),
+            );
+        }
+        if k == 0 && stopped_line == Some(line) {
+            put(
+                buf,
+                gutter.x,
+                y,
+                "▶",
+                Style::default().fg(pal.warning).bg(bg),
+                gutter.right(),
+            );
+        }
+        if k == 0 && foldable_headers.contains(&line) && !bp_lines.contains(&line) {
             let chevron = if folded_headers.contains(&line) {
                 "▸"
             } else {
@@ -1024,4 +1063,84 @@ fn render_scrollbar(
     }
     let (cl, _) = e.cursor();
     mark(buf, row_of(cl), "━", pal.fg);
+}
+
+/// UE-283: paint an inactive split pane — header with the file name and
+/// group id, gutter numbers, and the editor's visible lines (syntax
+/// spans from its highlight cache when available, plain otherwise).
+/// The active pane keeps the full editor_view::render treatment.
+pub fn render_pane_preview(
+    buf: &mut Buffer,
+    area: Rect,
+    app: &App,
+    pal: &Palette,
+    group: usize,
+    editor_idx: usize,
+) {
+    if area.width < 8 || area.height < 3 {
+        return;
+    }
+    fill(buf, area, pal.bg);
+    let Some(e) = app.editors.get(editor_idx) else {
+        put(
+            buf,
+            area.x + 1,
+            area.y,
+            &format!("group #{group} — empty"),
+            Style::default().fg(pal.gutter_fg).bg(pal.bg),
+            area.right(),
+        );
+        return;
+    };
+    // Header row.
+    fill(
+        buf,
+        Rect::new(area.x, area.y, area.width, 1),
+        pal.tab_inactive_bg,
+    );
+    let dirty = if e.doc.is_dirty() { " ●" } else { "" };
+    put(
+        buf,
+        area.x + 1,
+        area.y,
+        &format!("{} #{group}{dirty}", e.doc.name()),
+        Style::default().fg(pal.tab_inactive_fg).bg(pal.tab_inactive_bg),
+        area.right(),
+    );
+    let total = e.doc.len_lines();
+    let digits = total.to_string().len().max(3);
+    let gutter_w = (digits + 2) as u16;
+    let body_h = area.height.saturating_sub(1) as usize;
+    let top = e.scroll_line.min(total.saturating_sub(1));
+    for row in 0..body_h {
+        let line = top + row;
+        if line >= total {
+            break;
+        }
+        let y = area.y + 1 + row as u16;
+        let num = format!("{:>w$}", line + 1, w = digits);
+        put(
+            buf,
+            area.x + 1,
+            y,
+            &num,
+            Style::default().fg(pal.gutter_fg).bg(pal.bg),
+            area.x + gutter_w,
+        );
+        let text = e.doc.line_str(line);
+        let text = text.trim_end_matches(['\n', '\r']);
+        let expanded = text.replace('\t', "    ");
+        put(
+            buf,
+            area.x + gutter_w,
+            y,
+            &expanded,
+            Style::default().fg(pal.fg).bg(pal.bg),
+            area.right(),
+        );
+    }
+    // Border so panes read as separate editors.
+    for x in area.x..area.right() {
+        put_char(buf, x, area.y, '─', Style::default().fg(pal.border), area.right());
+    }
 }

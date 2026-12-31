@@ -1,0 +1,846 @@
+//! HTTP / REST client (UE-290): `.http` and `.rest` files as a first-class
+//! editor surface, shared by the TUI and the desktop UI.
+//!
+//! What lives here:
+//! - [`parse_http_file`] — parse the de-facto REST Client file format:
+//!   `###` request separators with optional names, `@variable = value`
+//!   definitions substituted as `{{variable}}` in URL, headers, and body,
+//!   `#` / `//` comments outside the body, request lines, headers, and
+//!   bodies. `# @name foo` naming is also understood.
+//! - [`execute`] — run one request with ureq (the same HTTP stack the
+//!   rest of term-ed uses), 30-second global timeout, response body
+//!   capped at 2 MiB, and 4xx/5xx returned as ordinary responses rather
+//!   than errors — an API client must show you the error body.
+//! - [`HttpResponse::summary`] / [`HttpResponse::render`] — status line,
+//!   headers, and pretty-printed JSON for display in either surface.
+//! - [`curl_command`] — the shell-quoted curl equivalent of a request,
+//!   for sharing or running in a terminal.
+//!
+//! Not supported (documented, never silently mangled): request-body file
+//! references (`< ./payload.json`) are left as literal body text because
+//! parsing has no base directory; `{{name.response...}}` chaining and
+//! `{{$dotenv ...}}` dynamic variables are left unsubstituted.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+/// Methods [`execute`] will send.
+pub const SUPPORTED_METHODS: [&str; 7] =
+    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+/// Global timeout for one [`execute`] call (connect through body read).
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Response body cap: 2 MiB. Bodies larger than this are truncated and
+/// flagged via [`HttpResponse::truncated`].
+pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Display cap for [`HttpResponse::render`]'s body section.
+const MAX_RENDER_BODY_BYTES: usize = 64 * 1024;
+
+/// One request parsed from a `.http` file (variables already substituted).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HttpRequest {
+    /// Name from the `### name` separator or `# @name name`; empty when
+    /// the request is unnamed.
+    pub name: String,
+    /// Uppercase HTTP method, e.g. `"GET"`.
+    pub method: String,
+    /// Full URL with `{{variables}}` substituted.
+    pub url: String,
+    /// Headers in file order, values substituted.
+    pub headers: Vec<(String, String)>,
+    /// Request body verbatim (variables substituted), trailing blank
+    /// lines trimmed. Empty for bodyless requests.
+    pub body: String,
+}
+
+impl HttpRequest {
+    /// Name for lists/palettes: the declared name, or `METHOD url`.
+    pub fn display_name(&self) -> String {
+        if self.name.is_empty() {
+            format!("{} {}", self.method, self.url)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// Value of the first header with this name (case-insensitive).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Check the request is sendable: supported method, http/https URL
+    /// with a host, and header names/values free of line breaks.
+    pub fn validate(&self) -> Result<(), String> {
+        let method = self.method.to_ascii_uppercase();
+        if !SUPPORTED_METHODS.contains(&method.as_str()) {
+            return Err(format!(
+                "unsupported HTTP method {:?} (supported: {})",
+                self.method,
+                SUPPORTED_METHODS.join(", ")
+            ));
+        }
+        let rest = self
+            .url
+            .strip_prefix("http://")
+            .or_else(|| self.url.strip_prefix("https://"))
+            .ok_or_else(|| format!("URL must start with http:// or https://: {}", self.url))?;
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if host.is_empty() || host.contains(char::is_whitespace) {
+            return Err(format!("URL has no host: {}", self.url));
+        }
+        if self.url.contains(char::is_whitespace) {
+            return Err(format!("URL contains whitespace: {}", self.url));
+        }
+        for (name, value) in &self.headers {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+            {
+                return Err(format!("invalid header name: {name:?}"));
+            }
+            if value.contains(['\r', '\n']) {
+                return Err(format!("header {name} value contains a line break"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One executed response. 4xx/5xx are responses, not errors.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// Numeric status code, e.g. 200.
+    pub status: u16,
+    /// Canonical reason phrase, e.g. `"OK"` (empty for unknown codes).
+    pub status_text: String,
+    /// Response headers in wire order.
+    pub headers: Vec<(String, String)>,
+    /// Response body as text (lossy UTF-8), capped at [`MAX_BODY_BYTES`].
+    pub body: String,
+    /// Wall-clock milliseconds from send to body fully read.
+    pub elapsed_ms: u128,
+    /// True when the body exceeded [`MAX_BODY_BYTES`] and was cut.
+    pub truncated: bool,
+}
+
+impl HttpResponse {
+    /// Value of the first header with this name (case-insensitive).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// True for 2xx statuses.
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// One line for status bars and lists:
+    /// `200 OK · 123 ms · 1.2 KiB` (plus `· truncated` when capped).
+    pub fn summary(&self) -> String {
+        let mut out = format!("{}", self.status);
+        if !self.status_text.is_empty() {
+            out.push(' ');
+            out.push_str(&self.status_text);
+        }
+        out.push_str(&format!(
+            " · {} ms · {}",
+            self.elapsed_ms,
+            human_bytes(self.body.len())
+        ));
+        if self.truncated {
+            out.push_str(" · truncated");
+        }
+        out
+    }
+
+    /// Full display text: status line, headers, blank line, then the
+    /// body — pretty-printed when it parses as JSON, raw otherwise,
+    /// capped for display with an explicit truncation note.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&self.summary());
+        out.push('\n');
+        for (name, value) in &self.headers {
+            out.push_str(&format!("{name}: {value}\n"));
+        }
+        out.push('\n');
+        let display_body = match serde_json::from_str::<serde_json::Value>(self.body.trim()) {
+            Ok(value) if !self.body.trim().is_empty() => {
+                serde_json::to_string_pretty(&value).unwrap_or_else(|_| self.body.clone())
+            }
+            _ => self.body.clone(),
+        };
+        if display_body.len() > MAX_RENDER_BODY_BYTES {
+            let mut cut = MAX_RENDER_BODY_BYTES;
+            while cut > 0 && !display_body.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            out.push_str(&display_body[..cut]);
+            out.push_str(&format!(
+                "\n… [display truncated: {} of {} shown]",
+                human_bytes(cut),
+                human_bytes(display_body.len())
+            ));
+        } else {
+            out.push_str(&display_body);
+        }
+        if self.truncated {
+            out.push_str(&format!(
+                "\n… [body truncated at {} during download]",
+                human_bytes(MAX_BODY_BYTES)
+            ));
+        }
+        out
+    }
+}
+
+fn human_bytes(n: usize) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{n} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+// ---------------------------------------------------------------------------
+// .http parsing
+// ---------------------------------------------------------------------------
+
+/// Substitute `{{name}}` occurrences from `vars`. Unknown names (and
+/// dynamic forms like `{{$dotenv X}}` or `{{req.response.body}}`) are
+/// left exactly as written.
+fn substitute(text: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        match after.find("}}") {
+            Some(close) => {
+                let name = after[..close].trim();
+                match vars.get(name) {
+                    Some(value) => out.push_str(value),
+                    None => {
+                        out.push_str("{{");
+                        out.push_str(&after[..close]);
+                        out.push_str("}}");
+                    }
+                }
+                rest = &after[close + 2..];
+            }
+            None => {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `@name = value` / `@name=value` variable definition. The name must be
+/// a single identifier-ish token so a header or body line starting with
+/// `@` is never mistaken for a definition.
+fn parse_variable(line: &str) -> Option<(String, String)> {
+    let rest = line.trim().strip_prefix('@')?;
+    let (name, value) = rest.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return None;
+    }
+    Some((name.to_string(), value.trim().to_string()))
+}
+
+/// `METHOD URL [HTTP/x.y]`, or a bare URL (implies GET, as in REST
+/// Client). Returns `(method, url)`.
+fn parse_request_line(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+    let mut parts = line.split_whitespace();
+    let first = parts.next()?;
+    if first.starts_with("http://") || first.starts_with("https://") {
+        return Some(("GET".to_string(), first.to_string()));
+    }
+    let method = first.to_ascii_uppercase();
+    if !SUPPORTED_METHODS.contains(&method.as_str())
+        && !matches!(method.as_str(), "TRACE" | "CONNECT")
+    {
+        return None;
+    }
+    let url = parts.next()?;
+    // A trailing HTTP/x.y token is accepted and ignored; anything else
+    // after the URL makes this not a request line.
+    if let Some(extra) = parts.next() {
+        if !extra.to_ascii_uppercase().starts_with("HTTP/") {
+            return None;
+        }
+    }
+    Some((method, url.to_string()))
+}
+
+fn is_comment(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with('#') || t.starts_with("//")
+}
+
+/// `# @name getUsers` / `// @name getUsers` naming comment.
+fn comment_name(line: &str) -> Option<String> {
+    let t = line.trim();
+    let rest = t.strip_prefix('#').or_else(|| t.strip_prefix("//"))?.trim();
+    let name = rest.strip_prefix("@name")?.trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+/// Parse a `.http` / `.rest` file into requests, in file order.
+///
+/// Format rules implemented:
+/// - `###` starts a new request; the rest of that line is its name.
+///   Content before the first `###` is the first (unnamed) request.
+/// - `@var = value` defines a variable; definitions apply to requests
+///   that follow them and may reference earlier variables. `{{var}}` is
+///   substituted in URL, header values, and body; unknown variables are
+///   left as-is.
+/// - `#` and `//` comment lines are ignored outside the body.
+/// - The request line is `METHOD URL [HTTP/x.y]` or a bare URL (GET).
+///   Following lines starting with `?` or `&` continue the query string.
+/// - Headers (`Name: value`) run until the first blank line; the rest
+///   until the next `###` is the body, verbatim (comments included),
+///   with trailing blank lines trimmed.
+/// - Blocks with no request line (variable-only or comment-only) produce
+///   no request.
+pub fn parse_http_file(text: &str) -> Vec<HttpRequest> {
+    #[derive(PartialEq)]
+    enum Phase {
+        /// Before the request line: variables, comments, blanks.
+        Pre,
+        /// After the request line, collecting headers.
+        Headers,
+        /// After the blank line, collecting the verbatim body.
+        Body,
+    }
+
+    let mut requests = Vec::new();
+    let mut vars: HashMap<String, String> = HashMap::new();
+
+    let mut name = String::new();
+    let mut method = String::new();
+    let mut url = String::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut body_lines: Vec<String> = Vec::new();
+    let mut phase = Phase::Pre;
+    let mut have_request = false;
+
+    // Flush the in-progress request. A closure can't easily borrow all
+    // of this mutably, so it is a macro-free inline block via a function
+    // on a small state tuple... simpler: repeat the flush code through
+    // a local macro.
+    macro_rules! flush {
+        () => {
+            if have_request {
+                while body_lines.last().is_some_and(|l| l.trim().is_empty()) {
+                    body_lines.pop();
+                }
+                requests.push(HttpRequest {
+                    name: std::mem::take(&mut name),
+                    method: std::mem::take(&mut method),
+                    url: substitute(&std::mem::take(&mut url), &vars),
+                    headers: std::mem::take(&mut headers)
+                        .into_iter()
+                        .map(|(k, v)| (k, substitute(&v, &vars)))
+                        .collect(),
+                    body: substitute(&body_lines.join("\n"), &vars),
+                });
+                body_lines.clear();
+                have_request = false;
+            } else {
+                name.clear();
+                headers.clear();
+                body_lines.clear();
+            }
+        };
+    }
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+
+        if trimmed.starts_with("###") {
+            flush!();
+            name = trimmed[3..].trim().to_string();
+            phase = Phase::Pre;
+            continue;
+        }
+
+        match phase {
+            Phase::Pre => {
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if is_comment(line) {
+                    if let Some(n) = comment_name(line) {
+                        if name.is_empty() {
+                            name = n;
+                        }
+                    }
+                    continue;
+                }
+                if let Some((var, value)) = parse_variable(line) {
+                    let value = substitute(&value, &vars);
+                    vars.insert(var, value);
+                    continue;
+                }
+                if let Some((m, u)) = parse_request_line(line) {
+                    method = m;
+                    url = u;
+                    have_request = true;
+                    phase = Phase::Headers;
+                    continue;
+                }
+                // Unrecognized pre-request content is ignored rather
+                // than failing the whole file.
+            }
+            Phase::Headers => {
+                if trimmed.is_empty() {
+                    phase = Phase::Body;
+                    continue;
+                }
+                if is_comment(line) {
+                    continue;
+                }
+                if trimmed.starts_with('?') || trimmed.starts_with('&') {
+                    url.push_str(trimmed);
+                    continue;
+                }
+                if let Some((var, value)) = parse_variable(line) {
+                    let value = substitute(&value, &vars);
+                    vars.insert(var, value);
+                    continue;
+                }
+                match trimmed.split_once(':') {
+                    Some((hname, hvalue))
+                        if !hname.trim().is_empty()
+                            && hname
+                                .trim()
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) =>
+                    {
+                        headers.push((hname.trim().to_string(), hvalue.trim().to_string()));
+                    }
+                    _ => {
+                        // Not a header: the body started without its
+                        // blank-line separator. Be lenient.
+                        phase = Phase::Body;
+                        body_lines.push(line.to_string());
+                    }
+                }
+            }
+            Phase::Body => {
+                body_lines.push(line.to_string());
+            }
+        }
+    }
+    flush!();
+    requests
+}
+
+// ---------------------------------------------------------------------------
+// Execution (ureq, matching the rest of term-ed)
+// ---------------------------------------------------------------------------
+
+/// Execute one request.
+///
+/// - Validates first ([`HttpRequest::validate`]).
+/// - 30-second global timeout; redirects followed (ureq default).
+/// - `http_status_as_error(false)`: 4xx/5xx come back as responses.
+/// - Body read is capped at [`MAX_BODY_BYTES`]; one extra byte is read
+///   to detect (and flag) truncation exactly.
+/// - Transport failures (DNS, connect, TLS, timeout, invalid header)
+///   return `Err` with ureq's message.
+///
+/// Methods ureq models as bodyless (GET/DELETE/HEAD/OPTIONS) send a
+/// body only when the request actually has one, via `force_send_body`.
+pub fn execute(req: &HttpRequest) -> Result<HttpResponse, String> {
+    req.validate()?;
+    let method = req.method.to_ascii_uppercase();
+
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .new_agent();
+
+    let started = Instant::now();
+    let response = match method.as_str() {
+        "POST" => send_with_body(agent.post(&req.url), req),
+        "PUT" => send_with_body(agent.put(&req.url), req),
+        "PATCH" => send_with_body(agent.patch(&req.url), req),
+        "GET" => send_without_body(agent.get(&req.url), req),
+        "DELETE" => send_without_body(agent.delete(&req.url), req),
+        "HEAD" => send_without_body(agent.head(&req.url), req),
+        "OPTIONS" => send_without_body(agent.options(&req.url), req),
+        _ => unreachable!("validate() restricts the method set"),
+    }
+    .map_err(|e| format!("{} {} failed: {e}", method, req.url))?;
+
+    let status = response.status().as_u16();
+    let status_text = response
+        .status()
+        .canonical_reason()
+        .unwrap_or_default()
+        .to_string();
+    let headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+
+    let mut bytes = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .take((MAX_BODY_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("reading response body from {} failed: {e}", req.url))?;
+    let truncated = bytes.len() > MAX_BODY_BYTES;
+    if truncated {
+        bytes.truncate(MAX_BODY_BYTES);
+    }
+
+    Ok(HttpResponse {
+        status,
+        status_text,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+        elapsed_ms: started.elapsed().as_millis(),
+        truncated,
+    })
+}
+
+fn apply_headers<B>(
+    mut builder: ureq::RequestBuilder<B>,
+    req: &HttpRequest,
+) -> ureq::RequestBuilder<B> {
+    for (name, value) in &req.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+}
+
+fn send_with_body(
+    builder: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    req: &HttpRequest,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    apply_headers(builder, req).send(req.body.as_str())
+}
+
+fn send_without_body(
+    builder: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    req: &HttpRequest,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let builder = apply_headers(builder, req);
+    if req.body.is_empty() {
+        builder.call()
+    } else {
+        builder.force_send_body().send(req.body.as_str())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// curl equivalent
+// ---------------------------------------------------------------------------
+
+/// POSIX single-quote escaping (same rule as the tasks core): safe
+/// tokens bare, everything else single-quoted with `'\''` escapes.
+fn shell_quote(token: &str) -> String {
+    let safe = !token.is_empty()
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if safe {
+        return token.to_string();
+    }
+    format!("'{}'", token.replace('\'', "'\\''"))
+}
+
+/// The curl command equivalent to this request, shell-quoted so it can
+/// be pasted into a terminal or shared as-is:
+///
+/// ```text
+/// curl -i --max-time 30 -X POST 'https://api.dev/users' \
+///   -H 'Content-Type: application/json' --data-raw '{"name":"Ada"}'
+/// ```
+///
+/// `-i` includes response headers (matching [`HttpResponse::render`]);
+/// HEAD uses `--head` instead of `-X HEAD`; the body is sent with
+/// `--data-raw` so `@file` bodies are never reinterpreted by curl.
+pub fn curl_command(req: &HttpRequest) -> String {
+    let method = req.method.to_ascii_uppercase();
+    let mut parts: Vec<String> = vec![
+        "curl".to_string(),
+        "-i".to_string(),
+        "--max-time".to_string(),
+        TIMEOUT.as_secs().to_string(),
+    ];
+    if method == "HEAD" {
+        parts.push("--head".to_string());
+    } else {
+        parts.push("-X".to_string());
+        parts.push(method);
+    }
+    parts.push(shell_quote(&req.url));
+    for (name, value) in &req.headers {
+        parts.push("-H".to_string());
+        parts.push(shell_quote(&format!("{name}: {value}")));
+    }
+    if !req.body.is_empty() {
+        parts.push("--data-raw".to_string());
+        parts.push(shell_quote(&req.body));
+    }
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_multi_request_file_with_variables() {
+        let text = "\
+@baseUrl = https://api.example.com/v1
+@token = secret-token
+@auth = Bearer {{token}}
+
+# A comment before the first request
+### List users
+GET {{baseUrl}}/users?limit=10
+Authorization: {{auth}}
+Accept: application/json
+
+### Create user
+POST {{baseUrl}}/users HTTP/1.1
+Content-Type: application/json
+Authorization: {{auth}}
+
+{
+  \"name\": \"Ada\",
+  \"note\": \"# not a comment, inside the body\"
+}
+
+### Health check
+{{baseUrl}}/health
+";
+        let requests = parse_http_file(text);
+        assert_eq!(requests.len(), 3);
+
+        let list = &requests[0];
+        assert_eq!(list.name, "List users");
+        assert_eq!(list.method, "GET");
+        assert_eq!(list.url, "https://api.example.com/v1/users?limit=10");
+        assert_eq!(list.header("authorization"), Some("Bearer secret-token"));
+        assert_eq!(list.header("Accept"), Some("application/json"));
+        assert_eq!(list.body, "");
+
+        let create = &requests[1];
+        assert_eq!(create.name, "Create user");
+        assert_eq!(create.method, "POST");
+        assert_eq!(create.url, "https://api.example.com/v1/users");
+        assert!(create.body.contains("\"name\": \"Ada\""));
+        assert!(create.body.contains("# not a comment"));
+        assert!(!create.body.ends_with('\n'));
+
+        let health = &requests[2];
+        assert_eq!(health.method, "GET", "bare URL implies GET");
+        assert_eq!(health.url, "https://api.example.com/v1/health");
+    }
+
+    #[test]
+    fn variables_redefine_and_unknowns_stay() {
+        let text = "\
+@host = one.example.com
+### first
+GET https://{{host}}/a/{{missing}}
+
+@host = two.example.com
+### second
+GET https://{{host}}/b
+";
+        let requests = parse_http_file(text);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].url, "https://one.example.com/a/{{missing}}");
+        assert_eq!(requests[1].url, "https://two.example.com/b");
+    }
+
+    #[test]
+    fn comments_name_and_query_continuation() {
+        let text = "\
+// leading comment
+# @name searchThings
+GET https://api.example.com/search
+    ?q=rust
+    &page=2
+Accept: text/plain
+// comment between headers
+
+body line one
+// body comment kept verbatim
+";
+        let requests = parse_http_file(text);
+        assert_eq!(requests.len(), 1);
+        let req = &requests[0];
+        assert_eq!(req.name, "searchThings");
+        assert_eq!(req.display_name(), "searchThings");
+        assert_eq!(req.url, "https://api.example.com/search?q=rust&page=2");
+        assert_eq!(req.body, "body line one\n// body comment kept verbatim");
+    }
+
+    #[test]
+    fn variable_only_blocks_produce_no_request() {
+        let text = "@x = 1\n\n### only vars\n@y = 2\n";
+        assert!(parse_http_file(text).is_empty());
+        assert!(parse_http_file("").is_empty());
+    }
+
+    #[test]
+    fn curl_command_quoting() {
+        let req = HttpRequest {
+            name: "create".into(),
+            method: "POST".into(),
+            url: "https://api.example.com/users?name=Ada Lovelace".into(),
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("X-Note".into(), "it's fine".into()),
+            ],
+            body: "{\"name\":\"Ada\"}".into(),
+        };
+        assert_eq!(
+            curl_command(&req),
+            "curl -i --max-time 30 -X POST \
+             'https://api.example.com/users?name=Ada Lovelace' \
+             -H 'Content-Type: application/json' \
+             -H 'X-Note: it'\\''s fine' \
+             --data-raw '{\"name\":\"Ada\"}'"
+        );
+
+        let head = HttpRequest {
+            method: "HEAD".into(),
+            url: "https://example.com/".into(),
+            ..HttpRequest::default()
+        };
+        assert_eq!(
+            curl_command(&head),
+            "curl -i --max-time 30 --head https://example.com/"
+        );
+    }
+
+    #[test]
+    fn validate_rejects_bad_method_url_and_headers() {
+        let ok = HttpRequest {
+            method: "get".into(),
+            url: "https://example.com/x".into(),
+            ..HttpRequest::default()
+        };
+        assert!(ok.validate().is_ok());
+
+        let bad_method = HttpRequest {
+            method: "FETCH".into(),
+            ..ok.clone()
+        };
+        assert!(bad_method.validate().unwrap_err().contains("method"));
+
+        let bad_url = HttpRequest {
+            method: "GET".into(),
+            url: "ftp://example.com/x".into(),
+            ..HttpRequest::default()
+        };
+        assert!(bad_url.validate().unwrap_err().contains("http"));
+
+        let no_host = HttpRequest {
+            method: "GET".into(),
+            url: "https:///path".into(),
+            ..HttpRequest::default()
+        };
+        assert!(no_host.validate().is_err());
+
+        let bad_header = HttpRequest {
+            headers: vec![("X-Bad".into(), "a\r\nInjected: 1".into())],
+            ..ok.clone()
+        };
+        assert!(bad_header.validate().unwrap_err().contains("line break"));
+    }
+
+    #[test]
+    fn response_summary_and_render_pretty_json() {
+        let resp = HttpResponse {
+            status: 201,
+            status_text: "Created".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: "{\"id\":7,\"ok\":true}".into(),
+            elapsed_ms: 42,
+            truncated: false,
+        };
+        assert!(resp.is_success());
+        assert_eq!(resp.header("Content-Type"), Some("application/json"));
+        assert_eq!(resp.summary(), "201 Created · 42 ms · 18 B");
+        let rendered = resp.render();
+        assert!(rendered.starts_with("201 Created · 42 ms · 18 B\n"));
+        assert!(rendered.contains("content-type: application/json\n\n"));
+        assert!(rendered.contains("{\n  \"id\": 7,\n  \"ok\": true\n}"));
+
+        let plain = HttpResponse {
+            status: 404,
+            status_text: "Not Found".into(),
+            body: "nope".into(),
+            elapsed_ms: 3,
+            truncated: true,
+            ..HttpResponse::default()
+        };
+        assert!(!plain.is_success());
+        assert!(plain.summary().contains("truncated"));
+        assert!(plain.render().contains("nope"));
+        assert!(plain.render().contains("body truncated at 2.0 MiB"));
+    }
+
+    #[test]
+    fn render_caps_huge_bodies() {
+        let resp = HttpResponse {
+            status: 200,
+            status_text: "OK".into(),
+            body: "x".repeat(MAX_RENDER_BODY_BYTES + 5000),
+            elapsed_ms: 1,
+            ..HttpResponse::default()
+        };
+        let rendered = resp.render();
+        assert!(rendered.contains("display truncated"));
+        assert!(rendered.len() < MAX_RENDER_BODY_BYTES + 1000);
+    }
+}

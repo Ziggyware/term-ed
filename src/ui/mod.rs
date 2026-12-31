@@ -210,6 +210,69 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
         if crumbs_h > 0 {
             render_breadcrumbs(buf, crumbs, app);
         }
+        // UE-283: multi-pane split painting. Inactive groups paint as
+        // previews in their rects; the active group gets the full
+        // editor render inside its own rect. Click focuses a group.
+        app.split_pane_rects.clear();
+        let editor = if app.split_layout.group_count() > 1 {
+            let rects = app.split_layout.rects(crate::core::splits::Rect {
+                x: editor.x,
+                y: editor.y,
+                w: editor.width,
+                h: editor.height,
+            });
+            let mut active_rect = editor;
+            for (group, r) in &rects {
+                let pane = Rect::new(r.x, r.y, r.w, r.h);
+                app.split_pane_rects.push((*group, crate::core::splits::Rect {
+                    x: pane.x,
+                    y: pane.y,
+                    w: pane.width,
+                    h: pane.height,
+                }));
+                if *group == app.split_layout.active_group {
+                    active_rect = pane;
+                } else {
+                    let idx = app
+                        .split_group_editors
+                        .iter()
+                        .find(|(g, _)| g == group)
+                        .map(|(_, i)| *i)
+                        .unwrap_or(app.active);
+                    editor_view::render_pane_preview(buf, pane, app, &pal, *group, idx);
+                }
+            }
+            // Dividers between panes.
+            for (_, r) in &rects {
+                if r.x > editor.x {
+                    for y in r.y..r.y + r.h {
+                        util::put_char(
+                            buf,
+                            r.x - 1,
+                            y,
+                            '│',
+                            ratatui::style::Style::default().fg(pal.border),
+                            editor.right(),
+                        );
+                    }
+                }
+                if r.y > editor.y {
+                    for x in r.x..r.x + r.w {
+                        util::put_char(
+                            buf,
+                            x,
+                            r.y - 1,
+                            '─',
+                            ratatui::style::Style::default().fg(pal.border),
+                            editor.right(),
+                        );
+                    }
+                }
+            }
+            active_rect
+        } else {
+            editor
+        };
         if app
             .editor()
             .is_some_and(|e| matches!(e.doc.preview, Some(crate::document::Preview::Image(_))))

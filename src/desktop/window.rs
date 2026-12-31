@@ -1759,7 +1759,108 @@ impl DesktopApp {
             .x
             .max(1.0);
         let avail = ui.available_size();
-        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+        let (full_rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+        // UE-284: multi-pane split painting. Inactive groups paint as
+        // previews stacked on the right; the active group keeps the
+        // full editor surface in the remaining rect. Dragging the
+        // divider resizes the active group; clicking a preview focuses it.
+        let mut rect = full_rect;
+        if self.app.split_layout.group_count() > 1 && full_rect.width() > 420.0 {
+            let groups = self.app.split_layout.groups();
+            let inactive: Vec<usize> = groups
+                .iter()
+                .copied()
+                .filter(|g| *g != self.app.split_layout.active_group)
+                .collect();
+            let preview_w = (full_rect.width() * 0.38).clamp(220.0, 560.0);
+            let divider_x = full_rect.right() - preview_w;
+            rect = Rect::from_min_max(
+                full_rect.min,
+                Pos2::new(divider_x - 4.0, full_rect.bottom()),
+            );
+            let painter = ui.painter_at(full_rect);
+            painter.line_segment(
+                [
+                    Pos2::new(divider_x - 2.0, full_rect.top()),
+                    Pos2::new(divider_x - 2.0, full_rect.bottom()),
+                ],
+                Stroke::new(2.0_f32, col(pal.border)),
+            );
+            if resp.dragged()
+                && let Some(pos) = resp.interact_pointer_pos()
+                && (pos.x - divider_x).abs() < 14.0
+            {
+                let delta = resp.drag_delta().x / full_rect.width();
+                self.app.split_layout.resize_active(delta);
+            }
+            let pane_h = full_rect.height() / inactive.len().max(1) as f32;
+            for (i, group) in inactive.iter().enumerate() {
+                let pane = Rect::from_min_size(
+                    Pos2::new(divider_x, full_rect.top() + i as f32 * pane_h),
+                    Vec2::new(preview_w, pane_h),
+                );
+                if resp.clicked()
+                    && let Some(pos) = resp.interact_pointer_pos()
+                    && pane.contains(pos)
+                {
+                    let cur = self.app.split_layout.active_group;
+                    let active_idx = self.app.active;
+                    self.app.split_group_editors.retain(|(g, _)| *g != cur);
+                    self.app.split_group_editors.push((cur, active_idx));
+                    if self.app.split_layout.focus_group(*group) {
+                        // Activate that group's editor.
+                        if let Some((_, idx)) = self
+                            .app
+                            .split_group_editors
+                            .iter()
+                            .find(|(g, _)| g == group)
+                            .copied()
+                            && idx < self.app.editors.len()
+                        {
+                            self.app.active = idx;
+                        }
+                    }
+                }
+                painter.rect_filled(pane, 0.0, col(pal.bg));
+                let idx = self
+                    .app
+                    .split_group_editors
+                    .iter()
+                    .find(|(g, _)| g == group)
+                    .map(|(_, i)| *i)
+                    .unwrap_or(self.app.active);
+                if let Some(editor) = self.app.editors.get(idx) {
+                    painter.rect_filled(
+                        Rect::from_min_size(pane.min, Vec2::new(pane.width(), line_h)),
+                        0.0,
+                        col(pal.tab_inactive_bg),
+                    );
+                    painter.text(
+                        Pos2::new(pane.left() + 8.0, pane.top() + 2.0),
+                        Align2::LEFT_TOP,
+                        format!("{} #{group}", editor.doc.name()),
+                        FontId::proportional(12.0),
+                        col(pal.tab_inactive_fg),
+                    );
+                    let rows = ((pane.height() - line_h) / line_h) as usize;
+                    for row in 0..rows {
+                        let line = editor.scroll_line + row;
+                        if line >= editor.doc.len_lines() {
+                            break;
+                        }
+                        let text = editor.doc.line_str(line);
+                        let text = text.trim_end_matches(['\n', '\r']).replace('\t', "    ");
+                        painter.text(
+                            Pos2::new(pane.left() + 8.0, pane.top() + line_h + row as f32 * line_h),
+                            Align2::LEFT_TOP,
+                            format!("{:>4}  {}", line + 1, text),
+                            FontId::monospace(font_size * 0.92),
+                            col(pal.fg),
+                        );
+                    }
+                }
+            }
+        }
         self.editor_rect = rect;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, col(pal.bg));
@@ -1963,6 +2064,33 @@ impl DesktopApp {
                     3.5,
                     col(pal.accent),
                 );
+            }
+            // UE-297: breakpoint gutter dots + debug stopped marker.
+            if first_seg {
+                if let Some(editor) = self.app.editor() {
+                    if let Some(path) = &editor.doc.path {
+                        let rel = crate::search::relative(&self.app.explorer.root, path);
+                        if self.app.breakpoints.get(&rel, line.number).is_some() {
+                            painter.circle_filled(
+                                Pos2::new(rect.left() + 6.0, y + line_h / 2.0),
+                                4.5,
+                                col(pal.error),
+                            );
+                        }
+                        if let Some((stopped_path, stopped_line)) = &self.app.dap_stopped
+                            && *stopped_line == line.number
+                            && (stopped_path == &rel || stopped_path.ends_with(&rel))
+                        {
+                            painter.text(
+                                Pos2::new(rect.left() + 2.0, y),
+                                Align2::LEFT_TOP,
+                                "▶",
+                                FontId::proportional(11.0),
+                                col(pal.warning),
+                            );
+                        }
+                    }
+                }
             }
             // UE-67: change markers vs the saved file, same colours and
             // meaning as the TUI gutter (added / modified / deleted-above).

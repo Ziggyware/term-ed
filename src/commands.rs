@@ -432,6 +432,53 @@ pub enum Command {
     ExplorerCut,
     ExplorerPaste,
     ExplorerDuplicate,
+    // UE round 15 (UE-281..UE-300).
+    DebugLaunchLive,
+    DebugContinue,
+    DebugStepOver,
+    DebugStepIn,
+    DebugStepOut,
+    DebugPause,
+    DebugStop,
+    DebugCallStack,
+    DebugVariables,
+    DebugEvaluate,
+    DebugOutput,
+    ScmDiffHunks,
+    ScmConflicts,
+    IndexRefresh,
+    IndexedReferences,
+    WorkspaceRename,
+    TestRunStructured,
+    TestRerunFailed,
+    TestStatus,
+    TaskRun,
+    TaskProblems,
+    HttpRun,
+    HttpCopyCurl,
+    DataTableQuery,
+    DataTableExport,
+    DataTableProfile,
+    DataTablePivot,
+    KeybindingRecord,
+    MacroRepeat,
+    MacroEditSteps,
+    MacroExport,
+    MacroImport,
+    PerfGraph,
+    PerfStartup,
+    FoldToLevel,
+    ThemeAudit,
+    ThemeHarmonies,
+    ThemeExport,
+    A11yAudit,
+    ProfileList,
+    ProfileSave,
+    TrustWorkspace,
+    RestrictWorkspace,
+    SplitLayoutSave,
+    SplitLayoutRestore,
+    SplitFocusPrev,
 }
 
 pub struct CommandInfo {
@@ -845,6 +892,52 @@ cmds! {
     ExplorerCut, "Explorer: Cut Selected File", "";
     ExplorerPaste, "Explorer: Paste File Here", "";
     ExplorerDuplicate, "Explorer: Duplicate Selected File", "";
+    DebugLaunchLive, "Debug: Launch Live Session (DAP)...", "";
+    DebugContinue, "Debug: Continue", "";
+    DebugStepOver, "Debug: Step Over", "";
+    DebugStepIn, "Debug: Step Into", "";
+    DebugStepOut, "Debug: Step Out", "";
+    DebugPause, "Debug: Pause", "";
+    DebugStop, "Debug: Stop Session", "";
+    DebugCallStack, "Debug: Call Stack...", "";
+    DebugVariables, "Debug: Variables...", "";
+    DebugEvaluate, "Debug: Evaluate Expression...", "";
+    DebugOutput, "Debug: Session Output...", "";
+    ScmDiffHunks, "Source Control: Diff Hunks (Stage/Unstage)...", "";
+    ScmConflicts, "Source Control: Merge Conflicts...", "";
+    IndexRefresh, "Go: Refresh Workspace Index (Incremental)", "";
+    IndexedReferences, "Go: Find References (Indexed)...", "";
+    WorkspaceRename, "Refactor: Rename Symbol Across Workspace...", "";
+    TestRunStructured, "Test: Run All (Structured Results)", "";
+    TestRerunFailed, "Test: Rerun Failed Tests", "";
+    TestStatus, "Test: Results Status...", "";
+    TaskRun, "Tasks: Run Task...", "";
+    TaskProblems, "Tasks: Problems from Output...", "";
+    HttpRun, "API: Run HTTP Request...", "";
+    HttpCopyCurl, "API: Copy Request as curl...", "";
+    DataTableQuery, "Data: Query Table with SQL...", "";
+    DataTableExport, "Data: Export Table...", "";
+    DataTableProfile, "Data: Profile Table Columns...", "";
+    DataTablePivot, "Data: Pivot Table...", "";
+    KeybindingRecord, "Preferences: Record Keybinding...", "";
+    MacroRepeat, "Macro: Play Last N Times...", "";
+    MacroEditSteps, "Macro: Edit Named Macro Steps...", "";
+    MacroExport, "Macro: Export Named Macro (JSON)...", "";
+    MacroImport, "Macro: Import Macro from Clipboard JSON", "";
+    PerfGraph, "Help: Performance Frame Graph...", "";
+    PerfStartup, "Help: Startup Trace...", "";
+    FoldToLevel, "View: Fold to Level...", "";
+    ThemeAudit, "Theme: Contrast Audit (WCAG)...", "";
+    ThemeHarmonies, "Theme: Colour Harmonies and Fixes...", "";
+    ThemeExport, "Theme: Export Theme (JSON/CSS)...", "";
+    A11yAudit, "Accessibility: Audit (Contrast + Colour Vision)...", "";
+    ProfileList, "Preferences: Settings Profiles...", "";
+    ProfileSave, "Preferences: Save Settings as Profile...", "";
+    TrustWorkspace, "Workspace: Trust This Workspace", "";
+    RestrictWorkspace, "Workspace: Restrict This Workspace", "";
+    SplitLayoutSave, "View: Save Split Layout", "";
+    SplitLayoutRestore, "View: Restore Split Layout", "";
+    SplitFocusPrev, "View: Focus Previous Editor Group", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

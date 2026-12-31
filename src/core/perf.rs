@@ -286,3 +286,146 @@ mod tests {
         assert_eq!(s.p50, 20.0);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE round 15 (UE-296): frame-time graph + startup trace.
+// ---------------------------------------------------------------------------
+
+impl PerfTracker {
+    /// Raw samples for one name, oldest first.
+    pub fn samples(&self, name: &str) -> &[f64] {
+        self.samples.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    /// UE-296: an ASCII sparkline of the last `width` samples of `name`
+    /// (block chars ▁▂▃▄▅▆▇█), scaled to the window max. Empty when no
+    /// samples. Both surfaces render this identically.
+    pub fn sparkline(&self, name: &str, width: usize) -> String {
+        sparkline_of(self.samples(name), width)
+    }
+
+    /// UE-296: multi-line frame graph for the slowest operations: name,
+    /// sparkline, p95. `budget_ms` marks rows whose p95 exceeds it.
+    pub fn graph_report(&self, limit: usize, width: usize, budget_ms: f64) -> Vec<String> {
+        self.slowest(limit)
+            .iter()
+            .map(|s| {
+                let mark = if s.p95 > budget_ms { " ⚠ over budget" } else { "" };
+                format!(
+                    "{:<24} {} p95 {:>7.2}ms max {:>7.2}ms{}",
+                    s.name,
+                    self.sparkline(&s.name, width),
+                    s.p95,
+                    s.max,
+                    mark
+                )
+            })
+            .collect()
+    }
+}
+
+/// Sparkline of arbitrary samples (see [`PerfTracker::sparkline`]).
+pub fn sparkline_of(samples: &[f64], width: usize) -> String {
+    const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    if samples.is_empty() || width == 0 {
+        return String::new();
+    }
+    let window = &samples[samples.len().saturating_sub(width)..];
+    let max = window.iter().copied().fold(0.0f64, f64::max);
+    window
+        .iter()
+        .map(|&v| {
+            if max <= 0.0 {
+                BLOCKS[0]
+            } else {
+                let idx = ((v / max) * 7.0).round() as usize;
+                BLOCKS[idx.min(7)]
+            }
+        })
+        .collect()
+}
+
+/// UE-296: startup trace — named phase marks from process start, so
+/// "why is startup slow" is answerable in-editor. Phases are recorded
+/// once (first mark wins); report is chronological with deltas.
+#[derive(Debug, Clone)]
+pub struct StartupTrace {
+    start: std::time::Instant,
+    marks: Vec<(String, f64)>,
+}
+
+impl Default for StartupTrace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StartupTrace {
+    pub fn new() -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            marks: Vec::new(),
+        }
+    }
+
+    /// Record a phase completion (ms since trace start). Duplicate
+    /// phase names keep the first mark.
+    pub fn mark(&mut self, phase: &str) {
+        if self.marks.iter().any(|(n, _)| n == phase) {
+            return;
+        }
+        let ms = self.start.elapsed().as_secs_f64() * 1000.0;
+        self.marks.push((phase.to_string(), ms));
+    }
+
+    pub fn marks(&self) -> &[(String, f64)] {
+        &self.marks
+    }
+
+    pub fn total_ms(&self) -> f64 {
+        self.marks.last().map_or(0.0, |(_, ms)| *ms)
+    }
+
+    /// Chronological report lines with per-phase delta + bar.
+    pub fn report(&self) -> Vec<String> {
+        let total = self.total_ms().max(0.001);
+        let mut prev = 0.0;
+        self.marks
+            .iter()
+            .map(|(name, ms)| {
+                let delta = ms - prev;
+                prev = *ms;
+                let bar_len = ((delta / total) * 30.0).round() as usize;
+                format!(
+                    "{:<28} {:>8.2}ms  (+{:>7.2}) {}",
+                    name,
+                    ms,
+                    delta,
+                    "█".repeat(bar_len)
+                )
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests_r15 {
+    use super::*;
+
+    #[test]
+    fn sparkline_scales_to_window_max() {
+        assert_eq!(sparkline_of(&[0.0, 5.0, 10.0], 10), "▁▅█");
+        assert_eq!(sparkline_of(&[], 10), "");
+        assert_eq!(sparkline_of(&[1.0, 2.0, 3.0], 2).chars().count(), 2);
+    }
+
+    #[test]
+    fn startup_trace_first_mark_wins() {
+        let mut t = StartupTrace::new();
+        t.mark("config");
+        t.mark("config");
+        t.mark("first-frame");
+        assert_eq!(t.marks().len(), 2);
+        assert_eq!(t.report().len(), 2);
+    }
+}

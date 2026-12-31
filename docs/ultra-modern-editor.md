@@ -1398,3 +1398,102 @@ diff editor + hunk staging + merge-conflict resolver; keybinding
 recorder UI + chord sequences dispatch; macro repeat-N + edit steps;
 data-table filter prompt + export; perf frame-time graph + startup
 trace; fold-aware cursor movement; breakpoint gutter dots both surfaces.
+
+## UE round 15 — 20 features (2026-12-30): flagship completions + new subsystems
+
+Selection: grandeur + ultra-powerful-only rules. Eleven flagships:
+live DAP session (UE-281/282), multi-pane split painting both
+surfaces (283/284), SCM hunk staging + conflict resolver (285/286),
+incremental index + references (287), structured test runner (288),
+tasks system (289), HTTP/API client (290), table SQL engine (291),
+settings profiles + workspace trust (300). 46 new registry commands
+(454 total), both palettes; seven new shared-core modules
+(`core::dap_session/diff_hunks/tasks/http_client/table_query/
+theme_lab/profiles`, ~10,200 lines) plus extensions to
+workspace_index/test_explorer/perf/keybindings/macros. Tests written
+in-file, not run per Michael's cadence; release build after push.
+
+- UE-281 [flagship: debugger] Live DAP session engine: adapter spawn,
+  Content-Length framing, initialize/launch/setBreakpoints/
+  configurationDone pipeline, event state machine, threads/stack/
+  scopes/variables auto-chaining, evaluate, output log, reverse
+  runInTerminal, adapter discovery per language.
+- UE-282 [flagship: debugger] Debugger UI: launch-live picker,
+  continue/step over/in/out/pause/stop, call-stack list (jump +
+  variables), variables expansion, evaluate prompt, session output,
+  stopped-line jump + gutter marker, tick polling.
+- UE-283 [flagship: splits] TUI multi-pane painting: inactive groups
+  paint previews (header/gutter/lines) in layout rects, dividers,
+  click-to-focus group, layout save/restore, focus-prev.
+- UE-284 [flagship: splits] Desktop multi-pane painting: inactive
+  previews stacked right, draggable divider resizes active group,
+  click preview focuses it. Partial: previews are plain text (no
+  syntax spans yet) and layout is right-stack rather than full tree.
+- UE-285 [flagship: SCM] Inline diff hunks: unified-diff parser,
+  per-hunk stage/unstage via git apply --cached (reverse to unstage),
+  hunk preview rows.
+- UE-286 [flagship: SCM] Merge-conflict resolver: conflict list across
+  conflicted files (diff3 aware), accept ours/theirs/both/base per
+  conflict, written back preserving line endings.
+- UE-287 [flagship: index] Incremental workspace index (mtime/len
+  stamps, changed-files-only rescan) + indexed whole-word references
+  with definition flagging.
+- UE-288 [flagship: tests] Structured test runner: per-test
+  pass/fail/ignored parsing (cargo/pytest/go/jest), status list with
+  failure detail, rerun-failed-only argv per framework.
+- UE-289 [flagship: tasks] Tasks system: tasks.json (JSONC) +
+  builtin detection (cargo/npm scripts/make/pytest), dependsOn
+  topological order, shell-line quoting/env/cwd, problem matchers
+  ($rustc/$tsc/$gcc/$python/generic) into a jumpable problems list.
+- UE-290 [flagship: API] HTTP client: .http parsing (### requests,
+  @variables, {{var}} substitution), execute via ureq with timeout/
+  size caps, response render with pretty JSON, copy-as-curl.
+- UE-291 [flagship: data] Table SQL engine: tokenizer + recursive
+  descent parser + evaluator — SELECT/WHERE (LIKE/IN/NULL/BETWEEN/
+  AND/OR/NOT)/GROUP BY aggregates/ORDER BY/LIMIT/OFFSET/DISTINCT.
+- UE-292 [substantial] Workspace rename: whole-word plan grouped by
+  file with previews, confirm-to-apply, error reporting, index
+  refresh after.
+- UE-293 [substantial] Keybinding recorder (press chord → bind
+  command id, persisted) + chord-sequence dispatch (ctrl+k ctrl+c)
+  with pending state and 900ms timeout firing the shorter binding.
+- UE-294 [substantial] Macros: repeat-N (capped), step editing
+  (delete from list; move/duplicate in core), JSON export/import via
+  clipboard.
+- UE-295 [substantial] Data export (CSV/TSV/JSON/Markdown/HTML to
+  clipboard), column profiling (type inference, median/stdev/top
+  values), pivot cross-tab with totals.
+- UE-296 [substantial] Performance frame graph (sparklines, budget
+  marking) + startup trace (phase marks, delta bars).
+- UE-297 [substantial] Fold-aware cursor movement (Up/Down skip
+  hidden lines), fold-to-level, breakpoint gutter dots + stopped
+  marker on both surfaces.
+- UE-298 [substantial] Theme lab: WCAG contrast audit worst-first
+  with suggested fixes, colour harmonies of the accent, VS Code JSON
+  + CSS variable export.
+- UE-299 [substantial] Accessibility audit: AA failures plus
+  error/success/warning/diff distinguishability under protanopia/
+  deuteranopia/tritanopia/achromatopsia simulation.
+- UE-300 [flagship: profiles/trust] Settings profiles (capture/apply
+  theme+editor settings, persisted, active tracking) + workspace
+  trust (trusted/restricted with parent-prefix rules; restricted
+  blocks task run and debug launch).
+
+Partials (honest): UE-284 desktop previews plain-text + right-stack
+layout (full tree painting next); UE-281 JS/TS has no PATH DAP
+adapter (terminal fallback); UE-288 structured results parse terminal
+output after the run rather than streaming; UE-290 HTTP execute is
+synchronous (30s timeout) and .http body-file refs/chaining are not
+supported; UE-293 recorder captures one chord (sequences bind via
+file); UE-294 step move/duplicate are core-only (delete is in UI).
+Still partial from before: UE-228 live enrichment streaming, UE-231
+wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+
+New backlog candidates: desktop full-tree split painting with syntax
+previews; DAP watch expressions + conditional breakpoint live sync +
+debug console REPL; SCM inline diff editor surface; test gutter
+status + coverage overlay; tasks background/watch + output channel;
+HTTP environments + response history + assertions; notebook cells;
+extension API v2 with sandboxed commands; remote SSH workspace;
+collaborative presence; semantic rename via LSP when available;
+profile import/export + per-workspace profile binding.

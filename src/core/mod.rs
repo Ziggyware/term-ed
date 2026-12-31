@@ -28,3 +28,11 @@ pub mod scm;
 pub mod splits;
 pub mod test_explorer;
 pub mod workspace_index;
+// UE round 15 flagship subsystems.
+pub mod dap_session;
+pub mod diff_hunks;
+pub mod http_client;
+pub mod profiles;
+pub mod table_query;
+pub mod tasks;
+pub mod theme_lab;
