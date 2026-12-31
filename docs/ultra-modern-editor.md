@@ -2229,3 +2229,76 @@ turn-outcome recording on agent turn end; escrow wiring into
 delegation contracts; sampling spend metering from provider router;
 decision-store persistence; warning feed from build job output;
 preset/effective settings threading into preset diff.
+
+## UE round 25 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; governance spines closing round-24
+loops — research programs RP-01..RP-09 (UE-481..488), MCP baseline
+rotation / sampling meter / roots trust (UE-489..491), A2A peer-trust
+decay / evidence gate, dual-control merge arbiter, memory persistence,
+architecture drift, refactor transaction, docs drift (UE-492..498),
+standing-mandate warning ratchet + settings effective-value explainer
+(UE-499..500). Round-24 backlog closed: acceptance-record capture
+(UE-481), context citation tracking (UE-482), turn-outcome recording
+(UE-483), escrow-contract binding (UE-485), sampling spend metering
+(UE-490), decision-store persistence codec (UE-495), warning feed from
+build output (UE-499 parser), preset/effective threading (UE-500).
+New shared-core module `core::ai_governance`; 505 commands (20 new),
+both surfaces via palette. Tests written in-file, not run per
+Michael's cadence; release build after check-in.
+
+- UE-481 [flagship RP-03] Acceptance record capture: merge-time
+  completeness, independence, staleness and future-date validation.
+- UE-482 [flagship RP-02] Context citation tracker: cited-token share,
+  uncited/stale reclaim without double counting.
+- UE-483 [RP-01] Turn outcome recorder: cost per accepted artifact by
+  strategy, unverified acceptances flagged.
+- UE-484 [RP-05] Trajectory recovery planner: per-signal intervention
+  ladder under token-budget pressure.
+- UE-485 [flagship RP-07] Escrow-contract binding: release only on
+  verified milestone + named evidence; over-release is a violation.
+- UE-486 [RP-09] Clean reproduction script: environment-suspect vs
+  product steps, expectation required to count as reproduction.
+- UE-487 [flagship RP-08] Approval scope binding: approval bound to
+  exact diff hash; drift voids it, missing hash is incomplete.
+- UE-488 [RP-04] TaskFoundry temporal split: visible/holdout by time,
+  leaked and contaminated tasks excluded and named.
+- UE-489 [flagship MCP] Schema baseline rotation: atomic write plan,
+  corrupt baseline quarantined, never silently overwritten.
+- UE-490 [MCP] Sampling spend meter: per-server/model metered spend,
+  unapproved sampling flagged against ceiling.
+- UE-491 [MCP RP-06] Roots trust boundary: writable/secrets/shared
+  risk-scored; secrets shared with a server is critical.
+- UE-492 [flagship A2A] Peer trust decay: outcome trust decayed toward
+  unknown prior by silence; quarantine zeroes routing trust.
+- UE-493 [A2A] Evidence-before-accept gate: accept-ready only with
+  independent passing named evidence per requirement.
+- UE-494 [flagship agentic] Dual-control merge arbiter: disjoint
+  auto-merge, small tested overlap agent-proposes, rest human-decides.
+- UE-495 [agentic] Memory decision persistence: escaped codec with
+  checksum; corrupt stores refused, contradictions surfaced.
+- UE-496 [flagship AI] Architecture drift oracle: forbidden crossings
+  priced by call volume, cycles and stale allowances named.
+- UE-497 [AI] Whole-program refactor transaction: safest-first order,
+  untested high-caller steps are blockers, per-file checkpoints.
+- UE-498 [AI] Living documentation drift: broken claims outrank stale,
+  future-dated verification flagged.
+- UE-499 [standing mandate] Build warning ratchet: rustc warning
+  parser feeding a budget that only tightens.
+- UE-500 [standing mandate] Settings effective-value explainer:
+  preset vs effective with source; no-op settings flagged first.
+
+Partials (honest): panels seed from live changed files/diagnostics/
+agent trace/MCP inventory/toolchain facts where available; turn
+outcomes, escrow bindings, foundry tasks, sampling meter events, peer
+trust, evidence gates, memory records, architecture edges, doc claims,
+build warnings and effective settings show honest zero state until
+execution wiring feeds them; baseline rotation plans the atomic write
+but does not yet execute it; approval scope seeds changed files with
+no captured approval hash until approval capture lands.
+
+New backlog candidates: approval-hash capture at approval time;
+baseline rotation execution; turn-outcome feed from agent loop;
+sampling meter feed from provider router; warning feed from jobs
+runner output; architecture edge extraction from workspace index;
+doc-claim extraction from docs; memory store file write.

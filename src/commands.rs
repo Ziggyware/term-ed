@@ -590,6 +590,27 @@ command_table! {
     AiSecurityAdversaryPlan, "ai.security-adversary-plan", "AI: Security Adversary Planner", "";
     AiWarningFeedIngest, "ai.warning-feed-ingest", "AI: Warning Feed Ingest", "";
     AiSettingsPresetDiff, "ai.settings-preset-diff", "AI: Settings Preset Diff", "";
+    // UE round 25: AI improvements only (UE-481..UE-500).
+    AiAcceptanceRecord, "ai.acceptance-record", "AI: Acceptance Record Capture (RP-03)", "";
+    AiContextCitations, "ai.context-citations", "AI: Context Citation Tracker (RP-02)", "";
+    AiTurnOutcomeRecorder, "ai.turn-outcome-recorder", "AI: Turn Outcome Recorder (RP-01)", "";
+    AiTrajectoryRecovery, "ai.trajectory-recovery", "AI: Trajectory Recovery Planner (RP-05)", "";
+    A2aEscrowBinding, "a2a.escrow-binding", "A2A: Escrow-Contract Binding (RP-07)", "";
+    AiCleanReproduction, "ai.clean-reproduction", "AI: Clean Reproduction Script (RP-09)", "";
+    AgentApprovalScope, "agent.approval-scope", "Agents: Approval Scope Binding (RP-08)", "";
+    AiFoundrySplit, "ai.foundry-split", "AI: TaskFoundry Temporal Split (RP-04)", "";
+    McpBaselineRotation, "mcp.baseline-rotation", "MCP: Schema Baseline Rotation", "";
+    McpSamplingMeter, "mcp.sampling-meter", "MCP: Sampling Spend Meter", "";
+    McpRootsTrust, "mcp.roots-trust", "MCP: Roots Trust Boundary (RP-06)", "";
+    A2aPeerTrustDecay, "a2a.peer-trust-decay", "A2A: Peer Trust Decay", "";
+    A2aEvidenceGate, "a2a.evidence-gate", "A2A: Evidence-Before-Accept Gate", "";
+    AgentMergeArbiter, "agent.merge-arbiter", "Agents: Dual-Control Merge Arbiter", "";
+    AgentMemoryPersistence, "agent.memory-persistence", "Agents: Memory Decision Persistence", "";
+    AiArchitectureDrift, "ai.architecture-drift", "AI: Architecture Drift Oracle", "";
+    AiRefactorTransaction, "ai.refactor-transaction", "AI: Whole-Program Refactor Transaction", "";
+    AiDocsDrift, "ai.docs-drift", "AI: Living Documentation Drift", "";
+    AiWarningRatchet, "ai.warning-ratchet", "AI: Build Warning Ratchet", "";
+    AiSettingsEffective, "ai.settings-effective", "AI: Settings Effective-Value Explainer", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

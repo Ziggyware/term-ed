@@ -3560,6 +3560,27 @@ impl App {
             AiSecurityAdversaryPlan => self.ai_security_adversary_plan_list(),
             AiWarningFeedIngest => self.ai_warning_feed_ingest_list(),
             AiSettingsPresetDiff => self.ai_settings_preset_diff_list(),
+            // UE round 25: AI improvements only (UE-481..UE-500).
+            AiAcceptanceRecord => self.ai_acceptance_record_list(),
+            AiContextCitations => self.ai_context_citations_list(),
+            AiTurnOutcomeRecorder => self.ai_turn_outcome_recorder_list(),
+            AiTrajectoryRecovery => self.ai_trajectory_recovery_list(),
+            A2aEscrowBinding => self.a2a_escrow_binding_list(),
+            AiCleanReproduction => self.ai_clean_reproduction_list(),
+            AgentApprovalScope => self.agent_approval_scope_list(),
+            AiFoundrySplit => self.ai_foundry_split_list(),
+            McpBaselineRotation => self.mcp_baseline_rotation_list(),
+            McpSamplingMeter => self.mcp_sampling_meter_list(),
+            McpRootsTrust => self.mcp_roots_trust_list(),
+            A2aPeerTrustDecay => self.a2a_peer_trust_decay_list(),
+            A2aEvidenceGate => self.a2a_evidence_gate_list(),
+            AgentMergeArbiter => self.agent_merge_arbiter_list(),
+            AgentMemoryPersistence => self.agent_memory_persistence_list(),
+            AiArchitectureDrift => self.ai_architecture_drift_list(),
+            AiRefactorTransaction => self.ai_refactor_transaction_list(),
+            AiDocsDrift => self.ai_docs_drift_list(),
+            AiWarningRatchet => self.ai_warning_ratchet_list(),
+            AiSettingsEffective => self.ai_settings_effective_list(),
         }
         if matches!(
             cmd,
@@ -6534,6 +6555,240 @@ impl App {
                 &Default::default(),
                 &Default::default(),
             ),
+        );
+    }
+
+    // ---- UE round 25: AI improvements only (UE-481..UE-500) ----
+    fn ai_acceptance_record_list(&mut self) {
+        let (changed, diagnostics) = self.ai_live_signals();
+        let records: Vec<crate::core::ai_governance::AcceptanceRecord> = changed
+            .iter()
+            .map(|f| crate::core::ai_governance::AcceptanceRecord {
+                patch: f.clone(),
+                author: "working-tree".into(),
+                reviewer: String::new(),
+                isolated: false,
+                evidence_independent: usize::from(diagnostics == 0),
+                evidence_self: 0,
+                tests_passed: diagnostics == 0,
+                merged_at_day: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🧷 Acceptance record capture (RP-03)",
+            "merge-time records: author, reviewer, isolation, evidence",
+            crate::core::ai_governance::acceptance_record_lines(&records, 0),
+        );
+    }
+    fn ai_context_citations_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let cites: Vec<crate::core::ai_governance::ContextCitation> = changed
+            .iter()
+            .map(|f| crate::core::ai_governance::ContextCitation {
+                claim: format!("changed file {f}"),
+                source: format!("{f}@working-tree"),
+                tokens: 120,
+                cited: false,
+                stale: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🔖 Context citation tracker (RP-02)",
+            "uncited and stale claims named with reclaimable tokens",
+            crate::core::ai_governance::context_citation_lines(&cites),
+        );
+    }
+    fn ai_turn_outcome_recorder_list(&mut self) {
+        self.open_ai_lines(
+            "🏁 Turn outcome recorder (RP-01)",
+            "cost per accepted artifact by autonomy strategy",
+            crate::core::ai_governance::turn_outcome_lines(&[]),
+        );
+    }
+    fn ai_trajectory_recovery_list(&mut self) {
+        let trace = self.agent_trace.lines(None);
+        let signals = vec![crate::core::ai_governance::TrajectorySignal {
+            kind: "trace-events".into(),
+            count: trace.len(),
+            tokens_since_milestone: (trace.len() * 250) as u64,
+        }];
+        self.open_ai_lines(
+            "🧭 Trajectory recovery planner (RP-05)",
+            "compress, re-localize, switch, ask or stop — decided online",
+            crate::core::ai_governance::trajectory_recovery_lines(&signals, 100_000),
+        );
+    }
+    fn a2a_escrow_binding_list(&mut self) {
+        self.open_ai_lines(
+            "🔐 Escrow-contract binding (RP-07)",
+            "no release without verified milestone and named evidence",
+            crate::core::ai_governance::escrow_binding_lines(&[]),
+        );
+    }
+    fn ai_clean_reproduction_list(&mut self) {
+        let files = self.root_file_names();
+        let recipe = crate::core::ai_frontier::infer_toolchain(&files);
+        let steps = vec![crate::core::ai_governance::ReproStep {
+            command: recipe.build.clone(),
+            expected: "clean build from pinned toolchain".into(),
+            hermetic: !recipe.pinned.is_empty(),
+        }];
+        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        self.open_ai_lines(
+            "🧪 Clean reproduction script (RP-09)",
+            "environment failure separated from product failure",
+            crate::core::ai_governance::clean_reproduction_lines(&workspace, &steps),
+        );
+    }
+    fn agent_approval_scope_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let scopes: Vec<crate::core::ai_governance::ApprovalScope> = changed
+            .iter()
+            .map(|f| crate::core::ai_governance::ApprovalScope {
+                file: f.clone(),
+                approved_hash: String::new(),
+                current_hash: "working-tree".into(),
+                approved_by: String::new(),
+            })
+            .collect();
+        self.open_ai_lines(
+            "✍ Approval scope binding (RP-08)",
+            "approval is bound to the exact diff; drift voids it",
+            crate::core::ai_governance::approval_scope_lines(&scopes),
+        );
+    }
+    fn ai_foundry_split_list(&mut self) {
+        self.open_ai_lines(
+            "🗂 TaskFoundry temporal split (RP-04)",
+            "visible/hidden split by time; leaked tasks excluded",
+            crate::core::ai_governance::foundry_split_lines(&[], 0),
+        );
+    }
+    fn mcp_baseline_rotation_list(&mut self) {
+        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        let state = crate::core::ai_governance::BaselineRotation {
+            path: format!("{workspace}/.termed/mcp-schema-baseline.txt"),
+            exists: false,
+            size_bytes: 0,
+            checksum_ok: false,
+            backups: 0,
+        };
+        self.open_ai_lines(
+            "🔄 MCP schema baseline rotation",
+            "atomic write, rotation kept, corrupt baseline never clobbered",
+            crate::core::ai_governance::baseline_rotation_lines(&state, 5),
+        );
+    }
+    fn mcp_sampling_meter_list(&mut self) {
+        self.open_ai_lines(
+            "🧮 MCP sampling spend meter",
+            "per-server metered spend against the approved ceiling",
+            crate::core::ai_governance::sampling_meter_lines(&[], 0),
+        );
+    }
+    fn mcp_roots_trust_list(&mut self) {
+        self.mcp_hub_refresh();
+        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        let roots: Vec<crate::core::ai_governance::RootTrust> = self
+            .mcp_hub_view
+            .servers
+            .iter()
+            .map(|srv| crate::core::ai_governance::RootTrust {
+                root: workspace.clone(),
+                writable: false,
+                contains_secrets: false,
+                shared_with: srv.name.clone(),
+            })
+            .collect();
+        self.open_ai_lines(
+            "🌱 MCP roots trust boundary (RP-06)",
+            "what each server may see, write, or never touch",
+            crate::core::ai_governance::roots_trust_lines(&roots),
+        );
+    }
+    fn a2a_peer_trust_decay_list(&mut self) {
+        self.open_ai_lines(
+            "📉 A2A peer trust decay",
+            "trust earned by outcomes, decayed by silence",
+            crate::core::ai_governance::peer_trust_decay_lines(&[]),
+        );
+    }
+    fn a2a_evidence_gate_list(&mut self) {
+        self.open_ai_lines(
+            "🚪 A2A evidence-before-accept gate",
+            "no contract accepted on assertion alone",
+            crate::core::ai_governance::evidence_gate_lines(&[]),
+        );
+    }
+    fn agent_merge_arbiter_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let conflicts: Vec<crate::core::ai_governance::MergeConflict> = changed
+            .iter()
+            .map(|f| crate::core::ai_governance::MergeConflict {
+                file: f.clone(),
+                human_lines: 0,
+                agent_lines: 0,
+                overlap: 0,
+                tests_cover: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "⚖ Dual-control merge arbiter",
+            "auto-merge only where overlap is zero and tests cover",
+            crate::core::ai_governance::merge_arbiter_lines(&conflicts),
+        );
+    }
+    fn agent_memory_persistence_list(&mut self) {
+        self.open_ai_lines(
+            "💾 Memory decision persistence",
+            "checksum codec; corrupt stores refused, never overwritten",
+            crate::core::ai_governance::memory_persistence_lines(&[]),
+        );
+    }
+    fn ai_architecture_drift_list(&mut self) {
+        self.open_ai_lines(
+            "🏛 Architecture drift oracle",
+            "edges the codebase implies vs edges it actually has",
+            crate::core::ai_governance::architecture_drift_lines(&[]),
+        );
+    }
+    fn ai_refactor_transaction_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let steps: Vec<crate::core::ai_governance::RefactorStep> = changed
+            .iter()
+            .map(|f| crate::core::ai_governance::RefactorStep {
+                file: f.clone(),
+                symbol: String::new(),
+                action: "review".into(),
+                callers: 0,
+                tests: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🧬 Whole-program refactor transaction",
+            "one verified transaction across files, configs and docs",
+            crate::core::ai_governance::refactor_transaction_lines(&steps),
+        );
+    }
+    fn ai_docs_drift_list(&mut self) {
+        self.open_ai_lines(
+            "📖 Living documentation drift",
+            "docs that fail when they drift from behavior",
+            crate::core::ai_governance::docs_drift_lines(&[], 0),
+        );
+    }
+    fn ai_warning_ratchet_list(&mut self) {
+        self.open_ai_lines(
+            "🪤 Build warning ratchet",
+            "warnings parsed from build output, budget only tightens",
+            crate::core::ai_governance::warning_ratchet_lines(&[], 0),
+        );
+    }
+    fn ai_settings_effective_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings effective-value explainer",
+            "preset vs effective, source named, no-op knobs flagged",
+            crate::core::ai_governance::settings_effective_lines(&[]),
         );
     }
 

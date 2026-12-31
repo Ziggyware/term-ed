@@ -383,6 +383,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiSecurityAdversaryPlan
         | AiWarningFeedIngest
         | AiSettingsPresetDiff
+        | AiAcceptanceRecord
+        | AiContextCitations
+        | AiTurnOutcomeRecorder
+        | AiTrajectoryRecovery
+        | A2aEscrowBinding
+        | AiCleanReproduction
+        | AgentApprovalScope
+        | AiFoundrySplit
+        | McpBaselineRotation
+        | McpSamplingMeter
+        | McpRootsTrust
+        | A2aPeerTrustDecay
+        | A2aEvidenceGate
+        | AgentMergeArbiter
+        | AgentMemoryPersistence
+        | AiArchitectureDrift
+        | AiRefactorTransaction
+        | AiDocsDrift
+        | AiWarningRatchet
+        | AiSettingsEffective
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
