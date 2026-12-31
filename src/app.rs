@@ -16265,7 +16265,9 @@ impl App {
         {
             match self.dap_session.as_mut().map(|s| s.evaluate(&expr)) {
                 Some(Ok(())) => self.watch_eval_inflight = Some(id),
-                Some(Err(e)) => self.debug_console.watches.record_error(id, e),
+                Some(Err(e)) => {
+                    self.debug_console.watches.record_error(id, e);
+                }
                 None => self.watch_eval_queue.clear(),
             }
         }
