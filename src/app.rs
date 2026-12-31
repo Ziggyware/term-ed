@@ -2611,6 +2611,42 @@ impl App {
             CopyFileStem => self.copy_path_variant("stem"),
             CountSelection => self.count_selection(),
             SelectInsideQuotes => self.select_inside_quotes(),
+            // ---- UE round 7 (UE-121..UE-140) ----
+            AlignLinesOnPipe => self.transform_selected_lines("Aligned lines on |", align_on_pipe),
+            CopySelectionAsMarkdownCodeBlock => self.copy_selection_markdown(),
+            InsertFileName => self.insert_path_at_caret("name"),
+            InsertRelativePath => self.insert_path_at_caret("relative"),
+            SlugifySelection => self.transform_selection_text("Slugified", slugify),
+            HtmlEscapeSelection => self.transform_selection_text("HTML escaped", html_escape),
+            HtmlUnescapeSelection => self.html_unescape_selection(),
+            ToggleIntellisense => self.toggle_intellisense_pref("IntelliSense", |c| &mut c.enabled),
+            ToggleCargoCompletion => {
+                self.toggle_intellisense_pref("Cargo completion", |c| &mut c.cargo_completion)
+            }
+            SortLinesCaseSensitive => {
+                self.transform_selected_lines("Sorted lines (case-sensitive)", |mut lines| {
+                    lines.sort();
+                    lines
+                })
+            }
+            TrainCaseSelection => self.transform_selection_text("Train-Case", train_case),
+            DotCaseSelection => self.transform_selection_text("dot.case", dot_case),
+            PathCaseSelection => self.transform_selection_text("path/case", path_case),
+            AlternatingCaseSelection => {
+                self.transform_selection_text("aLtErNaTiNg CaSe", alternating_case)
+            }
+            TrimLines => self.transform_selected_lines("Trimmed lines", |lines| {
+                lines.into_iter().map(|l| l.trim().to_owned()).collect()
+            }),
+            SplitLinesOnComma => {
+                self.transform_selected_lines("Split lines on commas", split_lines_on_comma)
+            }
+            ToggleBoolean => self.transform_selection_text("Toggled boolean", toggle_boolean),
+            NumberLines => self.transform_selected_lines("Numbered lines", number_lines),
+            QuoteLinesMarkdown => {
+                self.transform_selected_lines("Quoted lines", quote_lines_markdown)
+            }
+            CopySelectionAsQuotedString => self.copy_selection_quoted(),
         }
         if matches!(
             cmd,
@@ -4815,6 +4851,117 @@ impl App {
             }
             None => self.toast("No enclosing quotes on this line", ToastKind::Info),
         }
+    }
+
+    /// UE-122: copy the selection (or caret line) as a fenced Markdown
+    /// code block, language from the file extension when known. The
+    /// fence grows past any backtick run inside the text.
+    fn copy_selection_markdown(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let text = if e.sel.is_empty() {
+            e.doc.line_str(e.cursor().0)
+        } else {
+            e.selected_text()
+        };
+        if text.is_empty() {
+            self.toast("Nothing to copy", ToastKind::Info);
+            return;
+        }
+        let lang = e
+            .doc
+            .path
+            .as_deref()
+            .and_then(|p| p.extension())
+            .map(|x| x.to_string_lossy().to_ascii_lowercase())
+            .map(|ext| match ext.as_str() {
+                "rs" => "rust".to_owned(),
+                "py" => "python".to_owned(),
+                "cs" => "csharp".to_owned(),
+                "md" => "markdown".to_owned(),
+                "sh" => "bash".to_owned(),
+                "yml" => "yaml".to_owned(),
+                _ if ext.chars().all(|c| c.is_ascii_alphanumeric()) => ext,
+                _ => String::new(),
+            })
+            .unwrap_or_default();
+        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let fence = "`".repeat((longest + 1).max(3));
+        let body = text.trim_end_matches('\n');
+        let out = format!("{fence}{lang}\n{body}\n{fence}\n");
+        self.clipboard.set(out, false);
+        self.toast("Copied as Markdown code block", ToastKind::Success);
+    }
+
+    /// UE-123/124: insert the file name / workspace-relative path at
+    /// the caret (the insert analogues of UE-12's copy commands).
+    fn insert_path_at_caret(&mut self, variant: &str) {
+        let Some(e) = self.editor() else { return };
+        let Some(path) = e.doc.path.clone() else {
+            self.toast("Untitled buffer has no path yet", ToastKind::Info);
+            return;
+        };
+        let (text, label) = if variant == "name" {
+            (
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| e.doc.name()),
+                "Inserted file name",
+            )
+        } else {
+            (
+                crate::search::relative(&self.explorer.root, &path),
+                "Inserted relative path",
+            )
+        };
+        self.insert_at_caret(&text, label);
+    }
+
+    /// UE-127: HTML-unescape selection/word, validated (every `&` must
+    /// open a known named or numeric entity) before the buffer is
+    /// touched, mirroring binary/hex decode.
+    fn html_unescape_selection(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let (start, end) = if e.sel.is_empty() {
+            match e.word_at(e.sel.head) {
+                Some(w) => w,
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+            }
+        } else {
+            (e.sel.start(), e.sel.end())
+        };
+        let text = e.doc.rope.slice(start..end).to_string();
+        match html_unescape(&text) {
+            Some(next) => {
+                self.transform_selection_text("HTML unescaped", move |_| next.clone());
+            }
+            None => self.toast(
+                "Not valid HTML entities (unknown or malformed &...;)",
+                ToastKind::Info,
+            ),
+        }
+    }
+
+    /// UE-140: copy the selection (or word under the caret) as a
+    /// double-quoted, escaped string literal.
+    fn copy_selection_quoted(&mut self) {
+        let Some(e) = self.editor() else { return };
+        let text = if e.sel.is_empty() {
+            match e.word_at(e.sel.head) {
+                Some((s, en)) => e.doc.rope.slice(s..en).to_string(),
+                None => {
+                    self.toast("Select text or put the cursor on a word", ToastKind::Info);
+                    return;
+                }
+            }
+        } else {
+            e.selected_text()
+        };
+        let out = format!("{text:?}");
+        self.clipboard.set(out.clone(), false);
+        self.toast(format!("Copied {out}"), ToastKind::Success);
     }
 
     fn transform_lines(&mut self, dedupe: bool) {
@@ -8935,6 +9082,306 @@ fn inside_quotes(line: &str, col: usize) -> Option<(usize, usize)> {
     best
 }
 
+/// UE-121: align on the first `|` that is not part of `||` and has
+/// non-blank text before it (so a Markdown table row's leading `|`
+/// is skipped in favour of the next cell separator).
+fn align_on_pipe(lines: Vec<String>) -> Vec<String> {
+    align_on_separator(lines, '|', |line| {
+        let bytes = line.as_bytes();
+        (0..bytes.len()).find(|&i| {
+            bytes[i] == b'|'
+                && bytes.get(i + 1) != Some(&b'|')
+                && (i == 0 || bytes[i - 1] != b'|')
+                && !line[..i].trim().is_empty()
+        })
+    })
+}
+
+/// UE-125: slugify — lowercase, alphanumeric runs kept, every other
+/// run collapses to one `-`, no leading/trailing `-`. Unlike
+/// kebab-case (UE-24) camelCase humps are not split.
+fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+/// UE-126: escape the five HTML-significant characters.
+fn html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// UE-127: decode HTML entities. Every `&` must open a well-formed
+/// `&name;` / `&#123;` / `&#x1F600;` entity from the known set below;
+/// anything else is `None` so the buffer stays untouched.
+fn html_unescape(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let end = tail.find(';')?;
+        let entity = &tail[..end];
+        if entity.is_empty() || entity.len() > 10 {
+            return None;
+        }
+        let decoded = if let Some(num) = entity.strip_prefix('#') {
+            let value = if let Some(hex) = num.strip_prefix(['x', 'X']) {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                num.parse::<u32>().ok()?
+            };
+            if value == 0 {
+                return None;
+            }
+            char::from_u32(value)?
+        } else {
+            match entity {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "nbsp" => '\u{a0}',
+                "copy" => '\u{a9}',
+                "reg" => '\u{ae}',
+                "trade" => '\u{2122}',
+                "hellip" => '\u{2026}',
+                "mdash" => '\u{2014}',
+                "ndash" => '\u{2013}',
+                "lsquo" => '\u{2018}',
+                "rsquo" => '\u{2019}',
+                "ldquo" => '\u{201c}',
+                "rdquo" => '\u{201d}',
+                "laquo" => '\u{ab}',
+                "raquo" => '\u{bb}',
+                "times" => '\u{d7}',
+                "divide" => '\u{f7}',
+                "plusmn" => '\u{b1}',
+                "deg" => '\u{b0}',
+                "micro" => '\u{b5}',
+                "para" => '\u{b6}',
+                "middot" => '\u{b7}',
+                "bull" => '\u{2022}',
+                "euro" => '\u{20ac}',
+                "pound" => '\u{a3}',
+                "yen" => '\u{a5}',
+                "cent" => '\u{a2}',
+                "sect" => '\u{a7}',
+                "dagger" => '\u{2020}',
+                "permil" => '\u{2030}',
+                "larr" => '\u{2190}',
+                "uarr" => '\u{2191}',
+                "rarr" => '\u{2192}',
+                "darr" => '\u{2193}',
+                "harr" => '\u{2194}',
+                "minus" => '\u{2212}',
+                "infin" => '\u{221e}',
+                "ne" => '\u{2260}',
+                "le" => '\u{2264}',
+                "ge" => '\u{2265}',
+                _ => return None,
+            }
+        };
+        out.push(decoded);
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// UE-131..UE-133 word splitting: non-alphanumeric separators and
+/// camelCase humps (including acronym ends, `HTTPServer` ->
+/// `HTTP`, `Server`) delimit words; words come back as written.
+fn split_case_words(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_alphanumeric() {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        let prev = cur.chars().last();
+        let boundary = match prev {
+            Some(p) if c.is_uppercase() && (p.is_lowercase() || p.is_numeric()) => true,
+            Some(p) if c.is_uppercase() && p.is_uppercase() => {
+                chars.get(i + 1).is_some_and(|n| n.is_lowercase())
+            }
+            _ => false,
+        };
+        if boundary {
+            words.push(std::mem::take(&mut cur));
+        }
+        cur.push(c);
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+/// UE-131: Train-Case — each word capitalised, joined with `-`.
+fn train_case(text: &str) -> String {
+    split_case_words(text)
+        .iter()
+        .map(|w| {
+            let mut cs = w.chars();
+            match cs.next() {
+                Some(first) => {
+                    first.to_uppercase().collect::<String>() + &cs.as_str().to_lowercase()
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// UE-132: dot.case — lowercase words joined with `.`.
+fn dot_case(text: &str) -> String {
+    split_case_words(text)
+        .iter()
+        .map(|w| w.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// UE-133: path/case — lowercase words joined with `/`.
+fn path_case(text: &str) -> String {
+    split_case_words(text)
+        .iter()
+        .map(|w| w.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// UE-134: aLtErNaTiNg CaSe — letters alternate lower/upper,
+/// starting lowercase; non-letters pass through without flipping.
+fn alternating_case(text: &str) -> String {
+    let mut upper = false;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            if upper {
+                out.extend(c.to_uppercase());
+            } else {
+                out.extend(c.to_lowercase());
+            }
+            upper = !upper;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// UE-136: split each line on commas into trimmed lines (the
+/// inverse of Join Lines, UE-06). Quoted commas are not honoured;
+/// empty parts are dropped, comma-free lines pass through.
+fn split_lines_on_comma(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in lines {
+        if line.contains(',') {
+            out.extend(
+                line.split(',')
+                    .map(|p| p.trim().to_owned())
+                    .filter(|p| !p.is_empty()),
+            );
+        } else {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// UE-137: flip a boolean-ish word, preserving its casing style;
+/// anything else comes back unchanged (a no-op toast upstream).
+fn toggle_boolean(text: &str) -> String {
+    match text {
+        "true" => "false",
+        "false" => "true",
+        "True" => "False",
+        "False" => "True",
+        "TRUE" => "FALSE",
+        "FALSE" => "TRUE",
+        "yes" => "no",
+        "no" => "yes",
+        "Yes" => "No",
+        "No" => "Yes",
+        "YES" => "NO",
+        "NO" => "YES",
+        "on" => "off",
+        "off" => "on",
+        "On" => "Off",
+        "Off" => "On",
+        "ON" => "OFF",
+        "OFF" => "ON",
+        _ => return text.to_owned(),
+    }
+    .to_owned()
+}
+
+/// UE-138: prefix lines with `1. `, `2. `, ... (every line,
+/// blanks included, so numbering matches line position).
+fn number_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| format!("{}. {l}", i + 1))
+        .collect()
+}
+
+/// UE-139: Markdown blockquote toggle — prefix `> ` (bare `>` on
+/// blank lines), or strip it when every non-blank line has it.
+fn quote_lines_markdown(lines: Vec<String>) -> Vec<String> {
+    let quoted = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| l.starts_with("> ") || l.as_str() == ">");
+    if quoted && lines.iter().any(|l| !l.trim().is_empty()) {
+        lines
+            .into_iter()
+            .map(|l| {
+                l.strip_prefix("> ")
+                    .or_else(|| l.strip_prefix('>'))
+                    .unwrap_or(&l)
+                    .to_owned()
+            })
+            .collect()
+    } else {
+        lines
+            .into_iter()
+            .map(|l| {
+                if l.trim().is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {l}")
+                }
+            })
+            .collect()
+    }
+}
+
 /// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
 /// the civil-from-days algorithm — no chrono dependency.
 fn format_unix_utc(secs: u64) -> String {
@@ -10017,6 +10464,115 @@ mod ue_tests {
         assert_eq!(app.preferences.intellisense.diagnostics, !before.1);
         assert_eq!(app.preferences.intellisense.completion_snippets, !before.2);
         assert_eq!(app.preferences.ludicrous.ghost_completions, !before.3);
+    }
+
+    #[test]
+    fn ue7_align_pipe_slug_html_and_cases() {
+        let aligned = align_on_pipe(vec![
+            "a | 1".to_owned(),
+            "longer | 2".to_owned(),
+            "| cell | x |".to_owned(),
+            "a || b".to_owned(),
+        ]);
+        assert_eq!(aligned[0], "a      | 1");
+        assert_eq!(aligned[1], "longer | 2");
+        assert_eq!(aligned[2], "| cell | x |");
+        assert_eq!(aligned[3], "a || b");
+        assert_eq!(slugify("Hello, World! 2026"), "hello-world-2026");
+        assert_eq!(slugify("--Already--Slugged--"), "already-slugged");
+        assert_eq!(
+            html_escape("<a href=\"x\">&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;"
+        );
+        assert_eq!(
+            html_unescape("&lt;b&gt; &amp; &#65;&#x42; &copy;").as_deref(),
+            Some("<b> & AB \u{a9}")
+        );
+        assert_eq!(html_unescape("&bogus;"), None);
+        assert_eq!(html_unescape("a & b"), None);
+        assert_eq!(html_unescape("&#0;"), None);
+        assert_eq!(train_case("helloWorld-x y"), "Hello-World-X-Y");
+        assert_eq!(dot_case("helloWorld-x"), "hello.world.x");
+        assert_eq!(path_case("HTTPServer config"), "http/server/config");
+        assert_eq!(alternating_case("hello world"), "hElLo WoRlD");
+        // Invalid entities leave the buffer untouched.
+        let mut app = app_with("&bogus;");
+        app.editors[0].sel = Selection::new(0, 7);
+        app.run(Command::HtmlUnescapeSelection);
+        assert_eq!(text(&app), "&bogus;");
+        let mut app = app_with("Hello World");
+        app.editors[0].sel = Selection::new(0, 11);
+        app.run(Command::SlugifySelection);
+        assert_eq!(text(&app), "hello-world");
+    }
+
+    #[test]
+    fn ue7_line_ops_sort_trim_split_number_quote_toggle() {
+        let mut app = app_with("banana\nApple\napple\nBanana");
+        app.run(Command::SortLinesCaseSensitive);
+        assert_eq!(text(&app), "Apple\nBanana\napple\nbanana");
+        let mut app = app_with("  a  \n\tb\t");
+        app.run(Command::TrimLines);
+        assert_eq!(text(&app), "a\nb");
+        assert_eq!(
+            split_lines_on_comma(vec!["a, b ,c".to_owned(), "plain".to_owned()]),
+            vec![
+                "a".to_owned(),
+                "b".to_owned(),
+                "c".to_owned(),
+                "plain".to_owned()
+            ]
+        );
+        assert_eq!(
+            number_lines(vec!["x".to_owned(), String::new(), "y".to_owned()]),
+            vec!["1. x".to_owned(), "2. ".to_owned(), "3. y".to_owned()]
+        );
+        let quoted = quote_lines_markdown(vec!["a".to_owned(), String::new(), "b".to_owned()]);
+        assert_eq!(
+            quoted,
+            vec!["> a".to_owned(), ">".to_owned(), "> b".to_owned()]
+        );
+        assert_eq!(
+            quote_lines_markdown(quoted),
+            vec!["a".to_owned(), String::new(), "b".to_owned()]
+        );
+        assert_eq!(toggle_boolean("true"), "false");
+        assert_eq!(toggle_boolean("False"), "True");
+        assert_eq!(toggle_boolean("ON"), "OFF");
+        assert_eq!(toggle_boolean("maybe"), "maybe");
+        let mut app = app_with("let ok = true;");
+        app.editors[0].sel = Selection::caret(10);
+        app.run(Command::ToggleBoolean);
+        assert_eq!(text(&app), "let ok = false;");
+    }
+
+    #[test]
+    fn ue7_copy_markdown_quoted_insert_and_toggles() {
+        let mut app = app_with("let s = \"hi\";\nsecond");
+        let path = std::env::temp_dir()
+            .join("termed-ue-tests")
+            .join("src")
+            .join("main.rs");
+        app.editors[0].doc.path = Some(path);
+        app.editors[0].sel = Selection::new(0, 13);
+        app.run(Command::CopySelectionAsMarkdownCodeBlock);
+        assert_eq!(app.clipboard.get(), "```rust\nlet s = \"hi\";\n```\n");
+        app.run(Command::CopySelectionAsQuotedString);
+        assert_eq!(app.clipboard.get(), "\"let s = \\\"hi\\\";\"");
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::InsertFileName);
+        assert!(text(&app).starts_with("main.rslet s"));
+        app.editors[0].sel = Selection::caret(0);
+        app.run(Command::InsertRelativePath);
+        assert!(text(&app).starts_with("src/main.rsmain.rslet s"));
+        let before = (
+            app.preferences.intellisense.enabled,
+            app.preferences.intellisense.cargo_completion,
+        );
+        app.run(Command::ToggleIntellisense);
+        app.run(Command::ToggleCargoCompletion);
+        assert_eq!(app.preferences.intellisense.enabled, !before.0);
+        assert_eq!(app.preferences.intellisense.cargo_completion, !before.1);
     }
 
     #[test]

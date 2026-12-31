@@ -258,6 +258,27 @@ pub enum Command {
     CopyFileStem,
     CountSelection,
     SelectInsideQuotes,
+    // Ultra-modern round 7 UE-121..UE-140.
+    AlignLinesOnPipe,
+    CopySelectionAsMarkdownCodeBlock,
+    InsertFileName,
+    InsertRelativePath,
+    SlugifySelection,
+    HtmlEscapeSelection,
+    HtmlUnescapeSelection,
+    ToggleIntellisense,
+    ToggleCargoCompletion,
+    SortLinesCaseSensitive,
+    TrainCaseSelection,
+    DotCaseSelection,
+    PathCaseSelection,
+    AlternatingCaseSelection,
+    TrimLines,
+    SplitLinesOnComma,
+    ToggleBoolean,
+    NumberLines,
+    QuoteLinesMarkdown,
+    CopySelectionAsQuotedString,
 }
 
 pub struct CommandInfo {
@@ -508,6 +529,26 @@ cmds! {
     CopyFileStem, "File: Copy File Name Without Extension", "";
     CountSelection, "Selection: Count Selection", "";
     SelectInsideQuotes, "Selection: Select Inside Quotes", "";
+    AlignLinesOnPipe, "Edit: Align Lines on |", "";
+    CopySelectionAsMarkdownCodeBlock, "Edit: Copy Selection as Markdown Code Block", "";
+    InsertFileName, "Edit: Insert File Name at Caret", "";
+    InsertRelativePath, "Edit: Insert Relative Path at Caret", "";
+    SlugifySelection, "Edit: Slugify Selection", "";
+    HtmlEscapeSelection, "Edit: HTML Escape Selection", "";
+    HtmlUnescapeSelection, "Edit: HTML Unescape Selection", "";
+    ToggleIntellisense, "IntelliSense: Toggle IntelliSense (Master Switch)", "";
+    ToggleCargoCompletion, "IntelliSense: Toggle Cargo Completion", "";
+    SortLinesCaseSensitive, "Edit: Sort Lines (Case-Sensitive)", "";
+    TrainCaseSelection, "Edit: Transform to Train-Case", "";
+    DotCaseSelection, "Edit: Transform to dot.case", "";
+    PathCaseSelection, "Edit: Transform to path/case", "";
+    AlternatingCaseSelection, "Edit: Transform to aLtErNaTiNg CaSe", "";
+    TrimLines, "Edit: Trim Lines (Both Ends)", "";
+    SplitLinesOnComma, "Edit: Split Lines on Commas", "";
+    ToggleBoolean, "Edit: Toggle Boolean (true/false)", "";
+    NumberLines, "Edit: Number Lines", "";
+    QuoteLinesMarkdown, "Edit: Quote / Unquote Lines (Markdown)", "";
+    CopySelectionAsQuotedString, "Edit: Copy Selection as Quoted String", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

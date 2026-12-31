@@ -771,3 +771,74 @@ escape/unescape selection; delete bookmark from list palette;
 sticky scroll (#3); code folding (#2); split editor groups (#1);
 SCM panel (#46); macro record/playback (#71); user keybindings
 file (#70); explorer create/rename/delete.
+
+## UE round 7 — 20 features (2026-12-30)
+
+Selection: round 6's discovered backlog first (align on `|`, toggle
+IntelliSense master switch / Cargo completion, copy selection as
+Markdown code block, insert file name / relative path at caret,
+slugify, HTML escape/unescape), then editor-core transforms.
+Dedupe note: 9 of the proposed items already existed from earlier
+rounds — kebab-case (UE-24), PascalCase (UE-25), camelCase/snake_case
+(UE-07), remove blank lines (RemoveEmptyLines), join lines (UE-06),
+increment/decrement number (UE-31/32), collapse blank lines
+(CollapseBlankLines) — so those slots were substituted with the
+nearest missing neighbour in the same domain, marked † below.
+Mix: 9 backlog, 2 preference toggles, 9 editor-core.
+20 new registry commands (265 total), both palettes; behaviour in
+`App`, so TUI and desktop get every item with no per-surface code.
+Tests written, not run (Michael's cadence); verification =
+`cargo build --release` after check-in.
+
+- UE-121 Align lines on `|` (tables; `||` skipped, a leading table
+  `|` is passed over for the next cell separator).
+- UE-122 Copy selection as Markdown code block (fenced, language
+  from file extension, fence grows past inner backtick runs;
+  caret line when nothing is selected).
+- UE-123 Insert file name at caret.
+- UE-124 Insert workspace-relative path at caret.
+- UE-125 Slugify selection/word (lowercase, non-alphanumeric runs
+  to `-`; camelCase humps not split, unlike kebab-case).
+- UE-126 HTML escape selection/word (`&<>"'`).
+- UE-127 HTML unescape selection/word (named + numeric entities,
+  validated before touching the buffer).
+- UE-128 Toggle IntelliSense master switch (persists
+  `intellisense.enabled`).
+- UE-129 Toggle Cargo completion (persists
+  `intellisense.cargo_completion`, the Cargo.toml completion).
+- UE-130 Sort lines case-sensitive (byte order; Sort Lines is
+  case-insensitive on the trimmed start).
+- UE-131 † Train-Case selection/word.
+- UE-132 † dot.case selection/word.
+- UE-133 † path/case selection/word.
+- UE-134 † aLtErNaTiNg CaSe selection/word.
+- UE-135 † Trim lines, both ends (selection or document).
+- UE-136 † Split lines on commas (trimmed parts; inverse of
+  Join Lines).
+- UE-137 † Toggle boolean (true/false, yes/no, on/off, casing
+  preserved).
+- UE-138 † Number lines (`1. `, `2. `, ...).
+- UE-139 † Quote / unquote lines (Markdown `> ` blockquote).
+- UE-140 Copy selection as quoted string (double-quoted, escaped;
+  word under caret when nothing is selected).
+
+Partials (honest): align-on-`|` is first-separator only, not
+syntax-aware, and width is counted in chars so wide glyphs can
+misalign (same as UE-85/101/108); HTML unescape knows a common
+named-entity set, not the full HTML5 table, and rejects a bare `&`
+rather than guessing; split-on-commas does not honour quoted
+commas; number lines numbers blank lines too and does not strip
+existing numbers; the IntelliSense toggles take effect on the next
+LSP fetch, they do not restart servers. Still partial from before:
+image/archive preview painting, desktop soft-wrap rendering,
+explorer read-only, no splits/folding/sticky scroll.
+
+New backlog candidates discovered: sort by column; align on `;`;
+copy selection as JSON string / HTML blockquote; insert absolute
+path / file stem at caret; URL slug from title line; strip HTML
+tags from selection; toggle rust-analyzer proc-macro / auto-import
+commands; sort words in selection; reverse words; dedupe words;
+prefix/suffix lines with a fixed string; delete bookmark from list
+palette; sticky scroll (#3); code folding (#2); split editor
+groups (#1); SCM panel (#46); macro record/playback (#71); user
+keybindings file (#70); explorer create/rename/delete.
