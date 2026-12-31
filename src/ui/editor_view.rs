@@ -84,6 +84,11 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         .map(|p| app.bookmark_lines(p))
         .unwrap_or_default();
     let bg = pal.bg;
+    // UE-278/279: TUI fold hiding + sticky-scroll band (parity with
+    // desktop). Computed before the editor borrow.
+    let fold_hidden = app.folded_hidden_lines();
+    let (folded_headers, foldable_headers) = app.fold_gutter_marks();
+    let sticky = app.sticky_scroll_lines();
     let e = app.editors.get_mut(app.active)?;
 
     // ---------------------------------------------------------------- layout
@@ -182,7 +187,43 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     .max(1);
     let tab = e.tab();
 
-    let rows = e.visual_rows(h);
+    // Sticky band reserves the top rows; body rows skip folded lines.
+    let sticky_n = if h > sticky.len() + 4 {
+        sticky.len()
+    } else {
+        0
+    };
+    app.layout.sticky_lines = sticky.iter().take(sticky_n).map(|(l, _)| *l).collect();
+    for (i, (ln, text)) in sticky.iter().take(sticky_n).enumerate() {
+        let y = text.y + i as u16;
+        fill(buf, Rect::new(area.x, y, area.width, 1), pal.line_highlight);
+        if show_numbers {
+            let num = format!("{:>w$}", ln + 1, w = digits as usize);
+            put(
+                buf,
+                gutter.x + pad,
+                y,
+                &num,
+                Style::default().fg(pal.gutter_fg).bg(pal.line_highlight),
+                gutter.right(),
+            );
+        }
+        put(
+            buf,
+            text.x,
+            y,
+            text.trim_start(),
+            Style::default().fg(pal.fg).bg(pal.line_highlight),
+            text.right(),
+        );
+    }
+    let body_h = h.saturating_sub(sticky_n);
+    let rows: Vec<_> = e
+        .visual_rows(body_h + fold_hidden.len())
+        .into_iter()
+        .filter(|r| !fold_hidden.contains(&r.0))
+        .take(body_h)
+        .collect();
     // One scratch buffer for the current line's text, refilled only when
     // the row's line changes (wrapped rows of one line share it).
     let mut line_scratch = String::new();
@@ -194,7 +235,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     let mut caret = None;
 
     for (row, &(line, k, seg, last)) in rows.iter().enumerate() {
-        let y = text.y + row as u16;
+        let y = text.y + sticky_n as u16 + row as u16;
         let is_cur = line == cur_line;
         let line_bg = if is_cur && sel.is_empty() && cursor_line_highlight {
             pal.line_highlight
@@ -236,6 +277,21 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                 gutter.x,
                 y,
                 "●",
+                Style::default().fg(pal.accent).bg(bg),
+                gutter.right(),
+            );
+        }
+        if k == 0 && foldable_headers.contains(&line) {
+            let chevron = if folded_headers.contains(&line) {
+                "▸"
+            } else {
+                "▾"
+            };
+            put(
+                buf,
+                gutter.x,
+                y,
+                chevron,
                 Style::default().fg(pal.accent).bg(bg),
                 gutter.right(),
             );

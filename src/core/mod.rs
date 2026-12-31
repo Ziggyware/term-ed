@@ -18,3 +18,13 @@ pub mod folding;
 pub mod input;
 pub mod registry;
 pub mod session;
+// UE round 14 flagship subsystems.
+pub mod data_view;
+pub mod debug;
+pub mod keybindings;
+pub mod macros;
+pub mod perf;
+pub mod scm;
+pub mod splits;
+pub mod test_explorer;
+pub mod workspace_index;

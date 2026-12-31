@@ -84,6 +84,14 @@ pub(crate) enum EditTarget {
     EmbeddingModel,
     /// Ludicrous AI feature input prompt (feature id L-01..L-20).
     Ludicrous(String),
+    /// UE round 14 prompts.
+    ScmCommit,
+    ScmCreateBranch,
+    MacroSaveLast,
+    BreakpointCondition {
+        path: String,
+        line: usize,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -2598,7 +2606,11 @@ impl App {
             Some(
                 EditTarget::ExplorerNewFile { .. }
                 | EditTarget::ExplorerNewFolder { .. }
-                | EditTarget::ExplorerRename { .. },
+                | EditTarget::ExplorerRename { .. }
+                | EditTarget::ScmCommit
+                | EditTarget::ScmCreateBranch
+                | EditTarget::MacroSaveLast
+                | EditTarget::BreakpointCondition { .. },
             ) => None,
             Some(EditTarget::Ludicrous(_)) => None,
             Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
@@ -2883,6 +2895,26 @@ impl App {
             EditTarget::Ludicrous(id) => {
                 self.management.edit = None;
                 self.ludicrous_run(&id, input);
+                return Ok(());
+            }
+            EditTarget::ScmCommit => {
+                self.management.edit = None;
+                self.scm_commit_with(input);
+                return Ok(());
+            }
+            EditTarget::ScmCreateBranch => {
+                self.management.edit = None;
+                self.scm_create_branch_named(input);
+                return Ok(());
+            }
+            EditTarget::MacroSaveLast => {
+                self.management.edit = None;
+                self.macro_save_last_named(input);
+                return Ok(());
+            }
+            EditTarget::BreakpointCondition { path, line } => {
+                self.management.edit = None;
+                self.breakpoint_condition_set(&path, line, input);
                 return Ok(());
             }
             EditTarget::CreateSkill => {

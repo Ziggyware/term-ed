@@ -93,6 +93,29 @@ pub enum PaletteMode {
     OpenEditors,
     /// Invented AI actions only (UE-218); Enter runs one via the agent.
     AiMenu,
+    /// UE round 14 generic list (SCM/macros/tests/debug/...): rows in
+    /// `App::list_rows`, Enter dispatches by `App::list_kind`.
+    List,
+}
+
+/// UE round 14: which subsystem a `PaletteMode::List` palette serves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListKind {
+    #[default]
+    Info,
+    Scm,
+    Branches,
+    Stash,
+    History,
+    Macros,
+    MacroDelete,
+    Keybindings,
+    Symbols,
+    Tests,
+    Breakpoints,
+    Launch,
+    DataColumns,
+    Perf,
 }
 
 #[derive(Default)]
@@ -458,6 +481,9 @@ pub struct Layout {
     pub agent_body: Rect,
     pub agent_rows_start: usize,
     pub agent_rows_total: usize,
+    /// UE-279: sticky-scroll rows painted at the top of the TUI editor
+    /// this frame (line numbers), so clicks map through the band.
+    pub sticky_lines: Vec<usize>,
 }
 
 /// Text selected in the AI chat transcript. Rows are absolute transcript
@@ -629,6 +655,27 @@ pub struct App {
     pub ai_pick_history: crate::core::ai_menu::PickHistory,
     /// UE-238: folded header lines per file path.
     pub folds: Vec<(PathBuf, crate::core::folding::FoldState)>,
+    // UE round 14 flagship subsystem state (shared core, both surfaces).
+    pub macro_recorder: crate::core::macros::MacroRecorder,
+    pub macro_store: crate::core::macros::MacroStore,
+    pub macro_last: Vec<String>,
+    pub macro_playing: bool,
+    pub user_keybindings: Vec<crate::core::keybindings::KeyBinding>,
+    pub keybinding_errors: Vec<String>,
+    pub workspace_index: Option<crate::core::workspace_index::WorkspaceIndex>,
+    pub test_cases: Vec<crate::core::test_explorer::TestCase>,
+    pub breakpoints: crate::core::debug::BreakpointStore,
+    pub split_layout: crate::core::splits::SplitLayout,
+    /// Editor-group id -> editor (tab) index shown in that group.
+    pub split_group_editors: Vec<(usize, usize)>,
+    pub data_table: Option<crate::core::data_view::Table>,
+    pub data_table_source: String,
+    pub perf: crate::core::perf::PerfTracker,
+    /// Explorer file clipboard: (path, is_cut).
+    pub explorer_clipboard: Option<(PathBuf, bool)>,
+    pub list_kind: ListKind,
+    /// (label, hint, payload) rows for PaletteMode::List.
+    pub list_rows: Vec<(String, String, String)>,
 }
 
 impl App {
@@ -750,6 +797,27 @@ impl App {
             pre_high_contrast_theme: None,
             ai_pick_history: crate::core::ai_menu::PickHistory::default(),
             folds: Vec::new(),
+            macro_recorder: Default::default(),
+            macro_store: crate::core::macros::MacroStore::load(
+                &crate::config::config_dir().join("macros.txt"),
+            ),
+            macro_last: Vec::new(),
+            macro_playing: false,
+            user_keybindings: Vec::new(),
+            keybinding_errors: Vec::new(),
+            workspace_index: None,
+            test_cases: Vec::new(),
+            breakpoints: crate::core::debug::BreakpointStore::load(
+                &crate::config::config_dir().join("breakpoints.txt"),
+            ),
+            split_layout: Default::default(),
+            split_group_editors: vec![(0, 0)],
+            data_table: None,
+            data_table_source: String::new(),
+            perf: Default::default(),
+            explorer_clipboard: None,
+            list_kind: ListKind::Info,
+            list_rows: Vec::new(),
             nav_index: None,
         };
         if let Err(e) = app.agent.configure(
@@ -781,6 +849,8 @@ impl App {
         }
         // Plugins that asked for `startup` can begin before the first frame.
         app.plugins.warm_up();
+        // UE-269: user keybindings active from startup.
+        app.keybindings_reload(false);
         app
     }
 
@@ -1223,6 +1293,36 @@ impl App {
         if self.dialog.is_some() {
             self.dialog_key(code);
             return;
+        }
+        // UE-269: user keybindings (keybindings.txt) win over defaults.
+        // Only chorded keys, never while a palette owns input, so plain
+        // typing can never be hijacked.
+        if self.palette.is_none() && (ctrl || alt) && !self.user_keybindings.is_empty() {
+            let key_name = match code {
+                KeyCode::Char(c) => Some(c.to_string()),
+                KeyCode::F(n) => Some(format!("f{n}")),
+                _ => None,
+            };
+            if let Some(key_name) = key_name {
+                let mut combo = String::new();
+                if ctrl {
+                    combo.push_str("ctrl+");
+                }
+                if alt {
+                    combo.push_str("alt+");
+                }
+                if shift {
+                    combo.push_str("shift+");
+                }
+                combo.push_str(&key_name);
+                if let Some(id) = crate::core::keybindings::lookup(&self.user_keybindings, &combo)
+                    .map(str::to_owned)
+                    && let Some(entry) = crate::core::registry::by_id(&id)
+                {
+                    self.run(entry.cmd);
+                    return;
+                }
+            }
         }
         // Keep project search and the documented menu mnemonics global, even
         // when a terminal or another docked panel currently owns input.
@@ -1673,6 +1773,20 @@ impl App {
     // ================================================================ commands
 
     pub fn run(&mut self, cmd: Command) {
+        // UE-267: record every command while a macro recording is live
+        // (macro.* control commands exclude themselves in the recorder;
+        // playback never re-records). UE-277: time every command.
+        if self.macro_recorder.is_recording() && !self.macro_playing {
+            self.macro_recorder
+                .record(crate::core::registry::command_id(cmd));
+        }
+        let t0 = std::time::Instant::now();
+        self.run_inner(cmd);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.perf.record(crate::core::registry::command_id(cmd), ms);
+    }
+
+    fn run_inner(&mut self, cmd: Command) {
         use Command::*;
         *self
             .command_usage
@@ -2855,6 +2969,124 @@ impl App {
             ),
             WrapSelectionInSuperscript => self.wrap_selection_str("Superscript", "<sup>", "</sup>"),
             WrapSelectionInSubscript => self.wrap_selection_str("Subscript", "<sub>", "</sub>"),
+            // ---- UE round 14 (UE-261..UE-280): flagship subsystems ----
+            ScmStatus => self.scm_status_list(),
+            ScmStageCurrentFile => self.scm_stage_current(),
+            ScmStageAll => self.scm_simple("Staged all changes", |root| {
+                crate::core::scm::stage_all(root).map(|()| String::new())
+            }),
+            ScmUnstageAll => self.scm_simple("Unstaged all changes", |root| {
+                crate::core::scm::unstage_all(root).map(|()| String::new())
+            }),
+            ScmCommit => self.prompt_edit(
+                "Commit",
+                "Commits staged changes; stage first if needed",
+                "",
+                crate::management::EditTarget::ScmCommit,
+            ),
+            ScmDiffStat => self.scm_diff_stat(),
+            ScmStashPush => {
+                self.scm_simple("Stashed", |root| crate::core::scm::stash_push(root, None))
+            }
+            ScmStashPop => {
+                self.scm_simple("Stash popped", |root| crate::core::scm::stash_pop(root))
+            }
+            ScmStashList => self.scm_stash_list(),
+            ScmBlameLine => self.scm_blame_line(),
+            ScmHistory => self.scm_history(),
+            ScmSwitchBranch => self.scm_branch_list(),
+            ScmCreateBranch => self.prompt_edit(
+                "Create Branch",
+                "New branch name; switches to it",
+                "",
+                crate::management::EditTarget::ScmCreateBranch,
+            ),
+            MacroRecord => {
+                self.macro_recorder.start();
+                self.toast(
+                    "Recording macro — run commands, then Macro: Stop Recording",
+                    ToastKind::Info,
+                );
+            }
+            MacroStop => {
+                let steps = self.macro_recorder.stop();
+                let n = steps.len();
+                if n > 0 {
+                    self.macro_last = steps;
+                }
+                self.toast(
+                    format!("Macro stopped: {n} step(s) recorded"),
+                    ToastKind::Success,
+                );
+            }
+            MacroPlayLast => {
+                let steps = self.macro_last.clone();
+                self.play_macro(&steps);
+            }
+            MacroList => self.macro_list(false),
+            MacroSaveLast => {
+                if self.macro_last.is_empty() {
+                    self.toast("Record a macro first", ToastKind::Info);
+                } else {
+                    self.prompt_edit(
+                        "Save Macro As",
+                        "Name for the last recording",
+                        "",
+                        crate::management::EditTarget::MacroSaveLast,
+                    );
+                }
+            }
+            MacroDelete => self.macro_list(true),
+            KeybindingsReload => self.keybindings_reload(true),
+            KeybindingsOpenFile => self.keybindings_open_file(),
+            KeybindingsList => self.keybindings_list(),
+            WorkspaceIndexSearch => self.workspace_symbol_list(),
+            WorkspaceIndexRebuild => {
+                self.workspace_index = None;
+                self.ensure_workspace_index();
+                if let Some(ix) = &self.workspace_index {
+                    self.toast(ix.summary(), ToastKind::Success);
+                }
+            }
+            TestExplorer => self.test_explorer_list(),
+            TestRunAll => self.test_run_all(),
+            TestResultsSummary => self.test_results_summary(),
+            BreakpointToggle => self.breakpoint_toggle(),
+            BreakpointList => self.breakpoint_list(),
+            BreakpointCondition => self.breakpoint_condition_prompt(),
+            BreakpointClearAll => {
+                let n = self.breakpoints.clear_all();
+                self.save_breakpoints();
+                self.toast(format!("Cleared {n} breakpoint(s)"), ToastKind::Info);
+            }
+            LaunchConfigs => self.launch_config_list(),
+            SplitVertical => self.split_editor(crate::core::splits::SplitDirection::Vertical),
+            SplitHorizontal => self.split_editor(crate::core::splits::SplitDirection::Horizontal),
+            SplitClose => self.split_close(),
+            SplitFocusNext => self.split_focus_next(),
+            SplitEqualize => {
+                self.split_layout.equalize();
+                self.toast(self.split_summary(), ToastKind::Info);
+            }
+            SplitResizeGrow => {
+                self.split_layout.resize_active(0.05);
+                self.toast(self.split_summary(), ToastKind::Info);
+            }
+            SplitResizeShrink => {
+                self.split_layout.resize_active(-0.05);
+                self.toast(self.split_summary(), ToastKind::Info);
+            }
+            DataTableView => self.data_table_view(),
+            DataTableSort => self.data_table_columns(),
+            PerfReport => self.perf_report(),
+            PerfClear => {
+                self.perf.clear();
+                self.toast("Performance samples cleared", ToastKind::Info);
+            }
+            ExplorerCopy => self.explorer_clip(false),
+            ExplorerCut => self.explorer_clip(true),
+            ExplorerPaste => self.explorer_paste(),
+            ExplorerDuplicate => self.explorer_duplicate(),
         }
         if matches!(
             cmd,
@@ -2867,6 +3099,1019 @@ impl App {
                 | NextTheme
         ) {
             self.persist_editor_preferences();
+        }
+    }
+
+    // ---- UE round 14 helpers (UE-261..UE-280) ----
+
+    fn open_list(&mut self, kind: ListKind, rows: Vec<(String, String, String)>) {
+        self.list_kind = kind;
+        self.list_rows = rows;
+        self.open_palette(PaletteMode::List);
+    }
+
+    fn prompt_edit(
+        &mut self,
+        title: &str,
+        hint: &str,
+        value: &str,
+        target: crate::management::EditTarget,
+    ) {
+        self.management.edit = Some(crate::management::Edit {
+            title: title.to_string(),
+            hint: hint.to_string(),
+            value: value.to_string(),
+            secret: false,
+            target,
+        });
+        self.open_palette(PaletteMode::Input);
+    }
+
+    fn rel_current_file(&self) -> Option<String> {
+        let path = self.editor()?.doc.path.clone()?;
+        Some(crate::search::relative(&self.explorer.root, &path))
+    }
+
+    fn scm_simple(&mut self, ok_label: &str, f: impl FnOnce(&Path) -> Result<String, String>) {
+        let root = self.explorer.root.clone();
+        match f(&root) {
+            Ok(out) => {
+                let first = out.lines().next().unwrap_or("").trim();
+                self.toast(
+                    if first.is_empty() {
+                        ok_label.to_string()
+                    } else {
+                        format!("{ok_label}: {first}")
+                    },
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_status_list(&mut self) {
+        let root = self.explorer.root.clone();
+        match crate::core::scm::status(&root) {
+            Ok(st) => {
+                let mut rows = vec![(
+                    format!("⎇ {}", st.summary()),
+                    "Enter on a file stages/unstages it".to_string(),
+                    String::new(),
+                )];
+                for e in &st.entries {
+                    rows.push((
+                        format!("{}{} {}", e.index, e.worktree, e.path),
+                        format!("{} — Enter toggles staging", e.label()),
+                        e.path.clone(),
+                    ));
+                }
+                if st.entries.is_empty() {
+                    rows.push(("Working tree clean".into(), String::new(), String::new()));
+                }
+                self.open_list(ListKind::Scm, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_stage_current(&mut self) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let root = self.explorer.root.clone();
+        match crate::core::scm::stage(&root, std::slice::from_ref(&rel)) {
+            Ok(()) => self.toast(format!("Staged {rel}"), ToastKind::Success),
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_diff_stat(&mut self) {
+        let root = self.explorer.root.clone();
+        let mut rows = Vec::new();
+        for staged in [false, true] {
+            match crate::core::scm::diff_stat(&root, staged) {
+                Ok(text) => {
+                    rows.push((
+                        if staged {
+                            "— staged diff —".into()
+                        } else {
+                            "— unstaged diff —".into()
+                        },
+                        String::new(),
+                        String::new(),
+                    ));
+                    if text.trim().is_empty() {
+                        rows.push(("(no changes)".into(), String::new(), String::new()));
+                    }
+                    for line in text.lines() {
+                        rows.push((line.to_string(), String::new(), String::new()));
+                    }
+                }
+                Err(e) => {
+                    self.toast(e, ToastKind::Error);
+                    return;
+                }
+            }
+        }
+        self.open_list(ListKind::Info, rows);
+    }
+
+    fn scm_stash_list(&mut self) {
+        let root = self.explorer.root.clone();
+        match crate::core::scm::stash_list(&root) {
+            Ok(list) => {
+                let rows = if list.is_empty() {
+                    vec![("No stashes".into(), String::new(), String::new())]
+                } else {
+                    list.into_iter()
+                        .map(|l| (l, "Enter copies this line".into(), String::new()))
+                        .collect()
+                };
+                self.open_list(ListKind::Stash, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_blame_line(&mut self) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let line = self.editor().map(|e| e.cursor().0 + 1).unwrap_or(1);
+        let root = self.explorer.root.clone();
+        match crate::core::scm::blame_line(&root, &rel, line) {
+            Ok(text) => {
+                self.clipboard.set(text.clone(), false);
+                self.toast(format!("{rel}:{line} — {text}"), ToastKind::Info);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_history(&mut self) {
+        let root = self.explorer.root.clone();
+        match crate::core::scm::log(&root, 100) {
+            Ok(lines) => {
+                let rows = lines
+                    .into_iter()
+                    .map(|l| {
+                        let hash = l.split_whitespace().next().unwrap_or("").to_string();
+                        (l, "Enter copies the hash".into(), hash)
+                    })
+                    .collect();
+                self.open_list(ListKind::History, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn scm_branch_list(&mut self) {
+        let root = self.explorer.root.clone();
+        match crate::core::scm::branches(&root) {
+            Ok(list) => {
+                let rows = list
+                    .into_iter()
+                    .map(|(name, current)| {
+                        (
+                            if current {
+                                format!("● {name}")
+                            } else {
+                                name.clone()
+                            },
+                            if current {
+                                "current branch".into()
+                            } else {
+                                "Enter switches".into()
+                            },
+                            name,
+                        )
+                    })
+                    .collect();
+                self.open_list(ListKind::Branches, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    pub(crate) fn scm_commit_with(&mut self, message: &str) {
+        self.scm_simple("Committed", |root| crate::core::scm::commit(root, message));
+    }
+
+    pub(crate) fn scm_create_branch_named(&mut self, name: &str) {
+        let root = self.explorer.root.clone();
+        match crate::core::scm::create_branch(&root, name.trim())
+            .and_then(|_| crate::core::scm::switch_branch(&root, name.trim()))
+        {
+            Ok(out) => self.toast(
+                format!("On branch {} {out}", name.trim()),
+                ToastKind::Success,
+            ),
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn play_macro(&mut self, steps: &[String]) {
+        if steps.is_empty() {
+            self.toast("No macro recorded yet", ToastKind::Info);
+            return;
+        }
+        if self.macro_playing {
+            self.toast("A macro is already playing", ToastKind::Info);
+            return;
+        }
+        self.macro_playing = true;
+        let mut ran = 0usize;
+        for id in steps {
+            if let Some(entry) = crate::core::registry::by_id(id) {
+                self.run(entry.cmd);
+                ran += 1;
+            }
+        }
+        self.macro_playing = false;
+        self.toast(
+            format!("Macro played: {ran}/{} step(s)", steps.len()),
+            ToastKind::Success,
+        );
+    }
+
+    fn macro_list(&mut self, delete: bool) {
+        if self.macro_store.macros.is_empty() {
+            self.toast(
+                "No named macros — record one, then Macro: Save Last Recording As",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let rows = self
+            .macro_store
+            .macros
+            .iter()
+            .map(|m| {
+                (
+                    m.name.clone(),
+                    format!(
+                        "{} step(s) — Enter {}",
+                        m.steps.len(),
+                        if delete { "deletes" } else { "plays" }
+                    ),
+                    m.name.clone(),
+                )
+            })
+            .collect();
+        self.open_list(
+            if delete {
+                ListKind::MacroDelete
+            } else {
+                ListKind::Macros
+            },
+            rows,
+        );
+    }
+
+    pub(crate) fn macro_save_last_named(&mut self, name: &str) {
+        let steps = self.macro_last.clone();
+        match self.macro_store.add(name.trim(), steps) {
+            Ok(()) => {
+                let path = crate::config::config_dir().join("macros.txt");
+                match self.macro_store.save(&path) {
+                    Ok(()) => {
+                        self.toast(format!("Macro `{}` saved", name.trim()), ToastKind::Success)
+                    }
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn keybindings_path(&self) -> PathBuf {
+        crate::config::config_dir().join("keybindings.txt")
+    }
+
+    fn keybindings_reload(&mut self, announce: bool) {
+        let (bindings, mut errors) = crate::core::keybindings::load_file(&self.keybindings_path());
+        let known: Vec<&str> = crate::core::registry::registry()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        errors.extend(crate::core::keybindings::conflicts(&bindings, &known));
+        let n = bindings.len();
+        self.user_keybindings = bindings;
+        self.keybinding_errors = errors;
+        if announce {
+            if self.keybinding_errors.is_empty() {
+                self.toast(
+                    format!("User keybindings loaded: {n} binding(s)"),
+                    ToastKind::Success,
+                );
+            } else {
+                self.toast(
+                    format!(
+                        "{n} binding(s) loaded, {} problem(s): {}",
+                        self.keybinding_errors.len(),
+                        self.keybinding_errors[0]
+                    ),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+
+    fn keybindings_open_file(&mut self) {
+        let path = self.keybindings_path();
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = std::fs::write(&path, crate::core::keybindings::template()) {
+                self.toast(
+                    format!("Cannot create keybindings file: {e}"),
+                    ToastKind::Error,
+                );
+                return;
+            }
+        }
+        self.open_file(&path);
+    }
+
+    fn keybindings_list(&mut self) {
+        if self.user_keybindings.is_empty() && self.keybinding_errors.is_empty() {
+            self.keybindings_reload(false);
+        }
+        let mut rows: Vec<(String, String, String)> = self
+            .user_keybindings
+            .iter()
+            .map(|b| {
+                (
+                    format!("{}  →  {}", b.keys, b.command_id),
+                    format!("line {}", b.line),
+                    b.command_id.clone(),
+                )
+            })
+            .collect();
+        for e in &self.keybinding_errors {
+            rows.push((format!("⚠ {e}"), String::new(), String::new()));
+        }
+        if rows.is_empty() {
+            rows.push((
+                "No user keybindings — open the keybindings file to add some".into(),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Keybindings, rows);
+    }
+
+    fn ensure_workspace_index(&mut self) {
+        if self.workspace_index.is_none() {
+            let files = self.cached_project_files(20_000).to_vec();
+            let root = self.explorer.root.clone();
+            self.workspace_index = Some(crate::core::workspace_index::WorkspaceIndex::build(
+                &root, &files,
+            ));
+        }
+    }
+
+    fn workspace_symbol_list(&mut self) {
+        self.ensure_workspace_index();
+        let Some(ix) = &self.workspace_index else {
+            return;
+        };
+        if ix.entries.is_empty() {
+            self.toast("Workspace index found no symbols", ToastKind::Info);
+            return;
+        }
+        let rows = ix
+            .search("", 2000)
+            .into_iter()
+            .map(|e| {
+                (
+                    format!("{}  {}:{} — {}", e.name, e.path, e.line + 1, e.kind),
+                    e.signature.clone(),
+                    format!("{}\t{}", e.path, e.line),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::Symbols, rows);
+    }
+
+    fn test_explorer_list(&mut self) {
+        let files = self.cached_project_files(20_000).to_vec();
+        let root = self.explorer.root.clone();
+        self.test_cases = crate::core::test_explorer::discover(&root, &files);
+        if self.test_cases.is_empty() {
+            self.toast(
+                "No tests discovered (cargo / pytest / jest / go)",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let rows = self
+            .test_cases
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                (
+                    format!("🧪 {}  {}:{}", t.name, t.path, t.line + 1),
+                    format!("{} — Enter runs it in the terminal", t.framework),
+                    i.to_string(),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::Tests, rows);
+    }
+
+    fn run_argv_in_terminal(&mut self, argv: &[String]) {
+        if argv.is_empty() {
+            return;
+        }
+        let quoted: Vec<String> = argv
+            .iter()
+            .map(|a| {
+                if a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+".contains(c))
+                {
+                    a.clone()
+                } else {
+                    format!("'{}'", a.replace('\'', "'\\''"))
+                }
+            })
+            .collect();
+        if self.terminals.is_empty() {
+            self.new_terminal();
+        }
+        if let Some(t) = self.terminals.last_mut() {
+            t.input = quoted.join(" ");
+            t.input_cursor = t.input.len();
+            t.submit_input();
+        }
+        self.focus = Focus::Terminal;
+    }
+
+    fn test_run_all(&mut self) {
+        // Framework from the workspace shape: Cargo.toml wins, then go.mod,
+        // package.json, else pytest.
+        let root = &self.explorer.root;
+        let framework = if root.join("Cargo.toml").exists() {
+            "cargo"
+        } else if root.join("go.mod").exists() {
+            "go"
+        } else if root.join("package.json").exists() {
+            "jest"
+        } else {
+            "pytest"
+        };
+        let argv = crate::core::test_explorer::run_all_argv(framework);
+        self.run_argv_in_terminal(&argv);
+    }
+
+    fn test_results_summary(&mut self) {
+        let Some(t) = self.terminals.last() else {
+            self.toast("Run tests in the terminal first", ToastKind::Info);
+            return;
+        };
+        let text = t.lines.join("\n");
+        let cargo = crate::core::test_explorer::parse_cargo_output(&text);
+        let pytest = crate::core::test_explorer::parse_pytest_output(&text);
+        let best = if cargo.passed + cargo.failed >= pytest.passed + pytest.failed {
+            cargo
+        } else {
+            pytest
+        };
+        if best.passed + best.failed + best.ignored == 0 {
+            self.toast(
+                "No test results found in the terminal scrollback",
+                ToastKind::Info,
+            );
+        } else {
+            self.toast(best.summary(), ToastKind::Info);
+        }
+    }
+
+    fn save_breakpoints(&mut self) {
+        let path = crate::config::config_dir().join("breakpoints.txt");
+        if let Err(e) = self.breakpoints.save(&path) {
+            self.toast(e, ToastKind::Error);
+        }
+    }
+
+    fn breakpoint_toggle(&mut self) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let line = self.editor().map(|e| e.cursor().0).unwrap_or(0);
+        let set = self.breakpoints.toggle(&rel, line);
+        self.save_breakpoints();
+        self.toast(
+            format!(
+                "Breakpoint {} at {rel}:{}",
+                if set { "set" } else { "removed" },
+                line + 1
+            ),
+            ToastKind::Info,
+        );
+    }
+
+    fn breakpoint_list(&mut self) {
+        if self.breakpoints.breakpoints.is_empty() {
+            self.toast("No breakpoints — toggle one at the caret", ToastKind::Info);
+            return;
+        }
+        let mut bps: Vec<&crate::core::debug::Breakpoint> =
+            self.breakpoints.breakpoints.iter().collect();
+        bps.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+        let rows: Vec<(String, String, String)> = bps
+            .iter()
+            .map(|b| {
+                (
+                    format!("🔴 {}", b.label()),
+                    "Enter jumps".into(),
+                    format!("{}\t{}", b.path, b.line),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::Breakpoints, rows);
+    }
+
+    fn breakpoint_condition_prompt(&mut self) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let line = self.editor().map(|e| e.cursor().0).unwrap_or(0);
+        let current = self
+            .breakpoints
+            .get(&rel, line)
+            .and_then(|b| {
+                b.condition
+                    .clone()
+                    .or_else(|| b.log_message.as_ref().map(|m| format!("log: {m}")))
+            })
+            .unwrap_or_default();
+        self.prompt_edit(
+            "Breakpoint Condition",
+            "Expression, or `log: message` for a logpoint; empty clears",
+            &current,
+            crate::management::EditTarget::BreakpointCondition { path: rel, line },
+        );
+    }
+
+    pub(crate) fn breakpoint_condition_set(&mut self, path: &str, line: usize, input: &str) {
+        let input = input.trim();
+        if let Some(msg) = input.strip_prefix("log:") {
+            self.breakpoints.set_condition(path, line, None);
+            self.breakpoints
+                .set_log_message(path, line, Some(msg.trim().to_string()));
+        } else if input.is_empty() {
+            self.breakpoints.set_condition(path, line, None);
+            self.breakpoints.set_log_message(path, line, None);
+        } else {
+            self.breakpoints.set_log_message(path, line, None);
+            self.breakpoints
+                .set_condition(path, line, Some(input.to_string()));
+        }
+        self.save_breakpoints();
+        self.toast(
+            format!("Breakpoint at {path}:{} updated", line + 1),
+            ToastKind::Success,
+        );
+    }
+
+    fn launch_config_list(&mut self) {
+        let root = self.explorer.root.clone();
+        let candidates = [
+            root.join(".termed/launch.json"),
+            root.join(".vscode/launch.json"),
+        ];
+        let Some(path) = candidates.iter().find(|p| p.exists()) else {
+            self.toast(
+                "No launch.json — create .termed/launch.json (VS Code format)",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.toast(format!("Cannot read launch.json: {e}"), ToastKind::Error);
+                return;
+            }
+        };
+        match crate::core::debug::parse_launch(&text) {
+            Ok(configs) => {
+                let rows = configs
+                    .iter()
+                    .map(|c| {
+                        (
+                            format!("▶ {}", c.name),
+                            format!(
+                                "{} {} — Enter runs it + copies DAP payload",
+                                c.program,
+                                c.args.join(" ")
+                            ),
+                            serde_json::json!({
+                                "name": c.name, "program": c.program, "args": c.args,
+                            })
+                            .to_string(),
+                        )
+                    })
+                    .collect();
+                self.open_list(ListKind::Launch, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn split_summary(&self) -> String {
+        format!(
+            "Editor groups: {} (active #{}, layout {})",
+            self.split_layout.group_count(),
+            self.split_layout.active_group,
+            self.split_layout.serialize()
+        )
+    }
+
+    fn split_editor(&mut self, dir: crate::core::splits::SplitDirection) {
+        let group = self.split_layout.split_active(dir);
+        self.split_group_editors.retain(|(g, _)| *g != group);
+        self.split_group_editors.push((group, self.active));
+        self.toast(
+            format!(
+                "Split into group #{group} — {} group(s); Focus Next cycles groups",
+                self.split_layout.group_count()
+            ),
+            ToastKind::Success,
+        );
+    }
+
+    fn split_close(&mut self) {
+        let closing = self.split_layout.active_group;
+        if self.split_layout.close_active() {
+            self.split_group_editors.retain(|(g, _)| *g != closing);
+            self.split_activate_group_editor();
+            self.toast(self.split_summary(), ToastKind::Info);
+        } else {
+            self.toast("Only one editor group", ToastKind::Info);
+        }
+    }
+
+    fn split_focus_next(&mut self) {
+        // Remember where the current group points before moving.
+        let cur = self.split_layout.active_group;
+        self.split_group_editors.retain(|(g, _)| *g != cur);
+        self.split_group_editors.push((cur, self.active));
+        let group = self.split_layout.focus_next();
+        self.split_activate_group_editor();
+        self.toast(format!("Editor group #{group} focused"), ToastKind::Info);
+    }
+
+    fn split_activate_group_editor(&mut self) {
+        let group = self.split_layout.active_group;
+        if let Some((_, idx)) = self
+            .split_group_editors
+            .iter()
+            .find(|(g, _)| *g == group)
+            .copied()
+            && idx < self.editors.len()
+        {
+            self.active = idx;
+            self.focus = Focus::Editor;
+            if let Some(e) = self.editor_mut() {
+                e.scroll_into_view();
+            }
+        }
+    }
+
+    fn load_data_table(&mut self) -> bool {
+        let Some(e) = self.editor() else {
+            self.toast("Open a CSV/TSV/JSONL file first", ToastKind::Info);
+            return false;
+        };
+        let text = e.doc.rope.to_string();
+        let name = e.doc.name();
+        let lower = name.to_lowercase();
+        let table = if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
+            match crate::core::data_view::parse_jsonl(&text) {
+                Ok(t) => t,
+                Err(err) => {
+                    self.toast(err, ToastKind::Error);
+                    return false;
+                }
+            }
+        } else {
+            let delim = crate::core::data_view::infer_delimiter(&text);
+            crate::core::data_view::parse_delimited(&text, delim)
+        };
+        if table.headers.is_empty() {
+            self.toast("No tabular data in this file", ToastKind::Info);
+            return false;
+        }
+        self.data_table_source = name;
+        self.data_table = Some(table);
+        true
+    }
+
+    fn data_table_view(&mut self) {
+        if !self.load_data_table() {
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        let (rows_n, cols_n) = table.shape();
+        let mut rows = vec![(
+            format!(
+                "▦ {} — {rows_n} row(s) × {cols_n} column(s)",
+                self.data_table_source
+            ),
+            "Sort via View: Sort Data Table by Column".into(),
+            String::new(),
+        )];
+        for line in table.render(200).lines() {
+            rows.push((line.to_string(), String::new(), String::new()));
+        }
+        for (i, h) in table.headers.iter().enumerate() {
+            rows.push((
+                table.column_stats(i).summary(h),
+                String::new(),
+                String::new(),
+            ));
+        }
+        self.open_list(ListKind::Info, rows);
+    }
+
+    fn data_table_columns(&mut self) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        let rows = table
+            .headers
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                (
+                    format!("Sort by {h}"),
+                    table.column_stats(i).summary(h),
+                    i.to_string(),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::DataColumns, rows);
+    }
+
+    fn perf_report(&mut self) {
+        let rows: Vec<(String, String, String)> = self
+            .perf
+            .slowest(50)
+            .iter()
+            .map(|s| (s.line(), String::new(), String::new()))
+            .collect();
+        if rows.is_empty() {
+            self.toast("No performance samples yet", ToastKind::Info);
+            return;
+        }
+        let mut all = vec![(
+            format!(
+                "⏱ {} sample(s), slowest commands first (ms)",
+                self.perf.total_samples()
+            ),
+            String::new(),
+            String::new(),
+        )];
+        all.extend(rows);
+        self.open_list(ListKind::Perf, all);
+    }
+
+    fn explorer_clip(&mut self, cut: bool) {
+        let Some(entry) = self.explorer.selected_entry().cloned() else {
+            self.toast("Select a file in the explorer first", ToastKind::Info);
+            return;
+        };
+        if entry.path == self.explorer.root {
+            self.toast("Cannot copy/cut the workspace root", ToastKind::Info);
+            return;
+        }
+        self.toast(
+            format!(
+                "{} {} — paste in the target folder",
+                if cut { "Cut" } else { "Copied" },
+                entry.name
+            ),
+            ToastKind::Info,
+        );
+        self.explorer_clipboard = Some((entry.path, cut));
+    }
+
+    fn explorer_paste(&mut self) {
+        let Some((src, cut)) = self.explorer_clipboard.clone() else {
+            self.toast("Nothing copied — copy or cut a file first", ToastKind::Info);
+            return;
+        };
+        let dir = self.explorer_target_dir();
+        if src.is_dir() && dir.starts_with(&src) {
+            self.toast("Cannot paste a folder into itself", ToastKind::Error);
+            return;
+        }
+        let Some(name) = src.file_name().map(|n| n.to_os_string()) else {
+            self.toast("Invalid source path", ToastKind::Error);
+            return;
+        };
+        let dest = unique_dest(&dir, &name);
+        let result = if cut {
+            std::fs::rename(&src, &dest)
+                .or_else(|_| copy_recursive(&src, &dest).and_then(|()| remove_recursive(&src)))
+        } else {
+            copy_recursive(&src, &dest)
+        };
+        match result {
+            Ok(()) => {
+                if cut {
+                    self.explorer_clipboard = None;
+                }
+                self.explorer.refresh();
+                self.toast(format!("Pasted {}", dest.display()), ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("Paste failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    fn explorer_duplicate(&mut self) {
+        let Some(entry) = self.explorer.selected_entry().cloned() else {
+            self.toast("Select a file in the explorer first", ToastKind::Info);
+            return;
+        };
+        let Some(parent) = entry.path.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        let Some(name) = entry.path.file_name().map(|n| n.to_os_string()) else {
+            return;
+        };
+        let dest = unique_dest(&parent, &name);
+        match copy_recursive(&entry.path, &dest) {
+            Ok(()) => {
+                self.explorer.refresh();
+                self.toast(
+                    format!("Duplicated to {}", dest.display()),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast(format!("Duplicate failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    /// Enter in a PaletteMode::List palette (UE round 14).
+    fn list_accept(&mut self, index: usize) {
+        let Some((label, _, payload)) = self.list_rows.get(index).cloned() else {
+            return;
+        };
+        match self.list_kind {
+            ListKind::Info | ListKind::Perf => {}
+            ListKind::Scm => {
+                if payload.is_empty() {
+                    return;
+                }
+                let root = self.explorer.root.clone();
+                let staged = crate::core::scm::status(&root)
+                    .map(|st| {
+                        st.entries
+                            .iter()
+                            .find(|e| e.path == payload)
+                            .is_some_and(|e| e.staged() && !e.unstaged())
+                    })
+                    .unwrap_or(false);
+                let result = if staged {
+                    crate::core::scm::unstage(&root, std::slice::from_ref(&payload))
+                } else {
+                    crate::core::scm::stage(&root, std::slice::from_ref(&payload))
+                };
+                match result {
+                    Ok(()) => {
+                        self.toast(
+                            format!("{} {payload}", if staged { "Unstaged" } else { "Staged" }),
+                            ToastKind::Success,
+                        );
+                        self.scm_status_list();
+                    }
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            ListKind::Branches => {
+                if payload.is_empty() {
+                    return;
+                }
+                let root = self.explorer.root.clone();
+                match crate::core::scm::switch_branch(&root, &payload) {
+                    Ok(_) => {
+                        self.git_branch = Some(payload.clone());
+                        self.explorer.refresh();
+                        self.toast(format!("On branch {payload}"), ToastKind::Success);
+                    }
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            ListKind::Stash | ListKind::History => {
+                let text = if payload.is_empty() { label } else { payload };
+                self.clipboard.set(text.clone(), false);
+                self.toast(format!("Copied {text}"), ToastKind::Info);
+            }
+            ListKind::Macros => {
+                let steps = self
+                    .macro_store
+                    .get(&payload)
+                    .map(|m| m.steps.clone())
+                    .unwrap_or_default();
+                self.play_macro(&steps);
+            }
+            ListKind::MacroDelete => {
+                if self.macro_store.delete(&payload) {
+                    let path = crate::config::config_dir().join("macros.txt");
+                    let _ = self.macro_store.save(&path);
+                    self.toast(format!("Macro `{payload}` deleted"), ToastKind::Info);
+                }
+            }
+            ListKind::Keybindings => {
+                if let Some(entry) = crate::core::registry::by_id(&payload) {
+                    self.run(entry.cmd);
+                }
+            }
+            ListKind::Symbols | ListKind::Breakpoints => {
+                let mut parts = payload.splitn(2, '\t');
+                let (Some(rel), Some(line)) = (parts.next(), parts.next()) else {
+                    return;
+                };
+                let line: usize = line.parse().unwrap_or(0);
+                let path = self.explorer.root.join(rel);
+                self.record_nav();
+                self.open_file(&path);
+                if let Some(e) = self.editor_mut() {
+                    e.goto_line(line);
+                    e.scroll_into_view();
+                }
+                self.focus = Focus::Editor;
+            }
+            ListKind::Tests => {
+                if let Ok(i) = payload.parse::<usize>() {
+                    let argv = self
+                        .test_cases
+                        .get(i)
+                        .map(crate::core::test_explorer::run_argv);
+                    if let Some(argv) = argv {
+                        self.run_argv_in_terminal(&argv);
+                    }
+                }
+            }
+            ListKind::Launch => {
+                // Copy the DAP payload (initialize + setBreakpoints for the
+                // current file) and run the program in the terminal. A live
+                // debug-adapter session is the next slice (ledger).
+                let rel = self.rel_current_file().unwrap_or_default();
+                let bps: Vec<&crate::core::debug::Breakpoint> = self.breakpoints.for_file(&rel);
+                let dap = format!(
+                    "{}\n{}",
+                    crate::core::debug::initialize_request(1),
+                    crate::core::debug::set_breakpoints_request(2, &rel, &bps)
+                );
+                self.clipboard.set(dap, false);
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&payload) {
+                    let mut argv = vec![v["program"].as_str().unwrap_or_default().to_string()];
+                    if let Some(args) = v["args"].as_array() {
+                        argv.extend(args.iter().filter_map(|a| a.as_str().map(str::to_string)));
+                    }
+                    argv.retain(|a| !a.is_empty());
+                    self.run_argv_in_terminal(&argv);
+                }
+                self.toast(
+                    "DAP payload copied; program running in terminal",
+                    ToastKind::Info,
+                );
+            }
+            ListKind::DataColumns => {
+                if let Ok(col) = payload.parse::<usize>()
+                    && let Some(table) = &mut self.data_table
+                {
+                    table.sort_by(col, false);
+                }
+                // Re-show the sorted table without reloading from disk.
+                let Some(table) = &self.data_table else {
+                    return;
+                };
+                let mut rows = vec![(
+                    format!("▦ {} (sorted)", self.data_table_source),
+                    String::new(),
+                    String::new(),
+                )];
+                for line in table.render(200).lines() {
+                    rows.push((line.to_string(), String::new(), String::new()));
+                }
+                self.open_list(ListKind::Info, rows);
+            }
         }
     }
 
@@ -3939,6 +5184,40 @@ impl App {
         let lines = self.doc_lines();
         let ranges = crate::core::folding::fold_ranges(&lines);
         state.hidden_lines(&ranges)
+    }
+
+    /// UE-278: (folded headers, all foldable headers) for gutter chevrons.
+    pub fn fold_gutter_marks(
+        &self,
+    ) -> (
+        std::collections::BTreeSet<usize>,
+        std::collections::BTreeSet<usize>,
+    ) {
+        let Some(e) = self.editor() else {
+            return Default::default();
+        };
+        if e.doc.len_lines() > 20_000 {
+            return Default::default();
+        }
+        let lines = self.doc_lines();
+        let ranges = crate::core::folding::fold_ranges(&lines);
+        let foldable: std::collections::BTreeSet<usize> = ranges.iter().map(|r| r.0).collect();
+        let folded = match e.doc.path.as_ref() {
+            Some(path) => self
+                .folds
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, state)| {
+                    foldable
+                        .iter()
+                        .copied()
+                        .filter(|h| state.is_folded(*h))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
+        (folded, foldable)
     }
 
     /// UE-239: enclosing scope lines pinned above the viewport (desktop
@@ -6543,6 +7822,10 @@ impl App {
             | PaletteMode::ConfirmRemoveSkill
             | PaletteMode::ConfirmRemoveSubAgent
             | PaletteMode::Backends => self.management_items(mode),
+            PaletteMode::List => (
+                self.list_rows.iter().map(|r| r.0.clone()).collect(),
+                self.list_rows.iter().map(|r| r.1.clone()).collect(),
+            ),
             PaletteMode::GotoLine | PaletteMode::SaveAs => (Vec::new(), Vec::new()),
             // These are built directly where they are opened (the context menu
             // needs the caret word, references need a project scan).
@@ -6881,6 +8164,12 @@ impl App {
                     && let Some(cmd) = COMMANDS.get(s.index)
                 {
                     self.run(cmd.cmd);
+                }
+            }
+            PaletteMode::List => {
+                if let Some(s) = p.filtered.get(p.selected) {
+                    let index = s.index;
+                    self.list_accept(index);
                 }
             }
             PaletteMode::Bookmarks => {
@@ -9274,9 +10563,18 @@ impl App {
     fn point_at(&self, pos: Position) -> Option<(usize, usize)> {
         let l = &self.layout;
         let e = self.editor()?;
-        let row = pos.y.checked_sub(l.text.y)? as usize;
+        let raw_row = pos.y.checked_sub(l.text.y)? as usize;
+        if raw_row < l.sticky_lines.len() {
+            return Some((l.sticky_lines[raw_row], 0));
+        }
+        let row = raw_row - l.sticky_lines.len();
         let x = pos.x.saturating_sub(l.text.x) as usize + e.scroll_col;
-        let rows = e.visual_rows(row + 1);
+        let hidden = self.folded_hidden_lines();
+        let rows: Vec<_> = e
+            .visual_rows(row + 1 + hidden.len())
+            .into_iter()
+            .filter(|r| !hidden.contains(&r.0))
+            .collect();
         let &(line, _, seg, _) = rows.get(row).or(rows.last())?;
         Some((line, seg.dstart + x.saturating_sub(seg.indent)))
     }
@@ -9285,9 +10583,19 @@ impl App {
     fn idx_at(&self, pos: Position) -> Option<usize> {
         let l = &self.layout;
         let e = self.editor()?;
-        let row = pos.y.checked_sub(l.text.y)? as usize;
+        let raw_row = pos.y.checked_sub(l.text.y)? as usize;
+        if raw_row < l.sticky_lines.len() {
+            let line = l.sticky_lines[raw_row];
+            return Some(e.doc.idx(line, 0));
+        }
+        let row = raw_row - l.sticky_lines.len();
         let x = pos.x.saturating_sub(l.text.x) as usize + e.scroll_col;
-        let rows = e.visual_rows(row + 1);
+        let hidden = self.folded_hidden_lines();
+        let rows: Vec<_> = e
+            .visual_rows(row + 1 + hidden.len())
+            .into_iter()
+            .filter(|r| !hidden.contains(&r.0))
+            .collect();
         // Below the last line: end of document.
         let Some(&(line, _, seg, last)) = rows.get(row) else {
             return Some(e.doc.rope.len_chars());
@@ -13269,5 +14577,68 @@ mod ue_tests {
         assert!(app.zoom <= 2.5);
         app.run(Command::ZoomReset);
         assert_eq!(app.zoom, 1.0);
+    }
+}
+
+// UE-280: explorer copy/cut/paste/duplicate filesystem helpers.
+fn unique_dest(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_string_lossy().into_owned());
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for n in 1..1000 {
+        let cand = if n == 1 {
+            dir.join(format!("{stem} copy{ext}"))
+        } else {
+            dir.join(format!("{stem} copy {n}{ext}"))
+        };
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    first
+}
+
+fn copy_recursive(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        // Copy the target's contents, never follow into a link loop.
+        let target = std::fs::read_link(src)?;
+        let resolved = if target.is_absolute() {
+            target
+        } else {
+            src.parent().unwrap_or(Path::new(".")).join(target)
+        };
+        return copy_recursive(&resolved, dest);
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(src, dest).map(|_| ())
+    }
+}
+
+fn remove_recursive(path: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }

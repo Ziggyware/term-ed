@@ -1304,3 +1304,97 @@ terminal/agent native menus; fold gutter chevrons + TUI
 fold/sticky painting; explorer drag-drop + copy/paste files;
 image mouse pan/zoom + checkerboard; archive click-to-open;
 sticky-scroll syntax colours.
+
+## UE round 14 — 20 features (2026-12-30): grandeur round, flagship subsystems
+
+Selection: Michael's 22:23 CST grandeur instruction — flagship
+subsystem-scale builds first, carry-over partials next, no slot-fillers.
+Six flagships: SCM/source control (UE-261..266), macro record/playback
+(267-268), user keybindings file (269), semantic workspace index (270),
+test explorer (271-272), debugger foundation (273-274), split layout
+engine (275). Then data table view (276), performance profiler (277),
+TUI fold/sticky painting carry-overs (278-279), explorer file clipboard
+(280). 47 new registry commands (408 total), both palettes; nine new
+shared-core modules (`core::scm/macros/keybindings/workspace_index/
+test_explorer/debug/splits/data_view/perf`, ~6,300 lines with in-file
+tests written, not run per Michael's cadence). Generic
+`PaletteMode::List` serves every subsystem list on both surfaces.
+
+- UE-261 [flagship: SCM] Source-control status panel: porcelain-v1
+  parser (branch/upstream/ahead/behind, renames, quoted/octal paths,
+  conflicts), status list palette, Enter stages/unstages that file.
+- UE-262 [flagship: SCM] Stage current file / stage all / unstage all
+  (pathspec-validated, arg-array git, restore --staged with reset
+  fallback, unborn-HEAD handling).
+- UE-263 [flagship: SCM] Commit prompt (validated message, hooks run,
+  short hash reported) + staged/unstaged diff-stat view.
+- UE-264 [flagship: SCM] Stash push (tracked only) / pop / list.
+- UE-265 [flagship: SCM] Blame current line (hash/author/date/summary,
+  copied) + 100-commit history list (Enter copies hash).
+- UE-266 [flagship: SCM] Branch list/switch + create-and-switch with
+  full ref-name validation.
+- UE-267 [flagship: macros] Macro recording: every command recorded by
+  id in the `run()` wrapper (macro.* self-excludes, playback never
+  re-records), stop/play-last with ran/total reporting.
+- UE-268 [flagship: macros] Named macros: save/list/play/delete,
+  persisted to config dir (hex-escaped round-trip format, 10k-step cap).
+- UE-269 [flagship: keybindings] User keybindings file
+  (`keybindings.txt`): parser with line-numbered errors, chord
+  normalisation, duplicate/unknown-id conflict report, template file,
+  loaded at startup and dispatched before defaults on both surfaces
+  (chorded keys only, never while a palette owns input).
+- UE-270 [flagship: workspace index] Semantic symbol index: multi-
+  language extraction (Rust/Python/JS/TS/Go/C/C++/Java/C#/Markdown),
+  ranked search palette, Enter jumps to definition site; rebuild
+  command, 20k-file/1MiB caps.
+- UE-271 [flagship: test explorer] Test discovery (cargo/pytest/jest/go)
+  with explorer list; Enter runs that test in the integrated terminal
+  with shell-quoted argv.
+- UE-272 [flagship: test explorer] Run-all by workspace shape +
+  results summary parsed from terminal scrollback (cargo/pytest, jest/go
+  parsers in core).
+- UE-273 [flagship: debugger] Breakpoints: toggle at caret, list/jump,
+  condition + logpoint prompt, clear-all, persisted across sessions.
+- UE-274 [flagship: debugger] Launch configurations
+  (.termed/launch.json or .vscode/launch.json, comment-tolerant) +
+  DAP framing and initialize/setBreakpoints payload generation (copied
+  on launch; program runs in terminal). Partial: no live debug-adapter
+  session yet — that is the next debugger slice.
+- UE-275 [flagship: splits] Split layout engine in core (tree, ratios,
+  focus/resize/equalize/close, rects with dividers, serialize) wired to
+  split/focus/close/resize commands with per-group editor memory.
+  Partial: surfaces still paint the active group full-area; multi-pane
+  painting is the next splits slice.
+- UE-276 [substantial] Data table view: CSV/TSV/;/| delimiter inference,
+  quoted-field parser, JSONL union-of-keys, aligned render, per-column
+  stats, numeric-aware stable sort by column.
+- UE-277 [substantial] Performance profiler: every command timed in the
+  `run()` wrapper (512-sample rings), slowest-first report with
+  mean/p50/p95/max, clear command.
+- UE-278 [carry-over] TUI code folding painting: folded lines hidden,
+  gutter chevrons (▸/▾), click mapping through hidden lines.
+- UE-279 [carry-over] TUI sticky-scroll band painted with line numbers,
+  body offset, clicks on the band map to the scope line.
+- UE-280 [substantial] Explorer file clipboard: copy/cut/paste/duplicate
+  with recursive copy, unique " copy" naming, paste-into-itself refusal,
+  symlink-target copy, cut move with copy+delete fallback.
+
+Partials (honest): UE-274 no live DAP session (payload + terminal run
+only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold
+chevrons computed only up to 20k-line files and cursor movement can
+still land inside a folded region; UE-270 index is lexical, not
+type-aware, and rebuilds wholesale (no incremental mtime updates yet);
+UE-271 test runs go through the terminal shell, results parsed from
+scrollback rather than a structured runner. Still partial from before:
+UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233
+preview gestures/click-open, desktop terminal/agent native invented
+menus, explorer drag-drop.
+
+New backlog candidates discovered: live DAP session (launch/attach,
+stepping, variables, call stack); multi-pane split painting both
+surfaces + drag dividers; incremental workspace index + references from
+index; structured test runner with per-test status gutter; SCM inline
+diff editor + hunk staging + merge-conflict resolver; keybinding
+recorder UI + chord sequences dispatch; macro repeat-N + edit steps;
+data-table filter prompt + export; perf frame-time graph + startup
+trace; fold-aware cursor movement; breakpoint gutter dots both surfaces.

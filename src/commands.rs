@@ -383,6 +383,55 @@ pub enum Command {
     SortLinesByLastWordLength,
     WrapSelectionInSuperscript,
     WrapSelectionInSubscript,
+    // Ultra-modern round 14 UE-261..UE-280: flagship subsystems
+    // (SCM, macros, keybindings, workspace index, tests, debug, splits).
+    ScmStatus,
+    ScmStageCurrentFile,
+    ScmStageAll,
+    ScmUnstageAll,
+    ScmCommit,
+    ScmDiffStat,
+    ScmStashPush,
+    ScmStashPop,
+    ScmStashList,
+    ScmBlameLine,
+    ScmHistory,
+    ScmSwitchBranch,
+    ScmCreateBranch,
+    MacroRecord,
+    MacroStop,
+    MacroPlayLast,
+    MacroList,
+    MacroSaveLast,
+    MacroDelete,
+    KeybindingsReload,
+    KeybindingsOpenFile,
+    KeybindingsList,
+    WorkspaceIndexSearch,
+    WorkspaceIndexRebuild,
+    TestExplorer,
+    TestRunAll,
+    TestResultsSummary,
+    BreakpointToggle,
+    BreakpointList,
+    BreakpointCondition,
+    BreakpointClearAll,
+    LaunchConfigs,
+    SplitVertical,
+    SplitHorizontal,
+    SplitClose,
+    SplitFocusNext,
+    SplitEqualize,
+    SplitResizeGrow,
+    SplitResizeShrink,
+    DataTableView,
+    DataTableSort,
+    PerfReport,
+    PerfClear,
+    ExplorerCopy,
+    ExplorerCut,
+    ExplorerPaste,
+    ExplorerDuplicate,
 }
 
 pub struct CommandInfo {
@@ -749,6 +798,53 @@ cmds! {
     SortLinesByLastWordLength, "Edit: Sort Lines by Last-Word Length", "";
     WrapSelectionInSuperscript, "Edit: Wrap / Unwrap Selection in Superscript <sup>", "";
     WrapSelectionInSubscript, "Edit: Wrap / Unwrap Selection in Subscript <sub>", "";
+    ScmStatus, "Source Control: Status...", "";
+    ScmStageCurrentFile, "Source Control: Stage Current File", "";
+    ScmStageAll, "Source Control: Stage All Changes", "";
+    ScmUnstageAll, "Source Control: Unstage All Changes", "";
+    ScmCommit, "Source Control: Commit...", "";
+    ScmDiffStat, "Source Control: Diff Summary...", "";
+    ScmStashPush, "Source Control: Stash Changes", "";
+    ScmStashPop, "Source Control: Pop Latest Stash", "";
+    ScmStashList, "Source Control: List Stashes...", "";
+    ScmBlameLine, "Source Control: Blame Current Line", "";
+    ScmHistory, "Source Control: History...", "";
+    ScmSwitchBranch, "Source Control: Switch Branch...", "";
+    ScmCreateBranch, "Source Control: Create Branch...", "";
+    MacroRecord, "Macro: Start Recording", "";
+    MacroStop, "Macro: Stop Recording", "";
+    MacroPlayLast, "Macro: Play Last Recording", "";
+    MacroList, "Macro: Play Named Macro...", "";
+    MacroSaveLast, "Macro: Save Last Recording As...", "";
+    MacroDelete, "Macro: Delete Named Macro...", "";
+    KeybindingsReload, "Preferences: Reload User Keybindings", "";
+    KeybindingsOpenFile, "Preferences: Open User Keybindings File", "";
+    KeybindingsList, "Preferences: List User Keybindings...", "";
+    WorkspaceIndexSearch, "Go: Workspace Symbol (Indexed)...", "";
+    WorkspaceIndexRebuild, "Go: Rebuild Workspace Symbol Index", "";
+    TestExplorer, "Test: Explorer...", "";
+    TestRunAll, "Test: Run All Tests in Terminal", "";
+    TestResultsSummary, "Test: Summarise Last Test Output", "";
+    BreakpointToggle, "Debug: Toggle Breakpoint at Caret", "";
+    BreakpointList, "Debug: List Breakpoints...", "";
+    BreakpointCondition, "Debug: Set Breakpoint Condition / Log Message...", "";
+    BreakpointClearAll, "Debug: Clear All Breakpoints", "";
+    LaunchConfigs, "Debug: Launch Configurations...", "";
+    SplitVertical, "View: Split Editor Right", "";
+    SplitHorizontal, "View: Split Editor Down", "";
+    SplitClose, "View: Close Editor Group", "";
+    SplitFocusNext, "View: Focus Next Editor Group", "";
+    SplitEqualize, "View: Equalize Editor Groups", "";
+    SplitResizeGrow, "View: Grow Editor Group", "";
+    SplitResizeShrink, "View: Shrink Editor Group", "";
+    DataTableView, "View: Open Current File as Data Table...", "";
+    DataTableSort, "View: Sort Data Table by Column...", "";
+    PerfReport, "Help: Performance Report...", "";
+    PerfClear, "Help: Clear Performance Samples", "";
+    ExplorerCopy, "Explorer: Copy Selected File", "";
+    ExplorerCut, "Explorer: Cut Selected File", "";
+    ExplorerPaste, "Explorer: Paste File Here", "";
+    ExplorerDuplicate, "Explorer: Duplicate Selected File", "";
 }
 
 /// Stable access keys in the command menu, independent of the search results.

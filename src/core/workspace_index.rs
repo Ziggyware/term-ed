@@ -1,0 +1,1023 @@
+//! Semantic workspace index: a fast, dependency-free symbol index over the
+//! whole workspace, shared by the TUI and the desktop surface.
+//!
+//! The index is built by scanning source files line by line and extracting
+//! declarations (functions, types, classes, headings, ...) with small
+//! language-aware heuristics keyed off the file extension. It is deliberately
+//! *not* a full parser: it is instant, allocation-light, tolerant of broken
+//! code mid-edit, and good enough to power "go to symbol in workspace",
+//! outline views, AI-menu context ("generate tests for <symbol>"), and
+//! code-intelligence surfaces in both front ends from one shared core.
+//!
+//! Guarantees:
+//! - std only, no external crates, no subprocesses, no network.
+//! - Bounded work: at most [`MAX_FILES`] files, files over [`MAX_FILE_BYTES`]
+//!   are skipped, binary-looking and unreadable files are skipped.
+//! - Deterministic output: entries are sorted by (path, line) and search
+//!   ranking is a total order, so both surfaces render identical results.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Hard cap on files scanned in one build, so a giant tree can never stall
+/// the editor (60-second rule: indexing must feel instant).
+pub const MAX_FILES: usize = 20_000;
+
+/// Files larger than this are skipped (generated bundles, data dumps).
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Signatures are truncated to this many characters for display.
+pub const MAX_SIGNATURE_LEN: usize = 160;
+
+/// One indexed declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexEntry {
+    /// Root-relative path of the file containing the declaration.
+    pub path: String,
+    /// 0-based line number of the declaration.
+    pub line: usize,
+    /// Declaration kind: "fn", "struct", "class", "heading", ... (the
+    /// language's own keyword where one exists).
+    pub kind: String,
+    /// Declared name (heading text for Markdown).
+    pub name: String,
+    /// The declaration line, trimmed and capped at [`MAX_SIGNATURE_LEN`].
+    pub signature: String,
+}
+
+/// The built index plus scan statistics for status surfaces.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceIndex {
+    pub entries: Vec<IndexEntry>,
+    pub files_scanned: usize,
+    pub bytes_scanned: u64,
+}
+
+impl WorkspaceIndex {
+    /// Build an index over `files` (root-relative paths) under `root`.
+    ///
+    /// Skips, without failing the whole build: files past the
+    /// [`MAX_FILES`] cap, files over [`MAX_FILE_BYTES`], binary-looking
+    /// files (NUL byte near the start), and unreadable files.
+    pub fn build(root: &Path, files: &[String]) -> WorkspaceIndex {
+        let mut index = WorkspaceIndex::default();
+        for rel in files.iter().take(MAX_FILES) {
+            let full = root.join(rel);
+            match std::fs::metadata(&full) {
+                Ok(meta) if meta.is_file() && meta.len() <= MAX_FILE_BYTES => {}
+                _ => continue,
+            }
+            let bytes = match std::fs::read(&full) {
+                Ok(bytes) if (bytes.len() as u64) <= MAX_FILE_BYTES => bytes,
+                _ => continue,
+            };
+            if looks_binary(&bytes) {
+                continue;
+            }
+            index.files_scanned += 1;
+            index.bytes_scanned += bytes.len() as u64;
+            let text = String::from_utf8_lossy(&bytes);
+            index.entries.extend(extract_symbols(rel, &text));
+        }
+        index
+            .entries
+            .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+        index
+    }
+
+    /// Ranked symbol search.
+    ///
+    /// Ranking tiers, best first: exact name match, name prefix, name
+    /// substring, signature substring, path substring. Matching is
+    /// case-insensitive; a multi-word query matches when every word appears
+    /// somewhere in name + signature + path. Within a tier, shorter names
+    /// win, then path, then line — a total order, so results are stable.
+    /// An empty query returns the first `limit` entries (browse mode).
+    pub fn search(&self, query: &str, limit: usize) -> Vec<&IndexEntry> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return self.entries.iter().take(limit).collect();
+        }
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut scored: Vec<(u8, usize, &IndexEntry)> = Vec::new();
+        for entry in &self.entries {
+            let name = entry.name.to_lowercase();
+            let tier = if name == query {
+                0
+            } else if name.starts_with(&query) {
+                1
+            } else if name.contains(&query) {
+                2
+            } else if entry.signature.to_lowercase().contains(&query) {
+                3
+            } else if entry.path.to_lowercase().contains(&query) {
+                4
+            } else if tokens.len() > 1 {
+                let haystack = format!(
+                    "{} {} {}",
+                    name,
+                    entry.signature.to_lowercase(),
+                    entry.path.to_lowercase()
+                );
+                if tokens.iter().all(|t| haystack.contains(t)) {
+                    5
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            };
+            scored.push((tier, entry.name.chars().count(), entry));
+        }
+        scored.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.path.cmp(&b.2.path))
+                .then_with(|| a.2.line.cmp(&b.2.line))
+        });
+        scored.into_iter().take(limit).map(|(_, _, e)| e).collect()
+    }
+
+    /// Entry counts per kind, most frequent first (ties broken by kind
+    /// name so the order is deterministic).
+    pub fn kinds_summary(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in &self.entries {
+            *counts.entry(entry.kind.as_str()).or_insert(0) += 1;
+        }
+        let mut summary: Vec<(String, usize)> = counts
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        summary.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        summary
+    }
+
+    /// One-line human summary for status bars and panels, e.g.
+    /// "1240 symbols across 86 files (512300 bytes scanned); fn: 700, struct: 120".
+    pub fn summary(&self) -> String {
+        let mut out = format!(
+            "{} symbols across {} files ({} bytes scanned)",
+            self.entries.len(),
+            self.files_scanned,
+            self.bytes_scanned
+        );
+        let kinds = self.kinds_summary();
+        if !kinds.is_empty() {
+            let parts: Vec<String> = kinds
+                .iter()
+                .take(6)
+                .map(|(kind, count)| format!("{kind}: {count}"))
+                .collect();
+            out.push_str("; ");
+            out.push_str(&parts.join(", "));
+            if kinds.len() > 6 {
+                out.push_str(", ...");
+            }
+        }
+        out
+    }
+}
+
+/// Extract every declaration from one file's text. The language is chosen
+/// by file extension; unknown extensions yield no entries. Comment lines
+/// are skipped in every language.
+pub fn extract_symbols(path: &str, text: &str) -> Vec<IndexEntry> {
+    let ext = extension_of(path);
+    let mut entries = Vec::new();
+    for (line_no, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let found: Option<(&str, String)> = match ext.as_str() {
+            "rs" => rust_symbol(line),
+            "py" | "pyi" => python_symbol(line),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => js_symbol(line),
+            "go" => go_symbol(line),
+            "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "cu" => cpp_symbol(line),
+            "java" | "cs" | "kt" | "kts" | "scala" => jvm_symbol(line),
+            "md" | "markdown" | "mdx" => markdown_symbol(line),
+            _ => None,
+        };
+        if let Some((kind, name)) = found {
+            if !name.is_empty() {
+                entries.push(IndexEntry {
+                    path: path.to_string(),
+                    line: line_no,
+                    kind: kind.to_string(),
+                    name,
+                    signature: cap_signature(line),
+                });
+            }
+        }
+    }
+    entries
+}
+
+// ---------------------------------------------------------------------------
+// Shared lexical helpers (no regex crate: small hand-rolled scanners)
+// ---------------------------------------------------------------------------
+
+fn extension_of(path: &str) -> String {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match file.rfind('.') {
+        Some(dot) if dot + 1 < file.len() => file[dot + 1..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+fn looks_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8192).any(|&b| b == 0)
+}
+
+/// Trim a declaration line to [`MAX_SIGNATURE_LEN`] characters, marking
+/// truncation with an ellipsis that still fits inside the cap.
+fn cap_signature(line: &str) -> String {
+    if line.chars().count() <= MAX_SIGNATURE_LEN {
+        return line.to_string();
+    }
+    let mut out: String = line.chars().take(MAX_SIGNATURE_LEN - 3).collect();
+    out.push_str("...");
+    out
+}
+
+fn is_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_' || c == '$'
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// If `s` begins with keyword `kw` on a word boundary, return the remainder
+/// after the keyword, left-trimmed. `keyword_rest("fn main()", "fn")` is
+/// `Some("main()")`; `keyword_rest("fnord()", "fn")` is `None`.
+fn keyword_rest<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+    let rest = s.strip_prefix(kw)?;
+    match rest.chars().next() {
+        None => Some(""),
+        Some(c) if !is_ident_char(c) => Some(rest.trim_start()),
+        _ => None,
+    }
+}
+
+/// The identifier at the start of `s`, if any. A leading raw-identifier
+/// prefix (`r#type` in Rust) is unwrapped.
+fn leading_ident(s: &str) -> Option<&str> {
+    let s = s.strip_prefix("r#").unwrap_or(s);
+    let mut chars = s.char_indices();
+    match chars.next() {
+        Some((_, c)) if is_ident_start(c) => {}
+        _ => return None,
+    }
+    let end = s
+        .char_indices()
+        .find(|(_, c)| !is_ident_char(*c))
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    Some(&s[..end])
+}
+
+/// Repeatedly strip any of `words` (plus Rust `pub(...)` visibility and
+/// `extern "C"`-style ABI strings) from the front of `s`.
+fn strip_leading_words<'a>(mut s: &'a str, words: &[&str]) -> &'a str {
+    loop {
+        let before = s;
+        if let Some(rest) = s.strip_prefix("pub(") {
+            if let Some(close) = rest.find(')') {
+                s = rest[close + 1..].trim_start();
+                continue;
+            }
+        }
+        for word in words {
+            if let Some(rest) = keyword_rest(s, word) {
+                s = rest;
+                if *word == "extern" {
+                    // extern "C" fn ... / extern crate ...
+                    if let Some(quoted) = s.strip_prefix('"') {
+                        if let Some(close) = quoted.find('"') {
+                            s = quoted[close + 1..].trim_start();
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        if s == before {
+            return s;
+        }
+    }
+}
+
+fn is_c_style_comment(line: &str) -> bool {
+    line.starts_with("//") || line.starts_with("/*") || line.starts_with('*')
+}
+
+// ---------------------------------------------------------------------------
+// Rust: fn / struct / enum / trait / impl / type / const / static / mod
+// ---------------------------------------------------------------------------
+
+fn rust_symbol(line: &str) -> Option<(&'static str, String)> {
+    if is_c_style_comment(line) || line.starts_with('#') {
+        return None; // comments and attributes (#[derive], #[test], ...)
+    }
+    let mut s = strip_leading_words(
+        line,
+        &["pub", "async", "unsafe", "extern", "default", "crate"],
+    );
+    // `const fn` is a function; `const NAME: T` is a constant.
+    if let Some(rest) = keyword_rest(s, "const") {
+        if keyword_rest(rest, "fn").is_some() {
+            s = rest;
+        }
+    }
+    if let Some(rest) = s.strip_prefix("macro_rules!") {
+        return leading_ident(rest.trim_start()).map(|n| ("macro", n.to_string()));
+    }
+    for kind in ["fn", "struct", "enum", "trait", "type", "const", "mod"] {
+        if let Some(rest) = keyword_rest(s, kind) {
+            // `type` also appears as a field/parameter name; require the
+            // declaration shape `type Name` at line start (already true
+            // here) with a following `=`, `<`, `where`, or `;`.
+            return leading_ident(rest).map(|n| (kind, n.to_string()));
+        }
+    }
+    if let Some(rest) = keyword_rest(s, "static") {
+        let rest = keyword_rest(rest, "mut").unwrap_or(rest);
+        return leading_ident(rest).map(|n| ("static", n.to_string()));
+    }
+    if let Some(rest) = keyword_rest(s, "impl") {
+        return rust_impl_name(rest).map(|n| ("impl", n));
+    }
+    None
+}
+
+/// Name an `impl` block by the type it implements for:
+/// `impl<T> Display for Widget<T>` -> "Widget", `impl Widget` -> "Widget".
+fn rust_impl_name(rest: &str) -> Option<String> {
+    let mut s = rest.trim_start();
+    if s.starts_with('<') {
+        // Skip a balanced generic parameter list.
+        let mut depth = 0i32;
+        for (i, c) in s.char_indices() {
+            match c {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        s = s[i + 1..].trim_start();
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(for_pos) = find_word(s, "for") {
+        let after = s[for_pos + 3..].trim_start();
+        let after = after.strip_prefix('&').unwrap_or(after).trim_start();
+        if let Some(name) = leading_ident(after) {
+            return Some(name.to_string());
+        }
+    }
+    let s = s.strip_prefix('&').unwrap_or(s).trim_start();
+    leading_ident(s).map(|n| n.to_string())
+}
+
+/// Byte index of whole-word `word` in `s`, if present.
+fn find_word(s: &str, word: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = s[start..].find(word) {
+        let pos = start + pos;
+        let before_ok = pos == 0 || !is_ident_char(bytes[pos - 1] as char);
+        let after = pos + word.len();
+        let after_ok = after >= s.len() || !is_ident_char(s[after..].chars().next().unwrap());
+        if before_ok && after_ok {
+            return Some(pos);
+        }
+        start = pos + word.len();
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Python: def / async def / class
+// ---------------------------------------------------------------------------
+
+fn python_symbol(line: &str) -> Option<(&'static str, String)> {
+    if line.starts_with('#') || line.starts_with('@') {
+        return None; // comments and decorators
+    }
+    let s = keyword_rest(line, "async").unwrap_or(line);
+    if let Some(rest) = keyword_rest(s, "def") {
+        return leading_ident(rest).map(|n| ("def", n.to_string()));
+    }
+    if let Some(rest) = keyword_rest(line, "class") {
+        return leading_ident(rest).map(|n| ("class", n.to_string()));
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// JavaScript / TypeScript: function / class / const name = / interface /
+// type / enum
+// ---------------------------------------------------------------------------
+
+fn js_symbol(line: &str) -> Option<(&'static str, String)> {
+    if is_c_style_comment(line) {
+        return None;
+    }
+    let s = strip_leading_words(line, &["export", "default", "declare", "abstract", "async"]);
+    if let Some(rest) = keyword_rest(s, "function") {
+        let rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
+        return leading_ident(rest).map(|n| ("function", n.to_string()));
+    }
+    for kind in ["class", "interface", "enum"] {
+        if let Some(rest) = keyword_rest(s, kind) {
+            return leading_ident(rest).map(|n| (kind, n.to_string()));
+        }
+    }
+    if let Some(rest) = keyword_rest(s, "type") {
+        // `type Name = ...` / `type Name<T> = ...`, not a type annotation.
+        if let Some(name) = leading_ident(rest) {
+            let after = rest[name.len()..].trim_start();
+            if after.starts_with('=') || after.starts_with('<') {
+                return Some(("type", name.to_string()));
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = keyword_rest(s, "const") {
+        // `const name = ...` / `const name: Type = ...` (arrow functions,
+        // components, constants). Destructuring `const {a} = ...` is skipped.
+        if let Some(name) = leading_ident(rest) {
+            let after = rest[name.len()..].trim_start();
+            if after.starts_with('=') || after.starts_with(':') {
+                return Some(("const", name.to_string()));
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Go: func (incl. methods) / type
+// ---------------------------------------------------------------------------
+
+fn go_symbol(line: &str) -> Option<(&'static str, String)> {
+    if is_c_style_comment(line) {
+        return None;
+    }
+    if let Some(rest) = keyword_rest(line, "func") {
+        if let Some(after_recv) = rest.strip_prefix('(') {
+            // Method: func (r *Receiver) Name(...) — skip the receiver.
+            let close = after_recv.find(')')?;
+            let name_part = after_recv[close + 1..].trim_start();
+            return leading_ident(name_part).map(|n| ("func", n.to_string()));
+        }
+        return leading_ident(rest).map(|n| ("func", n.to_string()));
+    }
+    if let Some(rest) = keyword_rest(line, "type") {
+        return leading_ident(rest).map(|n| ("type", n.to_string()));
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// C / C++: class / struct / enum / namespace + rough function definitions
+// ---------------------------------------------------------------------------
+
+fn cpp_symbol(line: &str) -> Option<(&'static str, String)> {
+    if is_c_style_comment(line) || line.starts_with('#') {
+        return None; // comments and preprocessor lines
+    }
+    let s = strip_leading_words(line, &["export", "template"]);
+    if s.starts_with('<') {
+        return None; // template parameter line; the decl follows below it
+    }
+    for kind in ["class", "struct", "namespace", "union"] {
+        if let Some(rest) = keyword_rest(s, kind) {
+            return leading_ident(rest).map(|n| (kind, n.to_string()));
+        }
+    }
+    if let Some(rest) = keyword_rest(s, "enum") {
+        let rest = keyword_rest(rest, "class")
+            .or_else(|| keyword_rest(rest, "struct"))
+            .unwrap_or(rest);
+        return leading_ident(rest).map(|n| ("enum", n.to_string()));
+    }
+    cpp_function_name(s).map(|n| ("function", n))
+}
+
+/// Rough C/C++ function-definition detector: an identifier immediately
+/// before `(`, preceded by a return type or `Class::` qualification, not a
+/// control keyword, not a call/assignment, and not a `;`-terminated
+/// declaration. Handles `int add(int a) {`, `void Widget::draw() const {`,
+/// constructors, and destructors (`~Widget()`).
+fn cpp_function_name(s: &str) -> Option<String> {
+    let open = s.find('(')?;
+    let before = s[..open].trim_end();
+    if before.is_empty()
+        || before.contains('=')
+        || before.contains("->")
+        || before.contains('.')
+        || s.trim_end().ends_with(';')
+    {
+        return None;
+    }
+    // The name is the last token before '(', possibly qualified/destructor.
+    let token = before
+        .rsplit(|c: char| c.is_whitespace() || c == '*')
+        .next()?;
+    let qualified = token.trim_start_matches('~');
+    let name = qualified.rsplit("::").next().unwrap_or(qualified);
+    if name.is_empty()
+        || !name.chars().all(is_ident_char)
+        || !is_ident_start(name.chars().next()?)
+        || CPP_NON_FUNCTIONS.contains(&name)
+    {
+        return None;
+    }
+    // Require evidence of a definition: a return type / qualification
+    // before the name, or a body/ctor-initializer after the parameter list.
+    let has_prefix = before.len() > token.len() || qualified.contains("::");
+    let after = s[open..].trim_end();
+    let has_body = after.ends_with('{') || after.contains(") :") || after.ends_with(':');
+    if has_prefix || has_body {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
+const CPP_NON_FUNCTIONS: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "return",
+    "sizeof",
+    "catch",
+    "else",
+    "do",
+    "new",
+    "delete",
+    "static_cast",
+    "dynamic_cast",
+    "reinterpret_cast",
+    "const_cast",
+    "typedef",
+    "using",
+];
+
+// ---------------------------------------------------------------------------
+// Java / C# (and Kotlin/Scala cousins): class / interface / enum +
+// method-ish declarations
+// ---------------------------------------------------------------------------
+
+fn jvm_symbol(line: &str) -> Option<(&'static str, String)> {
+    if is_c_style_comment(line) || line.starts_with('@') || line.starts_with('[') {
+        return None; // comments, Java annotations, C# attributes
+    }
+    let s = strip_leading_words(
+        line,
+        &[
+            "public",
+            "private",
+            "protected",
+            "internal",
+            "static",
+            "final",
+            "abstract",
+            "sealed",
+            "partial",
+            "virtual",
+            "override",
+            "async",
+            "extern",
+            "unsafe",
+            "readonly",
+            "transient",
+            "volatile",
+            "synchronized",
+            "native",
+            "data",
+            "open",
+            "inner",
+        ],
+    );
+    for kind in ["class", "interface", "enum", "record"] {
+        if let Some(rest) = keyword_rest(s, kind) {
+            return leading_ident(rest).map(|n| (kind, n.to_string()));
+        }
+    }
+    jvm_method_name(s).map(|n| ("method", n))
+}
+
+/// Method-ish line: `ReturnType Name(params) {`, `void Name(params);`
+/// (interface), `Task<int> NameAsync(...) => ...` (C#), constructors.
+/// Requires a type token before the name (or an uppercase constructor name
+/// with a body), and rejects calls/assignments/control flow.
+fn jvm_method_name(s: &str) -> Option<String> {
+    let open = s.find('(')?;
+    let before = s[..open].trim_end();
+    if before.is_empty() || before.contains('=') || before.contains('.') {
+        return None;
+    }
+    let tokens: Vec<&str> = before.split_whitespace().collect();
+    let name = tokens.last()?;
+    // Generic method: ` <T> Name(` — name is still the last token.
+    if name.is_empty()
+        || !name.chars().all(is_ident_char)
+        || !is_ident_start(name.chars().next()?)
+        || JVM_NON_METHODS.contains(name)
+    {
+        return None;
+    }
+    let after = s[open..].trim_end();
+    let looks_like_decl = after.ends_with('{')
+        || after.ends_with(';')
+        || after.contains("=>")
+        || after.contains("throws")
+        || after.contains(" where ");
+    if !looks_like_decl {
+        return None;
+    }
+    if tokens.len() >= 2 {
+        return Some(name.to_string());
+    }
+    // Single token: only a constructor (Uppercase name with a body).
+    if name.chars().next().is_some_and(|c| c.is_uppercase()) && after.ends_with('{') {
+        return Some(name.to_string());
+    }
+    None
+}
+
+const JVM_NON_METHODS: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "new",
+    "lock",
+    "using",
+    "foreach",
+    "else",
+    "do",
+    "throw",
+    "synchronized",
+    "sizeof",
+    "typeof",
+    "nameof",
+    "base",
+    "this",
+    "super",
+];
+
+// ---------------------------------------------------------------------------
+// Markdown headings
+// ---------------------------------------------------------------------------
+
+fn markdown_symbol(line: &str) -> Option<(&'static str, String)> {
+    let hashes = line.chars().take_while(|&c| c == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = &line[hashes..];
+    if !rest.starts_with(char::is_whitespace) {
+        return None; // "#hashtag" is not a heading
+    }
+    let title = rest.trim().trim_end_matches('#').trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(("heading", title.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(entries: &[IndexEntry]) -> Vec<(&str, &str, usize)> {
+        entries
+            .iter()
+            .map(|e| (e.kind.as_str(), e.name.as_str(), e.line))
+            .collect()
+    }
+
+    #[test]
+    fn rust_extracts_all_declaration_kinds() {
+        let text = "\
+pub struct Widget { size: u32 }
+enum Color { Red, Green }
+pub trait Draw { fn draw(&self); }
+impl Draw for Widget {
+    pub fn render(&self) {}
+    async fn load(&self) {}
+}
+type Alias = Widget;
+const MAX: u32 = 10;
+static mut COUNT: u32 = 0;
+pub mod inner;
+const fn helper() {}
+";
+        let entries = extract_symbols("src/widget.rs", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("struct", "Widget", 0),
+                ("enum", "Color", 1),
+                ("trait", "Draw", 2),
+                ("impl", "Widget", 3),
+                ("fn", "render", 4),
+                ("fn", "load", 5),
+                ("type", "Alias", 7),
+                ("const", "MAX", 8),
+                ("static", "COUNT", 9),
+                ("mod", "inner", 10),
+                ("fn", "helper", 11),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_skips_comments_attributes_and_calls() {
+        let text = "\
+// fn commented_out() {}
+/// fn documented() {}
+#[derive(Debug)]
+pub(crate) fn real() { helper(); }
+let x = compute();
+";
+        let entries = extract_symbols("a.rs", text);
+        assert_eq!(names(&entries), vec![("fn", "real", 3)]);
+    }
+
+    #[test]
+    fn rust_impl_names_the_target_type() {
+        let text = "impl<T: Clone> From<T> for Wrapper<T> {}\nimpl Wrapper<u8> {}\n";
+        let entries = extract_symbols("a.rs", text);
+        assert_eq!(
+            names(&entries),
+            vec![("impl", "Wrapper", 0), ("impl", "Wrapper", 1)]
+        );
+    }
+
+    #[test]
+    fn python_extracts_defs_classes_and_async() {
+        let text = "\
+# def commented(): pass
+class Engine:
+    def start(self): pass
+    async def fetch(self): pass
+def top_level(): pass
+@decorator
+def decorated(): pass
+";
+        let entries = extract_symbols("engine.py", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("class", "Engine", 1),
+                ("def", "start", 2),
+                ("def", "fetch", 3),
+                ("def", "top_level", 4),
+                ("def", "decorated", 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn js_ts_extracts_functions_classes_and_types() {
+        let text = "\
+export function render() {}
+export async function load() {}
+export class Panel {}
+export interface Props { id: string }
+export type Mode = 'a' | 'b';
+export enum Level { Low, High }
+export const App = () => null;
+const { destructured } = props;
+// function commented() {}
+";
+        let entries = extract_symbols("app.tsx", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("function", "render", 0),
+                ("function", "load", 1),
+                ("class", "Panel", 2),
+                ("interface", "Props", 3),
+                ("type", "Mode", 4),
+                ("enum", "Level", 5),
+                ("const", "App", 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn go_extracts_funcs_methods_and_types() {
+        let text = "\
+package main
+type Server struct {}
+func NewServer() *Server { return nil }
+func (s *Server) Start() error { return nil }
+";
+        let entries = extract_symbols("main.go", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("type", "Server", 1),
+                ("func", "NewServer", 2),
+                ("func", "Start", 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn cpp_extracts_classes_and_function_definitions() {
+        let text = "\
+namespace ui {
+class Widget {
+public:
+    void draw() const;
+};
+int add(int a, int b) {
+    return a + b;
+}
+void Widget::resize(int w) {
+    if (w > 0) { redraw(); }
+}
+}
+";
+        let entries = extract_symbols("widget.cpp", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("namespace", "ui", 0),
+                ("class", "Widget", 1),
+                ("function", "add", 5),
+                ("function", "resize", 8),
+            ]
+        );
+    }
+
+    #[test]
+    fn java_and_csharp_extract_types_and_methods() {
+        let java = "\
+public class Service {
+    public void start() {
+    }
+    private int compute(int x) { return x; }
+}
+interface Repository { void save(); }
+";
+        let entries = extract_symbols("Service.java", java);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("class", "Service", 0),
+                ("method", "start", 1),
+                ("method", "compute", 3),
+                ("interface", "Repository", 5),
+            ]
+        );
+        let csharp = "\
+public sealed class Handler {
+    public async Task<int> HandleAsync() => 42;
+}
+public enum Status { Ok, Failed }
+";
+        let entries = extract_symbols("Handler.cs", csharp);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("class", "Handler", 0),
+                ("method", "HandleAsync", 1),
+                ("enum", "Status", 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn markdown_headings_become_entries() {
+        let text = "# Title\n\nSome prose with #hashtag inline.\n## Section One ##\n####### not a heading\n### Deep\n";
+        let entries = extract_symbols("README.md", text);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("heading", "Title", 0),
+                ("heading", "Section One", 3),
+                ("heading", "Deep", 5),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_extension_and_long_signature_are_handled() {
+        assert!(extract_symbols("data.xyz", "fn nope() {}").is_empty());
+        let long = format!("fn {}() {{}}", "a".repeat(300));
+        let entries = extract_symbols("a.rs", &long);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].signature.chars().count() <= MAX_SIGNATURE_LEN);
+        assert!(entries[0].signature.ends_with("..."));
+    }
+
+    fn sample_index() -> WorkspaceIndex {
+        let mut index = WorkspaceIndex::default();
+        index.entries = extract_symbols(
+            "src/render.rs",
+            "fn render() {}\nfn render_frame() {}\nfn prerender() {}\nstruct Renderer {}\nfn draw() { render(); }\n",
+        );
+        index.files_scanned = 1;
+        index.bytes_scanned = 100;
+        index
+    }
+
+    #[test]
+    fn search_ranks_exact_prefix_substring_then_signature() {
+        let index = sample_index();
+        let hits: Vec<&str> = index
+            .search("render", 10)
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(
+            hits,
+            vec!["render", "Renderer", "render_frame", "prerender", "draw"]
+        );
+    }
+
+    #[test]
+    fn search_empty_query_browses_and_limit_is_respected() {
+        let index = sample_index();
+        assert_eq!(index.search("", 2).len(), 2);
+        assert_eq!(index.search("   ", 100).len(), 5);
+        assert!(index.search("render", 0).is_empty());
+        assert!(index.search("nonexistent", 10).is_empty());
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_multi_word() {
+        let index = sample_index();
+        assert_eq!(index.search("RENDER_FRAME", 10)[0].name, "render_frame");
+        let hits = index.search("render frame", 10);
+        assert!(hits.iter().any(|e| e.name == "render_frame"));
+    }
+
+    #[test]
+    fn kinds_summary_and_summary_are_sorted_and_readable() {
+        let index = sample_index();
+        assert_eq!(
+            index.kinds_summary(),
+            vec![("fn".to_string(), 4), ("struct".to_string(), 1)]
+        );
+        let summary = index.summary();
+        assert!(summary.contains("5 symbols across 1 files"), "{summary}");
+        assert!(summary.contains("fn: 4"), "{summary}");
+        assert_eq!(
+            WorkspaceIndex::default().summary(),
+            "0 symbols across 0 files (0 bytes scanned)"
+        );
+    }
+
+    #[test]
+    fn build_scans_files_and_skips_binary_missing_and_oversized() {
+        let dir =
+            std::env::temp_dir().join(format!("term-ed-index-test-{}-build", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+        std::fs::write(dir.join("src/b.py"), "def gamma(): pass\n").unwrap();
+        std::fs::write(dir.join("src/blob.rs"), b"fn hidden() {}\0\0\0").unwrap();
+        std::fs::write(
+            dir.join("src/huge.rs"),
+            "x".repeat((MAX_FILE_BYTES + 1) as usize),
+        )
+        .unwrap();
+        let files = vec![
+            "src/b.py".to_string(),
+            "src/a.rs".to_string(),
+            "src/blob.rs".to_string(),
+            "src/huge.rs".to_string(),
+            "src/missing.rs".to_string(),
+        ];
+        let index = WorkspaceIndex::build(&dir, &files);
+        assert_eq!(index.files_scanned, 2);
+        assert!(index.bytes_scanned > 0);
+        // Sorted by (path, line) regardless of input order.
+        assert_eq!(
+            names(&index.entries),
+            vec![("fn", "alpha", 0), ("fn", "beta", 1), ("def", "gamma", 0)]
+        );
+        assert_eq!(index.entries[0].path, "src/a.rs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
