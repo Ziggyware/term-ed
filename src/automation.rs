@@ -1388,6 +1388,7 @@ impl App {
                 .is_some_and(|d| now >= d);
             let ended = !self.agent.is_working();
             let root_waiting = self.agent.pending_permission().is_some()
+                || self.agent.has_running_tool()
                 || !self.automation.tasks.is_empty()
                 || !self.automation.queued.is_empty()
                 || !self.automation.plugins.is_empty()
@@ -1455,6 +1456,7 @@ impl App {
                 let stalled = !waiting_child
                     && !waiting_permission
                     && !waiting_plugin
+                    && !t.agent.has_running_tool()
                     && t.agent.idle_for() > Duration::from_secs(t.agent.options.stall_timeout_secs);
                 let terminal = if now >= t.deadline {
                     Some((

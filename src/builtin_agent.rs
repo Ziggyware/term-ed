@@ -2679,7 +2679,38 @@ impl Worker {
             self.runtime.record_tool(name, ok);
             return cached;
         }
+        // Long tools (release builds, test suites, downloads) emit a start
+        // card and then silence for minutes. Heartbeat the elapsed time so
+        // the user sees progress and Overwatch's idle clock measures real
+        // silence, not legitimate work. First beat at 15s: fast tools stay
+        // quiet.
+        let heartbeat_done = Arc::new(AtomicBool::new(false));
+        {
+            let done = heartbeat_done.clone();
+            let cancel = self.cancel.clone();
+            let out = self.out.clone();
+            let tool_name = name.to_string();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let mut next = Duration::from_secs(15);
+                while !done.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
+                    if started.elapsed() >= next {
+                        let text = format!(
+                            "Running {tool_name}… {}s elapsed",
+                            started.elapsed().as_secs()
+                        );
+                        out(
+                            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"builtin",
+                            "update":{"sessionUpdate":"status","text":text}}}),
+                        );
+                        next += Duration::from_secs(15);
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            });
+        }
         let result = self.run_tool_uncached(id, name, a);
+        heartbeat_done.store(true, Ordering::SeqCst);
         let ok = !result.starts_with("Error:") && !result.starts_with("Denied:");
         if replayable && ok {
             self.runtime.idempotency.remember(name, a, result.clone());

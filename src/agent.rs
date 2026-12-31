@@ -510,6 +510,16 @@ impl Agent {
         self.last_activity.elapsed()
     }
 
+    /// A tool card still in progress is real work, not silence: a release
+    /// build or test run legitimately produces no agent updates for
+    /// minutes. Overwatch must not read that as a stall; the absolute
+    /// task deadline still bounds it.
+    pub fn has_running_tool(&self) -> bool {
+        self.entries.iter().any(|e| {
+            matches!(e, Entry::Tool(card) if card.status == ToolStatus::Running)
+        })
+    }
+
     /// Host work/approval is real activity, but never extends the absolute
     /// supervision deadline. It also prevents silently replaying a turn after
     /// a host tool may already have performed side effects.
@@ -1869,6 +1879,26 @@ mod tests {
         a.respond_error(json!(9), "Child cancelled");
         assert!(a.idle_for() < Duration::from_secs(1));
         assert_eq!(a.model.as_deref(), Some("mock/first-free"));
+    }
+
+    #[test]
+    fn running_tool_card_counts_as_work_not_stall_silence() {
+        let mut a = agent();
+        assert!(!a.has_running_tool());
+        a.entries.push(Entry::Tool(ToolCard {
+            id: "t1".into(),
+            title: "Run `cargo build --release`".into(),
+            kind: "execute".into(),
+            status: ToolStatus::Running,
+            locations: Vec::new(),
+            diffs: Vec::new(),
+            text: None,
+        }));
+        assert!(a.has_running_tool());
+        if let Entry::Tool(card) = &mut a.entries[0] {
+            card.status = ToolStatus::Done;
+        }
+        assert!(!a.has_running_tool());
     }
 
     #[test]
