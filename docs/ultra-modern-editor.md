@@ -2880,3 +2880,24 @@ error-first minimap; reading mode signal-only; change preview before
 save; AI context meter with one-click add-missing. Honest partials:
 foundations are core computations + palette/jump wiring; terrain,
 scrubber, ghost overlay, swarm and diagram are ledger backlog, not UI.
+
+Michael's picks (2026-12-31 21:01 "i like 12, 8, 7, a bunch of the
+other ideas"), prioritized and implemented as foundations:
+12) auto-generated architecture diagram (ai.architecture: nodes =
+top sequences with importance + labels, edges = coupling strength bars,
+node lines are jump targets); 8) predictive block editing
+(ai.predict-next: ghost next block = actual lines following the most
+similar context, with similarity score); 7) ask the timeline
+(ai.why-cluster: section importance, coupled sections, git blame
+origin, recent commits). Other wild ideas remain approved backlog.
+More approved backlog (21:01 "think of more ideas"): 13 codebase
+weather forecast; 14 meaning-based code review by cluster with
+coverage proof; 15 self-healing imports/refs by meaning; 16
+doppelganger detector with merge proposal; 17 knowledge debt ledger;
+18 pair-programming ghost cursor/attention; 19 semantic breakpoints;
+20 bug archaeology meaning-lineage; 21 architecture drift alarm;
+22 one-click codebase tour; 23 intent-preserving minify/beautify
+verified by factor equivalence; 24 cross-repo concept search.
+Honest partials: architecture is palette diagram data (click-node
+egui canvas pending); ghost block is preview, accept-to-insert
+pending; timeline uses blame+log, full cluster lineage pending.

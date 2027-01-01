@@ -511,6 +511,9 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiWhereToLook
         | AiNextImportant
         | AiDecipherFeatures
+        | AiArchitecture
+        | AiPredictNext
+        | AiWhyCluster
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

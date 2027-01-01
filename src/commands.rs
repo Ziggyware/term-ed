@@ -725,6 +725,9 @@ command_table! {
     AiWhereToLook, "ai.where-to-look", "AI: Where To Look First", "";
     AiNextImportant, "ai.next-important", "AI: Next Important Thing", "";
     AiDecipherFeatures, "ai.decipher-features", "AI: Chapters, Focus Tunnel, Architecture", "";
+    AiArchitecture, "ai.architecture", "AI: Auto-Generated Architecture", "";
+    AiPredictNext, "ai.predict-next", "AI: Predictive Next Block", "";
+    AiWhyCluster, "ai.why-cluster", "AI: Why Does This Exist (Timeline)", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

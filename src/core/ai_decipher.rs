@@ -1709,6 +1709,109 @@ pub fn feature_lines(text: &str, current_line: usize) -> Vec<String> {
     out
 }
 
+// ---------- Michael's picks: 12 architecture, 8 predictive, 7 timeline ----------
+
+/// 12) Auto-generated architecture: living diagram data — nodes are top
+/// sequences, edges coupling strength; ASCII layout + node jump targets.
+pub fn architecture_diagram_lines(text: &str) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec!["Open any file — its architecture diagram generates itself.".into()];
+    }
+    let d = decipher(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = vec!["Architecture (generated from coupling; pick a node line to jump):".into()];
+    for (i, s) in d.sequences.iter().take(10).enumerate() {
+        let label = lines
+            .get(s.start_line)
+            .map(|l| l.trim().chars().take(44).collect::<String>())
+            .unwrap_or_default();
+        out.push(format!(
+            "  [{i}] line {}-{} importance {:.3}  {label}",
+            s.start_line + 1,
+            s.end_line + 1,
+            s.importance
+        ));
+    }
+    for (i, j, sim) in coupling_pairs(text, &d.sequences).iter().take(12) {
+        let bar = "━".repeat(((sim * 20.0) as usize).clamp(1, 20));
+        out.push(format!("  [{i}] {bar} [{j}] strength {sim:.2}"));
+    }
+    if coupling_pairs(text, &d.sequences).is_empty() {
+        out.push("  No strong coupling — sections are independent.".into());
+    }
+    out
+}
+
+/// 8) Predictive block editing: ghost-completed next block — the actual
+/// lines that followed the most similar context elsewhere in the buffer.
+pub fn predictive_ghost_block(text: &str, at_line: usize) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    match predicted_next_shape(text, at_line) {
+        Some((src, sim)) => {
+            let mut out = vec![format!(
+                "Ghost next block (from line {}, context similarity {sim:.2}) — accept to insert:",
+                src + 1
+            )];
+            for l in lines.iter().skip(src).take(12) {
+                out.push(format!("  {l}"));
+            }
+            out
+        }
+        None => vec!["Not enough repeated structure to predict the next block yet.".into()],
+    }
+}
+
+/// 7) Ask the timeline: why this cluster exists — structure evidence plus
+/// commit/blame records supplied by the caller (git history).
+pub fn why_cluster_lines(
+    text: &str,
+    line: usize,
+    blame: Option<&str>,
+    recent_commits: &[String],
+) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec!["Open a file and put the cursor in a section to ask why it exists.".into()];
+    }
+    let d = decipher(text);
+    let mut out = Vec::new();
+    match d.sequences.iter().find(|s| line >= s.start_line && line <= s.end_line) {
+        Some(s) => out.push(format!(
+            "Section lines {}-{} [{}], {} words, importance {:.3} — it carries real structure, not filler.",
+            s.start_line + 1,
+            s.end_line + 1,
+            s.kind,
+            s.words,
+            s.importance
+        )),
+        None => out.push(format!("Line {} is not inside a discovered section.", line + 1)),
+    }
+    let coupled = blast_radius(text, line);
+    if coupled.is_empty() {
+        out.push("Nothing else is coupled to it — it stands alone.".into());
+    } else {
+        out.push("It exists alongside (coupled sections):".into());
+        for (a, b, sim) in coupled.iter().take(6) {
+            out.push(format!("  lines {}-{} similarity {sim:.2}", a + 1, b + 1));
+        }
+    }
+    match blame {
+        Some(b) if !b.trim().is_empty() => {
+            out.push("Origin (git blame):".into());
+            for l in b.lines().take(6) {
+                out.push(format!("  {}", l.trim()));
+            }
+        }
+        _ => out.push("Origin: no blame record available (unsaved or untracked).".into()),
+    }
+    if !recent_commits.is_empty() {
+        out.push("Recent history touching this repo:".into());
+        for c in recent_commits.iter().take(8) {
+            out.push(format!("  {c}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1848,6 +1951,14 @@ mod tests {
         assert!(!feature_lines(&text, 0).is_empty());
         let (a, b) = expand_selection(&text, 1, 1);
         assert!(b >= a);
+    }
+
+    #[test]
+    fn michaels_picks_render() {
+        let text = "fn retry() { backoff(); }\n".repeat(30);
+        assert!(!architecture_diagram_lines(&text).is_empty());
+        assert!(!predictive_ghost_block(&text, 0).is_empty());
+        assert!(!why_cluster_lines(&text, 0, None, &[]).is_empty());
     }
 
     #[test]

@@ -3694,6 +3694,9 @@ impl App {
             AiWhereToLook => self.ai_where_to_look_list(),
             AiNextImportant => self.ai_next_important(),
             AiDecipherFeatures => self.ai_decipher_features_list(),
+            AiArchitecture => self.ai_architecture_list(),
+            AiPredictNext => self.ai_predict_next_list(),
+            AiWhyCluster => self.ai_why_cluster_list(),
         }
         if matches!(
             cmd,
@@ -7865,6 +7868,40 @@ impl App {
             "✨ Chapters, focus tunnel, architecture",
             "next important thing, stale comments, predicted next section",
             crate::core::ai_decipher::feature_lines(&text, line),
+        );
+    }
+
+    fn ai_architecture_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🏛 Auto-generated architecture",
+            "living diagram from coupling; nodes are jump targets",
+            crate::core::ai_decipher::architecture_diagram_lines(&text),
+        );
+    }
+    fn ai_predict_next_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "👻 Predictive next block",
+            "ghost-completed from the buffer's own structure",
+            crate::core::ai_decipher::predictive_ghost_block(&text, line),
+        );
+    }
+    fn ai_why_cluster_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        let root = self.explorer.root.clone();
+        let blame = self
+            .editor()
+            .and_then(|e| e.doc.path.clone())
+            .and_then(|path| {
+                let rel = crate::search::relative(&root, &path);
+                crate::core::scm::blame_line(&root, &rel, line + 1).ok()
+            });
+        let commits = crate::core::scm::log(&root, 8).unwrap_or_default();
+        self.open_ai_lines(
+            "🕰 Why does this exist",
+            "structure evidence traced through git history",
+            crate::core::ai_decipher::why_cluster_lines(&text, line, blame.as_deref(), &commits),
         );
     }
 
