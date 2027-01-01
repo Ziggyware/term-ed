@@ -695,6 +695,27 @@ command_table! {
     AiProfileIngestion, "ai.profile-ingestion", "AI: Profile Ingestion and Regression Attribution", "";
     AiBurndownFeed, "ai.burndown-feed", "AI: Warning Burn-Down Feed Enforcement", "";
     AiPresetRegistry, "ai.preset-registry", "AI: Settings Preset Definition Registry", "";
+    // UE round 30: AI improvements only (UE-581..UE-600).
+    AiEmitterPersistence, "ai.emitter-persistence", "AI: Emitter Registry Persistence and Recovery (RP-05)", "";
+    AiExtractionFeed, "ai.extraction-feed", "AI: Extraction Feed Freshness and Event Loss (RP-02)", "";
+    AgentPlanPinning, "agent.plan-pinning", "Agents: Plan Store Diff-Hash Pinning (RP-08)", "";
+    AiMutationIsolation, "ai.mutation-isolation", "AI: Mutation Runner Isolation Proof (RP-03)", "";
+    AiMintingCoverage, "ai.minting-coverage", "AI: Authority Minting Call-Site Coverage (RP-06)", "";
+    AiRegretLinkage, "ai.regret-linkage", "AI: Regret Feed Outcome Linkage (RP-01)", "";
+    AiSealSite, "ai.seal-site", "AI: Seal Verification at Consumption Sites (RP-02)", "";
+    A2aDrillHarness, "a2a.drill-harness", "A2A: Drill Harness Isolation and Scheduling (RP-07)", "";
+    McpSnapshotOrdering, "mcp.snapshot-ordering", "MCP: Snapshot Capture Ordering in Initialize", "";
+    McpSamplingSource, "mcp.sampling-source", "MCP: Sampling Charge Source Integrity", "";
+    McpRootsConsent, "mcp.roots-consent", "MCP: Roots Loader Consent Chain", "";
+    A2aHeartbeatLifecycle, "a2a.heartbeat-lifecycle", "A2A: Heartbeat Timer Lifecycle", "";
+    A2aCardKeyRotation, "a2a.card-key-rotation", "A2A: Agent-Card Signature Key Rotation", "";
+    AgentReviewGateDispatch, "agent.review-gate-dispatch", "Agents: Reviewer Dispatch from the Review Gate", "";
+    AgentSpendCompleteness, "agent.spend-completeness", "Agents: Provider Spend Record Completeness", "";
+    AiBlameCoverage, "ai.blame-coverage", "AI: Blame Extraction Coverage and Cache Honesty", "";
+    AiExploitAttestation, "ai.exploit-attestation", "AI: Exploit Runner Containment Attestation", "";
+    AiBenchProvenance, "ai.bench-provenance", "AI: Bench Harness Profile Provenance", "";
+    AiWarningReconciliation, "ai.warning-reconciliation", "AI: Warning Audit-to-Queue Reconciliation", "";
+    AiPresetExposure, "ai.preset-exposure", "AI: Preset UI Exposure and Apply Preview", "";
     // Universal Structure Decipher (Michael-ordered 2026-12-31).
     AiDecipher, "ai.decipher", "AI: Universal Structure Decipher", "";
     AiDecipherSequences, "ai.decipher-sequences", "AI: Deciphered Sequences", "";

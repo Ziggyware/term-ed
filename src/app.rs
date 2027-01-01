@@ -3665,6 +3665,27 @@ impl App {
             AiProfileIngestion => self.ai_profile_ingestion_list(),
             AiBurndownFeed => self.ai_burndown_feed_list(),
             AiPresetRegistry => self.ai_preset_registry_list(),
+            // UE round 30: AI improvements only (UE-581..UE-600).
+            AiEmitterPersistence => self.ai_emitter_persistence_list(),
+            AiExtractionFeed => self.ai_extraction_feed_list(),
+            AgentPlanPinning => self.agent_plan_pinning_list(),
+            AiMutationIsolation => self.ai_mutation_isolation_list(),
+            AiMintingCoverage => self.ai_minting_coverage_list(),
+            AiRegretLinkage => self.ai_regret_linkage_list(),
+            AiSealSite => self.ai_seal_site_list(),
+            A2aDrillHarness => self.a2a_drill_harness_list(),
+            McpSnapshotOrdering => self.mcp_snapshot_ordering_list(),
+            McpSamplingSource => self.mcp_sampling_source_list(),
+            McpRootsConsent => self.mcp_roots_consent_list(),
+            A2aHeartbeatLifecycle => self.a2a_heartbeat_lifecycle_list(),
+            A2aCardKeyRotation => self.a2a_card_key_rotation_list(),
+            AgentReviewGateDispatch => self.agent_review_gate_dispatch_list(),
+            AgentSpendCompleteness => self.agent_spend_completeness_list(),
+            AiBlameCoverage => self.ai_blame_coverage_list(),
+            AiExploitAttestation => self.ai_exploit_attestation_list(),
+            AiBenchProvenance => self.ai_bench_provenance_list(),
+            AiWarningReconciliation => self.ai_warning_reconciliation_list(),
+            AiPresetExposure => self.ai_preset_exposure_list(),
             AiDecipher => self.ai_decipher_list(),
             AiDecipherSequences => self.ai_decipher_sequences_list(),
             AiDecipherAnomalies => self.ai_decipher_anomalies_list(),
@@ -7594,6 +7615,176 @@ impl App {
             "🎛 Settings preset definition registry",
             "described, audience named, built-ins unshadowed",
             crate::core::ai_closure::preset_registry_lines(&[]),
+        );
+    }
+
+    // ---- UE round 30: AI improvements only (UE-581..UE-600) ----
+    fn ai_emitter_persistence_list(&mut self) {
+        self.open_ai_lines(
+            "💾 Emitter Registry Persistence and Recovery (RP-05)",
+            "registry survives restart; sequences continue, never duplicate",
+            crate::core::ai_continuity::emitter_persistence_lines(&[]),
+        );
+    }
+    fn ai_extraction_feed_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let records: Vec<crate::core::ai_continuity::ExtractionFeed> = changed
+            .iter()
+            .map(|file| crate::core::ai_continuity::ExtractionFeed {
+                job: file.clone(),
+                source_rev: String::new(),
+                feed_rev: String::new(),
+                stale_files: changed.len() as u64,
+                incremental: true,
+                full_rescan_fallback: false,
+                dropped_events: 0,
+                queue_lag_ms: 0,
+                max_lag_ms: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🌊 Extraction Feed Freshness and Event Loss (RP-02)",
+            "dropped events force a rescan, never silent staleness",
+            crate::core::ai_continuity::extraction_feed_lines(&records),
+        );
+    }
+    fn agent_plan_pinning_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let records: Vec<crate::core::ai_continuity::PlanPinning> = changed
+            .iter()
+            .map(|file| crate::core::ai_continuity::PlanPinning {
+                plan: file.clone(),
+                pinned_hash: String::new(),
+                current_hash: String::new(),
+                pinned_at_approval: false,
+                hash_recomputed: false,
+                superseded: false,
+                approvals_carried_over: 0,
+            })
+            .collect();
+        self.open_ai_lines(
+            "📌 Plan Store Diff-Hash Pinning (RP-08)",
+            "pin at approval, recompute live, never carry approvals over drift",
+            crate::core::ai_continuity::plan_pinning_lines(&records),
+        );
+    }
+    fn ai_mutation_isolation_list(&mut self) {
+        self.open_ai_lines(
+            "🧱 Mutation Runner Isolation Proof (RP-03)",
+            "pinned, networkless, bounded; workspace clean afterwards",
+            crate::core::ai_continuity::mutation_isolation_lines(&[]),
+        );
+    }
+    fn ai_minting_coverage_list(&mut self) {
+        self.open_ai_lines(
+            "🕳 Authority Minting Call-Site Coverage (RP-06)",
+            "every decision site mints before effect; no bypass paths",
+            crate::core::ai_continuity::minting_coverage_lines(&[]),
+        );
+    }
+    fn ai_regret_linkage_list(&mut self) {
+        self.open_ai_lines(
+            "🔗 Regret Feed Outcome Linkage (RP-01)",
+            "outcomes linked to mode, counterfactual and measured cost",
+            crate::core::ai_continuity::regret_linkage_lines(&[]),
+        );
+    }
+    fn ai_seal_site_list(&mut self) {
+        self.open_ai_lines(
+            "🚪 Seal Verification at Consumption Sites (RP-02)",
+            "every consumption site verifies before first use",
+            crate::core::ai_continuity::seal_site_lines(&[]),
+        );
+    }
+    fn a2a_drill_harness_list(&mut self) {
+        self.open_ai_lines(
+            "🎯 Drill Harness Isolation and Scheduling (RP-07)",
+            "drills on schedule, isolated, reported",
+            crate::core::ai_continuity::drill_harness_lines(&[]),
+        );
+    }
+    fn mcp_snapshot_ordering_list(&mut self) {
+        self.open_ai_lines(
+            "⏱ Snapshot Capture Ordering in Initialize",
+            "snapshot seals before any tool goes callable",
+            crate::core::ai_continuity::snapshot_ordering_lines(&[]),
+        );
+    }
+    fn mcp_sampling_source_list(&mut self) {
+        self.open_ai_lines(
+            "🧾 Sampling Charge Source Integrity",
+            "router-measured charges, never server self-reports",
+            crate::core::ai_continuity::sampling_source_lines(&[]),
+        );
+    }
+    fn mcp_roots_consent_list(&mut self) {
+        self.open_ai_lines(
+            "🤝 Roots Loader Consent Chain",
+            "config source, consent, widening and write grants agree",
+            crate::core::ai_continuity::roots_consent_lines(&[]),
+        );
+    }
+    fn a2a_heartbeat_lifecycle_list(&mut self) {
+        self.open_ai_lines(
+            "💓 Heartbeat Timer Lifecycle",
+            "timers start with the task, stop on close, never leak",
+            crate::core::ai_continuity::heartbeat_lifecycle_lines(&[]),
+        );
+    }
+    fn a2a_card_key_rotation_list(&mut self) {
+        self.open_ai_lines(
+            "🔑 Agent-Card Signature Key Rotation",
+            "rotation distrusts the old key; revocation checked",
+            crate::core::ai_continuity::card_key_rotation_lines(&[]),
+        );
+    }
+    fn agent_review_gate_dispatch_list(&mut self) {
+        self.open_ai_lines(
+            "⚖ Reviewer Dispatch from the Review Gate",
+            "gate dispatches independent review; findings block merge",
+            crate::core::ai_continuity::review_gate_dispatch_lines(&[]),
+        );
+    }
+    fn agent_spend_completeness_list(&mut self) {
+        self.open_ai_lines(
+            "🧮 Provider Spend Record Completeness",
+            "usage, task and currency on every record, on time",
+            crate::core::ai_continuity::spend_completeness_lines(&[]),
+        );
+    }
+    fn ai_blame_coverage_list(&mut self) {
+        self.open_ai_lines(
+            "🗺 Blame Extraction Coverage and Cache Honesty",
+            "partial blame labeled partial; stale cache never impersonates head",
+            crate::core::ai_continuity::blame_coverage_lines(&[]),
+        );
+    }
+    fn ai_exploit_attestation_list(&mut self) {
+        self.open_ai_lines(
+            "🛡 Exploit Runner Containment Attestation",
+            "containment attested before any proof executes",
+            crate::core::ai_continuity::exploit_attestation_lines(&[]),
+        );
+    }
+    fn ai_bench_provenance_list(&mut self) {
+        self.open_ai_lines(
+            "📐 Bench Harness Profile Provenance",
+            "harness, machine, warmup and variance decide if a profile testifies",
+            crate::core::ai_continuity::bench_provenance_lines(&[]),
+        );
+    }
+    fn ai_warning_reconciliation_list(&mut self) {
+        self.open_ai_lines(
+            "⚖ Warning Audit-to-Queue Reconciliation",
+            "audit and queue reconcile exactly, owner and deadline set",
+            crate::core::ai_continuity::warning_reconciliation_lines(&[]),
+        );
+    }
+    fn ai_preset_exposure_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Preset UI Exposure and Apply Preview",
+            "findable in the UI, previewed before apply, revertible",
+            crate::core::ai_continuity::preset_exposure_lines(&[]),
         );
     }
 

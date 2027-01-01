@@ -2708,3 +2708,115 @@ landing/silhouette are not yet wired into actual fling scrolling or
 async rendering; embeddings use the hashed fallback until BGE vectors
 are fed in; tensor decomposition is rank-1 (deflation for higher rank
 pending). Tests written in-file, not run per cadence.
+
+## UE round 30 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; continuity spines closing
+round-29 backlog plus lifecycle/consent audits — research programs
+RP-01/02/03/05/06/07/08 (UE-581..588), MCP snapshot ordering/
+sampling source/roots consent (UE-589..591), A2A heartbeat timer
+lifecycle/card key rotation, review-gate dispatch, spend
+completeness (UE-592..595), blame coverage, exploit attestation,
+bench provenance (UE-596..598), standing-mandate warning
+reconciliation + preset UI exposure (UE-599..600). Quotas: 9
+flagship (UE-581, 582, 584, 586, 588, 590, 592, 594, 596), A2A/
+agentic UE-588, 592..595, MCP UE-589..591, research-program
+UE-581..588, standing mandate UE-599..600. Round-29 backlog closed
+as governing spines: emitter registry persistence (UE-581),
+extraction feed freshness (UE-582), plan-store pinning (UE-583),
+mutation isolation proof (UE-584), minting call-site coverage
+(UE-585), regret outcome linkage (UE-586), seal consumption sites
+(UE-587), drill harness discipline (UE-588), snapshot ordering in
+initialize (UE-589), sampling charge source (UE-590), roots consent
+chain (UE-591), heartbeat timer lifecycle (UE-592), card key
+rotation (UE-593), review-gate dispatch (UE-594), spend record
+completeness (UE-595), blame coverage/cache honesty (UE-596),
+exploit attestation (UE-597), bench provenance (UE-598), warning
+reconciliation (UE-599), preset UI exposure (UE-600). New
+shared-core module `core::ai_continuity`; 605 commands (20 new),
+both surfaces via palette. UE-582 and UE-583 seed from live changed
+files with honestly unknown evidence fields. Tests written in-file
+(2 per feature), not run per Michael's cadence; release build after
+check-in.
+
+- UE-581 [flagship RP-05] Emitter registry persistence/recovery:
+  unpersisted registry, unproven sequence continuity, lost or
+  duplicated outcomes and unresumed heartbeat named.
+- UE-582 [flagship RP-02] Extraction feed freshness/event loss:
+  feed behind source, dropped events without rescan, stale files
+  and lag over budget named; seeded from live changed files.
+- UE-583 [RP-08] Plan store diff-hash pinning: pin drift, pinning
+  after approval, unrecomputed hashes and approvals carried over
+  drift named; seeded from live changed files.
+- UE-584 [flagship RP-03] Mutation runner isolation proof:
+  unpinned image, network enabled, unbounded resources, leaked
+  processes and dirty workspace named.
+- UE-585 [RP-06] Authority minting call-site coverage: unminted
+  decisions, mint-after-effect, bypass paths, unverified chains
+  and phantom receipts named.
+- UE-586 [flagship RP-01] Regret feed outcome linkage: unlinked
+  outcomes, missing counterfactual, estimated cost and sub-floor
+  samples named.
+- UE-587 [RP-02] Seal verification at consumption sites:
+  unverified/expired consumption, verify-after-use and unchecked
+  audience named.
+- UE-588 [flagship RP-07] Drill harness isolation/scheduling:
+  skipped/overdue drills, unverified isolation, real-state contact
+  and missing reports named.
+- UE-589 [MCP] Snapshot capture ordering in initialize: tools
+  callable before seal, version mismatch and unverified identity
+  named.
+- UE-590 [flagship MCP] Sampling charge source integrity:
+  server self-reported or estimated charges, unreconciled postings
+  and unenforced budgets named.
+- UE-591 [MCP] Roots loader consent chain: consent-less roots,
+  widening after consent, secret paths and contradictory write
+  grants named.
+- UE-592 [flagship A2A] Heartbeat timer lifecycle: leaked timers,
+  timers surviving close, unacked beats without escalation named.
+- UE-593 [A2A] Agent-card signature key rotation: unverified
+  signatures, untrusted keys, old keys still trusted and unchecked
+  revocation named.
+- UE-594 [flagship agentic] Reviewer dispatch from review gate:
+  non-independent reviewer, findings not blocking merge and review
+  budget overruns named.
+- UE-595 [agentic] Provider spend record completeness: records
+  without usage/task, currency mismatch and late records named.
+- UE-596 [flagship AI] Blame extraction coverage/cache honesty:
+  partial coverage, stale cache served as current named.
+- UE-597 [AI] Exploit runner containment attestation: proofs
+  without attestation, escape attempts, open egress and
+  unreproduced proofs named.
+- UE-598 [AI] Bench harness profile provenance: unpinned harness,
+  different machine than baseline, variance over budget, no warmup
+  named.
+- UE-599 [standing mandate] Warning audit-to-queue reconciliation:
+  audit/queue mismatch, unqueued warnings, phantom entries, no
+  owner/deadline named.
+- UE-600 [standing mandate] Preset UI exposure/apply preview:
+  hidden presets, partial preview, apply without preview and no
+  revert path named.
+
+Partials (honest): panels show honest zero state until execution
+wiring feeds them (agent-loop registry persistence, extraction
+event feed, plan store, mutation runner, authority call sites,
+router outcome linkage, context consumption sites, drill harness,
+MCP initialize/sampling/roots loader, A2A timers/card keys, review
+gate, provider spend records, blame cache, exploit runner, bench
+harness, warning audit/queue, preset UI). UE-582 and UE-583 seed
+from live changed files only, with unknown evidence fields shown
+as violations rather than invented. Nothing writes, mints, samples,
+releases or applies from these panels.
+
+New backlog candidates: registry persistence in agent loop state
+store; extraction event feed from file watcher; plan store
+persistence with pinning; mutation runner sandbox attestation;
+minting coverage scan of authority call sites; regret linkage from
+router outcome records; seal verification at prompt assembly;
+drill harness scheduler; snapshot ordering in MCP initialize;
+sampling source from provider router usage; roots consent from
+config loader UI; heartbeat timer ownership in A2A client; card
+key pinning/rotation store; review gate dispatch wiring; spend
+record ingestion; blame cache with rev keying; exploit runner
+attestation handshake; bench harness provenance capture; warning
+audit/queue reconciliation feed; preset preview in settings UI.

@@ -483,6 +483,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiProfileIngestion
         | AiBurndownFeed
         | AiPresetRegistry
+        | AiEmitterPersistence
+        | AiExtractionFeed
+        | AgentPlanPinning
+        | AiMutationIsolation
+        | AiMintingCoverage
+        | AiRegretLinkage
+        | AiSealSite
+        | A2aDrillHarness
+        | McpSnapshotOrdering
+        | McpSamplingSource
+        | McpRootsConsent
+        | A2aHeartbeatLifecycle
+        | A2aCardKeyRotation
+        | AgentReviewGateDispatch
+        | AgentSpendCompleteness
+        | AiBlameCoverage
+        | AiExploitAttestation
+        | AiBenchProvenance
+        | AiWarningReconciliation
+        | AiPresetExposure
         | AiDecipher
         | AiDecipherSequences
         | AiDecipherAnomalies
