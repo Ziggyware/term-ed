@@ -12,17 +12,18 @@
    "auth_scheme": "api_key",
    "placement": "bearer_header",
    "models": [
-    "moonshotai/kimi-k3.1-pro",
-    "deepseek-ai/deepseek-v4.1-flash"
+    "qwen/qwen4-35b-a3b",
+    "z-ai/glm-5.3-flash",
+    "poolside/laguna-xs-2.1"
    ],
    "free_limits": "Free prototype tier, up to 40 RPM most models, no card, no published daily cap",
    "concurrency_cap": 8,
-   "status": "needs-key",
+   "status": "connected-live",
    "signup_url": "https://build.nvidia.com/settings/api-keys",
    "likely_existing_account": true,
-   "notes": "Best free frontier lane; trial terms, catalog rotates",
+   "notes": "Probed 2027-01-01: GET /v1/models 200 (33 ids). Live chat 200 ~1s: qwen/qwen4-35b-a3b, z-ai/glm-5.3-flash, poolside/laguna-xs-2.1. Retired ids return 410 Gone with EOL date (meta/llama-3.3-70b-instruct EOL 2026-08-26, deepseek-ai/deepseek-v4.1-flash EOL 2026-11-16). moonshotai/kimi-k3.1-pro listed but chat timed out >240s; minimaxai/minimax-m3.1-flash >75s; google/gemma-3-12b-it 404 function not found for account. Catalog rotates: re-probe /v1/models before hardcoding.",
    "helper": "~/workspace/custom-connectors/custom.nvidia-nim/bin/chat.py",
-   "lane_example": "nvidia-nim:moonshotai/kimi-k3.1-pro"
+   "lane_example": "nvidia-nim:qwen/qwen4-35b-a3b"
   },
   {
    "slug": "groq",
@@ -150,7 +151,7 @@
    ],
    "free_limits": "$1 starter credit; L0 1000 RPM/40K TPM",
    "concurrency_cap": 4,
-   "status": "needs-key",
+   "status": "connected-live",
    "signup_url": "https://cloud.siliconflow.com/account/ak",
    "likely_existing_account": true,
    "notes": ".com vs .cn separate; verify balance",
