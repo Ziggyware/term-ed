@@ -54,3 +54,13 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(any(windows, target_os = "macos", all(unix, not(target_os = "android"))))'.dependencies]
 eframe = { version = "0.33", optional = true, default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+
+# Round-verification profile (feature-velocity 2027-01-01): release
+# semantics, compile-time optimized. LTO off + many codegen units +
+# incremental. Rounds verify with `cargo build --profile fast`;
+# `--release` remains the shipped-quality build (unchanged).
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
