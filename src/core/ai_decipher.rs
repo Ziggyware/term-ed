@@ -813,34 +813,6 @@ pub fn scroll_landing_lines(text: &str, current_line: usize, viewport_lines: usi
     out
 }
 
-pub fn silhouette_lines(text: &str, viewport_line: usize) -> Vec<String> {
-    if text.trim().is_empty() {
-        return zero_state("silhouette");
-    }
-    let (lines, order) = silhouette(text, viewport_line);
-    let mut out = vec![format!(
-        "Silhouette: {} lines, resolve order starts at viewport line {} (nearest first)",
-        lines.len(),
-        viewport_line + 1
-    )];
-    for l in lines.iter().take(60) {
-        let bar: String = " ".repeat(l.indent.min(24))
-            + &"#".repeat((l.length / 4).clamp(0, 60));
-        out.push(format!(
-            "{:>5} [{:<10} c{}] {}",
-            l.line + 1,
-            l.class,
-            l.cluster,
-            bar
-        ));
-    }
-    out.push(format!(
-        "Progressive resolution order (first 20): {}",
-        order.iter().take(20).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ")
-    ));
-    out
-}
-
 // ---------- Ultra-graphics deep-analysis views ----------
 // Every visual element encodes a computed quantity, labeled with values:
 // singular-value spectra, entropy/change-point curves with confidence,

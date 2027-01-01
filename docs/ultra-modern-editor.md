@@ -2991,3 +2991,53 @@ counterfactual run before apply; spec-miner test generation;
 warning ratchet CI gate; preset composer conflict UI; decipher
 spectrum-driven rank choice for silhouette; boundary-snapped
 scrollbar.
+
+## UE round 32 — 20 features (2026-12-31): finish-incomplete, AI only
+
+Selection: Michael's finish-incomplete-first order (2026-12-31
+22:13 CST) — the round-32 ai_horizon engines already in the tree
+were wired end-to-end instead of starting new features: 20 palette
+commands (commands.rs), desktop_effect registry rows, dispatch
+handlers in new `src/app/ai_horizon.rs`, shared-core engines in
+`src/core/ai_horizon.rs`, both surfaces via palette + open_ai_lines.
+Unlike rounds 21-31 audit spines, every engine computes from live
+inputs: active buffer (UE-621/622/625/636/637/639), git-changed set
+via ai_live_signals (UE-623/624/626/629/630/632/633/635/638/640),
+changed set + LSP diagnostics (UE-631/634), autodiscovered MCP
+server names (UE-627/628). Empty input yields an honest line naming
+what is missing, never a fake result. Tests written in-file (20),
+not run per Michael's cadence; release build after check-in.
+
+- UE-621 [flagship decipher] Sparse tensor profile: modes, nnz,
+  density, contraction cost O(nnz x rank), never densified.
+- UE-622 [decipher] Embedding-cluster silhouette quality (hashed
+  fallback, stride-sampled <=400 lines; BGE feed pending).
+- UE-623 [RP-04] TaskFoundry leakage scan over changed set.
+- UE-624 [RP-09] Environment competence toolchain recipe.
+- UE-625 [flagship RP-02] Context value-density packing, 2k budget.
+- UE-626 [RP-03] Mutation adequacy estimate from test/source ratio.
+- UE-627 [MCP RP-06] Discovered-server authority inventory/ceilings.
+- UE-628 [MCP] Capability routing plan; unrouted classes named.
+- UE-629 [flagship A2A] Delegation graph territories by directory.
+- UE-630 [A2A] Adversarial review assignment; reviewer != author.
+- UE-631 [agentic] Observability cost forecast from changed set.
+- UE-632 [flagship AI] Intent archaeology over changed set.
+- UE-633 [flagship AI] Semantic diff risk scoring by blast radius.
+- UE-634 [AI] Self-healing build triage: dependency vs product.
+- UE-635 [AI] Architecture oracle drift across top-level areas.
+- UE-636 [AI] Performance prophecy from buffer code shape.
+- UE-637 [flagship AI] Security adversary surface scan of buffer.
+- UE-638 [AI] Dependency omniscience from changed manifests.
+- UE-639 [standing mandate] Dead-code/suppression audit of buffer.
+- UE-640 [standing mandate] Settings surface audit of changed set.
+
+Partials (honest): engines are deterministic analyzers/gates, not
+model calls — they bound, price, rank and flag; acting on a finding
+still goes through the agent + approval flow. UE-622 uses hashed
+embeddings until the BGE feed is wired behind the same interface.
+UE-627/628 classify servers by name until tools/list classification
+feeds them. Nothing auto-applies, writes or releases.
+
+Purge (Michael 2026-12-31 22:14 CST): see commit message / index
+for removals this round; audit of AI/agent/settings paths for
+provably dead code ran alongside.

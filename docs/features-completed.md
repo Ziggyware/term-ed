@@ -2,7 +2,7 @@
 
 Generated 2026-12-31. Classification: ledger describes wired/live behavior and no partial names the item; rounds 21-31 audit spines are in features-incomplete.md unless live-computing (UE-601/602). See features-index.md for method/caveats.
 
-Total completed entries: **391** (353 UE + 24 foundation + 14 decipher/fixes).
+Total completed entries: **411** (373 UE + 24 foundation + 14 decipher/fixes).
 
 ## Foundation (desktop/shared core)
 
@@ -412,3 +412,26 @@ Total completed entries: **391** (353 UE + 24 foundation + 14 decipher/fixes).
 - **UE-384 Routing regret learning + calibration recommendations** — `UE round 20 module (see ledger)`. [RP-01] Routing regret learning + calibration recommendations.
 - **UE-385 Branchable RepoContext** — `UE round 20 module (see ledger)`. [RP-02] Branchable RepoContext: fork/merge conflicts, staleness sweep.
 - **UE-386 Trajectory intervention planner with budget guards** — `UE round 20 module (see ledger)`. [RP-05] Trajectory intervention planner with budget guards.
+
+## Round 32 ai_horizon — live-wired (20)
+
+- **UE-621 Decipher Sparse Tensor Profile** — `ai.decipher-tensor` palette command, both surfaces via shared core; computes live from active buffer; honest empty-state line when input is missing.
+- **UE-622 Decipher Cluster Silhouette Quality** — `ai.decipher-silhouette` palette command, both surfaces via shared core; computes live from active buffer (stride-sampled <=400 lines); honest empty-state line when input is missing.
+- **UE-623 TaskFoundry Leakage Scan (RP-04)** — `ai.taskfoundry-leakage` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-624 Environment Competence Recipe (RP-09)** — `ai.env-competence` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-625 Context Value-Density Packing (RP-02)** — `ai.context-value-pack` palette command, both surfaces via shared core; computes live from active buffer; honest empty-state line when input is missing.
+- **UE-626 Mutation Adequacy Estimate (RP-03)** — `ai.mutation-adequacy-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-627 MCP Authority Inventory** — `mcp.authority-inventory` palette command, both surfaces via shared core; computes live from autodiscovered MCP servers; honest empty-state line when input is missing.
+- **UE-628 MCP Capability Routing Plan** — `mcp.routing-plan` palette command, both surfaces via shared core; computes live from autodiscovered MCP servers; honest empty-state line when input is missing.
+- **UE-629 A2A Delegation Graph Territories** — `a2a.delegation-graph` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-630 Adversarial Review Assignment** — `agent.adversarial-review-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-631 Observability Cost Forecast** — `agent.observability-forecast` palette command, both surfaces via shared core; computes live from git-changed set + LSP diagnostics; honest empty-state line when input is missing.
+- **UE-632 Intent Archaeology (Changed Set)** — `ai.intent-archaeology-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-633 Semantic Diff Risk Scoring** — `ai.semantic-diff-risk-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-634 Self-Healing Build Triage** — `ai.self-healing-triage` palette command, both surfaces via shared core; computes live from git-changed set + LSP diagnostics; honest empty-state line when input is missing.
+- **UE-635 Architecture Oracle Drift** — `ai.architecture-drift-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-636 Performance Prophecy** — `ai.perf-prophecy-horizon` palette command, both surfaces via shared core; computes live from active buffer; honest empty-state line when input is missing.
+- **UE-637 Security Adversary Surface Scan** — `ai.security-adversary-horizon` palette command, both surfaces via shared core; computes live from active buffer; honest empty-state line when input is missing.
+- **UE-638 Dependency Omniscience** — `ai.dependency-omniscience-horizon` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.
+- **UE-639 Dead-Code and Suppression Audit** — `ai.dead-code-audit` palette command, both surfaces via shared core; computes live from active buffer; honest empty-state line when input is missing.
+- **UE-640 Settings Surface Audit** — `ai.settings-surface-audit` palette command, both surfaces via shared core; computes live from git-changed set; honest empty-state line when input is missing.

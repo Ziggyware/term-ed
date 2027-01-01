@@ -82,4 +82,6 @@ pub mod ai_continuity;
 pub mod ai_decipher;
 // UE round 31: AI sentinel spines (UE-601..UE-620).
 pub mod ai_sentinel;
+// UE round 32: AI horizon engines, live inputs (UE-621..UE-640).
+pub mod ai_horizon;
 pub mod edit_transactions;

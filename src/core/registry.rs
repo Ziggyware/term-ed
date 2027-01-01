@@ -548,6 +548,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiContextMeter
         | AiTeleport
         | AiChangePreview
+        | AiDecipherTensor
+        | AiDecipherSilhouette
+        | AiTaskfoundryLeakage
+        | AiEnvCompetence
+        | AiContextValuePack
+        | AiMutationAdequacyHorizon
+        | McpAuthorityInventory
+        | McpRoutingPlan
+        | A2aDelegationGraph
+        | AgentAdversarialReviewHorizon
+        | AgentObservabilityForecast
+        | AiIntentArchaeologyHorizon
+        | AiSemanticDiffRiskHorizon
+        | AiSelfHealingTriage
+        | AiArchitectureDriftHorizon
+        | AiPerfProphecyHorizon
+        | AiSecurityAdversaryHorizon
+        | AiDependencyOmniscienceHorizon
+        | AiDeadCodeAudit
+        | AiSettingsSurfaceAudit
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

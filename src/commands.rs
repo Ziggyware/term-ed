@@ -565,7 +565,7 @@ command_table! {
     AgentLandingSequence, "agent.landing-sequence", "Agents: Merge-Queue Landing Sequencer", "";
     AgentMemoryConflictAudit, "agent.memory-conflict-audit", "Agents: Memory Consolidation and Conflicts", "";
     AiSemanticDiffRisk, "ai.semantic-diff-risk", "AI: Semantic-Diff Risk Reviewer", "";
-    AiSpecMining, "ai.spec-mining", "AI: Specification Mining to Property Tests", "";
+    AiSpecMining, "ai.spec-mining-to-property-tests", "AI: Specification Mining to Property Tests", "";
     AiHotPathProphecy, "ai.hot-path-prophecy", "AI: Performance Prophecy", "";
     AiWarningBudget, "ai.warning-budget", "AI: Warning-Budget Governor", "";
     AiSettingsConflicts, "ai.settings-conflicts", "AI: Settings Conflict Resolver", "";
@@ -763,6 +763,27 @@ command_table! {
     AiContextMeter, "ai.context-meter", "AI: AI Context Meter", "";
     AiTeleport, "ai.teleport", "AI: Semantic Teleport", "";
     AiChangePreview, "ai.change-preview", "AI: Change Preview", "";
+    // UE round 32: AI improvements only (UE-621..UE-640).
+    AiDecipherTensor, "ai.decipher-tensor", "AI: Decipher Sparse Tensor Profile", "";
+    AiDecipherSilhouette, "ai.decipher-silhouette", "AI: Decipher Cluster Silhouette Quality", "";
+    AiTaskfoundryLeakage, "ai.taskfoundry-leakage", "AI: TaskFoundry Leakage Scan (RP-04)", "";
+    AiEnvCompetence, "ai.env-competence", "AI: Environment Competence Recipe (RP-09)", "";
+    AiContextValuePack, "ai.context-value-pack", "AI: Context Value-Density Packing (RP-02)", "";
+    AiMutationAdequacyHorizon, "ai.mutation-adequacy-horizon", "AI: Mutation Adequacy Estimate (RP-03)", "";
+    McpAuthorityInventory, "mcp.authority-inventory", "MCP: Discovered-Server Authority Inventory", "";
+    McpRoutingPlan, "mcp.routing-plan", "MCP: Capability Routing Plan", "";
+    A2aDelegationGraph, "a2a.delegation-graph", "A2A: Delegation Graph Territories", "";
+    AgentAdversarialReviewHorizon, "agent.adversarial-review-horizon", "Agents: Adversarial Review Assignment", "";
+    AgentObservabilityForecast, "agent.observability-forecast", "Agents: Observability Cost Forecast", "";
+    AiIntentArchaeologyHorizon, "ai.intent-archaeology-horizon", "AI: Intent Archaeology (Changed Set)", "";
+    AiSemanticDiffRiskHorizon, "ai.semantic-diff-risk-horizon", "AI: Semantic Diff Risk Scoring", "";
+    AiSelfHealingTriage, "ai.self-healing-triage", "AI: Self-Healing Build Triage", "";
+    AiArchitectureDriftHorizon, "ai.architecture-drift-horizon", "AI: Architecture Oracle Drift", "";
+    AiPerfProphecyHorizon, "ai.perf-prophecy-horizon", "AI: Performance Prophecy", "";
+    AiSecurityAdversaryHorizon, "ai.security-adversary-horizon", "AI: Security Adversary Surface Scan", "";
+    AiDependencyOmniscienceHorizon, "ai.dependency-omniscience-horizon", "AI: Dependency Omniscience", "";
+    AiDeadCodeAudit, "ai.dead-code-audit", "AI: Dead-Code and Suppression Audit", "";
+    AiSettingsSurfaceAudit, "ai.settings-surface-audit", "AI: Settings Surface Audit", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

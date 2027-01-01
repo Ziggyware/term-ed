@@ -929,6 +929,7 @@ mod ai_settings;
 mod ai_trajectory;
 mod ai_verification;
 mod ai_warnings;
+mod ai_horizon;
 mod core;
 mod debug;
 mod decipher;

@@ -2,7 +2,7 @@
 
 Generated 2026-12-31. Each entry: current state + exactly what remains to be considered fully implemented. See features-index.md.
 
-Total incomplete entries: **290** (267 UE + 23 decipher/protocol/refactor).
+Total incomplete entries: **289** (267 UE + 22 decipher/protocol/refactor).
 
 ## Decipher / protocol / refactor
 
@@ -69,9 +69,6 @@ Total incomplete entries: **290** (267 UE + 23 decipher/protocol/refactor).
 - **AI settings consumption**
   - State: agent.ai config + panels persisted.
   - Remaining: builtin_agent/app/ai_spine consume autonomy/trajectory/budget/context config at all sites; TUI management rows.
-- **Round-32 ai_horizon (UE-621..640)**
-  - State: src/core/ai_horizon.rs present in tree, module decl; no command/registry rows at audit time, not yet checked in as wired feature.
-  - Remaining: Wire 20 commands in dispatch + registry, ledger entry, commit/push, release build; reconcile with file-split refactor first.
 - **File-split refactor (round 2 in progress)**
   - State: app.rs 21935->952 root etc. committed 5c4bfc8; further split edits dirty in tree at audit.
   - Remaining: Finish/commit remaining split, verify release build, no API change.

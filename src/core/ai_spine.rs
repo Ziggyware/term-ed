@@ -1582,15 +1582,6 @@ impl MethodKind {
         }
     }
 
-    /// Whether the method can propose a file edit (preview/approval
-    /// gated) versus analysis only.
-    pub fn proposes_edits(self) -> bool {
-        matches!(
-            self,
-            Self::FixDiagnostic | Self::TestGen | Self::ConflictResolve
-        )
-    }
-
     pub fn instruction(self) -> &'static str {
         match self {
             Self::FixDiagnostic => {
