@@ -2678,3 +2678,33 @@ verification; reviewer dispatch from review gate; spend feed from
 provider usage records; blame extraction from git history; exploit
 sandbox runner; profile ingestion from bench harness; burn-down
 feed from warning audit; preset definitions in settings UI.
+
+## Universal Structure Decipher — foundation slice (Michael-ordered 2026-12-31)
+
+Spec: docs/universal-structure-decipher.md (incl. 30 decipher-only
+features). Implemented in src/core/ai_decipher.rs, both surfaces via
+palette (5 commands: ai.decipher, ai.decipher-sequences,
+ai.decipher-anomalies, ai.semantic-scroll, ai.silhouette), seeded from
+the live buffer (2M-char cap), honest zero-state with no buffer.
+
+- Sparse tensor core: T[position,symbol,scale] COO storage, mode
+  contraction, position-symbol unfolding, top-k sparse similarity via
+  inverted index, rank-1 low-rank power iteration. Never densified.
+- Universal detection, no file-type logic: delimiter discovery by
+  balance/nesting statistics, delimiter sequences with char/word/line
+  spans, entropy change-points, repetition period by autocorrelation,
+  MDL importance scoring.
+- Embedding layer: window vectors accepted from a model; deterministic
+  hashed n-gram fallback labeled lexical wherever surfaced. Semantic
+  change-points, anomaly scores, clustering, intent matching.
+- Semantic scroll landing: endpoint at end/start of a sequence spanning
+  >3 screen heights nearest the physics endpoint; decay solved backward
+  from endpoint with overshoot.
+- Silhouette preview: line-shape skeleton (length/indent/statistical
+  class/embedding cluster) + viewport-distance resolution order.
+
+Honest partials: panels compute live from the buffer, but scroll
+landing/silhouette are not yet wired into actual fling scrolling or
+async rendering; embeddings use the hashed fallback until BGE vectors
+are fed in; tensor decomposition is rank-1 (deflation for higher rank
+pending). Tests written in-file, not run per cadence.

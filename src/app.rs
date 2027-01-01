@@ -3665,6 +3665,11 @@ impl App {
             AiProfileIngestion => self.ai_profile_ingestion_list(),
             AiBurndownFeed => self.ai_burndown_feed_list(),
             AiPresetRegistry => self.ai_preset_registry_list(),
+            AiDecipher => self.ai_decipher_list(),
+            AiDecipherSequences => self.ai_decipher_sequences_list(),
+            AiDecipherAnomalies => self.ai_decipher_anomalies_list(),
+            AiSemanticScroll => self.ai_semantic_scroll_list(),
+            AiSilhouette => self.ai_silhouette_list(),
         }
         if matches!(
             cmd,
@@ -7589,6 +7594,57 @@ impl App {
             "🎛 Settings preset definition registry",
             "described, audience named, built-ins unshadowed",
             crate::core::ai_closure::preset_registry_lines(&[]),
+        );
+    }
+
+    // ---- Universal Structure Decipher (Michael-ordered 2026-12-31) ----
+    fn decipher_buffer(&self) -> (String, usize, usize) {
+        match self.editor() {
+            Some(e) => {
+                let text: String = e.doc.rope.to_string().chars().take(2_000_000).collect();
+                (text, e.scroll_line, e.view_height.max(1))
+            }
+            None => (String::new(), 0, 40),
+        }
+    }
+    fn ai_decipher_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🔮 Universal structure decipher",
+            "all data the same; structure discovered mathematically",
+            crate::core::ai_decipher::decipher_lines(&text),
+        );
+    }
+    fn ai_decipher_sequences_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🧬 Deciphered sequences",
+            "delimiter, repetition and entropy sequences by MDL importance",
+            crate::core::ai_decipher::sequence_lines(&text),
+        );
+    }
+    fn ai_decipher_anomalies_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🎯 Decipher anomaly windows",
+            "the span far from everything around it",
+            crate::core::ai_decipher::anomaly_lines(&text),
+        );
+    }
+    fn ai_semantic_scroll_list(&mut self) {
+        let (text, line, viewport) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🛬 Semantic scroll landing",
+            "flings land at sequence ends, not where physics dies",
+            crate::core::ai_decipher::scroll_landing_lines(&text, line, viewport),
+        );
+    }
+    fn ai_silhouette_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "👤 Silhouette streaming preview",
+            "rough shape instantly, progressive sharpening",
+            crate::core::ai_decipher::silhouette_lines(&text, line),
         );
     }
 

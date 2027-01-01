@@ -695,6 +695,12 @@ command_table! {
     AiProfileIngestion, "ai.profile-ingestion", "AI: Profile Ingestion and Regression Attribution", "";
     AiBurndownFeed, "ai.burndown-feed", "AI: Warning Burn-Down Feed Enforcement", "";
     AiPresetRegistry, "ai.preset-registry", "AI: Settings Preset Definition Registry", "";
+    // Universal Structure Decipher (Michael-ordered 2026-12-31).
+    AiDecipher, "ai.decipher", "AI: Universal Structure Decipher", "";
+    AiDecipherSequences, "ai.decipher-sequences", "AI: Deciphered Sequences", "";
+    AiDecipherAnomalies, "ai.decipher-anomalies", "AI: Decipher Anomaly Windows", "";
+    AiSemanticScroll, "ai.semantic-scroll", "AI: Semantic Scroll Landing", "";
+    AiSilhouette, "ai.silhouette", "AI: Silhouette Streaming Preview", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

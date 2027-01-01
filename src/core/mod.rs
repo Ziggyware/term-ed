@@ -76,4 +76,6 @@ pub mod ai_custody;
 pub mod ai_verdict;
 // UE round 29: AI closure spines (UE-561..UE-580).
 pub mod ai_closure;
+// Universal Structure Decipher (Michael-ordered 2026-12-31).
+pub mod ai_decipher;
 pub mod edit_transactions;

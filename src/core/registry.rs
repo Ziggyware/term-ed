@@ -483,6 +483,11 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiProfileIngestion
         | AiBurndownFeed
         | AiPresetRegistry
+        | AiDecipher
+        | AiDecipherSequences
+        | AiDecipherAnomalies
+        | AiSemanticScroll
+        | AiSilhouette
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
