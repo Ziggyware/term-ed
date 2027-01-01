@@ -653,6 +653,27 @@ command_table! {
     AiProviderFailover, "ai.provider-failover", "AI: Provider Failover Audit", "";
     AiWarningFeedAudit, "ai.warning-feed-audit", "AI: Build Warning Feed Audit", "";
     AiLegacySettings, "ai.legacy-settings-feed", "AI: Settings Legacy-Key Feed", "";
+    // UE round 28: AI improvements only (UE-541..UE-560).
+    AiEmissionContract, "ai.emission-contract", "AI: Turn-Outcome Emission Contract (RP-05)", "";
+    AiExtractionJobs, "ai.extraction-jobs", "AI: Index Extraction Job Planner (RP-02)", "";
+    AgentCaptureExecution, "agent.capture-execution", "Agents: Approval Capture Execution (RP-08)", "";
+    AiMutationInvocation, "ai.mutation-invocation", "AI: Mutation Runner Invocation (RP-03)", "";
+    AiReceiptMinting, "ai.receipt-minting", "AI: Authority Receipt Minting (RP-06)", "";
+    AiAutonomyRegret, "ai.autonomy-regret", "AI: Autonomy Regret Ledger (RP-01)", "";
+    AiContextSeal, "ai.context-seal", "AI: Context Pack Provenance Seal (RP-02)", "";
+    A2aFailureDrills, "a2a.failure-drills", "A2A: Delegation Failure-Injection Drills (RP-07)", "";
+    McpSnapshotCapture, "mcp.snapshot-capture", "MCP: Capability Snapshot on Connect", "";
+    McpSamplingBudget, "mcp.sampling-budget", "MCP: Sampling Budget Ledger", "";
+    McpRootsAudit, "mcp.roots-audit", "MCP: Roots Exposure Audit", "";
+    A2aHeartbeatSchedule, "a2a.heartbeat-schedule", "A2A: Heartbeat Emission Scheduler", "";
+    A2aAgentCards, "a2a.agent-cards", "A2A: Agent-Card Freshness and Trust", "";
+    AgentReviewVerdict, "agent.review-verdict", "Agents: Adversarial Review Verdict Gate", "";
+    AgentAcceptedLedger, "agent.accepted-ledger", "Agents: Cost per Accepted Artifact", "";
+    AiIntentArchaeology, "ai.intent-archaeology", "AI: Intent Archaeology Evidence Pack", "";
+    AiSecurityAdversary, "ai.security-adversary", "AI: Security Adversary Proof Gate", "";
+    AiPerfProphecy, "ai.perf-prophecy", "AI: Performance Prophecy Verification", "";
+    AiWarningBurndown, "ai.warning-burndown", "AI: Warning Burn-Down Queue", "";
+    AiPresetCompiler, "ai.preset-compiler", "AI: Settings Preset Compiler", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

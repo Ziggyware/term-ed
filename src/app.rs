@@ -3623,6 +3623,27 @@ impl App {
             AiProviderFailover => self.ai_provider_failover_list(),
             AiWarningFeedAudit => self.ai_warning_feed_audit_list(),
             AiLegacySettings => self.ai_legacy_settings_list(),
+            // UE round 28: AI improvements only (UE-541..UE-560).
+            AiEmissionContract => self.ai_emission_contract_list(),
+            AiExtractionJobs => self.ai_extraction_jobs_list(),
+            AgentCaptureExecution => self.agent_capture_execution_list(),
+            AiMutationInvocation => self.ai_mutation_invocation_list(),
+            AiReceiptMinting => self.ai_receipt_minting_list(),
+            AiAutonomyRegret => self.ai_autonomy_regret_list(),
+            AiContextSeal => self.ai_context_seal_list(),
+            A2aFailureDrills => self.a2a_failure_drills_list(),
+            McpSnapshotCapture => self.mcp_snapshot_capture_list(),
+            McpSamplingBudget => self.mcp_sampling_budget_list(),
+            McpRootsAudit => self.mcp_roots_audit_list(),
+            A2aHeartbeatSchedule => self.a2a_heartbeat_schedule_list(),
+            A2aAgentCards => self.a2a_agent_cards_list(),
+            AgentReviewVerdict => self.agent_review_verdict_list(),
+            AgentAcceptedLedger => self.agent_accepted_ledger_list(),
+            AiIntentArchaeology => self.ai_intent_archaeology_list(),
+            AiSecurityAdversary => self.ai_security_adversary_list(),
+            AiPerfProphecy => self.ai_perf_prophecy_list(),
+            AiWarningBurndown => self.ai_warning_burndown_list(),
+            AiPresetCompiler => self.ai_preset_compiler_list(),
         }
         if matches!(
             cmd,
@@ -7238,6 +7259,148 @@ impl App {
     }
 
     fn mcp_authority_refresh(&mut self) {
+        // ---- UE round 28: AI improvements only (UE-541..UE-560) ----
+        fn ai_emission_contract_list(&mut self) {
+            self.open_ai_lines(
+                "📡 Turn-outcome emission contract (RP-05)",
+                "sequenced emission, backpressure and drops gated",
+                crate::core::ai_verdict::emission_contract_lines(&[]),
+            );
+        }
+        fn ai_extraction_jobs_list(&mut self) {
+            self.open_ai_lines(
+                "🗂 Index extraction job planner (RP-02)",
+                "incremental by revision, dependency-ordered, budget-bound",
+                crate::core::ai_verdict::extraction_job_lines(&[], 0),
+            );
+        }
+        fn agent_capture_execution_list(&mut self) {
+            self.open_ai_lines(
+                "✍ Approval capture execution (RP-08)",
+                "step-gated atomic capture, hash-verified",
+                crate::core::ai_verdict::capture_execution_lines(&[]),
+            );
+        }
+        fn ai_mutation_invocation_list(&mut self) {
+            self.open_ai_lines(
+                "🧬 Mutation runner invocation (RP-03)",
+                "sandbox-only, budget and timeout governed",
+                crate::core::ai_verdict::mutation_invocation_lines(&[]),
+            );
+        }
+        fn ai_receipt_minting_list(&mut self) {
+            self.open_ai_lines(
+                "🧾 Authority receipt minting (RP-06)",
+                "mint at decision time or the decision is void",
+                crate::core::ai_verdict::receipt_mint_lines(&[]),
+            );
+        }
+        fn ai_autonomy_regret_list(&mut self) {
+            self.open_ai_lines(
+                "🎚 Autonomy regret ledger (RP-01)",
+                "was an agent necessary, priced per task class",
+                crate::core::ai_verdict::autonomy_regret_lines(&[]),
+            );
+        }
+        fn ai_context_seal_list(&mut self) {
+            self.open_ai_lines(
+                "🔏 Context pack provenance seal (RP-02)",
+                "facts linked to revisions, hypotheses labeled",
+                crate::core::ai_verdict::context_seal_lines(&[]),
+            );
+        }
+        fn a2a_failure_drills_list(&mut self) {
+            self.open_ai_lines(
+                "💥 Delegation failure drills (RP-07)",
+                "duplicate, crash, cancel, budget, expiry survived",
+                crate::core::ai_verdict::failure_drill_lines(&[]),
+            );
+        }
+        fn mcp_snapshot_capture_list(&mut self) {
+            self.open_ai_lines(
+                "📸 MCP capability snapshot on connect",
+                "sealed baseline or read-only hold",
+                crate::core::ai_verdict::mcp_snapshot_lines(&[]),
+            );
+        }
+        fn mcp_sampling_budget_list(&mut self) {
+            self.open_ai_lines(
+                "💸 MCP sampling budget ledger",
+                "per-server budget and model policy enforced",
+                crate::core::ai_verdict::sampling_budget_lines(&[]),
+            );
+        }
+        fn mcp_roots_audit_list(&mut self) {
+            self.open_ai_lines(
+                "🌱 MCP roots exposure audit",
+                "roots contained, secret paths never exposed",
+                crate::core::ai_verdict::roots_audit_lines(&[]),
+            );
+        }
+        fn a2a_heartbeat_schedule_list(&mut self) {
+            self.open_ai_lines(
+                "💓 A2A heartbeat emission scheduler",
+                "intervals inside deadline and stall thresholds",
+                crate::core::ai_verdict::heartbeat_schedule_lines(&[]),
+            );
+        }
+        fn a2a_agent_cards_list(&mut self) {
+            self.open_ai_lines(
+                "🪪 A2A agent-card freshness and trust",
+                "fresh, signed, honest cards or untrusted",
+                crate::core::ai_verdict::agent_card_lines(&[]),
+            );
+        }
+        fn agent_review_verdict_list(&mut self) {
+            self.open_ai_lines(
+                "⚔ Adversarial review verdict gate",
+                "independent reviewer or the diff is held",
+                crate::core::ai_verdict::review_verdict_lines(&[]),
+            );
+        }
+        fn agent_accepted_ledger_list(&mut self) {
+            self.open_ai_lines(
+                "🧮 Cost per accepted artifact",
+                "true spend divided by human-accepted artifacts",
+                crate::core::ai_verdict::accepted_ledger_lines(&[]),
+            );
+        }
+        fn ai_intent_archaeology_list(&mut self) {
+            self.open_ai_lines(
+                "🏺 Intent archaeology evidence pack",
+                "why a line exists, proven before deletion",
+                crate::core::ai_verdict::intent_archaeology_lines(&[]),
+            );
+        }
+        fn ai_security_adversary_list(&mut self) {
+            self.open_ai_lines(
+                "🛡 Security adversary proof gate",
+                "exploit test before the fix, blocked after",
+                crate::core::ai_verdict::security_adversary_lines(&[]),
+            );
+        }
+        fn ai_perf_prophecy_list(&mut self) {
+            self.open_ai_lines(
+                "🔮 Performance prophecy verification",
+                "predictions scored against measured profiles",
+                crate::core::ai_verdict::perf_prophecy_lines(&[]),
+            );
+        }
+        fn ai_warning_burndown_list(&mut self) {
+            self.open_ai_lines(
+                "🔥 Warning burn-down queue",
+                "owner, disposition and deadline per class",
+                crate::core::ai_verdict::warning_burndown_lines(&[]),
+            );
+        }
+        fn ai_preset_compiler_list(&mut self) {
+            self.open_ai_lines(
+                "🎛 Settings preset compiler",
+                "presets compile or conflicts are named",
+                crate::core::ai_verdict::preset_compiler_lines(&[]),
+            );
+        }
+
         self.mcp_hub_refresh();
         let servers = self.mcp_hub_view.servers.clone();
         for server in &servers {

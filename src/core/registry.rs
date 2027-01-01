@@ -443,6 +443,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiProviderFailover
         | AiWarningFeedAudit
         | AiLegacySettings
+        | AiEmissionContract
+        | AiExtractionJobs
+        | AgentCaptureExecution
+        | AiMutationInvocation
+        | AiReceiptMinting
+        | AiAutonomyRegret
+        | AiContextSeal
+        | A2aFailureDrills
+        | McpSnapshotCapture
+        | McpSamplingBudget
+        | McpRootsAudit
+        | A2aHeartbeatSchedule
+        | A2aAgentCards
+        | AgentReviewVerdict
+        | AgentAcceptedLedger
+        | AiIntentArchaeology
+        | AiSecurityAdversary
+        | AiPerfProphecy
+        | AiWarningBurndown
+        | AiPresetCompiler
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

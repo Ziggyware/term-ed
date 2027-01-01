@@ -2484,3 +2484,84 @@ approval capture execution at approval time; mutation runner
 invocation; MCP snapshot capture on connect; A2A heartbeat emission;
 warning feed from jobs runner output; legacy-key feed from config
 load; receipt minting in authority gate.
+
+## UE round 28 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; emission/execution wiring closing
+round-27 backlog plus verdict spines — research programs RP-01/02/03/
+05/06/07/08 (UE-541..548), MCP snapshot/sampling/roots (UE-549..551),
+A2A heartbeat scheduling/agent cards, adversarial review, accepted-
+artifact ledger (UE-552..555), intent archaeology, security adversary,
+performance prophecy (UE-556..558), standing-mandate warning burn-down
++ settings preset compiler (UE-559..560). Quotas: 8 flagship (UE-541,
+542, 544, 546, 548, 550, 552, 554, 556 — nine), A2A/agentic UE-548,
+552..555, MCP UE-549..551, research-program UE-541..548, standing
+mandate UE-559..560. Round-27 backlog closed as governing spines:
+turn-outcome emission (UE-541), index extraction jobs (UE-542),
+approval capture execution (UE-543), mutation invocation (UE-544),
+receipt minting (UE-545), MCP snapshot capture (UE-549), A2A heartbeat
+emission (UE-552), warning burn-down (UE-559). New shared-core module
+`core::ai_verdict`; 565 commands (20 new), both surfaces via palette.
+Tests written in-file (2 per feature), not run per Michael's cadence;
+release build after check-in.
+
+- UE-541 [flagship RP-05] Turn-outcome emission contract: sequence
+  regression/skip, bounded queue backpressure, drops and proof-less
+  milestones break the contract.
+- UE-542 [flagship RP-02] Index extraction job planner: incremental
+  by revision, dependency-ordered, budget-deferred jobs named.
+- UE-543 [RP-08] Approval capture execution gate: ordered atomic
+  steps, written hash must equal approved, rollback required.
+- UE-544 [flagship RP-03] Mutation runner invocation governor:
+  sandbox-only, mutant budget/timeouts, uncommitted work refused.
+- UE-545 [RP-06] Authority receipt minting: mint at decision time or
+  the decision is void; chain breaks and parentless delegation named.
+- UE-546 [flagship RP-01] Autonomy regret ledger: chosen vs cheapest
+  succeeding mode priced per task class; overbought/underpowered named.
+- UE-547 [RP-02] Context pack provenance seal: facts rev/evidence
+  linked, hypotheses labeled, stale claims break the seal.
+- UE-548 [flagship RP-07] Delegation failure-injection drills:
+  duplicate/crash/cancel/budget/expiry; undrilled faults named.
+- UE-549 [MCP] Capability snapshot on connect: sealed baseline or
+  read-only hold; unclassified write tools block.
+- UE-550 [flagship MCP] Sampling budget ledger: per-server budget,
+  model policy, secret prompts and unapproved sampling refused.
+- UE-551 [MCP] Roots exposure audit: workspace containment, secret
+  paths never exposed, writability only by explicit grant.
+- UE-552 [flagship A2A] Heartbeat emission scheduler: interval inside
+  deadline/stall thresholds, missed beats escalate with backoff.
+- UE-553 [A2A] Agent-card freshness/trust: stale, unsigned or
+  overclaiming cards untrusted; payment authority needs approval.
+- UE-554 [flagship agentic] Adversarial review verdict gate:
+  independent reviewer, dispositioned findings, green build/tests.
+- UE-555 [agentic] Cost per human-accepted artifact: true spend incl.
+  rework over accepted artifacts, unbounded spenders named.
+- UE-556 [flagship AI] Intent archaeology evidence pack: commit,
+  pinning tests, callers, issues; evidence-free lines owed, not dead.
+- UE-557 [AI] Security adversary proof gate: exploit reproduces
+  before fix, blocked after, regression suite green.
+- UE-558 [AI] Performance prophecy verification: precision/recall vs
+  measured profiles, surprise regressions, bench-before/after required.
+- UE-559 [standing mandate] Warning burn-down queue: owner,
+  disposition, deadline per class; overdue/unowned escalate.
+- UE-560 [standing mandate] Settings preset compiler: presets expand
+  to concrete settings, conflicts/unknown keys named, never merged.
+
+Partials (honest): panels show honest zero state until execution
+wiring feeds them (agent-loop emitters, index extraction jobs,
+approval execution, mutation runner, authority gate minting, router
+outcomes, context packs, delegation drills, MCP connect/sampling/
+roots, A2A tasks/cards, review verdicts, spend ledger, archaeology
+evidence, security findings, profiles, warning queue, presets).
+Nothing writes, mints, samples, releases or applies from these panels.
+
+New backlog candidates: emitter registration in agent loop; extraction
+job execution against workspace index; capture execution at approval;
+mutation runner subprocess; minting inside authority gate; regret feed
+from AutonomyRouter; seal verification on pack consumption; drill
+harness execution; snapshot capture in MCP client connect; sampling
+charges from provider router; roots from MCP config; heartbeat timers
+in A2A client; card fetch/verification; reviewer dispatch; spend feed
+from provider usage; archaeology extraction from git/blame; exploit
+test execution; profile ingestion; burn-down feed from warning audit;
+preset definitions in settings UI.
