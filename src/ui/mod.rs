@@ -418,7 +418,7 @@ fn render_title(buf: &mut Buffer, area: Rect, app: &mut App) {
             x,
             area.y,
             &format!(" {segment} "),
-            fgbg(pal.accent_fg, mix(bg, pal.accent, 0.4)),
+            fgbg(pal.accent_fg, mix(pal.titlebar_bg, pal.accent, 0.4)),
             area.right(),
         ) + 1;
     }

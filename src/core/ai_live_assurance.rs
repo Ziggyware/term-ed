@@ -803,7 +803,7 @@ pub fn memory_file_integrity_lines_live(inputs: &LiveInputs) -> Vec<String> {
         MemoryFileState {
             path: path.display().to_string(),
             exists: meta.is_some(),
-            size_bytes: meta.map(|m| m.len()).unwrap_or(0),
+            size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
             checksum_ok: meta.is_some() && checksum_ok,
             parse_ok: meta.is_some() && parse_ok,
             backup_present: backup.exists(),

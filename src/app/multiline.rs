@@ -906,7 +906,7 @@ fn stream_completion(
     let mut reader = std::io::BufReader::new(resp.into_body().into_reader());
     if status != 200 {
         let mut text = String::new();
-        let _ = std::io::Read::take(&mut reader, 4096).read_to_string(&mut text);
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(&mut reader, 4096), &mut text);
         return Err(format!(
             "HTTP {status}: {}",
             text.chars().take(200).collect::<String>()

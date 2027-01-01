@@ -554,7 +554,7 @@ pub fn render_palette(
                     s
                 };
                 let tags_w = width(&tags) + 2;
-                let desc_w = (list.width as usize).saturating_sub(tags_w + 4);
+                let desc_w = (list.width as usize).saturating_sub(tags_w as usize + 4);
                 put(
                     buf,
                     list.x + 2,
