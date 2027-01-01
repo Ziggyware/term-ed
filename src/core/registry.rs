@@ -448,18 +448,18 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AgentCaptureExecution
         | AiMutationInvocation
         | AiReceiptMinting
-        | AiAutonomyRegret
+        | AiAutonomyRegretPricing
         | AiContextSeal
         | A2aFailureDrills
         | McpSnapshotCapture
-        | McpSamplingBudget
+        | McpSamplingBudgetLedger
         | McpRootsAudit
         | A2aHeartbeatSchedule
         | A2aAgentCards
         | AgentReviewVerdict
         | AgentAcceptedLedger
-        | AiIntentArchaeology
-        | AiSecurityAdversary
+        | AiIntentArchaeologyPack
+        | AiSecurityAdversaryGate
         | AiPerfProphecy
         | AiWarningBurndown
         | AiPresetCompiler
