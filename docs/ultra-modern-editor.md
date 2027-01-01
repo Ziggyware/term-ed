@@ -2406,3 +2406,81 @@ blast-radius caller/test extraction from workspace index; mutation
 runner feed; elicitation request feed from MCP client; dead-code
 feed from build warnings; settings legacy-key feed from config
 load.
+
+## UE round 27 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; custody/feed spines closing
+round-26 backlog — research programs RP-02/03/05/06/08 (UE-521..528),
+MCP elicitation feed / tool-cache invalidation / capability-drift
+quarantine (UE-529..531), A2A heartbeats/escrow, memory conflicts,
+checkpoint replay (UE-532..535), test selection, dependency
+migration verification, provider failover (UE-536..538),
+standing-mandate warning feed + legacy settings (UE-539..540).
+Quotas: 8 flagship (UE-521, 522, 524, 525, 528, 531, 533, 535, 536 —
+nine), A2A/agentic UE-532..535, MCP UE-529..531, research-program
+UE-521..528, standing mandate UE-539..540. Round-26 backlog closed:
+turn-outcome feed (UE-521), architecture edge extraction (UE-522),
+doc-claim extraction (UE-523), approval capture writing plan
+(UE-524), blast-radius caller extraction (UE-525), mutation runner
+feed (UE-526), elicitation request feed (UE-529), warning feed
+(UE-539), settings legacy-key feed (UE-540). New shared-core module
+`core::ai_custody`; 545 commands (20 new), both surfaces via palette.
+Tests written in-file (2 per feature), not run per Michael's cadence;
+release build after check-in.
+
+- UE-521 [flagship RP-05] Turn-outcome feed audit: sequence
+  gaps/duplicates/inversions, verified-milestone rate, turns since
+  milestone, BROKEN/DEGRADED/STALLED/HEALTHY verdict.
+- UE-522 [flagship RP-02] Architecture edge extraction: coupling,
+  fan-in/fan-out hotspots, cycles named, forbidden directions.
+- UE-523 [RP-03] Doc-claim extraction audit: claims sound only when
+  verified, evidence-linked and rev-current; per-doc coverage.
+- UE-524 [flagship RP-08] Approval capture writer plan: atomic
+  temp/fsync/rename/verify steps, refusal conditions; plans only.
+- UE-525 [flagship RP-02] Blast-radius caller extraction: callers/
+  tests/types risk-ranked, untested callers flagged.
+- UE-526 [RP-03] Mutation runner feed: decisive-only score, flaky
+  mutants across runs, unmutated changed files named.
+- UE-527 [RP-02] Stale-context refresh planner: value/token order,
+  dependents after sources, budget drops named and cascading.
+- UE-528 [flagship RP-06] Authority decision receipts: hash-chained
+  allow/deny, tamper detected, approval survives delegation.
+- UE-529 [MCP] Elicitation request feed: secret fields refused,
+  answered-secret critical, expiry/validation tracked per server.
+- UE-530 [MCP] Tool-result cache invalidation: stale-schema, TTL,
+  non-idempotent and duplicate entries invalidated by name.
+- UE-531 [flagship MCP] Capability drift quarantine: added/removed/
+  schema-changed/escalated tools; new write+ quarantined.
+- UE-532 [A2A] Task streaming heartbeats: silent vs stalled
+  distinguished, backoff computed, escalations named.
+- UE-533 [flagship A2A] Evidence escrow release gate: all evidence
+  + gates + approver + expiry or release refused, held amount named.
+- UE-534 [agentic] Memory conflict resolution: authority/evidence/
+  recency scoring, margin required, unresolved blocks reliance.
+- UE-535 [flagship RP-08] Intent checkpoint replay: human/agent
+  divergence replayed, REBASE/REPLAN/REVIEW/HALT verdicts.
+- UE-536 [flagship AI] Counterfactual test selection: predicted
+  failures ranked, uncovered symbols and risky omissions block.
+- UE-537 [AI] Dependency migration verification: unverified usages
+  block, rollback pin must name the from-version.
+- UE-538 [AI] Provider failover audit: try-all rule enforced,
+  never-tried providers named, failover cost/latency priced.
+- UE-539 [standing mandate] Build warning feed audit: new vs known
+  vs resolved, dead code routed to wiring audit, freshness gated.
+- UE-540 [standing mandate] Settings legacy-key feed: unknown/
+  renamed/removed classified, silent loss blocked, no-ops deleted.
+
+Partials (honest): approval-capture and test-selection panels seed
+from live changed files; other panels show honest zero state until
+execution wiring feeds them (agent-loop outcomes, workspace-index
+edges, doc claims, mutation runner, MCP client requests/cache/
+snapshots, A2A streams, jobs warning output, config-load keys).
+Receipt hash formula is canonical in-module; minting sites must use
+it. Nothing writes, releases, or applies from these panels.
+
+New backlog candidates: turn-outcome emission from agent loop;
+architecture/doc-claim/caller extraction from workspace index;
+approval capture execution at approval time; mutation runner
+invocation; MCP snapshot capture on connect; A2A heartbeat emission;
+warning feed from jobs runner output; legacy-key feed from config
+load; receipt minting in authority gate.
