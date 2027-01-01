@@ -1,0 +1,357 @@
+# Features not yet started
+
+Generated 2026-12-31. Sources: decipher spec 60 operations, ledger backlog candidates per round, approved wild-idea backlog. Note: some backlog lines overlap incomplete items (execution-wiring follow-ups) — they are listed here as the not-yet-started wiring work, cross-referenced in features-incomplete.md.
+
+Total not-started entries: **351**.
+
+- **Decipher operation 1: Semantic teleport** — source: docs/universal-structure-decipher.md. Semantic teleport: jump to the next place about the same thing, across any file, by embedding intent rather than text search.
+- **Decipher operation 2: Structure-aware folding for any data** — source: docs/universal-structure-decipher.md. Structure-aware folding for any data: fold discovered sequences in logs, prose, binary dumps — no grammar required.
+- **Decipher operation 3: Anomaly surfacing** — source: docs/universal-structure-decipher.md. Anomaly surfacing: the one span whose embedding/statistics break the pattern is pinned in the gutter before you scroll to it.
+- **Decipher operation 4: Duplicate-meaning collapse** — source: docs/universal-structure-decipher.md. Duplicate-meaning collapse: paraphrased repeats fold into one representative with a count, expandable in place.
+- **Decipher operation 5: Reading-time terrain map** — source: docs/universal-structure-decipher.md. Reading-time terrain map: document rendered as elevation by information density; skim valleys, climb peaks.
+- **Decipher operation 6: Boundary-snapped selection** — source: docs/universal-structure-decipher.md. Boundary-snapped selection: selection expands/contracts along discovered sequence boundaries at every scale.
+- **Decipher operation 7: Cross-file sequence matching** — source: docs/universal-structure-decipher.md. Cross-file sequence matching: same structure in different notation (config vs code vs docs) linked and navigable.
+- **Decipher operation 8: Intent-preserving minimap** — source: docs/universal-structure-decipher.md. Intent-preserving minimap: minimap colored by concept cluster with anomaly spikes, clickable by meaning.
+- **Decipher operation 9: Predictive prefetch** — source: docs/universal-structure-decipher.md. Predictive prefetch: scroll trajectory + structure model prefetches and pre-renders where you will land, not where you are.
+- **Decipher operation 10: Semantic diff** — source: docs/universal-structure-decipher.md. Semantic diff: changes described as structure/meaning deltas, not line deltas, for any content type.
+- **Decipher operation 11: Compression-guided summarization** — source: docs/universal-structure-decipher.md. Compression-guided summarization: summary generated from the low-rank tensor factors — the mathematically dominant content first.
+- **Decipher operation 12: Drift detection while typing** — source: docs/universal-structure-decipher.md. Drift detection while typing: edit shifts the document's embedding/structure signature; unintended semantic drift flagged live.
+- **Decipher operation 13: Sequence-level undo** — source: docs/universal-structure-decipher.md. Sequence-level undo: undo grouped by discovered sequence, not keystroke or arbitrary time chunk.
+- **Decipher operation 14: Meaning-based bookmarks** — source: docs/universal-structure-decipher.md. Meaning-based bookmarks: bookmark a concept; it tracks the span even as text around it is rewritten.
+- **Decipher operation 15: Structural search** — source: docs/universal-structure-decipher.md. Structural search: query by shape ("a long sequence containing three short repeats and an anomaly") instead of text.
+- **Decipher operation 16: Adaptive density rendering** — source: docs/universal-structure-decipher.md. Adaptive density rendering: repetitive regions render compressed, unique regions full size, live as you scroll.
+- **Decipher operation 17: Cross-scale zoom** — source: docs/universal-structure-decipher.md. Cross-scale zoom: zoom out from characters to sequences to sections to whole-document tensor factors, continuous.
+- **Decipher operation 18: Provenance by structure** — source: docs/universal-structure-decipher.md. Provenance by structure: pasted/generated content detected by statistical signature mismatch with surrounding sequences.
+- **Decipher operation 19: Attention heatmap from structure** — source: docs/universal-structure-decipher.md. Attention heatmap from structure: predicted reading difficulty per span from entropy + embedding novelty; hard parts pre-highlighted.
+- **Decipher operation 20: Semantic autocomplete of structure** — source: docs/universal-structure-decipher.md. Semantic autocomplete of structure: completing a sequence suggests its mathematically expected closing pattern for any format.
+- **Decipher operation 21: Whole-workspace concept graph** — source: docs/universal-structure-decipher.md. Whole-workspace concept graph: files as nodes in embedding/structure space; navigate by concept adjacency, not folders.
+- **Decipher operation 22: Change-impact by meaning** — source: docs/universal-structure-decipher.md. Change-impact by meaning: editing a sequence highlights every semantically coupled sequence workspace-wide before you save.
+- **Decipher operation 23: Log/story segmentation** — source: docs/universal-structure-decipher.md. Log/story segmentation: any stream auto-chaptered at semantic change-points with generated chapter titles.
+- **Decipher operation 24: Redundancy meter** — source: docs/universal-structure-decipher.md. Redundancy meter: live measure of how much of the buffer is predictable from the rest; dead weight visualized.
+- **Decipher operation 25: Structure-preserving refactor for unknown formats** — source: docs/universal-structure-decipher.md. Structure-preserving refactor for unknown formats: rename/reorder discovered sequences safely without a parser.
+- **Decipher operation 26: Multi-document alignment** — source: docs/universal-structure-decipher.md. Multi-document alignment: two versions/translations aligned sequence-by-sequence by embedding + structure, side by side.
+- **Decipher operation 27: Query-by-example scrolling** — source: docs/universal-structure-decipher.md. Query-by-example scrolling: point at a span, fling lands only on spans similar in structure and meaning.
+- **Decipher operation 28: Entropy-guided test focus** — source: docs/universal-structure-decipher.md. Entropy-guided test focus: tests/coverage prioritized where structure is densest and embeddings most novel.
+- **Decipher operation 29: Temporal structure replay** — source: docs/universal-structure-decipher.md. Temporal structure replay: document history replayed as evolving tensor factors — watch meaning migrate over commits.
+- **Decipher operation 30: Ambient context pack** — source: docs/universal-structure-decipher.md. Ambient context pack: agent context compiled from tensor factors + embedding clusters, provably covering dominant structure within token budget.
+- **Decipher operation 31: Meaning-preserving compression view** — source: docs/universal-structure-decipher.md. Meaning-preserving compression view: collapse everything predictable, show only information-bearing spans.
+- **Decipher operation 32: Universal outline** — source: docs/universal-structure-decipher.md. Universal outline: instant table of contents for any buffer, generated from discovered sequences.
+- **Decipher operation 33: Sequence surgery** — source: docs/universal-structure-decipher.md. Sequence surgery: cut/copy/paste/move whole discovered sequences with boundary integrity guaranteed.
+- **Decipher operation 34: Semantic merge** — source: docs/universal-structure-decipher.md. Semantic merge: three-way merge resolved by meaning when line merge conflicts, any format.
+- **Decipher operation 35: Intent diff review** — source: docs/universal-structure-decipher.md. Intent diff review: pull request summarized as intent changes ranked by structural blast radius.
+- **Decipher operation 36: Knowledge extraction** — source: docs/universal-structure-decipher.md. Knowledge extraction: entities, claims, and relations mined from any text by cluster + structure, no schema.
+- **Decipher operation 37: Contradiction finder** — source: docs/universal-structure-decipher.md. Contradiction finder: spans whose embeddings assert opposing claims about the same cluster, surfaced pairs.
+- **Decipher operation 38: Staleness radar** — source: docs/universal-structure-decipher.md. Staleness radar: spans whose meaning no longer matches the rest of the document/workspace, ranked.
+- **Decipher operation 39: Example-driven extraction** — source: docs/universal-structure-decipher.md. Example-driven extraction: point at one record, extract every structurally/semantically matching record anywhere.
+- **Decipher operation 40: Format transmutation** — source: docs/universal-structure-decipher.md. Format transmutation: discovered sequences re-emitted in another notation with structure preserved.
+- **Decipher operation 41: Noise floor filter** — source: docs/universal-structure-decipher.md. Noise floor filter: boilerplate/repetition suppressed by MDL score; signal-only reading mode.
+- **Decipher operation 42: Concept timeline** — source: docs/universal-structure-decipher.md. Concept timeline: how a cluster's meaning evolved across versions, commits, or message history.
+- **Decipher operation 43: Missing-piece detector** — source: docs/universal-structure-decipher.md. Missing-piece detector: sequences the structure predicts should exist but don't (unclosed, unanswered, untested).
+- **Decipher operation 44: Load-bearing line finder** — source: docs/universal-structure-decipher.md. Load-bearing line finder: spans whose removal most increases document description length — the keystones.
+- **Decipher operation 45: Semantic blame** — source: docs/universal-structure-decipher.md. Semantic blame: who/what introduced each meaning-cluster, not each line.
+- **Decipher operation 46: Cross-language twin finder** — source: docs/universal-structure-decipher.md. Cross-language twin finder: same logic expressed in another language/file, matched by structure+embedding.
+- **Decipher operation 47: Attention router for agents** — source: docs/universal-structure-decipher.md. Attention router for agents: subtasks routed to the exact sequences they concern, token-optimal context per agent.
+- **Decipher operation 48: Proof-of-coverage review** — source: docs/universal-structure-decipher.md. Proof-of-coverage review: verify a review/summary actually covers every dominant tensor factor of the change.
+- **Decipher operation 49: Anomaly quarantine** — source: docs/universal-structure-decipher.md. Anomaly quarantine: suspicious spans (injected instructions, corrupted records) isolated by signature before agents read them.
+- **Decipher operation 50: Universal query language over structure** — source: docs/universal-structure-decipher.md. Universal query language over structure: select sequences by size, entropy, cluster, novelty, repetition — composable.
+- **Decipher operation 51: Reading path planner** — source: docs/universal-structure-decipher.md. Reading path planner: optimal order to read a codebase/document by dependency of meaning, not file order.
+- **Decipher operation 52: Semantic checkpointing** — source: docs/universal-structure-decipher.md. Semantic checkpointing: snapshots taken when meaning shifts materially, not on a timer.
+- **Decipher operation 53: Equivalence checker** — source: docs/universal-structure-decipher.md. Equivalence checker: two buffers proven same-meaning despite total textual difference, with factor-level evidence.
+- **Decipher operation 54: Hotspot prophecy** — source: docs/universal-structure-decipher.md. Hotspot prophecy: spans most likely to change next, predicted from structure tension + history.
+- **Decipher operation 55: Context compiler with guarantees** — source: docs/universal-structure-decipher.md. Context compiler with guarantees: smallest context pack preserving a stated fraction of total structure/meaning.
+- **Decipher operation 56: Multi-scale search results** — source: docs/universal-structure-decipher.md. Multi-scale search results: hits grouped by sequence and cluster, deduplicated by meaning, ranked by novelty.
+- **Decipher operation 57: Structure-aware token budgeting** — source: docs/universal-structure-decipher.md. Structure-aware token budgeting: every agent prompt allocated by information value per sequence.
+- **Decipher operation 58: Living glossary** — source: docs/universal-structure-decipher.md. Living glossary: terms/concepts auto-defined from their cluster contexts across the workspace.
+- **Decipher operation 59: Semantic firewall for MCP/A2A** — source: docs/universal-structure-decipher.md. Semantic firewall for MCP/A2A: tool results screened for instruction-like anomalies against expected structure before ingestion.
+- **Decipher operation 60: Infinite scroll with memory** — source: docs/universal-structure-decipher.md. Infinite scroll with memory: endless streams navigable by chapter, concept, and anomaly — position remembered by meaning, not offset.
+- **persist bookmarks/frecency/recent files in session state** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **bookmark list palette** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **shrink-selection** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **tab context menu using pin/close-batch** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **desktop search-results and terminal-dock rendering still partial (backlog #11/#12)** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **minimap painting on desktop (#14)** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sticky scroll (#3)** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **code folding (#2)** — source: ledger round 1 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **persist view toggles + bookmarks/ frecency in session state** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **split editor groups (#1)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **search history (#42)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **SCM panel (#46)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **macro record/playback (#71)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **user keybindings file (#70)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **format-on-save/paste options (#7)** — source: ledger round 2 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **delete bookmark from list palette** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **drag tabs to reorder/split (#16)** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **syntax-aware paragraph/function navigation** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in brackets/parentheses/backticks** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **URL encode/decode selection** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort lines natural/numeric** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **align lines on `=`** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert timestamp/UUID** — source: ledger round 3 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in backticks/braces/single quotes** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **delete bookmark from the list palette** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy diagnostics to clipboard** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **refresh git branch command** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle diagnostics underline / semantic tokens / signature help commands** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **per-workspace session files** — source: ledger round 4 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **align on `:`/`,`** — source: ledger round 5 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort by column** — source: ledger round 5 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle completion auto-trigger / diagnostics master switch commands** — source: ledger round 5 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy line reference (`path:line`) to clipboard** — source: ledger round 5 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **explorer create/rename/delete** — source: ledger round 5 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **align on `|` (tables)** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle IntelliSense master switch / Cargo completion commands** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as Markdown code block** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert file name / relative path at caret** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **slugify selection** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **HTML escape/unescape selection** — source: ledger round 6 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **align on `** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as JSON string / HTML blockquote** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert absolute path / file stem at caret** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **URL slug from title line** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **strip HTML tags from selection** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle rust-analyzer proc-macro / auto-import commands** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort words in selection** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **reverse words** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **dedupe words** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **prefix/suffix lines with a fixed string** — source: ledger round 7 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as SQL string / shell-quoted** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert directory path at caret** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle rust-analyzer all-features / check command** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in `/* */` comment** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **checkbox list lines (`- [ ]`)** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort lines by word count** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extract URLs / emails from selection** — source: ledger round 8 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as TOML/YAML string** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert extension at caret** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in HTML comment** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **ordered-list renumber** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort lines by indent depth** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extract hex colours / IP addresses** — source: ledger round 9 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as Python/ Rust raw string** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert parent directory name at caret** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in `[[wikilink]]`** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort lines by first word length** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extract UUIDs / semver versions** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle trailing period/comma already done — trailing colon** — source: ledger round 10 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **model enrichment/re-ranking of invented entries without blocking menu open** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **invented entries in terminal, diagnostics/problems, git/SCM and agent-panel menus** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **native desktop editor right-click menu** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **keybinding for the AI menu** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **per-origin caps** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **ranking learned from which invented entries get picked** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **invented entries for multi-cursor/find matches** — source: ledger round 11 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **stream model enrichment into open menus** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **invented sections in desktop terminal/agent native menus** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **fold gutter chevrons + TUI fold/sticky painting** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **explorer drag-drop + copy/paste files** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **image mouse pan/zoom + checkerboard** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **archive click-to-open** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sticky-scroll syntax colours** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as Python/Rust raw string** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extract UUIDs/semver** — source: ledger round 12 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **copy selection as Java/Kotlin/ PHP string** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wrap in `%%comment%%` (Obsidian) / `__underline__` (Discord)** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extract dates / times / durations** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sort lines by vowel count / last character** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **toggle trailing exclamation / question mark** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **insert grandparent directory name** — source: ledger round 13 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **live DAP session (launch/attach, stepping, variables, call stack)** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **multi-pane split painting both surfaces + drag dividers** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **incremental workspace index + references from index** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **structured test runner with per-test status gutter** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **SCM inline diff editor + hunk staging + merge-conflict resolver** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **keybinding recorder UI + chord sequences dispatch** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **macro repeat-N + edit steps** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **data-table filter prompt + export** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **perf frame-time graph + startup trace** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **fold-aware cursor movement** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **breakpoint gutter dots both surfaces** — source: ledger round 14 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **desktop full-tree split painting with syntax previews** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **DAP watch expressions + conditional breakpoint live sync + debug console REPL** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **SCM inline diff editor surface** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **test gutter status + coverage overlay** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **tasks background/watch + output channel** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **HTTP environments + response history + assertions** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **notebook cells** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extension API v2 with sandboxed commands** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **remote SSH workspace** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **collaborative presence** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **semantic rename via LSP when available** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **profile import/export + per-workspace profile binding** — source: ledger round 15 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **table-drive registry (declare once, generate slug/title)** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **delete dead app.rs helpers** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **notebook kernel execution** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **coverage gutter painting both surfaces** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extension themes/languages applied** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **remote file browsing over SSH** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **collab transport** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **HTTP env applied + response diff surface** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **watch auto-eval on DAP stop** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **SCM desktop panel** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **test explorer desktop panel** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **agent panel richness** — source: ledger round 16 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wire registry::search into both palettes** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **index/test-discovery via jobs** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **contributed theme painting** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **remote save-back + remote explorer root** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **collab socket transport** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **prepareRename prompt** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **task output panel** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **notebook rich MIME + cell-op surface (insert/delete/move from list)** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **data-table desktop grid panel** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **debug desktop panel** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extension marketplace** — source: ledger round 17 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **live MCP inventory into hub view + test-call surface** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling request routing** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **roster live registration from sub-agent spawns + contract enforcement in Overwatch** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **verification gate execution (run plan steps, mark pass/fail, gate apply)** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **AI output parse-back into review list** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **notebook rich MIME + cell-op surface** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **contributed syntax token painting** — source: ledger round 18 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **verification-gate execution marking PatchProof results** — source: ledger round 19 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **economics fed by provider usage** — source: ledger round 19 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **RepoContext prompt injection from app layer** — source: ledger round 19 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **transaction mark-applied on agent edit events** — source: ledger round 19 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **MCP sampling request routing through authority lattice** — source: ledger round 19 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **gate step execution via jobs runner** — source: ledger round 20 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **provider usage threading from builtin_agent turns** — source: ledger round 20 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **route outcome closing on turn end** — source: ledger round 20 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **peer stream attach for reducer** — source: ledger round 20 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling elicitation UI form rendering** — source: ledger round 20 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation execution via jobs runner** — source: ledger round 21 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **trace recording into replay diff** — source: ledger round 21 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **lease acquisition on agent delegation** — source: ledger round 21 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **TaskFoundry corpus generation from git history** — source: ledger round 21 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **measured provider quality feeding Pareto routing** — source: ledger round 21 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **schema snapshot persistence** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **decision-log threading into replay** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **canary probe execution** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **tournament reviewer spawning** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **merge-queue branch landing** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation jobs-runner execution** — source: ledger round 22 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **schema baseline disk persistence** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **plan revision capture on delegation** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **regret outcome recording on turn end** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **canary probe execution against live peers** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **warning feed from build output** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **memory decision store threading into consolidation** — source: ledger round 23 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **baseline file write + rotation execution** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **acceptance-record capture at merge time** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **context citation tracking** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **turn-outcome recording on agent turn end** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **escrow wiring into delegation contracts** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling spend metering from provider router** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **decision-store persistence** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **warning feed from build job output** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **preset/effective settings threading into preset diff** — source: ledger round 24 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **approval-hash capture at approval time** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **baseline rotation execution** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **turn-outcome feed from agent loop** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling meter feed from provider router** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **warning feed from jobs runner output** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **architecture edge extraction from workspace index** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **doc-claim extraction from docs** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **memory store file write** — source: ledger round 25 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **approval capture writing at approval time** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **blast-radius caller/test extraction from workspace index** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation runner feed** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **elicitation request feed from MCP client** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **dead-code feed from build warnings** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **settings legacy-key feed from config load** — source: ledger round 26 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **turn-outcome emission from agent loop** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **architecture/doc-claim/caller extraction from workspace index** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **approval capture execution at approval time** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation runner invocation** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **MCP snapshot capture on connect** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **A2A heartbeat emission** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **legacy-key feed from config load** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **receipt minting in authority gate** — source: ledger round 27 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **emitter registration in agent loop** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extraction job execution against workspace index** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **capture execution at approval** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation runner subprocess** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **minting inside authority gate** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **regret feed from AutonomyRouter** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **seal verification on pack consumption** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **drill harness execution** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **snapshot capture in MCP client connect** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling charges from provider router** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **roots from MCP config** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **heartbeat timers in A2A client** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **card fetch/verification** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **reviewer dispatch** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **spend feed from provider usage** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **archaeology extraction from git/blame** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **exploit test execution** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **profile ingestion** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **burn-down feed from warning audit** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **preset definitions in settings UI** — source: ledger round 28 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **emitter registry in agent loop** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extraction execution feed from workspace index** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **plan store with diff-hash pinning** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation subprocess runner** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **minting inside authority gate call sites** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **regret calibration feed from AutonomyRouter outcomes** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **seal verification at pack consumption sites** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **drill harness runner** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **snapshot capture in MCP client initialize** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling charges from provider router usage** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **roots provenance from MCP config loader** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **card fetch with signature verification** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **reviewer dispatch from review gate** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **spend feed from provider usage records** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **blame extraction from git history** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **exploit sandbox runner** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **profile ingestion from bench harness** — source: ledger round 29 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **registry persistence in agent loop state store** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **extraction event feed from file watcher** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **plan store persistence with pinning** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **mutation runner sandbox attestation** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **minting coverage scan of authority call sites** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **regret linkage from router outcome records** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **seal verification at prompt assembly** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **drill harness scheduler** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **snapshot ordering in MCP initialize** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **sampling source from provider router usage** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **roots consent from config loader UI** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **heartbeat timer ownership in A2A client** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **card key pinning/rotation store** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **review gate dispatch wiring** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **spend record ingestion** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **blame cache with rev keying** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **exploit runner attestation handshake** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **bench harness provenance capture** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **warning audit/queue reconciliation feed** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **preset preview in settings UI** — source: ledger round 30 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **wire stall-clock into Overwatch heartbeat** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **context invalidation from file watcher** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **PatchProof bundle assembly in review gate** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **regret feed into AutonomyRouter** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **attenuation check at delegation mint** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **contract burn into Overwatch** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **stale-plan rebase in planner** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **idempotency keys in MCP client retry path** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **elicitation forms in MCP panel** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **server-mode token minting UI** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **A2A lifecycle guard in client** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **artifact provenance at merge** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **lease manager in edit transactions** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **memory governance in agent memory store** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **counterfactual run before apply** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **spec-miner test generation** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **warning ratchet CI gate** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **preset composer conflict UI** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **decipher spectrum-driven rank choice for silhouette** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **boundary-snapped scrollbar** — source: ledger round 31 backlog. Carry-over candidate; may overlap incomplete items above — dedupe at selection time.
+- **Living document terrain fly-through edit-at-any-zoom (UI)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Time scrubber concept diff (UI)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Parallel-universe branch ghost overlay (UI)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Semantic version control bisect-by-concept (full)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Immersive focus tunnel rendering** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Smart scrollbar boundary snap + hover name (gesture)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Auto-outline sidebar (persistent panel)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Duplicate badge click-to-cycle (gesture)** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Error-first minimap mode** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Reading mode signal-only paint** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **Change preview pre-save gate** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).
+- **AI context meter one-click add-missing apply** — source: decipher wild-idea backlog 2026-12-31. Approved backlog, UI/gesture layer not started (engine may exist — see incomplete).

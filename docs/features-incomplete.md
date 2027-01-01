@@ -1,0 +1,890 @@
+# Features started and checked in, not fully implemented
+
+Generated 2026-12-31. Each entry: current state + exactly what remains to be considered fully implemented. See features-index.md.
+
+Total incomplete entries: **290** (267 UE + 23 decipher/protocol/refactor).
+
+## Decipher / protocol / refactor
+
+- **Sparse tensor core (higher rank)**
+  - State: Rank-1 power iteration + COO/contraction/top-k checked in.
+  - Remaining: CP/Tucker deflation for rank-k, tensor-train approximation, streaming incremental updates; spectrum-driven rank choice.
+- **Universal structure detection**
+  - State: Delimiter/entropy/repetition/MDL live from buffer.
+  - Remaining: BGE embedding feed (hashed lexical fallback today), cross-file sequence matching, settings toggles.
+- **Semantic scroll landing**
+  - State: Endpoint + decay curve computed, rationale view.
+  - Remaining: Wire into real fling scrolling/animation both surfaces; overshoot-settle in live scroll.
+- **Silhouette streaming preview**
+  - State: Skeleton model + braille terrain + minimap.
+  - Remaining: Drive async-streaming paint: viewport-first resolution, progressive sharpening, no blank flash.
+- **Ultra-graphics deep-analysis views**
+  - State: Palette text graphics with labeled quantities.
+  - Remaining: Custom egui panels/canvas desktop; equivalent TUI density maintained.
+- **Duplicate-meaning collapse / fold-all-repeats**
+  - State: Clusters + fold plan computed.
+  - Remaining: Fold execution gesture, expand-in-place, duplicate badge click-to-cycle.
+- **Place-by-meaning anchor**
+  - State: Relocates on demand after edits.
+  - Remaining: Persist across sessions; automatic restore on reload.
+- **Auto-generated architecture diagram (pick 12)**
+  - State: ai.architecture palette diagram, node jump targets.
+  - Remaining: Egui canvas, click-node-to-edit, live coupling updates.
+- **Predictive block editing (pick 8)**
+  - State: ai.predict-next ghost preview with similarity.
+  - Remaining: Accept-to-insert gesture, inline ghost paint while typing.
+- **Ask-the-timeline (pick 7)**
+  - State: ai.why-cluster blame + commits.
+  - Remaining: Full cluster lineage across history, concept-level timeline.
+- **Living terrain map / time scrubber / parallel universes**
+  - State: Engines in ai_decipher, palette commands.
+  - Remaining: Fly-through edit-at-zoom UI, scrubber drag, branch ghost overlay paint.
+- **Swarm view / pair ghost / intent cursor**
+  - State: Territory/relevance computations.
+  - Remaining: Live multi-agent view, ghost cursor paint, conflict prediction in edit path.
+- **Self-writing tests / refactor-by-demonstration**
+  - State: Skeletons/plans generated.
+  - Remaining: Generate+run+verify loop; apply meaning-change to paraphrase instances with preview.
+- **Semantic VCS / bug archaeology / drift alarm**
+  - State: Grouping/lineage/drift engines.
+  - Remaining: Bisect-by-concept in git flow; drift alarm live against intended architecture.
+- **Codebase weather / tour / meaning review / doppelganger / knowledge debt**
+  - State: Palette engines live.
+  - Remaining: Forecast/tour/review gestures, merge-proposal apply, docs-on-demand generation.
+- **Self-healing refs / semantic breakpoints / intent reformat / cross-repo search**
+  - State: Engines + equivalence score.
+  - Remaining: Reference repair in edit path, debugger breakpoint hook, reformat apply, cross-repo index.
+- **Smart scrollbar / reading mode / change preview**
+  - State: Snap/tick/dim/blast data computed.
+  - Remaining: Scrollbar snap+hover gesture, dimming paint, pre-save coupled-span gate.
+- **Focus tunnel**
+  - State: Cluster + coupled-glow computation.
+  - Remaining: Immersive rendering receding non-cluster content.
+- **MCP protocol completion**
+  - State: HTTP/SSE, authority gate, resources, prompts, sampling, server mode checked in.
+  - Remaining: Standalone GET SSE stream, OAuth, ProviderHost install in builtin_agent, prompt/authority surface rendering.
+- **A2A protocol completion**
+  - State: Card discovery, lifecycle client, contracts, roster routing, server handler core.
+  - Remaining: Socket listener mounted, streaming body incremental, push/OAuth execution, UI beyond settings panel.
+- **AI settings consumption**
+  - State: agent.ai config + panels persisted.
+  - Remaining: builtin_agent/app/ai_spine consume autonomy/trajectory/budget/context config at all sites; TUI management rows.
+- **Round-32 ai_horizon (UE-621..640)**
+  - State: src/core/ai_horizon.rs present in tree, module decl; no command/registry rows at audit time, not yet checked in as wired feature.
+  - Remaining: Wire 20 commands in dispatch + registry, ledger entry, commit/push, release build; reconcile with file-split refactor first.
+- **File-split refactor (round 2 in progress)**
+  - State: app.rs 21935->952 root etc. committed 5c4bfc8; further split edits dirty in tree at audit.
+  - Remaining: Finish/commit remaining split, verify release build, no API change.
+
+## AI / agent / A2A (110)
+
+- **UE-220 Risk labels + prompt guardrails** — Risk labels + prompt guardrails: read-only entries forbid edits in the prompt, edit entries require diff approval, edit+run entries also run tests; the risk shows in every menu hint. An always-present "invent more actions for this context" entry asks the agent to propose further tailored actions.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 11: Partials (honest): invention is local heuristics only — model enrichment/re-ranking of entries (streaming in after menu open) is not wired yet; the entry model carries what an enricher needs, and UE-220's invent-more entry is the on-demand model path. Desktop editor right-click still opens the palette-style context menu (no native egui editor context menu yet), so UE-205 on desktop is via that palette. Explorer/tab/search invented sections are desktop native menus; the TUI has no such native menus, so TUI coverage is palette + editor context menu + AI menu. Still partial from before: image/arc
+- **UE-354 Agent roster + delegation graph** — [flagship: A2A] Agent roster + delegation graph: roles, budgets, scoped tools with inheritance, tree rendering, seeded root/planner/coder/reviewer/tester/researcher/adversary roster.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 18: Partials (honest): UE-342 index stamps not carried across the job boundary (first incremental refresh rescans); UE-348 syntax token colors not yet painted (workbench palette only); UE-354 roster is seeded/model-level — live sub-agent processes do not yet register themselves; UE-357 hub view shows configured servers, live tool/resource/prompt inventory joins when the built-in agent's MCP client connects (inventory fields preserved across refresh); UE-359 sampling gate is policy + surface, server-initiated sampling requests not yet routed through it. Still partial from before: UE-228 live AI-men
+- **UE-366 Run economics panel** — [evaluation] Run economics panel: attempts recorded per spine task, cost per accepted result, trace alongside.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 19: Partials (honest): UE-362 claims compile on panel open, not yet injected into every prompt from the app layer (built-in agent does its own extraction); UE-363 execution evidence joins when verification steps run; UE-366 cost/token recording is attempt-level until provider usage is threaded through; UE-371 inventory is as advertised by discovery/hub view, live ping joins with client state.
+- **UE-383 Provider-usage ledger** — [economics] Provider-usage ledger: per-model cost-per-accepted, budget burn forecast, watermarked ingestion.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 20: Partials (honest): UE-381 gate steps record when execution wiring runs them (panel seeds static from diagnostics); UE-383/384 ledgers fill as provider usage/route outcomes are threaded from turns; UE-391 reducer panel is zero state until a peer stream is attached; UE-393 live roster registers seeded agents (external sub-agent processes not yet self-registering); UE-400 request builder/applier live, model call itself rides the agent path.
+- **UE-391 Task stream reducer** — [A2A] Task stream reducer: dedupe, out-of-order, monotonic progress.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 20: Partials (honest): UE-381 gate steps record when execution wiring runs them (panel seeds static from diagnostics); UE-383/384 ledgers fill as provider usage/route outcomes are threaded from turns; UE-391 reducer panel is zero state until a peer stream is attached; UE-393 live roster registers seeded agents (external sub-agent processes not yet self-registering); UE-400 request builder/applier live, model call itself rides the agent path.
+- **UE-393 Live agent registration, heartbeats, expiry, eligibility** — [A2A] Live agent registration, heartbeats, expiry, eligibility.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 20: Partials (honest): UE-381 gate steps record when execution wiring runs them (panel seeds static from diagnostics); UE-383/384 ledgers fill as provider usage/route outcomes are threaded from turns; UE-391 reducer panel is zero state until a peer stream is attached; UE-393 live roster registers seeded agents (external sub-agent processes not yet self-registering); UE-400 request builder/applier live, model call itself rides the agent path.
+- **UE-400 Invented-menu enrichment live path** — [AI] Invented-menu enrichment live path: fingerprint, stale-context discard, risk gating, dedupe, caps.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 20: Partials (honest): UE-381 gate steps record when execution wiring runs them (panel seeds static from diagnostics); UE-383/384 ledgers fill as provider usage/route outcomes are threaded from turns; UE-391 reducer panel is zero state until a peer stream is attached; UE-393 live roster registers seeded agents (external sub-agent processes not yet self-registering); UE-400 request builder/applier live, model call itself rides the agent path.
+- **UE-412 Delegation negotiation** — [flagship A2A] Delegation negotiation: bid scoring, authority- widening bids rejected.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-413 Peer trust ledger with decay; false accepts priced hard** — [A2A] Peer trust ledger with decay; false accepts priced hard.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-414 Delegation checkpoint/resume with idempotent replay guard** — [A2A] Delegation checkpoint/resume with idempotent replay guard.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-415 Human-agent co-edit leases + stale-plan check** — [flagship RP-08] Human-agent co-edit leases + stale-plan check.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-416 Trace replay diff** — [A2A] Trace replay diff: first divergence, cost/latency deltas.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-417 Provider Pareto frontier (local ONNX vs cloud)** — [AI routing] Provider Pareto frontier (local ONNX vs cloud).
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-418 Symbol intent graph** — [flagship AI] Symbol intent graph: centrality + blast radius.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-419 Isolated worktree sandbox recipe per toolchain** — [AI verification] Isolated worktree sandbox recipe per toolchain.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-420 AI settings preset compiler + no-op audit** — [standing mandate] AI settings preset compiler + no-op audit.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-423 Co-edit lease acquisition** — [RP-08] Co-edit lease acquisition: human write leases deny agent delegation per region; expiry frees without release.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-432 Delegation DAG scheduler** — [flagship A2A] Delegation DAG scheduler: parallel waves, critical path, cycles refused not deadlocked.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-433 Contract amendment** — [A2A] Contract amendment: narrowing applies immediately, widening held for fresh approval.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-434 Capability attestation** — [A2A] Capability attestation: canary probes make advertised skills routable only when proven.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-435 Adversarial review tournament** — [flagship agentic] Adversarial review tournament: role diversity + quorum, blockers outrank approvals.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-436 Verified merge queue with re-verify-on-new-head and conflict forecast from file overlap** — [agentic] Verified merge queue with re-verify-on-new-head and conflict forecast from file overlap.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-437 Counterfactual blast-radius risk prediction before apply** — [AI] Counterfactual blast-radius risk prediction before apply.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-438 Self-healing build loop planner** — [AI] Self-healing build loop planner: scope-doubling escalation, hard iteration stop, sandbox-only.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-439 Dead-code triage classifier for AI paths (wire/delete/keep-with-reason)** — [standing mandate] Dead-code triage classifier for AI paths (wire/delete/keep-with-reason).
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-440 Settings migration compiler** — [standing mandate] Settings migration compiler: legacy knobs to presets losslessly, unmapped named never dropped.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-452 Canary probe execution planner** — [flagship A2A] Canary probe execution planner: advertised skills routable only when proven, failures quarantined.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-453 Tournament reviewer spawning** — [A2A] Tournament reviewer spawning: role + model diversity, quorum of clones flagged as weaker verification.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-454 Merge-queue landing sequencer** — [flagship A2A] Merge-queue landing sequencer: overlap forces re-verify on new head, small branches land first.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-455 Agent-memory consolidation** — [agentic] Agent-memory consolidation: dedupe, contradictions surfaced for human ruling, never silently overwritten.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-456 Semantic-diff risk reviewer** — [flagship AI] Semantic-diff risk reviewer: intent-classified hunks scored by risk, highest first.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-457 Specification mining** — [AI] Specification mining: invariants from signatures to a property-test plan, hypotheses until executed.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-458 Performance prophecy** — [AI] Performance prophecy: nested loops, allocation in loops, blocking calls predicted before profiling.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-459 Warning-budget governor** — [standing mandate] Warning-budget governor: wire/delete/fix classification against a ratcheting budget.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-460 Settings conflict resolver** — [standing mandate] Settings conflict resolver: knob > preset, legacy mapped losslessly, unmapped named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-472 Canary verdict ledger** — [flagship A2A] Canary verdict ledger: quarantine on consecutive failures, release only on a passing streak.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-473 Reviewer calibration** — [A2A] Reviewer calibration: precision/recall weights, rubber stamps and alarmists down-weighted.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-474 Landing rollback planner** — [flagship A2A] Landing rollback planner: inverse patches in reverse order, step gates, missing inverses named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-475 Memory decision store** — [agentic] Memory decision store: provenance, supersession, contradictions surfaced, never overwritten.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-476 Intent archaeology audit** — [flagship AI] Intent archaeology audit: deletion risk from commit/test/caller/doc signals, load-bearing vs dead-code.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-477 Dependency migration planner** — [AI] Dependency migration planner: breaking usages ordered into per-file verified migration steps.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-478 Security adversary planner** — [AI] Security adversary planner: attack surface from changed lines, exploit-test plan, fix-verification gates.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-479 Warning feed ingest** — [standing mandate] Warning feed ingest: compiler warnings classified into triage classes, ratchet verdict vs budget.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-480 Settings preset diff** — [standing mandate] Settings preset diff: deviations named with behavioral effect, no-op settings flagged for deletion.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-492 Peer trust decay** — [flagship A2A] Peer trust decay: outcome trust decayed toward unknown prior by silence; quarantine zeroes routing trust.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-493 Evidence-before-accept gate** — [A2A] Evidence-before-accept gate: accept-ready only with independent passing named evidence per requirement.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-494 Dual-control merge arbiter** — [flagship agentic] Dual-control merge arbiter: disjoint auto-merge, small tested overlap agent-proposes, rest human-decides.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-495 Memory decision persistence** — [agentic] Memory decision persistence: escaped codec with checksum; corrupt stores refused, contradictions surfaced.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-496 Architecture drift oracle** — [flagship AI] Architecture drift oracle: forbidden crossings priced by call volume, cycles and stale allowances named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-497 Whole-program refactor transaction** — [AI] Whole-program refactor transaction: safest-first order, untested high-caller steps are blockers, per-file checkpoints.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-498 Living documentation drift** — [AI] Living documentation drift: broken claims outrank stale, future-dated verification flagged.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-499 Build warning ratchet** — [standing mandate] Build warning ratchet: rustc warning parser feeding a budget that only tightens.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-500 Settings effective-value explainer** — [standing mandate] Settings effective-value explainer: preset vs effective with source; no-op settings flagged first.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-506 Environment competence scorecard** — [RP-09] Environment competence scorecard: toolchain, deps, services, network scored separately; environment failure never counted as agent failure.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-508 TaskFoundry environment-validity separator** — [RP-04] TaskFoundry environment-validity separator: env-invalid tasks excluded from the agent score by name; >25% invalid indicts the foundry.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-512 Delegation contract amendment audit** — [flagship A2A] Delegation contract amendment audit: scope/budget/deadline amendments need re-approval; silent widening is a violation.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-513 Subdelegation depth governor** — [A2A] Subdelegation depth governor: depth/fanout limits, budget conservation across children, cycles and orphans refused.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-514 Agent worktree lease planner** — [flagship agentic] Agent worktree lease planner: per-agent file/region leases with expiry; overlapping write leases conflict, read leases share.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-515 Memory store file integrity** — [agentic] Memory store file integrity: checksum before load, backup-before-write, corrupt file quarantined, never overwritten.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-516 Counterfactual blast-radius simulator** — [flagship AI] Counterfactual blast-radius simulator: changed symbols predict callers/tests/types risk-ordered; predicted failures listed before applying.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-517 Program synthesis verifier** — [AI] Program synthesis verifier: candidates checked against example pairs plus property cases; only fully-passing candidates presented, failures named per case.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-518 Self-healing build loop governor** — [AI] Self-healing build loop governor: iteration cap, sandbox-only, oscillation detection, green-only diffs, stop conditions.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-519 Dead-code wiring audit (AI paths)** — [standing mandate] Dead-code wiring audit (AI paths): wire/delete/keep-with-reason classification, warning contribution priced against budget.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-520 Settings migration validator** — [standing mandate] Settings migration validator: renames/removals named, lossless-or-flagged, unknown keys preserved, target collisions loud.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-532 Task streaming heartbeats** — [A2A] Task streaming heartbeats: silent vs stalled distinguished, backoff computed, escalations named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-533 Evidence escrow release gate** — [flagship A2A] Evidence escrow release gate: all evidence + gates + approver + expiry or release refused, held amount named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-534 Memory conflict resolution** — [agentic] Memory conflict resolution: authority/evidence/ recency scoring, margin required, unresolved blocks reliance.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-535 Intent checkpoint replay** — [flagship RP-08] Intent checkpoint replay: human/agent divergence replayed, REBASE/REPLAN/REVIEW/HALT verdicts.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-536 Counterfactual test selection** — [flagship AI] Counterfactual test selection: predicted failures ranked, uncovered symbols and risky omissions block.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-537 Dependency migration verification** — [AI] Dependency migration verification: unverified usages block, rollback pin must name the from-version.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-538 Provider failover audit** — [AI] Provider failover audit: try-all rule enforced, never-tried providers named, failover cost/latency priced.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-539 Build warning feed audit** — [standing mandate] Build warning feed audit: new vs known vs resolved, dead code routed to wiring audit, freshness gated.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-540 Settings legacy-key feed** — [standing mandate] Settings legacy-key feed: unknown/ renamed/removed classified, silent loss blocked, no-ops deleted.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-552 Heartbeat emission scheduler** — [flagship A2A] Heartbeat emission scheduler: interval inside deadline/stall thresholds, missed beats escalate with backoff.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-553 Agent-card freshness/trust** — [A2A] Agent-card freshness/trust: stale, unsigned or overclaiming cards untrusted; payment authority needs approval.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-554 Adversarial review verdict gate** — [flagship agentic] Adversarial review verdict gate: independent reviewer, dispositioned findings, green build/tests.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-555 Cost per human-accepted artifact** — [agentic] Cost per human-accepted artifact: true spend incl. rework over accepted artifacts, unbounded spenders named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-556 Intent archaeology evidence pack** — [flagship AI] Intent archaeology evidence pack: commit, pinning tests, callers, issues; evidence-free lines owed, not dead.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-557 Security adversary proof gate** — [AI] Security adversary proof gate: exploit reproduces before fix, blocked after, regression suite green.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-558 Performance prophecy verification** — [AI] Performance prophecy verification: precision/recall vs measured profiles, surprise regressions, bench-before/after required.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-559 Warning burn-down queue** — [standing mandate] Warning burn-down queue: owner, disposition, deadline per class; overdue/unowned escalate.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-560 Settings preset compiler** — [standing mandate] Settings preset compiler: presets expand to concrete settings, conflicts/unknown keys named, never merged.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-572 Heartbeat timer drift and escalation** — [flagship A2A] Heartbeat timer drift and escalation: drift vs schedule, missed-beat escalation must fire, peer clock skew bounded, backoff must apply.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-573 Agent-card fetch verification** — [A2A] Agent-card fetch verification: endpoint mismatch, signature/key mismatch, plaintext fetch and cross-origin redirect break trust.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-574 Adversarial reviewer dispatch** — [flagship agentic] Adversarial reviewer dispatch: same model as author refused, reviewer context limited, dispatch budget bound, undispositioned findings block merge.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-575 Provider spend feed attribution** — [agentic] Provider spend feed attribution: unattributed spend, spend after task completion, currency mismatch and missing usage records named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-576 Blame archaeology extraction** — [flagship AI] Blame archaeology extraction: lines with no commit evidence, shallow-clone gaps, author/committer confusion and evidence age named; seeded from live changed files.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 29: Partials (honest): panels show honest zero state until execution wiring feeds them (agent-loop emitter registry, extraction job runner, plan store, mutation subprocess, authority gate minting, router outcomes, context pack consumption, drill harness, MCP connect/sampling/roots config, A2A timers/card fetch, reviewer dispatch, provider usage feed, blame extraction, exploit runner, profile store, warning audit feed, preset definitions). UE-563 and UE-576 seed from live changed files only, with unknown evidence fields shown as violations rather than invented. Nothing writes, mints, samples, relea
+- **UE-577 Exploit test sandbox execution** — [AI] Exploit test sandbox execution: network egress attempted, real-workspace target refused, proof reproducibility across runs required.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-578 Profile ingestion and regression attribution** — [AI] Profile ingestion and regression attribution: stale profile, different build/config and regressions attributed to the wrong change named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-579 Warning burn-down feed enforcement** — [standing mandate] Warning burn-down feed enforcement: warnings with no queue entry, ratchet regression and resolved warnings still queued named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-580 Settings preset definition registry** — [standing mandate] Settings preset definition registry: duplicate preset names, unknown settings, missing description/audience and built-in shadowing refused.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-592 Heartbeat timer lifecycle** — [flagship A2A] Heartbeat timer lifecycle: leaked timers, timers surviving close, unacked beats without escalation named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-593 Agent-card signature key rotation** — [A2A] Agent-card signature key rotation: unverified signatures, untrusted keys, old keys still trusted and unchecked revocation named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-594 Reviewer dispatch from review gate** — [flagship agentic] Reviewer dispatch from review gate: non-independent reviewer, findings not blocking merge and review budget overruns named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-595 Provider spend record completeness** — [agentic] Provider spend record completeness: records without usage/task, currency mismatch and late records named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-596 Blame extraction coverage/cache honesty** — [flagship AI] Blame extraction coverage/cache honesty: partial coverage, stale cache served as current named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-597 Exploit runner containment attestation** — [AI] Exploit runner containment attestation: proofs without attestation, escape attempts, open egress and unreproduced proofs named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-598 Bench harness profile provenance** — [AI] Bench harness profile provenance: unpinned harness, different machine than baseline, variance over budget, no warmup named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-599 Warning audit-to-queue reconciliation** — [standing mandate] Warning audit-to-queue reconciliation: audit/queue mismatch, unqueued warnings, phantom entries, no owner/deadline named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-600 Preset UI exposure/apply preview** — [standing mandate] Preset UI exposure/apply preview: hidden presets, partial preview, apply without preview and no revert path named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-601 Rank-k spectrum/deflation** — [flagship decipher] Rank-k spectrum/deflation: singular values, energy share, cumulative, knee rank, residual — live.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 31: Partials (honest): UE-601/602 compute live from the buffer; the audit spines show honest zero state until execution wiring feeds them (trajectory monitor, context compiler, PatchProof bundler, AutonomyRouter, authority lattice, contract enforcer, dual-control planner, MCP client/server, A2A client, lease manager, agent memory store, counterfactual simulator, spec miner, warning audit, preset composer). Nothing writes, mints, samples, releases or applies from these panels.
+- **UE-606 Escalation regret calibration vs Agentless baseline** — [RP-01] Escalation regret calibration vs Agentless baseline.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-613 Task lifecycle state-machine legality** — [flagship A2A] Task lifecycle state-machine legality.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-614 Artifact provenance chain agent->task->contract->proof** — [A2A] Artifact provenance chain agent->task->contract->proof.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-615 Multi-agent edit lease conflicts** — [flagship agentic] Multi-agent edit lease conflicts.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-616 Agent memory write governance** — [agentic] Agent memory write governance.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-617 Counterfactual blast-radius simulation gate** — [flagship AI] Counterfactual blast-radius simulation gate.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-618 Specification-mining oracle independence** — [AI] Specification-mining oracle independence.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-619 AI-path warning burn-down ratchet** — [standing mandate] AI-path warning burn-down ratchet.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-620 Settings preset conflict resolution** — [standing mandate] Settings preset conflict resolution.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+
+## Editor core / desktop / TUI (rounds 1-18) (35)
+
+- **UE-027 Cursor-line highlight toggle, painted on TUI + desktop (`SessionView.cursor_line_highlight`)** — Cursor-line highlight toggle, painted on TUI + desktop (`SessionView.cursor_line_highlight`).
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 2: Partials (honest): view toggles (UE-27/28/29) and the selection stack are session-only, not persisted; inlay-hint toggle does not persist the preference or restart servers (takes effect on next hint fetch); highlight-occurrences reuses the find bar rather than a dedicated occurrence layer. Still partial from before: image/archive preview painting, desktop soft-wrap rendering, explorer read-only, no splits/ folding/sticky scroll.
+- **UE-205 Editor context menu invented AI section (both surfaces), appended after the static code-intelligence actions** — Editor context menu invented AI section (both surfaces), appended after the static code-intelligence actions.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 11: Partials (honest): invention is local heuristics only — model enrichment/re-ranking of entries (streaming in after menu open) is not wired yet; the entry model carries what an enricher needs, and UE-220's invent-more entry is the on-demand model path. Desktop editor right-click still opens the palette-style context menu (no native egui editor context menu yet), so UE-205 on desktop is via that palette. Explorer/tab/search invented sections are desktop native menus; the TUI has no such native menus, so TUI coverage is palette + editor context menu + AI menu. Still partial from before: image/arc
+- **UE-223 Git-origin invented entries** — Git-origin invented entries: review N changed files (real `git status --porcelain` count, probed only for this menu), draft a commit message from the changes, find risky changes, unsaved-buffer check.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
+- **UE-228 Model-enrichment merge** — Model-enrichment merge: `merge_enrichment` parses model title|description lines (bullets/numbering tolerated), dedupes, interleaves after the top heuristic entries, read-only guardrails. Partial: live model streaming into an open menu is not wired yet.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
+- **UE-231 Desktop soft-wrap painting** — Desktop soft-wrap painting: visual rows from the shared `wrap_line` segments, decorations clipped per segment, click/drag/ double-click map through painted rows; wrap-off painting unchanged. Partial: cursor-follow scroll is line-based; wide-char columns use the existing 1-per-char desktop mapping.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
+- **UE-232 Desktop image preview painting** — Desktop image preview painting: actual image fit-to-rect with zoom/pan/actual-pixels state, cached egui texture (2048 cap), caption with dimensions/format. Partial: single cached texture, no mouse pan/zoom gestures, no transparency checkerboard.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
+- **UE-238 Code folding** — Code folding: indent-based fold ranges in shared core (`core::folding`), Toggle Fold / Fold All / Unfold All commands, folded lines hidden on desktop. Partial: TUI does not hide folded lines yet (commands work, painting parity pending); no fold gutter chevrons, no LSP folding ranges.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
+- **UE-252 Copy selection as Go raw string (backtick-quoted)** — Copy selection as Go raw string (backtick-quoted).
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 13: Partials (honest): UE-252 falls back to an interpreted double-quoted Go string when the text contains a backtick or a carriage return (Go raw strings allow neither); extract is scanning, not parsing (a hex colour like `#cafe` reads as a hashtag, a bare two-segment extensionless relative path like `src/app` is skipped to keep prose out, semver prerelease/build identifiers are shape-checked only); Python/C literals keep non-ASCII as source text rather than `\u`/`\x` byte escapes; trailing-period toggle strips a whole run of periods when every line ends with one (UE-178's rule). Still partial fro
+- **UE-270 Semantic symbol index** — [flagship: workspace index] Semantic symbol index: multi- language extraction (Rust/Python/JS/TS/Go/C/C++/Java/C#/Markdown), ranked search palette, Enter jumps to definition site; rebuild command, 20k-file/1MiB caps.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
+- **UE-271 Test discovery (cargo/pytest/jest/go) with explorer list; Enter runs that test in the integrated terminal with shell-quoted argv** — [flagship: test explorer] Test discovery (cargo/pytest/jest/go) with explorer list; Enter runs that test in the integrated terminal with shell-quoted argv.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
+- **UE-274 Launch configurations (.termed/launch.json or .vscode/launch.json, comment-tolerant) + DAP framing and initialize/setBreakpoints payload generation (copied on launch; program runs in terminal). Partial** — [flagship: debugger] Launch configurations (.termed/launch.json or .vscode/launch.json, comment-tolerant) + DAP framing and initialize/setBreakpoints payload generation (copied on launch; program runs in terminal). Partial: no live debug-adapter session yet — that is the next debugger slice.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
+- **UE-275 Split layout engine in core (tree, ratios, focus/resize/equalize/close, rects with dividers, serialize) wired to split/focus/close/resize commands with per-group editor memory. Partial** — [flagship: splits] Split layout engine in core (tree, ratios, focus/resize/equalize/close, rects with dividers, serialize) wired to split/focus/close/resize commands with per-group editor memory. Partial: surfaces still paint the active group full-area; multi-pane painting is the next splits slice.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
+- **UE-278 TUI code folding painting** — [carry-over] TUI code folding painting: folded lines hidden, gutter chevrons (▸/▾), click mapping through hidden lines.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
+- **UE-281 Live DAP session engine** — [flagship: debugger] Live DAP session engine: adapter spawn, Content-Length framing, initialize/launch/setBreakpoints/ configurationDone pipeline, event state machine, threads/stack/ scopes/variables auto-chaining, evaluate, output log, reverse runInTerminal, adapter discovery per language.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-284 Desktop multi-pane painting** — [flagship: splits] Desktop multi-pane painting: inactive previews stacked right, draggable divider resizes active group, click preview focuses it. Partial: previews are plain text (no syntax spans yet) and layout is right-stack rather than full tree.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-288 Structured test runner** — [flagship: tests] Structured test runner: per-test pass/fail/ignored parsing (cargo/pytest/go/jest), status list with failure detail, rerun-failed-only argv per framework.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-290 HTTP client** — [flagship: API] HTTP client: .http parsing (### requests, @variables, {{var}} substitution), execute via ureq with timeout/ size caps, response render with pretty JSON, copy-as-curl.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-293 Keybinding recorder (press chord → bind command id, persisted) + chord-sequence dispatch (ctrl+k ctrl+c) with pending state and 900ms timeout firing the shorter binding** — [substantial] Keybinding recorder (press chord → bind command id, persisted) + chord-sequence dispatch (ctrl+k ctrl+c) with pending state and 900ms timeout firing the shorter binding.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-294 Macros** — [substantial] Macros: repeat-N (capped), step editing (delete from list; move/duplicate in core), JSON export/import via clipboard.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
+- **UE-312 Jupyter notebook engine** — [flagship: notebook] Jupyter notebook engine: .ipynb parse (cells/outputs/metadata/ANSI), cell list + copy source, export as Python script (# %% markers) / Markdown / JSON, pure cell ops (insert/delete/move/duplicate/split/merge/clear outputs) in core. Partial: no kernel execution yet; cell ops not yet in a surface.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-313 Coverage engine** — [flagship: coverage] Coverage engine: LCOV + Cobertura parse, per-file/total summary, worst-first report list (Enter opens), uncovered ranges/functions for current file (Enter jumps), gutter marks + merge/delta in core. Partial: gutter marks not yet painted.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-314 Extension system v2** — [flagship: extensions] Extension system v2: manifest parse/ validate (semver ranges, permission allowlist, namespacing), registry enable/disable, activation events, sandboxed argv command plans (permission-checked, terminal run), conflict detection; scans `.termed/extensions/*/extension.json`. Partial: no marketplace, contributed themes/languages/keybindings not yet applied.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-315 Remote SSH workspace** — [flagship: remote] Remote SSH workspace: ~/.ssh/config parser (first-value-wins, wildcards/negation, ProxyJump, forwards), host list, ssh:// + user@host parsing, ssh/scp/rsync argv plans, port-forward specs, remote path algebra, profiles. Connect opens SSH in the integrated terminal. Partial: no remote file browsing yet.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-316 Collaboration foundation** — [flagship: collab] Collaboration foundation: presence store (TTL expiry, deterministic colours), operational transform (insert/delete transform/compose/invert, convergence), comment threads anchored to line ranges (shift/orphan on edits, persistence), panel + comment-on-selection. Partial: no network transport yet.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-317 HTTP depth** — [flagship: API] HTTP depth: environments (.env + JSON envs with $shared, nested {{var}} resolution with cycle detection), response history (every executed request recorded, list/copy), assertions DSL (status/header/json-path/body/latency) evaluated on the last response, response diff in core. Partial: selected environment not yet applied to request substitution.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-318 Debug console + watch** — [flagship: debugger] Debug console + watch: watch store (validated, assignment-rejecting, persisted format), REPL history, expression classification, conditional-breakpoint + logpoint validation/interpolation, variables tree formatting; console submits to the live DAP session when present. Partial: watch values not yet auto-evaluated on stop.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 16: Partials (honest): UE-312 no kernel; UE-313 gutter painting pending; UE-314 themes/languages not applied; UE-315 no remote browsing; UE-316 no transport; UE-317 env not applied to substitution; UE-318 watch auto-eval pending. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, UE-284 desktop split previews plain-text, explorer drag-drop. Purge remainder: dead helper functions in app.rs from deleted arms (warnings only), registry still lists commands in COMMANDS + ALL_COMMANDS + command_id (table-driving is next purge slice), ludi
+- **UE-331 Full-tree split painting** — [overhaul: desktop] Full-tree split painting: every pane paints in its normalized layout rect with title bar, line numbers, cursor line, coverage bar and styled spans; click-to-focus; divider drag via active-pane edge. Right-stack preview deleted. Partial: inactive-pane spans only where already highlighted.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-333 Kernel execution** — [flagship: notebook] Kernel execution: persistent Python kernel subprocess (state survives cells and exceptions, trailing expression → execute_result, display(), stream/error outputs, timeout kills + restart, execution counts), run-cell from the cell list (Enter), Run All command, outputs written back into the .ipynb buffer. Partial: Python only, no magics/rich MIME/input().
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-334 Contributed themes/languages/ keybindings applied** — [flagship: extensions] Contributed themes/languages/ keybindings applied: first-wins applied_* accessors, conflict list, language_for_path (filename beats extension, longest suffix wins), VS Code theme JSON parser (colors + tokenColors + semantic, JSONC-tolerant, hex-validated), contributed keybindings merged live under user bindings. Partial: contributed theme colours parsed/listed but not yet painted as the editor palette.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-335 Remote SSH file browsing** — [flagship: remote] Remote SSH file browsing: ls -la argv plan + robust parser (spaces, symlinks, ACL/device lines), capped read-file argv, scp write plan, breadcrumbs; browse UI lists directories and opens files into a local cache, all via the background job runner. Partial: opened remote files are cache copies; save-back upload not yet wired.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-336 Collaboration transport** — [flagship: collab] Collaboration transport: shared-directory transport (presence heartbeat files, thread snapshot, append-only per-peer op logs, atomic publish, corrupt/expired skipping) with Sync command publishing presence+threads and importing peers. Partial: directory transport only (synced folder/NFS/SSHFS), no socket transport, threads last-writer-wins.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-339 Semantic rename depth** — [flagship: LSP] Semantic rename depth: WorkspaceEdit flat parser (changes + documentChanges, Annotated/Snippet edits, file ops counted and reported instead of silently dropped, truncation warning), prepareRename request/parse API + capability checks in core. Partial: prepareRename prompt prefill not yet wired in UI.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-340 Tasks background/watch** — [flagship: tasks] Tasks background/watch: watch specs in tasks.json (globs/debounce, builtin per-toolchain defaults), poll-based FileWatcher with debounce coalescing, TaskOutputChannel ring buffer with problem parsing; Watch Toggle command reruns the task on file changes. Partial: rerun goes through the terminal; output channel not yet a painted panel.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
+- **UE-342 Index build + test discovery off the UI thread via `core** — [purge] Index build + test discovery off the UI thread via `core::jobs` (results installed in poll_jobs; toast on ready).
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 18: Partials (honest): UE-342 index stamps not carried across the job boundary (first incremental refresh rescans); UE-348 syntax token colors not yet painted (workbench palette only); UE-354 roster is seeded/model-level — live sub-agent processes do not yet register themselves; UE-357 hub view shows configured servers, live tool/resource/prompt inventory joins when the built-in agent's MCP client connects (inventory fields preserved across refresh); UE-359 sampling gate is policy + surface, server-initiated sampling requests not yet routed through it. Still partial from before: UE-228 live AI-men
+- **UE-348 Contributed extension theme colors painted onto the live palette (16 workbench keys mapped, both surfaces). UE-334 theme-painting partial closed** — [overhaul] Contributed extension theme colors painted onto the live palette (16 workbench keys mapped, both surfaces). UE-334 theme-painting partial closed.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 18: Partials (honest): UE-342 index stamps not carried across the job boundary (first incremental refresh rescans); UE-348 syntax token colors not yet painted (workbench palette only); UE-354 roster is seeded/model-level — live sub-agent processes do not yet register themselves; UE-357 hub view shows configured servers, live tool/resource/prompt inventory joins when the built-in agent's MCP client connects (inventory fields preserved across refresh); UE-359 sampling gate is policy + surface, server-initiated sampling requests not yet routed through it. Still partial from before: UE-228 live AI-men
+
+## MCP (36)
+
+- **UE-357 MCP hub panel** — [flagship: MCP] MCP hub panel: autodiscovered servers, transport/status/env-key names (never values), tool browser with enable/disable per server and per tool, health summary.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 18: Partials (honest): UE-342 index stamps not carried across the job boundary (first incremental refresh rescans); UE-348 syntax token colors not yet painted (workbench palette only); UE-354 roster is seeded/model-level — live sub-agent processes do not yet register themselves; UE-357 hub view shows configured servers, live tool/resource/prompt inventory joins when the built-in agent's MCP client connects (inventory fields preserved across refresh); UE-359 sampling gate is policy + surface, server-initiated sampling requests not yet routed through it. Still partial from before: UE-228 live AI-men
+- **UE-359 Sampling policy gate** — [flagship: MCP] Sampling policy gate: per-server budget, approval requirement, model allowlist, remaining-budget surface.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 18: Partials (honest): UE-342 index stamps not carried across the job boundary (first incremental refresh rescans); UE-348 syntax token colors not yet painted (workbench palette only); UE-354 roster is seeded/model-level — live sub-agent processes do not yet register themselves; UE-357 hub view shows configured servers, live tool/resource/prompt inventory joins when the built-in agent's MCP client connects (inventory fields preserved across refresh); UE-359 sampling gate is policy + surface, server-initiated sampling requests not yet routed through it. Still partial from before: UE-228 live AI-men
+- **UE-371 Live inventory panel** — [MCP] Live inventory panel: servers with status, tools with argument names, resources, prompts as advertised.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 19: Partials (honest): UE-362 claims compile on panel open, not yet injected into every prompt from the app layer (built-in agent does its own extraction); UE-363 execution evidence joins when verification steps run; UE-366 cost/token recording is attempt-level until provider usage is threaded through; UE-371 inventory is as advertised by discovery/hub view, live ping joins with client state.
+- **UE-409 Tool-result cache/idempotency planner by effect class** — [MCP] Tool-result cache/idempotency planner by effect class.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-410 Capability negotiation matrix with named downgrades** — [MCP] Capability negotiation matrix with named downgrades.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-411 Resource subscription planner (context-only, byte budget)** — [MCP] Resource subscription planner (context-only, byte budget).
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-429 Tool schema drift detector** — [flagship MCP] Tool schema drift detector: breaking vs compatible changes; breaking needs fresh authority.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-430 Elicitation form model** — [MCP] Elicitation form model: typed validation, secret fields masked in every rendering.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-431 Sampling budget governor** — [MCP] Sampling budget governor: per-server token/cost ceilings with typed denials.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-449 Schema snapshot persistence** — [flagship MCP] Schema snapshot persistence: stable encode/ decode baseline, breaking drift needs fresh authority.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-450 Decision-log threading into authority replay** — [MCP] Decision-log threading into authority replay: proposed ceiling tested against logged decisions, flips named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-451 Sampling model policy router** — [MCP] Sampling model policy router: policy-allowed models only, budget forces downgrade, never an unlisted model.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-469 Schema baseline store** — [flagship MCP] Schema baseline store: strict encode/decode with checksum, on-disk path + rotation plan, corrupt refusal.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-470 Authority ceiling simulator** — [MCP] Authority ceiling simulator: widenings named, gated tools listed, delegate/payment ceilings need human sign-off.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-471 Sampling cost ledger** — [MCP] Sampling cost ledger: per-server spend, burn forecast, downgrade triggers before exhaustion.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-489 Schema baseline rotation** — [flagship MCP] Schema baseline rotation: atomic write plan, corrupt baseline quarantined, never silently overwritten.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-490 Sampling spend meter** — [MCP] Sampling spend meter: per-server/model metered spend, unapproved sampling flagged against ceiling.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-491 Roots trust boundary** — [MCP RP-06] Roots trust boundary: writable/secrets/shared risk-scored; secrets shared with a server is critical.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-509 Baseline rotation execution receipt** — [flagship MCP] Baseline rotation execution receipt: temp/fsync/rename/backup steps in order, checksum-after must match, partial rotation flagged for recovery.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-510 Sampling meter reconciliation** — [MCP] Sampling meter reconciliation: router spend vs meter records; gaps, duplicates, mismatches named with amounts.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-511 Elicitation authority gate** — [MCP RP-06] Elicitation authority gate: secret fields never elicited, payment/identity need explicit approval, unclassified treated as sensitive.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-529 Elicitation request feed** — [MCP] Elicitation request feed: secret fields refused, answered-secret critical, expiry/validation tracked per server.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-530 Tool-result cache invalidation** — [MCP] Tool-result cache invalidation: stale-schema, TTL, non-idempotent and duplicate entries invalidated by name.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-531 Capability drift quarantine** — [flagship MCP] Capability drift quarantine: added/removed/ schema-changed/escalated tools; new write+ quarantined.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-549 Capability snapshot on connect** — [MCP] Capability snapshot on connect: sealed baseline or read-only hold; unclassified write tools block.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-550 Sampling budget ledger** — [flagship MCP] Sampling budget ledger: per-server budget, model policy, secret prompts and unapproved sampling refused.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-551 Roots exposure audit** — [MCP] Roots exposure audit: workspace containment, secret paths never exposed, writability only by explicit grant.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-569 Snapshot capture in connect handshake** — [MCP] Snapshot capture in connect handshake: tools callable before snapshot sealed, handshake version mismatch and missing server identity named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-570 Sampling charge reconciliation** — [flagship MCP] Sampling charge reconciliation: unattributed and double charges, over-ceiling net charges and refund/credit netting reconciled against the ledger.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-571 Roots configuration provenance** — [MCP] Roots configuration provenance: server-suggested vs user-configured roots, provenance-less roots refused, widened roots re-approve.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-589 Snapshot capture ordering in initialize** — [MCP] Snapshot capture ordering in initialize: tools callable before seal, version mismatch and unverified identity named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-590 Sampling charge source integrity** — [flagship MCP] Sampling charge source integrity: server self-reported or estimated charges, unreconciled postings and unenforced budgets named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-591 Roots loader consent chain** — [MCP] Roots loader consent chain: consent-less roots, widening after consent, secret paths and contradictory write grants named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-610 Tool-call idempotency + authority-keyed cache** — [flagship MCP] Tool-call idempotency + authority-keyed cache.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-611 Elicitation consent rendering; secrets solicitation named** — [MCP] Elicitation consent rendering; secrets solicitation named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-612 Server-mode auth token scope; loopback only** — [MCP] Server-mode auth token scope; loopback only.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+
+## Research programs (RP-01..RP-10) (86)
+
+- **UE-362 RepoContext panel** — [flagship: RP-02] RepoContext panel: claims compiled from live branch/working-tree/diagnostic evidence, facts separated from evidence, provenance + stale marking in core lines().
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 19: Partials (honest): UE-362 claims compile on panel open, not yet injected into every prompt from the app layer (built-in agent does its own extraction); UE-363 execution evidence joins when verification steps run; UE-366 cost/token recording is attempt-level until provider usage is threaded through; UE-371 inventory is as advertised by discovery/hub view, live ping joins with client state.
+- **UE-363 PatchProof bundle for the working tree** — [flagship: RP-03] PatchProof bundle for the working tree: static-analysis result from live diagnostics, confidence, missing-evidence list naming exactly what readiness requires.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 19: Partials (honest): UE-362 claims compile on panel open, not yet injected into every prompt from the app layer (built-in agent does its own extraction); UE-363 execution evidence joins when verification steps run; UE-366 cost/token recording is attempt-level until provider usage is threaded through; UE-371 inventory is as advertised by discovery/hub view, live ping joins with client state.
+- **UE-381 Verification-gate execution state machine (hard-fail abort, PatchProof ingestion, never faked results)** — [RP-03] Verification-gate execution state machine (hard-fail abort, PatchProof ingestion, never faked results).
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 20: Partials (honest): UE-381 gate steps record when execution wiring runs them (panel seeds static from diagnostics); UE-383/384 ledgers fill as provider usage/route outcomes are threaded from turns; UE-391 reducer panel is zero state until a peer stream is attached; UE-393 live roster registers seeded agents (external sub-agent processes not yet self-registering); UE-400 request builder/applier live, model call itself rides the agent path.
+- **UE-401 TaskFoundry** — [flagship RP-04] TaskFoundry: temporal tasks, visible/hidden split validation, leakage detection vs issue text.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-402 Environment competence** — [flagship RP-09] Environment competence: toolchain inference (rust/node/python/dotnet), hermetic pins, product/dependency/ environment failure classification.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-403 Proof obligations for parser/state-machine/auth/ concurrency surfaces in changed files** — [RP-10] Proof obligations for parser/state-machine/auth/ concurrency surfaces in changed files.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-404 Context compiler** — [flagship RP-02] Context compiler: token budget allocated by information-value density, provenance kept, stale excluded.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-405 Multi-trajectory portfolio allocation by posterior value density across autonomy strategies** — [RP-01] Multi-trajectory portfolio allocation by posterior value density across autonomy strategies.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-406 Mutation adequacy** — [RP-03] Mutation adequacy: kill score, survivor triage, operator set; generated tests never an independent oracle.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-407 Trajectory failure early-warning risk + intervention** — [RP-05] Trajectory failure early-warning risk + intervention.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-408 Prompt-injection authority scanner over untrusted retrieved text** — [flagship RP-06] Prompt-injection authority scanner over untrusted retrieved text.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-421 Mutation execution planner from changed files, budget-scheduled, kill by execution only** — [flagship RP-03] Mutation execution planner from changed files, budget-scheduled, kill by execution only.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-422 Trace recorder** — [flagship RP-05] Trace recorder: typed events, secret redaction at capture, replay-ready.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-424 TaskFoundry corpus mined from git history** — [flagship RP-04] TaskFoundry corpus mined from git history: temporal holdout split, near-duplicates dropped.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-425 Measured provider quality** — [RP-01] Measured provider quality: EWMA + Wilson lower bound feeding Pareto routing; small samples cannot outrank proven ones.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-426 Context provenance graph with invalidation cascade across dependent claims** — [flagship RP-02] Context provenance graph with invalidation cascade across dependent claims.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-427 PatchProof attestation chain** — [RP-03] PatchProof attestation chain: hash-chained evidence, tamper detected at the exact link.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-428 Authority audit replay** — [RP-06] Authority audit replay: counterfactual policy flips named before adoption.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-441 PatchProof evidence bundle** — [flagship RP-03] PatchProof evidence bundle: requirement traceability, self-generated evidence never an oracle, assumptions priced into confidence.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-442 Context compression** — [flagship RP-02] Context compression: value-density knapsack under token budget, provenance kept, stale dropped by name.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-443 Autonomy regret ledger** — [RP-01] Autonomy regret ledger: cost per human-accepted artifact by strategy, cheapest sufficient autonomy named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-444 Trajectory oscillation detector** — [RP-05] Trajectory oscillation detector: repeated observations, A->B->A patch oscillation, online intervention.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-445 Delegation failure-injection harness** — [flagship RP-07] Delegation failure-injection harness: duplicate/crash/cancel/budget-exhaustion, unsafe contracts refused.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-446 Hermetic recipe drift** — [RP-09] Hermetic recipe drift: pinned vs current toolchain, environment failure separated from product failure.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-447 Dual-control intent checkpoints** — [flagship RP-08] Dual-control intent checkpoints: stale-plan detection via revision vectors, pause-rebase-replan.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-448 TaskFoundry leakage auditor** — [RP-04] TaskFoundry leakage auditor: hidden identifiers in visible text invalidate the task.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-461 False-acceptance audit** — [flagship RP-03] False-acceptance audit: self-review-only, non-isolated reviewer and self-only evidence priced as risk.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-462 Context value audit** — [flagship RP-02] Context value audit: value-per-token, unused claims named as drop candidates with reclaimable tokens.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-463 Regret outcome recorder** — [RP-01] Regret outcome recorder: accepted/rejected/cost by strategy, cheapest sufficient autonomy recommended.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-464 Verified-milestone clock** — [RP-05] Verified-milestone clock: time/tokens since last verification, compress->re-localize->switch->ask/stop ladder.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-465 Delegation escrow** — [flagship RP-07] Delegation escrow: budget released only on verified milestones, failure refunds, settlement ledger.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-466 Toolchain fingerprint** — [RP-09] Toolchain fingerprint: stable hash, hermeticity score, drift vs pinned fingerprint.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-467 Plan revision capture** — [flagship RP-08] Plan revision capture: plan-time vector, stale-plan detection, rebase plan, approval does not transfer.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-468 TaskFoundry holdout guard** — [RP-04] TaskFoundry holdout guard: temporal contamination, hidden-id leakage, both-splits verdict.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-481 Acceptance record capture** — [flagship RP-03] Acceptance record capture: merge-time completeness, independence, staleness and future-date validation.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-482 Context citation tracker** — [flagship RP-02] Context citation tracker: cited-token share, uncited/stale reclaim without double counting.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-483 Turn outcome recorder** — [RP-01] Turn outcome recorder: cost per accepted artifact by strategy, unverified acceptances flagged.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-484 Trajectory recovery planner** — [RP-05] Trajectory recovery planner: per-signal intervention ladder under token-budget pressure.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-485 Escrow-contract binding** — [flagship RP-07] Escrow-contract binding: release only on verified milestone + named evidence; over-release is a violation.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-486 Clean reproduction script** — [RP-09] Clean reproduction script: environment-suspect vs product steps, expectation required to count as reproduction.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-487 Approval scope binding** — [flagship RP-08] Approval scope binding: approval bound to exact diff hash; drift voids it, missing hash is incomplete.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-488 TaskFoundry temporal split** — [RP-04] TaskFoundry temporal split: visible/holdout by time, leaked and contaminated tasks excluded and named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-501 Approval-hash capture audit** — [flagship RP-08] Approval-hash capture audit: hash strength, captured-by/at, scope coverage, expiry; missing, weak or expired capture voids approval.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-502 Context staleness invalidation** — [flagship RP-02] Context staleness invalidation: moved revisions invalidate claims and dependents transitively, reclaimable tokens named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-503 Autonomy escalation audit** — [RP-01] Autonomy escalation audit: each rung up must cite failure evidence; level skips and unjustified steps priced as regret.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-504 Trajectory budget governor** — [RP-05] Trajectory budget governor: burn-rate forecast, compress/switch/ask/stop chosen before budget death.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-505 Delegation rollback execution plan** — [flagship RP-07] Delegation rollback execution plan: inverse steps in reverse order, idempotency keys, per-step gates, missing inverses block.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-507 Mutation adequacy gate** — [flagship RP-03] Mutation adequacy gate: mutation score vs threshold, equivalents excluded, survivors in changed code block acceptance.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-521 Turn-outcome feed audit** — [flagship RP-05] Turn-outcome feed audit: sequence gaps/duplicates/inversions, verified-milestone rate, turns since milestone, BROKEN/DEGRADED/STALLED/HEALTHY verdict.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-522 Architecture edge extraction** — [flagship RP-02] Architecture edge extraction: coupling, fan-in/fan-out hotspots, cycles named, forbidden directions.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-523 Doc-claim extraction audit** — [RP-03] Doc-claim extraction audit: claims sound only when verified, evidence-linked and rev-current; per-doc coverage.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-524 Approval capture writer plan** — [flagship RP-08] Approval capture writer plan: atomic temp/fsync/rename/verify steps, refusal conditions; plans only.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-525 Blast-radius caller extraction** — [flagship RP-02] Blast-radius caller extraction: callers/ tests/types risk-ranked, untested callers flagged.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-526 Mutation runner feed** — [RP-03] Mutation runner feed: decisive-only score, flaky mutants across runs, unmutated changed files named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-527 Stale-context refresh planner** — [RP-02] Stale-context refresh planner: value/token order, dependents after sources, budget drops named and cascading.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-528 Authority decision receipts** — [flagship RP-06] Authority decision receipts: hash-chained allow/deny, tamper detected, approval survives delegation.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-541 Turn-outcome emission contract** — [flagship RP-05] Turn-outcome emission contract: sequence regression/skip, bounded queue backpressure, drops and proof-less milestones break the contract.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-542 Index extraction job planner** — [flagship RP-02] Index extraction job planner: incremental by revision, dependency-ordered, budget-deferred jobs named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-543 Approval capture execution gate** — [RP-08] Approval capture execution gate: ordered atomic steps, written hash must equal approved, rollback required.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-544 Mutation runner invocation governor** — [flagship RP-03] Mutation runner invocation governor: sandbox-only, mutant budget/timeouts, uncommitted work refused.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-545 Authority receipt minting** — [RP-06] Authority receipt minting: mint at decision time or the decision is void; chain breaks and parentless delegation named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-546 Autonomy regret ledger** — [flagship RP-01] Autonomy regret ledger: chosen vs cheapest succeeding mode priced per task class; overbought/underpowered named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-547 Context pack provenance seal** — [RP-02] Context pack provenance seal: facts rev/evidence linked, hypotheses labeled, stale claims break the seal.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-548 Delegation failure-injection drills** — [flagship RP-07] Delegation failure-injection drills: duplicate/crash/cancel/budget/expiry; undrilled faults named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-561 Turn-outcome emitter registration** — [flagship RP-05] Turn-outcome emitter registration: unregistered outcomes rejected, late registration, deregistration with pending outcomes and heartbeat-less emitters named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-562 Index extraction execution ledger** — [flagship RP-02] Index extraction execution ledger: revision pin mismatch, out-of-order dependency execution, partial extraction presented as complete and budget overruns named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-563 Stale-plan detection** — [RP-08] Stale-plan detection: files changed since plan, moved symbols and approvals scoped to an old diff hash force a replan-required verdict; seeded from live changed files.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 29: Partials (honest): panels show honest zero state until execution wiring feeds them (agent-loop emitter registry, extraction job runner, plan store, mutation subprocess, authority gate minting, router outcomes, context pack consumption, drill harness, MCP connect/sampling/roots config, A2A timers/card fetch, reviewer dispatch, provider usage feed, blame extraction, exploit runner, profile store, warning audit feed, preset definitions). UE-563 and UE-576 seed from live changed files only, with unknown evidence fields shown as violations rather than invented. Nothing writes, mints, samples, relea
+- **UE-564 Mutation subprocess sandbox receipt** — [flagship RP-03] Mutation subprocess sandbox receipt: escape attempts, timeout kills counted as mutant kills, exit-code/verdict mismatch and leftover mutated files void it.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-565 Authority minting integration audit** — [RP-06] Authority minting integration audit: unminted decisions void, mint latency after decision bounded, non-gate minting named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-566 Autonomy regret calibration** — [flagship RP-01] Autonomy regret calibration: predicted vs actual mode cost per task class, calibration error, systematic overbuying and confidence vs success rate scored.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-567 Context seal consumption verification** — [RP-02] Context seal consumption verification: broken seal refused, expired pack, consumer outside seal audience and hypotheses consumed as facts named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-568 Delegation drill execution verdict** — [flagship RP-07] Delegation drill execution verdict: fault injected but undetected, recovery over budget and drill side effects leaked to real state named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-581 Emitter registry persistence/recovery** — [flagship RP-05] Emitter registry persistence/recovery: unpersisted registry, unproven sequence continuity, lost or duplicated outcomes and unresumed heartbeat named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-582 Extraction feed freshness/event loss** — [flagship RP-02] Extraction feed freshness/event loss: feed behind source, dropped events without rescan, stale files and lag over budget named; seeded from live changed files.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 30: Partials (honest): panels show honest zero state until execution wiring feeds them (agent-loop registry persistence, extraction event feed, plan store, mutation runner, authority call sites, router outcome linkage, context consumption sites, drill harness, MCP initialize/sampling/roots loader, A2A timers/card keys, review gate, provider spend records, blame cache, exploit runner, bench harness, warning audit/queue, preset UI). UE-582 and UE-583 seed from live changed files only, with unknown evidence fields shown as violations rather than invented. Nothing writes, mints, samples, releases or a
+- **UE-583 Plan store diff-hash pinning** — [RP-08] Plan store diff-hash pinning: pin drift, pinning after approval, unrecomputed hashes and approvals carried over drift named; seeded from live changed files.
+  - State: Checked in and usable in part; ledger names a partial for this item/round.
+  - Remaining: Close the ledger partial for round 30: Partials (honest): panels show honest zero state until execution wiring feeds them (agent-loop registry persistence, extraction event feed, plan store, mutation runner, authority call sites, router outcome linkage, context consumption sites, drill harness, MCP initialize/sampling/roots loader, A2A timers/card keys, review gate, provider spend records, blame cache, exploit runner, bench harness, warning audit/queue, preset UI). UE-582 and UE-583 seed from live changed files only, with unknown evidence fields shown as violations rather than invented. Nothing writes, mints, samples, releases or a
+- **UE-584 Mutation runner isolation proof** — [flagship RP-03] Mutation runner isolation proof: unpinned image, network enabled, unbounded resources, leaked processes and dirty workspace named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-585 Authority minting call-site coverage** — [RP-06] Authority minting call-site coverage: unminted decisions, mint-after-effect, bypass paths, unverified chains and phantom receipts named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-586 Regret feed outcome linkage** — [flagship RP-01] Regret feed outcome linkage: unlinked outcomes, missing counterfactual, estimated cost and sub-floor samples named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-587 Seal verification at consumption sites** — [RP-02] Seal verification at consumption sites: unverified/expired consumption, verify-after-use and unchecked audience named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-588 Drill harness isolation/scheduling** — [flagship RP-07] Drill harness isolation/scheduling: skipped/overdue drills, unverified isolation, real-state contact and missing reports named.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-603 Stall-clock integrity** — [flagship RP-05] Stall-clock integrity: heartbeat never resets stall, tool-only streams count, approval wait excluded.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-604 Context-pack staleness invalidation on edit** — [RP-02] Context-pack staleness invalidation on edit.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-605 PatchProof bundle completeness gate; self-review/generated tests never count as oracle** — [flagship RP-03] PatchProof bundle completeness gate; self-review/generated tests never count as oracle.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-607 Delegation authority attenuation; retrieved text stays untrusted data** — [flagship RP-06] Delegation authority attenuation; retrieved text stays untrusted data.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-608 Contract budget/scope/subdelegation burn** — [RP-07] Contract budget/scope/subdelegation burn.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.
+- **UE-609 Stale-plan rebase on human edits, diff-scoped approval** — [RP-08] Stale-plan rebase on human edits, diff-scoped approval.
+  - State: Checked in as shared-core engine + palette panel; ledger states panels show honest zero state until execution wiring feeds them.
+  - Remaining: Execution wiring: feed this audit/governance spine from the live subsystem it governs (agent loop / MCP / A2A / router / store) instead of honest zero-state panel; then verify against real records both surfaces.

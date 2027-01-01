@@ -1,0 +1,414 @@
+# Features completed
+
+Generated 2026-12-31. Classification: ledger describes wired/live behavior and no partial names the item; rounds 21-31 audit spines are in features-incomplete.md unless live-computing (UE-601/602). See features-index.md for method/caveats.
+
+Total completed entries: **391** (353 UE + 24 foundation + 14 decipher/fixes).
+
+## Foundation (desktop/shared core)
+
+- --desktop/--gui/TERMED_DESKTOP parameter — delivered foundation batch, both surfaces via shared core.
+- target-gated desktop feature + stub message — delivered foundation batch, both surfaces via shared core.
+- shared command registry with parity test — delivered foundation batch, both surfaces via shared core.
+- shared session view-model — delivered foundation batch, both surfaces via shared core.
+- shared input translation — delivered foundation batch, both surfaces via shared core.
+- native window shell — delivered foundation batch, both surfaces via shared core.
+- menu bar — delivered foundation batch, both surfaces via shared core.
+- activity bar — delivered foundation batch, both surfaces via shared core.
+- explorer panel click-to-open — delivered foundation batch, both surfaces via shared core.
+- tabs + dirty dots + close — delivered foundation batch, both surfaces via shared core.
+- breadcrumbs — delivered foundation batch, both surfaces via shared core.
+- painted editor with line numbers — delivered foundation batch, both surfaces via shared core.
+- syntax highlighting from shared cache — delivered foundation batch, both surfaces via shared core.
+- cursor/selection/find-match rendering — delivered foundation batch, both surfaces via shared core.
+- mouse click/drag/double-click + wheel scroll + scrollbar — delivered foundation batch, both surfaces via shared core.
+- full keyboard editing via TUI paths — delivered foundation batch, both surfaces via shared core.
+- find bar with toggles — delivered foundation batch, both surfaces via shared core.
+- palette overlay for all modes — delivered foundation batch, both surfaces via shared core.
+- dialog overlay — delivered foundation batch, both surfaces via shared core.
+- agent panel read/send/stop/new/model — delivered foundation batch, both surfaces via shared core.
+- status bar — delivered foundation batch, both surfaces via shared core.
+- toasts — delivered foundation batch, both surfaces via shared core.
+- close-window dirty guard — delivered foundation batch, both surfaces via shared core.
+- feature ledger (docs/ultra-modern-editor.md) — delivered foundation batch, both surfaces via shared core.
+
+## Decipher / recent fixes (live)
+
+- **Desktop minimap as decipher silhouette** — `src/desktop minimap; cached by doc version`. Bars = line length/indent, color = embedding cluster, red tick anomaly, accent tick boundary.
+- **Next-important-thing jump** — `ai.next-important (palette)`. One-key real goto to highest importance x novelty span.
+- **Where-to-look-first surface** — `ai.where-to-look`. Plain-language orientation, outline, hotspots, repeated ideas, context coverage, blast radius.
+- **Auto-outline any file** — `ai.outline`. Universal outline from discovered sequences, palette jump.
+- **AI context meter** — `ai.context-meter`. Coverage % with excluded sections / add-missing list.
+- **Semantic teleport** — `ai.teleport`. Jump to next semantically similar span in buffer.
+- **Ask-the-file intent matching** — `palette command`. Intent text matched to best span by embedding similarity.
+- **Smart selection expand by sequence boundaries** — `palette command`. Selection grows along discovered sequence boundaries.
+- **Paste cleaner** — `palette command`. Pasted block re-indented to surrounding structure.
+- **Stale-comment flag** — `palette command`. Comment whose meaning diverges from code below flagged.
+- **Log chaptering** — `palette command`. Stream split at semantic change-points with titles.
+- **Tool-loop guard (same-file overlapping reads only)** — `src/builtin_agent.rs`. Trips only at 5 consecutive overlapping re-reads of same file; different files never trip.
+- **AI chat text wrapping both surfaces** — `desktop agent panel + TUI`. Wrapped labels/input desktop; wrapped tool lines TUI.
+- **Duplicate-command build fix (round 31 renames)** — `src/commands.rs`. Release build clean after 229-error duplicate break.
+
+## AI / agent / A2A (34)
+
+- **UE-002 Zen mode (`Ctrl+K Z`)** — `UE round 1 module (see ledger)`. Zen mode (`Ctrl+K Z`): hides sidebar/agent/toolbar, restores exact prior panel state.
+- **UE-059 Send selection to agent input (fenced block with file** — `UE round 3 module (see ledger)`. Send selection to agent input (fenced block with file:line provenance appended, panel focused, nothing sent until Enter).
+- **UE-077 Send file diagnostics to agent input (`file** — `UE round 4 module (see ledger)`. Send file diagnostics to agent input (`file:line:col severity message [source]` lines appended, panel focused, nothing sent).
+- **UE-086 Copy file diagnostics to clipboard (same lines UE-77 sends to the agent)** — `UE round 5 module (see ledger)`. Copy file diagnostics to clipboard (same lines UE-77 sends to the agent).
+- **UE-206 Selecting an invented entry runs it through the existing agent** — `UE round 11 module (see ledger)`. Selecting an invented entry runs it through the existing agent: prompt appended to agent input (never clobbers typed text), `agent_send` save/permission flow governs every edit; if a turn is running the prompt stays in the input box.
+- **UE-224 Agent-origin invented entries** — `UE round 12 module (see ledger)`. Agent-origin invented entries: summarise the conversation, suggest next steps, critique the last answer/plan (all read-only).
+- **UE-225 Per-origin caps** — `UE round 12 module (see ledger)`. Per-origin caps: editor/palette/terminal/problems/git/agent use the full `ai_menu_cap`; explorer/tab/search context menus cap at 6 so native menus stay scannable.
+- **UE-322 Dead code deleted** — `UE round 17 module (see ledger)`. [purge] Dead code deleted: a2a.rs (593 lines, zero callers), dead DAP getters/sync_breakpoints, test_explorer::parse_output and its jest/go sub-parsers. Net −713 lines.
+- **UE-330 Agent panel richness** — `UE round 17 module (see ledger)`. [overhaul: desktop] Agent panel richness: structured AgentLine kinds/depth in the snapshot (heading/code/diff-add/ diff-del/tool/tool-error/error/permission/user/assistant/thought/ plan) painted as cards/blocks with diff tinting and depth indent — plain-text flattening deleted.
+- **UE-332 Painting fidelity + coverage gutter** — `UE round 17 module (see ledger)`. [overhaul: desktop+TUI] Painting fidelity + coverage gutter: bold/italic/underline spans painted on desktop (LayoutJob, tab-expanded alignment); coverage gutter bars on BOTH surfaces (UE-313 completion); egui Visuals derived from theme palette luminance (light themes no longer get dark widgets); hardcoded diagnostic/agent/toast RGB replaced with palette fields.
+- **UE-352 Semantic diff review + adversarial review commands** — `UE round 18 module (see ledger)`. [flagship: AI] Semantic diff review + adversarial review commands: diff+branch+recent commits pack → agent through the normal permission flow, verification plan armed.
+- **UE-355 Agent contracts** — `UE round 18 module (see ledger)`. [flagship: A2A] Agent contracts: plan/scope/budget/ verification criteria, propose→approve in the list surface, breach detection (scope creep, budget burn).
+- **UE-356 Adversarial verification model** — `UE round 18 module (see ledger)`. [flagship: A2A] Adversarial verification model: findings parser, severity gating, merge gate (survived + build + tests + zero critical/high) in core; adversarial review command live.
+- **UE-360 Agent observability** — `UE round 18 module (see ledger)`. [flagship: A2A] Agent observability: trace ring (turns, tool calls, permissions, delegations, cost/latency), turn summaries, slowest tools, capability routing with rejection rationale, model comparison — spine tasks record trace events.
+- **UE-367 Contract enforcement against the real working tree** — `UE round 19 module (see ledger)`. [A2A RP-07] Contract enforcement against the real working tree: scope-creep + budget-burn breach check with live changed paths and trace token totals.
+- **UE-368 Shared agent memory** — `UE round 19 module (see ledger)`. [flagship: A2A] Shared agent memory: persistent per-workspace store (.term-ed/agent-memory.json, atomic save, corrupt quarantine, dedupe, cap with decision-preserving eviction), grouped panel both surfaces.
+- **UE-369 Remember selection/agent input as a Decision in shared memory, saved immediately, duplicate-safe** — `UE round 19 module (see ledger)`. [A2A] Remember selection/agent input as a Decision in shared memory, saved immediately, duplicate-safe.
+- **UE-370 Edit-transaction ledger** — `UE round 19 module (see ledger)`. [flagship: A2A RP-08] Edit-transaction ledger: proposed/ approved/applied/rejected/rolled-back states with validated transitions, conflict detection across open transactions, provenance + verification per edit, persistent; spine tasks propose transactions, Enter approves.
+- **UE-373 Specification mining command (implicit spec -> property tests/fuzzers/contracts) via spine** — `UE round 19 module (see ledger)`. [flagship: AI] Specification mining command (implicit spec -> property tests/fuzzers/contracts) via spine.
+- **UE-374 Security adversary command (prove exploit, fix, prove fix) via spine** — `UE round 19 module (see ledger)`. [flagship: AI] Security adversary command (prove exploit, fix, prove fix) via spine.
+- **UE-375 Performance prophecy command via spine** — `UE round 19 module (see ledger)`. [AI] Performance prophecy command via spine.
+- **UE-376 Architecture oracle** — `UE round 19 module (see ledger)`. [flagship: AI] Architecture oracle: new spine kind — living architecture model, boundaries/coupling/drift, conforming design, conformance verification step.
+- **UE-377 Dependency omniscience** — `UE round 19 module (see ledger)`. [flagship: AI] Dependency omniscience: new spine kind — breaking-change impact, call sites, migration plan, audit step.
+- **UE-378 Time-travel debugging** — `UE round 19 module (see ledger)`. [AI] Time-travel debugging: new spine kind — reconstructed execution, introducing commit, bisect verification step.
+- **UE-379 Program synthesis from examples** — `UE round 19 module (see ledger)`. [AI] Program synthesis from examples: new spine kind — inferred spec, synthesized implementation, example/property proof.
+- **UE-380 Living documentation** — `UE round 19 module (see ledger)`. [AI] Living documentation: new spine kind — behavior evidence, drift findings, regenerated docs, drift-gate step.
+- **UE-392 Delegation failure-injection verdicts** — `UE round 20 module (see ledger)`. [A2A RP-07] Delegation failure-injection verdicts.
+- **UE-394 Edit apply/rollback execution plans with blockers** — `UE round 20 module (see ledger)`. [A2A RP-08] Edit apply/rollback execution plans with blockers.
+- **UE-395 Agent-memory consolidation proposals (never deletes)** — `UE round 20 module (see ledger)`. [A2A] Agent-memory consolidation proposals (never deletes).
+- **UE-396 Cross-language transpilation spine kind (differential proof)** — `UE round 20 module (see ledger)`. [AI] Cross-language transpilation spine kind (differential proof).
+- **UE-397 Natural-language programming spine kind (verified, style-fit)** — `UE round 20 module (see ledger)`. [AI] Natural-language programming spine kind (verified, style-fit).
+- **UE-398 Whole-program refactoring spine kind (one transaction)** — `UE round 20 module (see ledger)`. [AI] Whole-program refactoring spine kind (one transaction).
+- **UE-399 Semantic merge resolution spine kind (intent + history)** — `UE round 20 module (see ledger)`. [AI] Semantic merge resolution spine kind (intent + history).
+- **UE-602 Semantic boundary confidence** — `UE round 31 module (see ledger)`. [decipher] Semantic boundary confidence: entropy curve sparkline + change-points with |delta-entropy| strength — live.
+
+## Editor core / desktop / TUI (rounds 1-18) (306)
+
+- **UE-001 Bookmarks** — `UE round 1 module (see ledger)`. Bookmarks: toggle/next/prev (`Ctrl+K Ctrl+B` / `Ctrl+K B`), gutter dot on TUI + desktop (`LineView.bookmark`).
+- **UE-003 Trim trailing whitespace (selection or document)** — `UE round 1 module (see ledger)`. Trim trailing whitespace (selection or document).
+- **UE-004 Remove empty lines (selection or document)** — `UE round 1 module (see ledger)`. Remove empty lines (selection or document).
+- **UE-005 Sort lines descending + reverse lines** — `UE round 1 module (see ledger)`. Sort lines descending + reverse lines.
+- **UE-006 Join lines into one** — `UE round 1 module (see ledger)`. Join lines into one.
+- **UE-007 Case transforms** — `UE round 1 module (see ledger)`. Case transforms: UPPERCASE / lowercase / snake_case / camelCase on selection or word under caret.
+- **UE-008 Expand selection** — `UE round 1 module (see ledger)`. Expand selection: word → line → paragraph → document.
+- **UE-009 Close other / to-the-right / saved editors; dirty and pinned editors are kept and counted in the toast** — `UE round 1 module (see ledger)`. Close other / to-the-right / saved editors; dirty and pinned editors are kept and counted in the toast.
+- **UE-010 Pin/unpin tab (📌 on both tab bars; close-batch skips pinned)** — `UE round 1 module (see ledger)`. Pin/unpin tab (📌 on both tab bars; close-batch skips pinned).
+- **UE-011 Jump back/forward (`Alt+Left`/`Alt+Right`) over a navigation history recorded on definition/reference/bookmark jumps** — `UE round 1 module (see ledger)`. Jump back/forward (`Alt+Left`/`Alt+Right`) over a navigation history recorded on definition/reference/bookmark jumps.
+- **UE-012 Copy absolute path / relative path / file name** — `UE round 1 module (see ledger)`. Copy absolute path / relative path / file name.
+- **UE-013 Document statistics (lines/words/chars + selection counts)** — `UE round 1 module (see ledger)`. Document statistics (lines/words/chars + selection counts).
+- **UE-014 Command-palette frecency** — `UE round 1 module (see ledger)`. Command-palette frecency: most-used commands first, item→ command mapping preserved through filtering.
+- **UE-015 Recent files first in Quick Open (last 20, deduped)** — `UE round 1 module (see ledger)`. Recent files first in Quick Open (last 20, deduped).
+- **UE-016 ShowKeybindings is a real shortcut list (title + binding, "unbound" shown honestly); Enter runs the command** — `UE round 1 module (see ledger)`. ShowKeybindings is a real shortcut list (title + binding, "unbound" shown honestly); Enter runs the command.
+- **UE-017 Format selection** — `UE round 1 module (see ledger)`. Format selection: built-in fallback (trim + indent-style normalization) so formatting works without an LSP formatter.
+- **UE-018 Restart language servers command; goto type-definition / implementation now toast when falling back to definition** — `UE round 1 module (see ledger)`. Restart language servers command; goto type-definition / implementation now toast when falling back to definition.
+- **UE-019 Reduced-motion toggle** — `UE round 1 module (see ledger)`. Reduced-motion toggle: freezes the neon animation clock.
+- **UE-020 Desktop zoom in/out/reset (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`, font scale in session) + desktop indent-guide and whitespace painting (parity with TUI toggles). Bonus** — `UE round 1 module (see ledger)`. Desktop zoom in/out/reset (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`, font scale in session) + desktop indent-guide and whitespace painting (parity with TUI toggles). Bonus: Ctrl+W labels now name the focus they apply to.
+- **UE-021 Clear all bookmarks (count in toast)** — `UE round 2 module (see ledger)`. Clear all bookmarks (count in toast).
+- **UE-022 Shrink selection** — `UE round 2 module (see ledger)`. Shrink selection: expand pushes a per-document stack, shrink walks back down; stale-document entries are skipped.
+- **UE-023 Title Case transform** — `UE round 2 module (see ledger)`. Title Case transform.
+- **UE-024 kebab-case transform** — `UE round 2 module (see ledger)`. kebab-case transform.
+- **UE-025 PascalCase transform** — `UE round 2 module (see ledger)`. PascalCase transform.
+- **UE-026 Invert case transform** — `UE round 2 module (see ledger)`. Invert case transform.
+- **UE-028 Relative line numbers toggle (current line stays absolute), painted in both gutters** — `UE round 2 module (see ledger)`. Relative line numbers toggle (current line stays absolute), painted in both gutters.
+- **UE-029 Bracket-pair highlight toggle + desktop painting of the pair (`SessionView.bracket_pair`); TUI already painted it, now gated** — `UE round 2 module (see ledger)`. Bracket-pair highlight toggle + desktop painting of the pair (`SessionView.bracket_pair`); TUI already painted it, now gated.
+- **UE-030 Desktop bracket-pair colorization by nesting depth (`LineView.brackets` from the shared highlight cache; TUI parity)** — `UE round 2 module (see ledger)`. Desktop bracket-pair colorization by nesting depth (`LineView.brackets` from the shared highlight cache; TUI parity).
+- **UE-031 Increment number at cursor (zero-padding preserved)** — `UE round 2 module (see ledger)`. Increment number at cursor (zero-padding preserved).
+- **UE-032 Decrement number at cursor (negatives handled)** — `UE round 2 module (see ledger)`. Decrement number at cursor (negatives handled).
+- **UE-033 Transpose characters (VS Code end-of-line semantics)** — `UE round 2 module (see ledger)`. Transpose characters (VS Code end-of-line semantics).
+- **UE-034 Duplicate selection (caret lands on the copy)** — `UE round 2 module (see ledger)`. Duplicate selection (caret lands on the copy).
+- **UE-035 Sort lines by length (selection or document)** — `UE round 2 module (see ledger)`. Sort lines by length (selection or document).
+- **UE-036 Collapse consecutive blank lines to one** — `UE round 2 module (see ledger)`. Collapse consecutive blank lines to one.
+- **UE-037 Ensure final newline** — `UE round 2 module (see ledger)`. Ensure final newline.
+- **UE-038 Highlight all occurrences of word/selection (whole-word find state, count in toast; both surfaces paint find matches)** — `UE round 2 module (see ledger)`. Highlight all occurrences of word/selection (whole-word find state, count in toast; both surfaces paint find matches).
+- **UE-039 Toggle inlay hints (flips the real IntelliSense preference the TUI/LSP already read)** — `UE round 2 module (see ledger)`. Toggle inlay hints (flips the real IntelliSense preference the TUI/LSP already read).
+- **UE-040 Copy git branch name to clipboard** — `UE round 2 module (see ledger)`. Copy git branch name to clipboard.
+- **UE-041 List bookmarks palette (path** — `UE round 3 module (see ledger)`. List bookmarks palette (path:line + line-text hint, Enter jumps).
+- **UE-042 List open editors palette (dirty/pinned/active markers, Enter switches)** — `UE round 3 module (see ledger)`. List open editors palette (dirty/pinned/active markers, Enter switches).
+- **UE-043 Close all editors (dirty and pinned kept and counted, like the other close-batch commands)** — `UE round 3 module (see ledger)`. Close all editors (dirty and pinned kept and counted, like the other close-batch commands).
+- **UE-044 Move editor tab left** — `UE round 3 module (see ledger)`. Move editor tab left.
+- **UE-045 Move editor tab right** — `UE round 3 module (see ledger)`. Move editor tab right.
+- **UE-046 Recenter cursor in the viewport** — `UE round 3 module (see ledger)`. Recenter cursor in the viewport.
+- **UE-047 Next paragraph (blank-line-delimited block start)** — `UE round 3 module (see ledger)`. Next paragraph (blank-line-delimited block start).
+- **UE-048 Previous paragraph** — `UE round 3 module (see ledger)`. Previous paragraph.
+- **UE-049 Delete to line start** — `UE round 3 module (see ledger)`. Delete to line start.
+- **UE-050 Delete to line end (at line end, eats the newline / joins)** — `UE round 3 module (see ledger)`. Delete to line end (at line end, eats the newline / joins).
+- **UE-051 Transpose lines (caret follows its line; last line swaps upward)** — `UE round 3 module (see ledger)`. Transpose lines (caret follows its line; last line swaps upward).
+- **UE-052 Wrap / unwrap selection (or word) in double quotes** — `UE round 3 module (see ledger)`. Wrap / unwrap selection (or word) in double quotes.
+- **UE-053 Format JSON selection (whole document when nothing selected; invalid JSON reported, never half-applied)** — `UE round 3 module (see ledger)`. Format JSON selection (whole document when nothing selected; invalid JSON reported, never half-applied).
+- **UE-054 Minify JSON selection (same guards)** — `UE round 3 module (see ledger)`. Minify JSON selection (same guards).
+- **UE-055 Base64 encode selection/word** — `UE round 3 module (see ledger)`. Base64 encode selection/word.
+- **UE-056 Base64 decode selection/word (whitespace-tolerant, validated before touching the buffer)** — `UE round 3 module (see ledger)`. Base64 decode selection/word (whitespace-tolerant, validated before touching the buffer).
+- **UE-057 Toggle format on save (flips and persists the real IntelliSense preference the save path already reads)** — `UE round 3 module (see ledger)`. Toggle format on save (flips and persists the real IntelliSense preference the save path already reads).
+- **UE-058 Copy git commit hash (reads `.git` directly** — `UE round 3 module (see ledger)`. Copy git commit hash (reads `.git` directly: loose ref, packed-refs, detached HEAD, `gitdir:` worktree files).
+- **UE-060 High Contrast theme + toggle (new maximum-contrast theme in the theme list on both surfaces; toggling off restores the previous theme; choice persists like other theme changes)** — `UE round 3 module (see ledger)`. High Contrast theme + toggle (new maximum-contrast theme in the theme list on both surfaces; toggling off restores the previous theme; choice persists like other theme changes).
+- **UE-061 Bookmarks persist in `session.json` (restored even when files are named on the command line; capped at 512)** — `UE round 4 module (see ledger)`. Bookmarks persist in `session.json` (restored even when files are named on the command line; capped at 512).
+- **UE-062 Recent files persist (this launch's opens stay first, saved recents merge behind them, capped at 20)** — `UE round 4 module (see ledger)`. Recent files persist (this launch's opens stay first, saved recents merge behind them, capped at 20).
+- **UE-063 Command-palette frecency persists (usage counts keyed by registry slug id; unknown ids from removed commands are dropped)** — `UE round 4 module (see ledger)`. Command-palette frecency persists (usage counts keyed by registry slug id; unknown ids from removed commands are dropped).
+- **UE-064 View toggles persist (cursor-line highlight, relative line numbers, bracket-pair highlight)** — `UE round 4 module (see ledger)`. View toggles persist (cursor-line highlight, relative line numbers, bracket-pair highlight).
+- **UE-065 Reduced motion + desktop zoom persist (zoom clamped on load). Session state now also saves on quit, not only on focus loss** — `UE round 4 module (see ledger)`. Reduced motion + desktop zoom persist (zoom clamped on load). Session state now also saves on quit, not only on focus loss.
+- **UE-066 Clear recent files command (saves the session immediately)** — `UE round 4 module (see ledger)`. Clear recent files command (saves the session immediately).
+- **UE-067 Desktop change-marker gutter parity** — `UE round 4 module (see ledger)`. Desktop change-marker gutter parity: `LineView.change` (added/modified/deleted-above vs the saved file) painted with the same theme colours as the TUI gutter.
+- **UE-068 Next change (jump between unsaved-change lines, wrapping, with "change n of m" feedback; recorded in jump history)** — `UE round 4 module (see ledger)`. Next change (jump between unsaved-change lines, wrapping, with "change n of m" feedback; recorded in jump history).
+- **UE-069 Previous change** — `UE round 4 module (see ledger)`. Previous change.
+- **UE-070 Select paragraph (blank-line-delimited block under the caret)** — `UE round 4 module (see ledger)`. Select paragraph (blank-line-delimited block under the caret).
+- **UE-071 Select inside brackets (innermost enclosing pair, or the pair the caret touches; bracket-stack scan)** — `UE round 4 module (see ledger)`. Select inside brackets (innermost enclosing pair, or the pair the caret touches; bracket-stack scan).
+- **UE-072 URL encode selection/word (RFC 3986 unreserved set kept)** — `UE round 4 module (see ledger)`. URL encode selection/word (RFC 3986 unreserved set kept).
+- **UE-073 URL decode selection/word (validated `%XX` + UTF-8 before touching the buffer; `+` reads as a space, form-style)** — `UE round 4 module (see ledger)`. URL decode selection/word (validated `%XX` + UTF-8 before touching the buffer; `+` reads as a space, form-style).
+- **UE-074 Wrap / unwrap selection in parentheses** — `UE round 4 module (see ledger)`. Wrap / unwrap selection in parentheses.
+- **UE-075 Wrap / unwrap selection in square brackets** — `UE round 4 module (see ledger)`. Wrap / unwrap selection in square brackets.
+- **UE-076 Copy git remote URL (`origin`, else first remote; parsed from `.git/config`, worktree `commondir` honoured, no subprocess). The branch/HEAD/remote lookups now share one git-dir resolver, so the status-bar branch also works in worktrees/submodules** — `UE round 4 module (see ledger)`. Copy git remote URL (`origin`, else first remote; parsed from `.git/config`, worktree `commondir` honoured, no subprocess). The branch/HEAD/remote lookups now share one git-dir resolver, so the status-bar branch also works in worktrees/submodules.
+- **UE-078 Toggle diagnostics gutter (flips and persists the real IntelliSense preference; desktop painting now honours the gutter and underline preferences exactly as the TUI does — it ignored both)** — `UE round 4 module (see ledger)`. Toggle diagnostics gutter (flips and persists the real IntelliSense preference; desktop painting now honours the gutter and underline preferences exactly as the TUI does — it ignored both).
+- **UE-079 Insert UTC timestamp (ISO-8601 `...Z` at the caret, replacing any selection; civil-from-days, no new dependency)** — `UE round 4 module (see ledger)`. Insert UTC timestamp (ISO-8601 `...Z` at the caret, replacing any selection; civil-from-days, no new dependency).
+- **UE-080 Insert UUID (version-4; `/dev/urandom` entropy where present)** — `UE round 4 module (see ledger)`. Insert UUID (version-4; `/dev/urandom` entropy where present).
+- **UE-081 Wrap / unwrap selection in backticks** — `UE round 5 module (see ledger)`. Wrap / unwrap selection in backticks.
+- **UE-082 Wrap / unwrap selection in braces** — `UE round 5 module (see ledger)`. Wrap / unwrap selection in braces.
+- **UE-083 Wrap / unwrap selection in single quotes** — `UE round 5 module (see ledger)`. Wrap / unwrap selection in single quotes.
+- **UE-084 Sort lines natural/numeric (`file2` before `file10`, digit runs by value, case-insensitive text)** — `UE round 5 module (see ledger)`. Sort lines natural/numeric (`file2` before `file10`, digit runs by value, case-insensitive text).
+- **UE-085 Align lines on `=` (pads left sides to the widest; `==`/`<=`/ `>=`/`!=` lines left alone)** — `UE round 5 module (see ledger)`. Align lines on `=` (pads left sides to the widest; `==`/`<=`/ `>=`/`!=` lines left alone).
+- **UE-087 Toggle diagnostics underline (persists the real preference)** — `UE round 5 module (see ledger)`. Toggle diagnostics underline (persists the real preference).
+- **UE-088 Toggle semantic tokens (persists)** — `UE round 5 module (see ledger)`. Toggle semantic tokens (persists).
+- **UE-089 Toggle signature help (persists)** — `UE round 5 module (see ledger)`. Toggle signature help (persists).
+- **UE-090 Refresh git branch (re-reads `.git`, updates the status bar)** — `UE round 5 module (see ledger)`. Refresh git branch (re-reads `.git`, updates the status bar).
+- **UE-091 Clear bookmarks in current file (UE-21 clears all)** — `UE round 5 module (see ledger)`. Clear bookmarks in current file (UE-21 clears all).
+- **UE-092 Copy current line (whole-line clipboard, selection = its lines)** — `UE round 5 module (see ledger)`. Copy current line (whole-line clipboard, selection = its lines).
+- **UE-093 Cut current line (one undo step)** — `UE round 5 module (see ledger)`. Cut current line (one undo step).
+- **UE-094 Select word under cursor** — `UE round 5 module (see ledger)`. Select word under cursor.
+- **UE-095 Hex encode selection/word** — `UE round 5 module (see ledger)`. Hex encode selection/word.
+- **UE-096 Hex decode selection/word (whitespace-tolerant, validated UTF-8 before touching the buffer)** — `UE round 5 module (see ledger)`. Hex decode selection/word (whitespace-tolerant, validated UTF-8 before touching the buffer).
+- **UE-097 Reverse selection** — `UE round 5 module (see ledger)`. Reverse selection.
+- **UE-098 Shuffle lines (selection or document, Fisher–Yates)** — `UE round 5 module (see ledger)`. Shuffle lines (selection or document, Fisher–Yates).
+- **UE-099 Insert UTC date (`YYYY-MM-DD`)** — `UE round 5 module (see ledger)`. Insert UTC date (`YYYY-MM-DD`).
+- **UE-100 Toggle hover (persists the real preference)** — `UE round 5 module (see ledger)`. Toggle hover (persists the real preference).
+- **UE-101 Align lines on `** — `UE round 6 module (see ledger)`. Align lines on `:` (pads left sides to the widest; `::` and `://` colons are skipped, a later qualifying colon still aligns).
+- **UE-102 Copy line reference (`path** — `UE round 6 module (see ledger)`. Copy line reference (`path:line:col`, workspace-relative, 1-based; needs no word under the caret, unlike CopySymbolPath).
+- **UE-103 Toggle completion auto-trigger (persists the real preference)** — `UE round 6 module (see ledger)`. Toggle completion auto-trigger (persists the real preference).
+- **UE-104 Toggle diagnostics master switch (persists `intellisense.diagnostics`; gutter/underline stay separate)** — `UE round 6 module (see ledger)`. Toggle diagnostics master switch (persists `intellisense.diagnostics`; gutter/underline stay separate).
+- **UE-105 Toggle completion snippets (persists)** — `UE round 6 module (see ledger)`. Toggle completion snippets (persists).
+- **UE-106 Toggle ghost completions (persists `ludicrous.ghost_completions` — that preference lives in LudicrousConfig, not the IntelliSense struct; L-17 now refuses to run while it is off, which it previously ignored)** — `UE round 6 module (see ledger)`. Toggle ghost completions (persists `ludicrous.ghost_completions` — that preference lives in LudicrousConfig, not the IntelliSense struct; L-17 now refuses to run while it is off, which it previously ignored).
+- **UE-107 † Sort lines by length descending (stable; ascending is UE-35)** — `UE round 6 module (see ledger)`. † Sort lines by length descending (stable; ascending is UE-35).
+- **UE-108 † Align lines on `,` (first comma; CSV/argument lists)** — `UE round 6 module (see ledger)`. † Align lines on `,` (first comma; CSV/argument lists).
+- **UE-109 † Sort lines unique (sort + dedupe in one step; blank lines kept, DedupeLines' key rules)** — `UE round 6 module (see ledger)`. † Sort lines unique (sort + dedupe in one step; blank lines kept, DedupeLines' key rules).
+- **UE-110 † Collapse whitespace in lines (internal runs to one space, leading indent preserved, trailing whitespace trimmed)** — `UE round 6 module (see ledger)`. † Collapse whitespace in lines (internal runs to one space, leading indent preserved, trailing whitespace trimmed).
+- **UE-111 Insert UTC time (`HH** — `UE round 6 module (see ledger)`. Insert UTC time (`HH:MM:SS`).
+- **UE-112 † Binary encode selection/word (space-separated bytes)** — `UE round 6 module (see ledger)`. † Binary encode selection/word (space-separated bytes).
+- **UE-113 † Binary decode selection/word (whitespace-tolerant, validated whole bytes + UTF-8 before touching the buffer)** — `UE round 6 module (see ledger)`. † Binary decode selection/word (whitespace-tolerant, validated whole bytes + UTF-8 before touching the buffer).
+- **UE-114 ROT13 selection/word (its own inverse)** — `UE round 6 module (see ledger)`. ROT13 selection/word (its own inverse).
+- **UE-115 † Sentence case selection/word (capitalises after `.`/`!`/`?` + whitespace; `3.14` does not trigger)** — `UE round 6 module (see ledger)`. † Sentence case selection/word (capitalises after `.`/`!`/`?` + whitespace; `3.14` does not trigger).
+- **UE-116 † CONSTANT_CASE selection/word** — `UE round 6 module (see ledger)`. † CONSTANT_CASE selection/word.
+- **UE-117 † Copy directory path (containing folder, absolute)** — `UE round 6 module (see ledger)`. † Copy directory path (containing folder, absolute).
+- **UE-118 † Copy file name without extension** — `UE round 6 module (see ledger)`. † Copy file name without extension.
+- **UE-119 Count selection (lines/words/chars in a toast; whole document when nothing is selected — Document Statistics always reports the document and has no selection line count)** — `UE round 6 module (see ledger)`. Count selection (lines/words/chars in a toast; whole document when nothing is selected — Document Statistics always reports the document and has no selection line count).
+- **UE-120 † Select inside quotes (innermost `"…"`/`'…'`/`` `…` `` pair on the caret line; quote analogue of UE-71)** — `UE round 6 module (see ledger)`. † Select inside quotes (innermost `"…"`/`'…'`/`` `…` `` pair on the caret line; quote analogue of UE-71).
+- **UE-121 Align lines on `|` (tables; `||` skipped, a leading table `|` is passed over for the next cell separator)** — `UE round 7 module (see ledger)`. Align lines on `|` (tables; `||` skipped, a leading table `|` is passed over for the next cell separator).
+- **UE-122 Copy selection as Markdown code block (fenced, language from file extension, fence grows past inner backtick runs; caret line when nothing is selected)** — `UE round 7 module (see ledger)`. Copy selection as Markdown code block (fenced, language from file extension, fence grows past inner backtick runs; caret line when nothing is selected).
+- **UE-123 Insert file name at caret** — `UE round 7 module (see ledger)`. Insert file name at caret.
+- **UE-124 Insert workspace-relative path at caret** — `UE round 7 module (see ledger)`. Insert workspace-relative path at caret.
+- **UE-125 Slugify selection/word (lowercase, non-alphanumeric runs to `-`; camelCase humps not split, unlike kebab-case)** — `UE round 7 module (see ledger)`. Slugify selection/word (lowercase, non-alphanumeric runs to `-`; camelCase humps not split, unlike kebab-case).
+- **UE-126 HTML escape selection/word (`&<>"'`)** — `UE round 7 module (see ledger)`. HTML escape selection/word (`&<>"'`).
+- **UE-127 HTML unescape selection/word (named + numeric entities, validated before touching the buffer)** — `UE round 7 module (see ledger)`. HTML unescape selection/word (named + numeric entities, validated before touching the buffer).
+- **UE-128 Toggle IntelliSense master switch (persists `intellisense.enabled`)** — `UE round 7 module (see ledger)`. Toggle IntelliSense master switch (persists `intellisense.enabled`).
+- **UE-129 Toggle Cargo completion (persists `intellisense.cargo_completion`, the Cargo.toml completion)** — `UE round 7 module (see ledger)`. Toggle Cargo completion (persists `intellisense.cargo_completion`, the Cargo.toml completion).
+- **UE-130 Sort lines case-sensitive (byte order; Sort Lines is case-insensitive on the trimmed start)** — `UE round 7 module (see ledger)`. Sort lines case-sensitive (byte order; Sort Lines is case-insensitive on the trimmed start).
+- **UE-131 † Train-Case selection/word** — `UE round 7 module (see ledger)`. † Train-Case selection/word.
+- **UE-132 † dot.case selection/word** — `UE round 7 module (see ledger)`. † dot.case selection/word.
+- **UE-133 † path/case selection/word** — `UE round 7 module (see ledger)`. † path/case selection/word.
+- **UE-134 † aLtErNaTiNg CaSe selection/word** — `UE round 7 module (see ledger)`. † aLtErNaTiNg CaSe selection/word.
+- **UE-135 † Trim lines, both ends (selection or document)** — `UE round 7 module (see ledger)`. † Trim lines, both ends (selection or document).
+- **UE-136 † Split lines on commas (trimmed parts; inverse of Join Lines)** — `UE round 7 module (see ledger)`. † Split lines on commas (trimmed parts; inverse of Join Lines).
+- **UE-137 † Toggle boolean (true/false, yes/no, on/off, casing preserved)** — `UE round 7 module (see ledger)`. † Toggle boolean (true/false, yes/no, on/off, casing preserved).
+- **UE-138 † Number lines (`1. `, `2. `, ...)** — `UE round 7 module (see ledger)`. † Number lines (`1. `, `2. `, ...).
+- **UE-139 † Quote / unquote lines (Markdown `> ` blockquote)** — `UE round 7 module (see ledger)`. † Quote / unquote lines (Markdown `> ` blockquote).
+- **UE-140 Copy selection as quoted string (double-quoted, escaped; word under caret when nothing is selected)** — `UE round 7 module (see ledger)`. Copy selection as quoted string (double-quoted, escaped; word under caret when nothing is selected).
+- **UE-141 Align lines on `;` (declaration lists)** — `UE round 8 module (see ledger)`. Align lines on `;` (declaration lists).
+- **UE-142 Copy selection as JSON string (strict JSON escaping, control chars as `\u00XX`; word under caret when unselected)** — `UE round 8 module (see ledger)`. Copy selection as JSON string (strict JSON escaping, control chars as `\u00XX`; word under caret when unselected).
+- **UE-143 Copy selection as HTML blockquote (escaped, `<br>` line joins; caret line when unselected)** — `UE round 8 module (see ledger)`. Copy selection as HTML blockquote (escaped, `<br>` line joins; caret line when unselected).
+- **UE-144 Insert absolute path at caret** — `UE round 8 module (see ledger)`. Insert absolute path at caret.
+- **UE-145 Insert file stem at caret** — `UE round 8 module (see ledger)`. Insert file stem at caret.
+- **UE-146 Strip HTML tags from selection/word (comments too; a `<` with no closing `>` kept literally, entities untouched)** — `UE round 8 module (see ledger)`. Strip HTML tags from selection/word (comments too; a `<` with no closing `>` kept literally, entities untouched).
+- **UE-147 Sort words in selection (case-insensitive, stable)** — `UE round 8 module (see ledger)`. Sort words in selection (case-insensitive, stable).
+- **UE-148 Reverse words in selection** — `UE round 8 module (see ledger)`. Reverse words in selection.
+- **UE-149 Dedupe words in selection (first occurrence kept)** — `UE round 8 module (see ledger)`. Dedupe words in selection (first occurrence kept).
+- **UE-150 Toggle rust-analyzer proc macros (persists `intellisense.rust_proc_macro`)** — `UE round 8 module (see ledger)`. Toggle rust-analyzer proc macros (persists `intellisense.rust_proc_macro`).
+- **UE-151 Toggle rust-analyzer auto-import (persists `intellisense.rust_autoimport`)** — `UE round 8 module (see ledger)`. Toggle rust-analyzer auto-import (persists `intellisense.rust_autoimport`).
+- **UE-152 Toggle rust-analyzer postfix completion (persists `intellisense.rust_postfix`)** — `UE round 8 module (see ledger)`. Toggle rust-analyzer postfix completion (persists `intellisense.rust_postfix`).
+- **UE-153 Wrap / unwrap selection in angle brackets** — `UE round 8 module (see ledger)`. Wrap / unwrap selection in angle brackets.
+- **UE-154 Toggle Markdown list (`- ` prefix; blank lines untouched, indent preserved on strip)** — `UE round 8 module (see ledger)`. Toggle Markdown list (`- ` prefix; blank lines untouched, indent preserved on strip).
+- **UE-155 Sort lines by last word (surname-style lists)** — `UE round 8 module (see ledger)`. Sort lines by last word (surname-style lists).
+- **UE-156 Split lines on semicolons (trimmed parts)** — `UE round 8 module (see ledger)`. Split lines on semicolons (trimmed parts).
+- **UE-157 Unicode escape selection/word (non-ASCII/control to `\uXXXX`, surrogate pairs past the BMP)** — `UE round 8 module (see ledger)`. Unicode escape selection/word (non-ASCII/control to `\uXXXX`, surrogate pairs past the BMP).
+- **UE-158 Unicode unescape selection/word (validated, lone surrogates rejected before touching the buffer)** — `UE round 8 module (see ledger)`. Unicode unescape selection/word (validated, lone surrogates rejected before touching the buffer).
+- **UE-159 Remove line numbers (`1. `/`2) ` prefixes, indent kept)** — `UE round 8 module (see ledger)`. Remove line numbers (`1. `/`2) ` prefixes, indent kept).
+- **UE-160 Insert line reference at caret (`path** — `UE round 8 module (see ledger)`. Insert line reference at caret (`path:line:col`, workspace-relative; untitled buffers use their name).
+- **UE-161 Sort lines by word count (stable, ascending)** — `UE round 9 module (see ledger)`. Sort lines by word count (stable, ascending).
+- **UE-162 Copy selection as SQL string (`''` escaping)** — `UE round 9 module (see ledger)`. Copy selection as SQL string (`''` escaping).
+- **UE-163 Copy selection as shell-quoted (POSIX single quotes)** — `UE round 9 module (see ledger)`. Copy selection as shell-quoted (POSIX single quotes).
+- **UE-164 Insert directory path at caret** — `UE round 9 module (see ledger)`. Insert directory path at caret.
+- **UE-165 Toggle rust-analyzer all features (persists `intellisense.rust_all_features`)** — `UE round 9 module (see ledger)`. Toggle rust-analyzer all features (persists `intellisense.rust_all_features`).
+- **UE-166 Cycle rust-analyzer check (clippy -> check -> none, persists `intellisense.rust_check`)** — `UE round 9 module (see ledger)`. Cycle rust-analyzer check (clippy -> check -> none, persists `intellisense.rust_check`).
+- **UE-167 Wrap / unwrap selection in block comment `/* */`** — `UE round 9 module (see ledger)`. Wrap / unwrap selection in block comment `/* */`.
+- **UE-168 Toggle Markdown checkbox (`- [ ] `; `- ` items gain the box, all-boxed strips)** — `UE round 9 module (see ledger)`. Toggle Markdown checkbox (`- [ ] `; `- ` items gain the box, all-boxed strips).
+- **UE-169 Extract URLs from selection (replaces selection, one per line; no selection scans the document to the clipboard)** — `UE round 9 module (see ledger)`. Extract URLs from selection (replaces selection, one per line; no selection scans the document to the clipboard).
+- **UE-170 Extract email addresses from selection (same rules, `mailto** — `UE round 9 module (see ledger)`. Extract email addresses from selection (same rules, `mailto:` stripped, shape-checked).
+- **UE-171 Sort lines by caret column (text from that column)** — `UE round 9 module (see ledger)`. Sort lines by caret column (text from that column).
+- **UE-172 Copy selection as CSV row (RFC 4180 field quoting)** — `UE round 9 module (see ledger)`. Copy selection as CSV row (RFC 4180 field quoting).
+- **UE-173 Center lines (pad to widest line)** — `UE round 9 module (see ledger)`. Center lines (pad to widest line).
+- **UE-174 Hard wrap lines at 80 columns (indent preserved)** — `UE round 9 module (see ledger)`. Hard wrap lines at 80 columns (indent preserved).
+- **UE-175 Unwrap paragraphs (join wrapped lines, blank-separated)** — `UE round 9 module (see ledger)`. Unwrap paragraphs (join wrapped lines, blank-separated).
+- **UE-176 Sort lines by first number (numberless lines last)** — `UE round 9 module (see ledger)`. Sort lines by first number (numberless lines last).
+- **UE-177 Capitalize first letter of lines** — `UE round 9 module (see ledger)`. Capitalize first letter of lines.
+- **UE-178 Toggle trailing semicolon on lines** — `UE round 9 module (see ledger)`. Toggle trailing semicolon on lines.
+- **UE-179 Wrap / unwrap selection in strikethrough `~~`** — `UE round 9 module (see ledger)`. Wrap / unwrap selection in strikethrough `~~`.
+- **UE-180 Wrap / unwrap selection in bold `**`** — `UE round 9 module (see ledger)`. Wrap / unwrap selection in bold `**`.
+- **UE-181 Copy selection as TOML string (basic string, `\uXXXX` for control/DEL)** — `UE round 10 module (see ledger)`. Copy selection as TOML string (basic string, `\uXXXX` for control/DEL).
+- **UE-182 Copy selection as YAML string (single-quoted, quotes doubled)** — `UE round 10 module (see ledger)`. Copy selection as YAML string (single-quoted, quotes doubled).
+- **UE-183 Insert file extension at caret (with dot, `.rs`)** — `UE round 10 module (see ledger)`. Insert file extension at caret (with dot, `.rs`).
+- **UE-184 Wrap / unwrap selection in HTML comment `<!-- -->`** — `UE round 10 module (see ledger)`. Wrap / unwrap selection in HTML comment `<!-- -->`.
+- **UE-185 Renumber ordered list (sequential per indent level, `1.`/`1)`; non-list lines untouched, no reset)** — `UE round 10 module (see ledger)`. Renumber ordered list (sequential per indent level, `1.`/`1)`; non-list lines untouched, no reset).
+- **UE-186 Sort lines by indent depth (tab counts 4, stable)** — `UE round 10 module (see ledger)`. Sort lines by indent depth (tab counts 4, stable).
+- **UE-187 Extract hex colours (`#rgb`/`#rgba`/`#rrggbb`/ `#rrggbbaa`; longer hex runs skipped whole)** — `UE round 10 module (see ledger)`. Extract hex colours (`#rgb`/`#rgba`/`#rrggbb`/ `#rrggbbaa`; longer hex runs skipped whole).
+- **UE-188 Extract IP addresses (dotted quad, octets validated 0-255)** — `UE round 10 module (see ledger)`. Extract IP addresses (dotted quad, octets validated 0-255).
+- **UE-189 Wrap / unwrap selection in italic `*`** — `UE round 10 module (see ledger)`. Wrap / unwrap selection in italic `*`.
+- **UE-190 Wrap / unwrap selection in underline `<u>`** — `UE round 10 module (see ledger)`. Wrap / unwrap selection in underline `<u>`.
+- **UE-191 Copy file extension (with dot; toast when none)** — `UE round 10 module (see ledger)`. Copy file extension (with dot; toast when none).
+- **UE-192 Toggle trailing comma on lines** — `UE round 10 module (see ledger)`. Toggle trailing comma on lines.
+- **UE-193 Cycle Markdown heading level (none -> `#` -> ... -> `######` -> none, indent preserved)** — `UE round 10 module (see ledger)`. Cycle Markdown heading level (none -> `#` -> ... -> `######` -> none, indent preserved).
+- **UE-194 Extract numbers (optional sign, one decimal point)** — `UE round 10 module (see ledger)`. Extract numbers (optional sign, one decimal point).
+- **UE-195 Regex escape selection/word** — `UE round 10 module (see ledger)`. Regex escape selection/word.
+- **UE-196 Regex unescape selection/word (`\n`/`\t`/`\r` become controls, escaped punctuation unescapes, other backslashes kept)** — `UE round 10 module (see ledger)`. Regex unescape selection/word (`\n`/`\t`/`\r` become controls, escaped punctuation unescapes, other backslashes kept).
+- **UE-197 Sort lines by file extension (extensionless first)** — `UE round 10 module (see ledger)`. Sort lines by file extension (extensionless first).
+- **UE-198 Insert Unix timestamp at caret (seconds)** — `UE round 10 module (see ledger)`. Insert Unix timestamp at caret (seconds).
+- **UE-199 Lowercase lines** — `UE round 10 module (see ledger)`. Lowercase lines.
+- **UE-200 Uppercase lines** — `UE round 10 module (see ledger)`. Uppercase lines.
+- **UE-201 Dynamic menu model in shared core (`core** — `UE round 11 module (see ledger)`. Dynamic menu model in shared core (`core::ai_menu`): `InventedEntry` with title/description/prompt/category/risk, generated per menu-open, not a static list.
+- **UE-202 Context snapshot builder** — `UE round 11 module (see ledger)`. Context snapshot builder: file, relative path, language, caret symbol + kind, selection (capped), caret line, LSP diagnostics, git branch, dirty flag, menu origin.
+- **UE-203 Heuristic generator with scoring/ranking, title dedupe and a hard cap; pure and instant, no model call on menu open** — `UE round 11 module (see ledger)`. Heuristic generator with scoring/ranking, title dedupe and a hard cap; pure and instant, no model call on menu open.
+- **UE-204 Command palette invented AI section (both surfaces, since desktop renders the same palette)** — `UE round 11 module (see ledger)`. Command palette invented AI section (both surfaces, since desktop renders the same palette): `✦ AI: …` entries first, fuzzy-searchable, hint carries description + risk.
+- **UE-207 Settings toggle `editor.ai_menus` (default on)** — `UE round 11 module (see ledger)`. Settings toggle `editor.ai_menus` (default on): settings palette row + `AI: Toggle Invented AI Menu Entries` command, persisted; off empties every invented section.
+- **UE-208 Per-menu cap `editor.ai_menu_cap` (default 8, 1–24)** — `UE round 11 module (see ledger)`. Per-menu cap `editor.ai_menu_cap` (default 8, 1–24): settings row + `AI: Cycle Invented AI Menu Entry Cap` command (4/8/12/16/24), persisted and validated.
+- **UE-209 Diagnostic-aware entries** — `UE round 11 module (see ledger)`. Diagnostic-aware entries: fix/explain the error at the caret line (outranks everything), fix all N errors in the file, clean up warnings when there are 3+.
+- **UE-210 Symbol-aware entries** — `UE round 11 module (see ledger)`. Symbol-aware entries: generate tests for / explain / document / find code similar to / impact analysis for the symbol under the caret, named in the title.
+- **UE-211 Selection-aware entries** — `UE round 11 module (see ledger)`. Selection-aware entries: explain / refactor / extract function (8+ lines) / generate tests / find bugs in the selection, sized in the title.
+- **UE-212 Pattern detectors on selection/caret line invent specific actions** — `UE round 11 module (see ledger)`. Pattern detectors on selection/caret line invent specific actions: `unwrap()`/`expect()`/`panic!` → error handling, `unsafe` audit, TODO/FIXME implementation, `clone()` check, `println!` logging, async blocking/cancellation review, SQL injection check.
+- **UE-213 File-kind entries** — `UE round 11 module (see ledger)`. File-kind entries: test files (untested paths, edge cases), Cargo.toml dependency/feature audit, lockfile summary (never hand-edit), Dockerfile review, Markdown tightening/staleness, config explain/validate, SQL optimisation, HTML/CSS accessibility, shell-script hardening.
+- **UE-214 Git/dirty-aware entries** — `UE round 11 module (see ledger)`. Git/dirty-aware entries: review unsaved changes, draft a commit message for a non-main branch, summarise the working tree.
+- **UE-215 Desktop explorer context menu** — `UE round 11 module (see ledger)`. Desktop explorer context menu: invented entries for the clicked file (explain/review/test that file).
+- **UE-216 Desktop tab context menu** — `UE round 11 module (see ledger)`. Desktop tab context menu: invented entries for the tab's file; desktop menu bar gains a `✦ AI` chip.
+- **UE-217 Desktop search-result context menu** — `UE round 11 module (see ledger)`. Desktop search-result context menu: invented entries for the match and query (explain matches, refactor matches consistently); menu now exists outside replace mode too.
+- **UE-218 Dedicated invented-actions palette (`AI** — `UE round 11 module (see ledger)`. Dedicated invented-actions palette (`AI: Invented Actions for This Context...`, `PaletteMode::AiMenu`) on both surfaces, with title/placeholder/hint footer in TUI and desktop.
+- **UE-219 Secret-file guard** — `UE round 11 module (see ledger)`. Secret-file guard: no invented entries or prompt excerpts for credentials/.env/key/seed-bearing files; selection excerpts in prompts capped (4,000 chars snapshot, 1,500 in the prompt).
+- **UE-221 Terminal-origin invented entries** — `UE round 12 module (see ledger)`. Terminal-origin invented entries: explain the last error in the terminal tail (error-line detection), suggest a fix command (read-only, runs nothing), summarise the session; tail excerpt capped, secret-looking lines redacted. Palette command both surfaces.
+- **UE-222 Problems-origin invented entries** — `UE round 12 module (see ledger)`. Problems-origin invented entries: fix all N errors grouped by source, explain the most severe problem, triage warnings.
+- **UE-226 Pick-history ranking** — `UE round 12 module (see ledger)`. Pick-history ranking: picks recorded under a normalised title key (symbol/line numbers stripped), boost capped so a caret diagnostic still outranks habit; persisted in the session file; `AI: Clear Invented-Action Pick History` command.
+- **UE-227 Multi-cursor/find invented entries** — `UE round 12 module (see ledger)`. Multi-cursor/find invented entries: box selection (edit all N lines at once, consistency check) and find matches (explain/ refactor all N matches for the query), any origin.
+- **UE-229 Keybinding** — `UE round 12 module (see ledger)`. Keybinding: Ctrl+Alt+A opens invented actions (both surfaces, via the shared key path; label in palette/keybindings list).
+- **UE-230 Native desktop editor right-click menu** — `UE round 12 module (see ledger)`. Native desktop editor right-click menu: Cut/Copy/Paste/Select All/Find/Go to Definition plus the invented AI section.
+- **UE-233 Desktop archive preview painting** — `UE round 12 module (see ledger)`. Desktop archive preview painting: entry list with sizes, dirs/links marked, wheel scroll. Partial: display-only rows, no click-to-open member.
+- **UE-234 Explorer** — `UE round 12 module (see ledger)`. Explorer: New File (prompt, no overwrite, opens the file).
+- **UE-235 Explorer** — `UE round 12 module (see ledger)`. Explorer: New Folder (prompt, validated).
+- **UE-236 Explorer** — `UE round 12 module (see ledger)`. Explorer: Rename (prompt prefilled, open tabs follow). Create/rename/delete refuse root, outside-root, archive-member and symlink-escape targets; names are single-component only.
+- **UE-237 Explorer** — `UE round 12 module (see ledger)`. Explorer: Delete with confirm dialog (Delete/Keep/Cancel on both surfaces, default Cancel); symlink-safe recursive delete; tabs on deleted files close.
+- **UE-239 Sticky scroll** — `UE round 12 module (see ledger)`. Sticky scroll: enclosing scope lines pinned on desktop, `editor.sticky_scroll` setting (default on) + toggle command. Partial: TUI painting pending; sticky rows are plain text.
+- **UE-240 Symbol breadcrumbs on desktop** — `UE round 12 module (see ledger)`. Symbol breadcrumbs on desktop: session breadcrumbs append the symbol under the caret (parity with the TUI scope hint).
+- **UE-241 Copy selection as Python string (double-quoted, `\xXX` for control/DEL, non-ASCII kept)** — `UE round 13 module (see ledger)`. Copy selection as Python string (double-quoted, `\xXX` for control/DEL, non-ASCII kept).
+- **UE-242 Copy selection as Rust raw string (hash count auto-grown past any `"###` run inside the text)** — `UE round 13 module (see ledger)`. Copy selection as Rust raw string (hash count auto-grown past any `"###` run inside the text).
+- **UE-243 Wrap / unwrap selection in `[[wikilink]]`** — `UE round 13 module (see ledger)`. Wrap / unwrap selection in `[[wikilink]]`.
+- **UE-244 Extract UUIDs (canonical 8-4-4-4-12 hex, case preserved; fragments of longer hex/hyphen runs rejected, `id-<uuid>` kept)** — `UE round 13 module (see ledger)`. Extract UUIDs (canonical 8-4-4-4-12 hex, case preserved; fragments of longer hex/hyphen runs rejected, `id-<uuid>` kept).
+- **UE-245 Extract semver versions (optional `v`, prerelease/build metadata, leading zeroes rejected, fourth dotted component — IP address / file name — rejected)** — `UE round 13 module (see ledger)`. Extract semver versions (optional `v`, prerelease/build metadata, leading zeroes rejected, fourth dotted component — IP address / file name — rejected).
+- **UE-246 Sort lines by first-word length (chars, stable, blank lines first)** — `UE round 13 module (see ledger)`. Sort lines by first-word length (chars, stable, blank lines first).
+- **UE-247 Insert parent directory name at caret (`src` for `src/main.rs`; toast at a filesystem root)** — `UE round 13 module (see ledger)`. Insert parent directory name at caret (`src` for `src/main.rs`; toast at a filesystem root).
+- **UE-248 Toggle trailing colon on lines** — `UE round 13 module (see ledger)`. Toggle trailing colon on lines.
+- **UE-249 Wrap / unwrap selection in `{{mustache}}`** — `UE round 13 module (see ledger)`. Wrap / unwrap selection in `{{mustache}}`.
+- **UE-250 Extract file paths (rooted/`~/`/`./`/`../`/drive/UNC always; bare relative needs an extension or two separators, so `and/or` is skipped; URLs excluded, `file** — `UE round 13 module (see ledger)`. Extract file paths (rooted/`~/`/`./`/`../`/drive/UNC always; bare relative needs an extension or two separators, so `and/or` is skipped; URLs excluded, `file://` unwrapped, `:line:col` kept).
+- **UE-251 Copy selection as C string (three-digit octal for control/DEL so a following digit cannot merge into the escape)** — `UE round 13 module (see ledger)`. Copy selection as C string (three-digit octal for control/DEL so a following digit cannot merge into the escape).
+- **UE-253 Wrap / unwrap selection in `==highlight==`** — `UE round 13 module (see ledger)`. Wrap / unwrap selection in `==highlight==`.
+- **UE-254 Toggle trailing period on lines** — `UE round 13 module (see ledger)`. Toggle trailing period on lines.
+- **UE-255 Extract hashtags (`#` + letter/underscore + word chars; glued to a word or another `#` does not count)** — `UE round 13 module (see ledger)`. Extract hashtags (`#` + letter/underscore + word chars; glued to a word or another `#` does not count).
+- **UE-256 Extract @mentions (the `@` in an email address is glued to the local part, so emails are not extracted)** — `UE round 13 module (see ledger)`. Extract @mentions (the `@` in an email address is glued to the local part, so emails are not extracted).
+- **UE-257 Copy parent directory name** — `UE round 13 module (see ledger)`. Copy parent directory name.
+- **UE-258 Sort lines by last-word length (chars, stable)** — `UE round 13 module (see ledger)`. Sort lines by last-word length (chars, stable).
+- **UE-259 Wrap / unwrap selection in superscript `<sup>`** — `UE round 13 module (see ledger)`. Wrap / unwrap selection in superscript `<sup>`.
+- **UE-260 Wrap / unwrap selection in subscript `<sub>`** — `UE round 13 module (see ledger)`. Wrap / unwrap selection in subscript `<sub>`.
+- **UE-261 Source-control status panel** — `UE round 14 module (see ledger)`. [flagship: SCM] Source-control status panel: porcelain-v1 parser (branch/upstream/ahead/behind, renames, quoted/octal paths, conflicts), status list palette, Enter stages/unstages that file.
+- **UE-262 Stage current file / stage all / unstage all (pathspec-validated, arg-array git, restore --staged with reset fallback, unborn-HEAD handling)** — `UE round 14 module (see ledger)`. [flagship: SCM] Stage current file / stage all / unstage all (pathspec-validated, arg-array git, restore --staged with reset fallback, unborn-HEAD handling).
+- **UE-263 Commit prompt (validated message, hooks run, short hash reported) + staged/unstaged diff-stat view** — `UE round 14 module (see ledger)`. [flagship: SCM] Commit prompt (validated message, hooks run, short hash reported) + staged/unstaged diff-stat view.
+- **UE-264 Stash push (tracked only) / pop / list** — `UE round 14 module (see ledger)`. [flagship: SCM] Stash push (tracked only) / pop / list.
+- **UE-265 Blame current line (hash/author/date/summary, copied) + 100-commit history list (Enter copies hash)** — `UE round 14 module (see ledger)`. [flagship: SCM] Blame current line (hash/author/date/summary, copied) + 100-commit history list (Enter copies hash).
+- **UE-266 Branch list/switch + create-and-switch with full ref-name validation** — `UE round 14 module (see ledger)`. [flagship: SCM] Branch list/switch + create-and-switch with full ref-name validation.
+- **UE-267 Macro recording** — `UE round 14 module (see ledger)`. [flagship: macros] Macro recording: every command recorded by id in the `run()` wrapper (macro.* self-excludes, playback never re-records), stop/play-last with ran/total reporting.
+- **UE-268 Named macros** — `UE round 14 module (see ledger)`. [flagship: macros] Named macros: save/list/play/delete, persisted to config dir (hex-escaped round-trip format, 10k-step cap).
+- **UE-269 User keybindings file (`keybindings.txt`)** — `UE round 14 module (see ledger)`. [flagship: keybindings] User keybindings file (`keybindings.txt`): parser with line-numbered errors, chord normalisation, duplicate/unknown-id conflict report, template file, loaded at startup and dispatched before defaults on both surfaces (chorded keys only, never while a palette owns input).
+- **UE-272 Run-all by workspace shape + results summary parsed from terminal scrollback (cargo/pytest, jest/go parsers in core)** — `UE round 14 module (see ledger)`. [flagship: test explorer] Run-all by workspace shape + results summary parsed from terminal scrollback (cargo/pytest, jest/go parsers in core).
+- **UE-273 Breakpoints** — `UE round 14 module (see ledger)`. [flagship: debugger] Breakpoints: toggle at caret, list/jump, condition + logpoint prompt, clear-all, persisted across sessions.
+- **UE-276 Data table view** — `UE round 14 module (see ledger)`. [substantial] Data table view: CSV/TSV/;/| delimiter inference, quoted-field parser, JSONL union-of-keys, aligned render, per-column stats, numeric-aware stable sort by column.
+- **UE-277 Performance profiler** — `UE round 14 module (see ledger)`. [substantial] Performance profiler: every command timed in the `run()` wrapper (512-sample rings), slowest-first report with mean/p50/p95/max, clear command.
+- **UE-279 TUI sticky-scroll band painted with line numbers, body offset, clicks on the band map to the scope line** — `UE round 14 module (see ledger)`. [carry-over] TUI sticky-scroll band painted with line numbers, body offset, clicks on the band map to the scope line.
+- **UE-280 Explorer file clipboard** — `UE round 14 module (see ledger)`. [substantial] Explorer file clipboard: copy/cut/paste/duplicate with recursive copy, unique " copy" naming, paste-into-itself refusal, symlink-target copy, cut move with copy+delete fallback.
+- **UE-282 Debugger UI** — `UE round 15 module (see ledger)`. [flagship: debugger] Debugger UI: launch-live picker, continue/step over/in/out/pause/stop, call-stack list (jump + variables), variables expansion, evaluate prompt, session output, stopped-line jump + gutter marker, tick polling.
+- **UE-283 TUI multi-pane painting** — `UE round 15 module (see ledger)`. [flagship: splits] TUI multi-pane painting: inactive groups paint previews (header/gutter/lines) in layout rects, dividers, click-to-focus group, layout save/restore, focus-prev.
+- **UE-285 Inline diff hunks** — `UE round 15 module (see ledger)`. [flagship: SCM] Inline diff hunks: unified-diff parser, per-hunk stage/unstage via git apply --cached (reverse to unstage), hunk preview rows.
+- **UE-286 Merge-conflict resolver** — `UE round 15 module (see ledger)`. [flagship: SCM] Merge-conflict resolver: conflict list across conflicted files (diff3 aware), accept ours/theirs/both/base per conflict, written back preserving line endings.
+- **UE-287 Incremental workspace index (mtime/len stamps, changed-files-only rescan) + indexed whole-word references with definition flagging** — `UE round 15 module (see ledger)`. [flagship: index] Incremental workspace index (mtime/len stamps, changed-files-only rescan) + indexed whole-word references with definition flagging.
+- **UE-289 Tasks system** — `UE round 15 module (see ledger)`. [flagship: tasks] Tasks system: tasks.json (JSONC) + builtin detection (cargo/npm scripts/make/pytest), dependsOn topological order, shell-line quoting/env/cwd, problem matchers ($rustc/$tsc/$gcc/$python/generic) into a jumpable problems list.
+- **UE-291 Table SQL engine** — `UE round 15 module (see ledger)`. [flagship: data] Table SQL engine: tokenizer + recursive descent parser + evaluator — SELECT/WHERE (LIKE/IN/NULL/BETWEEN/ AND/OR/NOT)/GROUP BY aggregates/ORDER BY/LIMIT/OFFSET/DISTINCT.
+- **UE-292 Workspace rename** — `UE round 15 module (see ledger)`. [substantial] Workspace rename: whole-word plan grouped by file with previews, confirm-to-apply, error reporting, index refresh after.
+- **UE-295 Data export (CSV/TSV/JSON/Markdown/HTML to clipboard), column profiling (type inference, median/stdev/top values), pivot cross-tab with totals** — `UE round 15 module (see ledger)`. [substantial] Data export (CSV/TSV/JSON/Markdown/HTML to clipboard), column profiling (type inference, median/stdev/top values), pivot cross-tab with totals.
+- **UE-296 Performance frame graph (sparklines, budget marking) + startup trace (phase marks, delta bars)** — `UE round 15 module (see ledger)`. [substantial] Performance frame graph (sparklines, budget marking) + startup trace (phase marks, delta bars).
+- **UE-297 Fold-aware cursor movement (Up/Down skip hidden lines), fold-to-level, breakpoint gutter dots + stopped marker on both surfaces** — `UE round 15 module (see ledger)`. [substantial] Fold-aware cursor movement (Up/Down skip hidden lines), fold-to-level, breakpoint gutter dots + stopped marker on both surfaces.
+- **UE-298 Theme lab** — `UE round 15 module (see ledger)`. [substantial] Theme lab: WCAG contrast audit worst-first with suggested fixes, colour harmonies of the accent, VS Code JSON + CSS variable export.
+- **UE-299 Accessibility audit** — `UE round 15 module (see ledger)`. [substantial] Accessibility audit: AA failures plus error/success/warning/diff distinguishability under protanopia/ deuteranopia/tritanopia/achromatopsia simulation.
+- **UE-300 Settings profiles (capture/apply theme+editor settings, persisted, active tracking) + workspace trust (trusted/restricted with parent-prefix rules; restricted blocks task run and debug launch)** — `UE round 15 module (see ledger)`. [flagship: profiles/trust] Settings profiles (capture/apply theme+editor settings, persisted, active tracking) + workspace trust (trusted/restricted with parent-prefix rules; restricted blocks task run and debug launch).
+- **UE-301 Copy-as class deleted (13 commands)** — `UE round 16 module (see ledger)`. [purge] Copy-as class deleted (13 commands).
+- **UE-302 Wrap/unwrap-selection class deleted (18)** — `UE round 16 module (see ledger)`. [purge] Wrap/unwrap-selection class deleted (18).
+- **UE-303 Extract-from-selection class deleted (10)** — `UE round 16 module (see ledger)`. [purge] Extract-from-selection class deleted (10).
+- **UE-304 Sort-by-trivial-key class deleted (14)** — `UE round 16 module (see ledger)`. [purge] Sort-by-trivial-key class deleted (14).
+- **UE-305 Toggle-trailing-punctuation class deleted (4)** — `UE round 16 module (see ledger)`. [purge] Toggle-trailing-punctuation class deleted (4).
+- **UE-306 Insert/copy file/directory-name class deleted (16)** — `UE round 16 module (see ledger)`. [purge] Insert/copy file/directory-name class deleted (16).
+- **UE-307 Exotic-case class deleted (10)** — `UE round 16 module (see ledger)`. [purge] Exotic-case class deleted (10).
+- **UE-308 Encode/decode/escape class deleted (16)** — `UE round 16 module (see ledger)`. [purge] Encode/decode/escape class deleted (16).
+- **UE-309 Align-on-X + remaining text-munging deleted (27)** — `UE round 16 module (see ledger)`. [purge] Align-on-X + remaining text-munging deleted (27).
+- **UE-310 One Transform Selection picker replaces all 128** — `UE round 16 module (see ledger)`. [overhaul] One Transform Selection picker replaces all 128: 127 parameterized transforms (case/codec/wrap/lines/extract/copy-as) in shared core, both palettes, Copy/Extract go to clipboard.
+- **UE-311 `desktop_effect` exhaustive, no wildcard** — `UE round 16 module (see ledger)`. [overhaul] `desktop_effect` exhaustive, no wildcard: every command classified Painted/Palette/Partial explicitly; new commands fail to compile until classified. Tautological parity guarantee dead.
+- **UE-319 Desktop explorer real icons** — `UE round 16 module (see ledger)`. [overhaul] Desktop explorer real icons: snapshot carries file/folder glyph + colour from the shared `icons` table honoring `nerd_font`; emoji `file_glyph` deleted.
+- **UE-320 Single palette-title source** — `UE round 16 module (see ledger)`. [overhaul] Single palette-title source: `ListKind::title()` shared by TUI overlay and desktop session; literal "List" title and the duplicated TUI title match deleted.
+- **UE-321 Command registry table-driven** — `UE round 17 module (see ledger)`. [purge] Command registry table-driven: one `command_table!` row per command (variant/slug/title/keys/contextual) generates the enum, COMMANDS, ALL_COMMANDS, command_id and CONTEXTUAL. The quadruple listing (enum + cmds! + ALL_COMMANDS + command_id match) is deleted (~910 lines); `desktop_effect` stays exhaustive as the honesty gate. Slugs/titles/keys verified byte-identical.
+- **UE-323 No-op settings deleted** — `UE round 17 module (see ledger)`. [purge] No-op settings deleted: 5 inert ludicrous fields, 3 inert avant numeric fields, their settings-UI/validation, and caller-less avant::enabled_features/report. Every remaining ludicrous/avant setting is consumed. Old config files still parse.
+- **UE-324 Stall/activity semantics finished** — `UE round 17 module (see ledger)`. [overhaul] Stall/activity semantics finished: all periodic heartbeat emitters flagged (tool heartbeat, first-token watchdog, ONNX waiting, session/local notices); only known progress kinds reset the stall clock (tool-call streams count); host replies and host busyness no longer mask stalls; unknown/missing stopReason is an error, not success; prompt errors emit TurnEnded and close tool cards; "always" permission is session-scoped and no longer persists as a permanent saved policy (only explicit "never" does).
+- **UE-325 Deadline semantics** — `UE round 17 module (see ledger)`. [overhaul] Deadline semantics: per-call HTTP/host-await timeouts capped by remaining turn budget (was a fresh full task_timeout per call, host_await task+30s); parked permission approval expires at the budget instead of hanging forever; stall==0 means disabled in every layer; stall capped at task timeout at use site; check_stall uses idle_for().
+- **UE-326 Error swallowing that lies, fixed** — `UE round 17 module (see ledger)`. [overhaul] Error swallowing that lies, fixed: corrupt macro/breakpoint/profile/trust stores are quarantined to `<path>.corrupt-<ts>` (never silently overwritten) with a startup toast; all four saves are atomic (tmp+fsync+rename); macro delete/step-remove/import, profile apply and trust set now report save failure instead of toasting success.
+- **UE-327 Blocking IO off the UI thread** — `UE round 17 module (see ledger)`. [overhaul] Blocking IO off the UI thread: git gets a 10s timeout + GIT_TERMINAL_PROMPT=0 + closed stdin (a hung git can no longer freeze the editor); new `core::jobs` background runner (bounded in-flight, timeout reporting, panic-as-error) wired for remote browse/open and async SCM cache refresh, polled per tick.
+- **UE-328 SCM panel** — `UE round 17 module (see ledger)`. [overhaul: desktop] SCM panel: activity-bar source-control panel painting the session snapshot (branch, conflicts/staged/ changes groups, status chips, stage-all/commit/stash/refresh), snapshot-only painting. Cache refreshed by SCM status + async job.
+- **UE-329 Test explorer panel** — `UE round 17 module (see ledger)`. [overhaul: desktop] Test explorer panel: pass/fail/ignored summary chips, per-test status rows with detail, run-all and rerun-failed actions, snapshot-only.
+- **UE-337 HTTP environment applied** — `UE round 17 module (see ledger)`. [flagship: API] HTTP environment applied: selected env actually substitutes into executed requests (missing/cyclic vars reported), parse_and_resolve, response diff surface (status, header changes, body diff, latency delta) via Diff Last Two Responses. UE-317 partial closed.
+- **UE-338 Watch auto-eval on DAP stop** — `UE round 17 module (see ledger)`. [flagship: debugger] Watch auto-eval on DAP stop: watch expressions evaluate sequentially on every stop (one in flight, results recorded with timestamps/errors). UE-318 partial closed.
+- **UE-341 Registry ranking wired** — `UE round 18 module (see ledger)`. [purge] Registry ranking wired: `registry::search` (slug+title+category) re-orders command-palette rows on both surfaces; invented-AI/plugin rows keep fuzzy order. Last unused registry API now live.
+- **UE-343 AI-menu git changed-count from the async SCM cache; menu open never shells out** — `UE round 18 module (see ledger)`. [purge] AI-menu git changed-count from the async SCM cache; menu open never shells out.
+- **UE-344 25 dead slop-helper methods deleted from app.rs (594 lines** — `UE round 18 module (see ledger)`. [purge] 25 dead slop-helper methods deleted from app.rs (594 lines: copy-as/wrap/extract/sort/case leftovers of round 16).
+- **UE-345 Data-table grid panel** — `UE round 18 module (see ledger)`. [overhaul: desktop] Data-table grid panel: activity icon, snapshot grid (headers/rows/total), sort/SQL/export actions; TUI list twin via Data: Table Grid Panel.
+- **UE-346 Debugger panel** — `UE round 18 module (see ledger)`. [overhaul: desktop] Debugger panel: session state, stopped location, breakpoint + watch lists, launch/continue/step/stop actions; TUI list twin.
+- **UE-347 Task output channel** — `UE round 18 module (see ledger)`. [overhaul: desktop+TUI] Task output channel: every task run recorded (ring, 1000 lines), refreshed from terminal tail, desktop Output panel + TUI list. UE-340 output-channel partial closed.
+- **UE-349 prepareRename wired** — `UE round 18 module (see ledger)`. [overhaul: LSP] prepareRename wired: server placeholder prefills the rename prompt; null result reports not-renameable. UE-339 partial closed.
+- **UE-350 Remote save-back** — `UE round 18 module (see ledger)`. [flagship: remote] Remote save-back: origin tracked on open, save-then-scp upload via job runner. UE-335 partial closed.
+- **UE-351 Context-pack builder (symbol/refs/ tests/history/diagnostics/diff, budgeted), structured-output prompt contract + parser, verification gate (AI proposes, machinery verifies, apply only when gate passes), blast-radius estimator — `core** — `UE round 18 module (see ledger)`. [flagship: AI spine] Context-pack builder (symbol/refs/ tests/history/diagnostics/diff, budgeted), structured-output prompt contract + parser, verification gate (AI proposes, machinery verifies, apply only when gate passes), blast-radius estimator — `core::ai_spine`, reused by every AI task below.
+- **UE-353 Self-healing build diagnosis (diagnostics + diff + terminal tail), intent archaeology and counterfactual blast-radius simulation for the symbol under the caret** — `UE round 18 module (see ledger)`. [flagship: AI] Self-healing build diagnosis (diagnostics + diff + terminal tail), intent archaeology and counterfactual blast-radius simulation for the symbol under the caret.
+
+## MCP (7)
+
+- **UE-358 MCP prompts as commands (slash entries staged into agent input) + resources as @-mentions list** — `UE round 18 module (see ledger)`. [flagship: MCP] MCP prompts as commands (slash entries staged into agent input) + resources as @-mentions list.
+- **UE-365 Authority Lattice panel** — `UE round 19 module (see ledger)`. [flagship: RP-06 MCP] Authority Lattice panel: every discovered MCP tool classified deterministically (payment/delegate escalate, word-boundary safe), Enter runs the gate at Write ceiling without policy approval, decisions logged.
+- **UE-372 Tool test-call staging** — `UE round 19 module (see ledger)`. [MCP] Tool test-call staging: authority-classified tool list; Enter composes an approval-gated call into agent input and reports the lattice verdict — nothing executes unapproved.
+- **UE-387 Sampling routed through AuthorityLattice (typed denies, decision log) wired into ProviderHost** — `UE round 20 module (see ledger)`. [MCP RP-06] Sampling routed through AuthorityLattice (typed denies, decision log) wired into ProviderHost.
+- **UE-388 Roots surface with provenance + elicitation form model/validation** — `UE round 20 module (see ledger)`. [MCP] Roots surface with provenance + elicitation form model/validation.
+- **UE-389 Server-mode tool catalog + scoped token issue/rotate/expire** — `UE round 20 module (see ledger)`. [MCP] Server-mode tool catalog + scoped token issue/rotate/expire.
+- **UE-390 Reconnect backoff + circuit breaker + health score** — `UE round 20 module (see ledger)`. [MCP] Reconnect backoff + circuit breaker + health score.
+
+## Research programs (RP-01..RP-10) (6)
+
+- **UE-361 AutonomyRouter surface** — `UE round 19 module (see ledger)`. [flagship: RP-01] AutonomyRouter surface: live signals (changed files, diagnostics) -> TaskFeatures::from_signals -> route decision with rationale + escalation trigger, both surfaces.
+- **UE-364 TrajectoryMonitor wired** — `UE round 19 module (see ledger)`. [RP-05] TrajectoryMonitor wired: spine tasks feed observations; panel shows action/intervention/counters.
+- **UE-382 Evidence portfolio** — `UE round 20 module (see ledger)`. [RP-03] Evidence portfolio: weighted confidence, false-acceptance risk, remediation ordered by weight.
+- **UE-384 Routing regret learning + calibration recommendations** — `UE round 20 module (see ledger)`. [RP-01] Routing regret learning + calibration recommendations.
+- **UE-385 Branchable RepoContext** — `UE round 20 module (see ledger)`. [RP-02] Branchable RepoContext: fork/merge conflicts, staleness sweep.
+- **UE-386 Trajectory intervention planner with budget guards** — `UE round 20 module (see ledger)`. [RP-05] Trajectory intervention planner with budget guards.
