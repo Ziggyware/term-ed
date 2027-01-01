@@ -3,18 +3,80 @@
 use super::*;
 
 impl App {
+    /// UE round 34: live inputs shared by the A2A delegation panels —
+    /// roster, contracts, configured peers and policy from settings.
+    fn live_a2a_inputs(
+        &mut self,
+    ) -> (
+        std::path::PathBuf,
+        Vec<crate::core::agent_roster::AgentNode>,
+        Vec<crate::core::agent_roster::AgentContract>,
+        Vec<crate::core::ai_live_a2a::LivePeer>,
+        crate::core::ai_live_a2a::LivePolicy,
+    ) {
+        self.agent_roster_seed();
+        // Standing contract seed (same as agent_contracts_list) so
+        // escrow/evidence/amendment panels govern a real contract.
+        if self.agent_contracts.is_empty() {
+            let defaults = &self.preferences.agent.ai.a2a.contract;
+            self.agent_contracts.push(
+                crate::core::agent_roster::AgentContract::new(
+                    "contract-coder-1",
+                    "coder",
+                    "Implement approved changes inside workspace scope",
+                )
+                .with_budget(crate::core::agent_roster::AgentBudget::new(
+                    defaults.budget_tokens,
+                    defaults.budget_cost_cents,
+                ))
+                .with_scope_paths(vec![self.explorer.root.display().to_string()])
+                .with_verification_criteria(vec![
+                    "release build passes".into(),
+                    "no functionality removed".into(),
+                ]),
+            );
+        }
+        let a2a = &self.preferences.agent.ai.a2a;
+        let peers = a2a
+            .peers
+            .iter()
+            .map(|peer| crate::core::ai_live_a2a::LivePeer {
+                id: peer.id.clone(),
+                skills: peer.skills.clone(),
+                ceiling_rank: match peer.authority_ceiling.to_authority().label() {
+                    "read" => 0,
+                    "draft" => 1,
+                    "write" => 2,
+                    "execute" => 3,
+                    "delegate" => 4,
+                    _ => 5,
+                },
+                enabled: peer.enabled,
+            })
+            .collect();
+        let policy = crate::core::ai_live_a2a::LivePolicy {
+            deadline_secs: a2a.contract.deadline_secs,
+            max_depth: a2a.contract.max_depth,
+            allow_subdelegation: a2a.contract.allow_subdelegation,
+            default_budget_cents: a2a.contract.budget_cost_cents,
+            stall_secs: self.preferences.agent.stall_timeout_secs,
+        };
+        (
+            self.explorer.root.clone(),
+            self.agent_roster.nodes.clone(),
+            self.agent_contracts.clone(),
+            peers,
+            policy,
+        )
+    }
     pub(in crate::app) fn a2a_task_stream_list(&mut self) {
-        // UE-391: reducer surface over an empty stream (honest zero state).
-        let task = crate::core::a2a::A2aTask::new("local-probe", "probe", 0);
-        let (_task, report) = crate::core::a2a::reduce_task_stream(task, &[], 0);
-        let mut lines = report.lines();
-        lines.push(
-            "live peer streams fold through this reducer; duplicates/out-of-order tolerated".into(),
-        );
+        // UE-391: fold persisted peer task events through the reducer.
+        let (root, ..) = self.live_a2a_inputs();
+        let now = crate::core::ai_live_mcp::now_unix() as i64;
         self.open_ai_lines(
             "⇄ A2A task stream reducer",
             "monotonic progress; terminal states never regress",
-            lines,
+            crate::core::ai_live_a2a::task_stream_lines(&root, now),
         );
     }
 
@@ -45,145 +107,71 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_negotiation_list(&mut self) {
-        self.agent_roster_seed();
-        let bids: Vec<crate::core::ai_frontier::PeerBid> = self
-            .agent_roster
-            .nodes
-            .iter()
-            .map(|n| crate::core::ai_frontier::PeerBid {
-                peer: n.id.clone(),
-                skill_fit: 0.7,
-                cost_cents: 50,
-                latency_ms: 5000,
-                trust: 0.6,
-                widens_authority: false,
-            })
-            .collect();
+        // UE-412: bids from roster budgets, outcome trust, canary fit.
+        let (root, nodes, _c, peers, _p) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🤝 A2A delegation negotiation",
             "authority-widening bids are rejected outright",
-            crate::core::ai_frontier::negotiate(&bids),
+            crate::core::ai_live_a2a::negotiation_lines(
+                &root,
+                &nodes,
+                &peers,
+                crate::core::ai_live_a2a::now_day(),
+            ),
         );
     }
 
     pub(in crate::app) fn a2a_trust_ledger_list(&mut self) {
-        self.agent_roster_seed();
-        let mut lines = Vec::new();
-        for n in &self.agent_roster.nodes {
-            lines.extend(
-                crate::core::ai_frontier::TrustRecord {
-                    peer: n.id.clone(),
-                    accepted: 0,
-                    rejected: 0,
-                    false_accepts: 0,
-                    days_since_seen: 0.0,
-                }
-                .lines(),
-            );
-        }
-        if lines.is_empty() {
-            lines.push("no peers recorded yet".into());
-        }
+        // UE-413: trust from the persisted outcomes ledger.
+        let (root, nodes, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "⚖ A2A trust ledger",
             "verified outcomes move trust; silence decays to neutral",
-            lines,
+            crate::core::ai_live_a2a::trust_ledger_lines(
+                &root,
+                &nodes,
+                crate::core::ai_live_a2a::now_day(),
+            ),
         );
     }
 
     pub(in crate::app) fn a2a_checkpoint_list(&mut self) {
-        let cp = crate::core::ai_frontier::DelegationCheckpoint {
-            task_id: "(none active)".into(),
-            state: crate::core::ai_frontier::CheckpointState::Checkpointed,
-            steps_done: 0,
-            tokens_spent: 0,
-            last_idempotency_key: String::new(),
-        };
+        // UE-414: persisted checkpoints + live contract budgets.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "⏸ A2A checkpoint and resume",
             "idempotent replay guard; budget snapshot travels",
-            cp.lines(),
+            crate::core::ai_live_a2a::checkpoint_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_dag_scheduler_list(&mut self) {
-        self.agent_roster_seed();
-        let tasks: Vec<crate::core::ai_orchestration::DagTask> = self
-            .agent_roster
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| crate::core::ai_orchestration::DagTask {
-                id: n.id.clone(),
-                depends_on: if i == 0 {
-                    vec![]
-                } else {
-                    vec![self.agent_roster.nodes[0].id.clone()]
-                },
-                est_ms: 5_000,
-            })
-            .collect();
+        // UE-432: roster parent graph + contract plan-step chains.
+        let (_r, nodes, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🕸 A2A delegation DAG scheduler",
             "parallel waves, critical path, cycles refused",
-            crate::core::ai_orchestration::dag_schedule(&tasks),
+            crate::core::ai_live_a2a::dag_lines(&nodes, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_contract_amendment_list(&mut self) {
-        use crate::core::ai_orchestration::{ContractTerms, amendment_verdict};
-        let old = ContractTerms {
-            scope_files: 10,
-            budget_cents: 500,
-            authority_rank: 1,
-            max_depth: 2,
-        };
-        let lines = vec![
-            format!(
-                "narrow scope: {}",
-                amendment_verdict(
-                    &old,
-                    &ContractTerms {
-                        scope_files: 5,
-                        ..old.clone()
-                    }
-                )
-            ),
-            format!(
-                "widen budget: {}",
-                amendment_verdict(
-                    &old,
-                    &ContractTerms {
-                        budget_cents: 1_000,
-                        ..old.clone()
-                    }
-                )
-            ),
-        ];
+        // UE-433: live terms vs approved baseline ledger.
+        let (root, _n, contracts, _peers, policy) = self.live_a2a_inputs();
         self.open_ai_lines(
             "📜 A2A contract amendment",
             "narrowing applies; widening re-approves",
-            lines,
+            crate::core::ai_live_a2a::amendment_lines(&root, &contracts, &policy),
         );
     }
 
     pub(in crate::app) fn a2a_capability_attestation_list(&mut self) {
-        self.agent_roster_seed();
-        let probes: Vec<crate::core::ai_orchestration::SkillProbe> = self
-            .agent_roster
-            .nodes
-            .iter()
-            .map(|n| crate::core::ai_orchestration::SkillProbe {
-                peer: n.id.clone(),
-                skill: "advertised".into(),
-                probes: 0,
-                passed: 0,
-            })
-            .collect();
+        // UE-434: advertised skills vs canary verdict ledger.
+        let (root, nodes, _c, peers, _p) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🎯 A2A capability attestation",
             "canary probes turn advertised skills into evidence",
-            crate::core::ai_orchestration::attestation_skill_lines(&probes),
+            crate::core::ai_live_a2a::attestation_lines(&root, &nodes, &peers),
         );
     }
 
@@ -203,106 +191,140 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_canary_probes_list(&mut self) {
+        // UE-452: schedule unproven advertised skills, proven named.
+        let (root, nodes, _c, peers, _p) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🐤 A2A canary probes",
             "advertised skills routable only when proven",
-            crate::core::ai_synthesis::canary_probe_lines(&[]),
+            crate::core::ai_live_a2a::canary_plan_lines(&root, &nodes, &peers),
         );
     }
 
     pub(in crate::app) fn a2a_delegation_escrow_list(&mut self) {
+        // UE-465: ledger milestones, else contract criteria split.
+        let (root, _n, contracts, _peers, policy) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🏦 Delegation escrow (RP-07)",
             "budget released only against verified milestones",
-            crate::core::ai_assurance::delegation_escrow_lines(0, &[]),
+            crate::core::ai_live_a2a::escrow_lines(&root, &contracts, &policy),
         );
     }
 
     pub(in crate::app) fn a2a_canary_verdict_ledger_list(&mut self) {
+        // UE-472: verdict history from the canary ledger.
+        let (root, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🐥 A2A canary verdict ledger",
             "quarantine and release decided by verdict history",
-            crate::core::ai_assurance::canary_verdict_ledger_lines(&[]),
+            crate::core::ai_live_a2a::canary_verdict_lines(&root),
         );
     }
 
     pub(in crate::app) fn a2a_escrow_binding_list(&mut self) {
+        // UE-485: bindings from ledger, else live contracts+evidence.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🔐 Escrow-contract binding (RP-07)",
             "no release without verified milestone and named evidence",
-            crate::core::ai_governance::escrow_binding_lines(&[]),
+            crate::core::ai_live_a2a::escrow_binding_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_peer_trust_decay_list(&mut self) {
+        // UE-492: outcome trust decayed by silence, canary quarantine.
+        let (root, nodes, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "📉 A2A peer trust decay",
             "trust earned by outcomes, decayed by silence",
-            crate::core::ai_governance::peer_trust_decay_lines(&[]),
+            crate::core::ai_live_a2a::peer_trust_decay_lines(
+                &root,
+                &nodes,
+                crate::core::ai_live_a2a::now_day(),
+            ),
         );
     }
 
     pub(in crate::app) fn a2a_evidence_gate_list(&mut self) {
+        // UE-493: contract criteria gated on evidence records.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🚪 A2A evidence-before-accept gate",
             "no contract accepted on assertion alone",
-            crate::core::ai_governance::evidence_gate_lines(&[]),
+            crate::core::ai_live_a2a::evidence_gate_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_delegation_rollback_plan_list(&mut self) {
+        // UE-474: inverse steps from the rollback ledger.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "⏪ Delegation rollback plan (RP-07)",
             "inverse steps in reverse, idempotency keys, gates per step",
-            crate::core::ai_stewardship::delegation_rollback_lines(&[]),
+            crate::core::ai_live_a2a::rollback_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_contract_amendment_audit_list(&mut self) {
+        // UE-512: recorded amendments audited per live contract.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "📝 A2A contract amendment audit",
             "silent widening after approval is a violation",
-            crate::core::ai_stewardship::contract_amendment_lines(&[]),
+            crate::core::ai_live_a2a::amendment_audit_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_subdelegation_governor_list(&mut self) {
+        // UE-513: roster tree governed by settings depth/subdelegation.
+        let (_r, nodes, contracts, _peers, policy) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🌳 A2A subdelegation depth governor",
             "depth, fanout and budget conservation; cycles refused",
-            crate::core::ai_stewardship::subdelegation_governor_lines(&[], 3, 4),
+            crate::core::ai_live_a2a::subdelegation_lines(&nodes, &contracts, &policy),
         );
     }
 
     pub(in crate::app) fn a2a_task_heartbeats_list(&mut self) {
+        // UE-532: heartbeat reports, else live roster status seed.
+        let (root, nodes, _c, _peers, policy) = self.live_a2a_inputs();
         self.open_ai_lines(
             "💓 A2A task streaming heartbeats",
             "silent and stalled tasks escalated by name",
-            crate::core::ai_custody::task_heartbeat_lines(&[]),
+            crate::core::ai_live_a2a::heartbeat_lines(&root, &nodes, &policy),
         );
     }
 
     pub(in crate::app) fn a2a_escrow_release_list(&mut self) {
+        // UE-533: release requests, else per-contract requirements.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "🔐 A2A evidence escrow release gate",
             "release only when every evidence gate passes",
-            crate::core::ai_custody::escrow_release_lines(&[]),
+            crate::core::ai_live_a2a::escrow_release_lines(
+                &root,
+                &contracts,
+                crate::core::ai_live_a2a::now_day(),
+            ),
         );
     }
 
     pub(in crate::app) fn a2a_failure_drills_list(&mut self) {
+        // UE-548: drill results from ledger, undrilled named.
+        let (root, _n, contracts, ..) = self.live_a2a_inputs();
         self.open_ai_lines(
             "💥 Delegation failure drills (RP-07)",
             "duplicate, crash, cancel, budget, expiry survived",
-            crate::core::ai_verdict::failure_drill_lines(&[]),
+            crate::core::ai_live_a2a::failure_drill_lines(&root, &contracts),
         );
     }
 
     pub(in crate::app) fn a2a_heartbeat_schedule_list(&mut self) {
+        // UE-552: schedule from settings deadline/stall thresholds.
+        let (_r, nodes, contracts, _peers, policy) = self.live_a2a_inputs();
         self.open_ai_lines(
             "💓 A2A heartbeat emission scheduler",
             "intervals inside deadline and stall thresholds",
-            crate::core::ai_verdict::heartbeat_schedule_lines(&[]),
+            crate::core::ai_live_a2a::heartbeat_schedule_lines(&contracts, &nodes, &policy),
         );
     }
 

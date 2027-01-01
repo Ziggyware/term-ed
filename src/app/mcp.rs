@@ -102,24 +102,33 @@ impl App {
 
     pub(in crate::app) fn mcp_prompts_list(&mut self) {
         self.mcp_hub_refresh();
-        let commands = self.mcp_hub_view.prompt_commands();
+        // Menu entries carry the composer insert text; argument
+        // validation names exactly what a bare invocation still owes.
+        let entries = self.mcp_hub_view.prompt_menu_entries();
         let mut rows = vec![(
-            format!("💬 {} MCP prompt command(s)", commands.len()),
+            format!("💬 {} MCP prompt command(s)", entries.len()),
             "Enter stages /mcp:server:prompt in agent input".into(),
             String::new(),
         )];
-        for command in &commands {
+        for entry in &entries {
+            let owed = self
+                .mcp_hub_view
+                .server(&entry.server)
+                .and_then(|s| s.prompts.iter().find(|p| p.name == entry.prompt))
+                .map(
+                    |prompt| match crate::core::mcp_hub::validate_prompt_args(prompt, &[]) {
+                        Ok(()) => "ready: no required arguments".to_string(),
+                        Err(e) => e,
+                    },
+                )
+                .unwrap_or_default();
             rows.push((
-                format!("/{} — {}", command.slug, command.title),
-                if command.required_args.is_empty() {
-                    format!("{} · {}", command.server, command.prompt)
-                } else {
-                    format!("requires: {}", command.required_args.join(", "))
-                },
-                command.slug.clone(),
+                format!("/{} — {}", entry.slug, entry.title),
+                format!("{} · {owed}", entry.insert_text),
+                entry.slug.clone(),
             ));
         }
-        if commands.is_empty() {
+        if entries.is_empty() {
             rows.push((
                 "No server prompts yet — prompts appear after a server connects".into(),
                 String::new(),
@@ -253,122 +262,198 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_cache_idempotency_list(&mut self) {
-        use crate::core::ai_frontier::{ToolEffect, cache_decision};
-        let lines = vec![
-            format!(
-                "read-only deterministic: {}",
-                cache_decision(ToolEffect::ReadOnly, true, 300)
-            ),
-            format!("write: {}", cache_decision(ToolEffect::Write, false, 0)),
-            format!("execute: {}", cache_decision(ToolEffect::Execute, false, 0)),
-            format!(
-                "delegate: {}",
-                cache_decision(ToolEffect::Delegate, false, 0)
-            ),
-            format!("payment: {}", cache_decision(ToolEffect::Payment, false, 0)),
-        ];
+        // UE-409 live: per advertised tool, effect from the authority
+        // classifier over the discovered hub inventory.
+        self.mcp_hub_refresh();
         self.open_ai_lines(
             "♻ MCP cache and idempotency planner",
             "writes never replay; reads cache only when deterministic",
-            lines,
+            crate::core::ai_live_mcp::cache_plan_lines(&self.mcp_hub_view),
         );
     }
 
     pub(in crate::app) fn mcp_capability_matrix_list(&mut self) {
+        // UE-410 live: server column from advertised inventory,
+        // sampling row from the configured budget.
+        self.mcp_hub_refresh();
+        let budget = self.preferences.agent.ai.mcp.sampling_budget_cents;
         self.open_ai_lines(
             "🧩 MCP capability negotiation",
             "downgrades named, never silent feature loss",
-            crate::core::ai_frontier::CapabilityMatrix::standard().lines(),
+            crate::core::ai_live_mcp::capability_matrix_lines(&self.mcp_hub_view, budget),
         );
     }
 
     pub(in crate::app) fn mcp_resource_subscriptions_list(&mut self) {
-        let subs: Vec<crate::core::ai_frontier::ResourceSub> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .flat_map(|s| {
-                s.resources
-                    .iter()
-                    .map(|r| crate::core::ai_frontier::ResourceSub {
-                        uri: r.uri.clone(),
-                        in_context: true,
-                        last_change_secs_ago: 0,
-                        bytes: 4096,
-                    })
-            })
-            .collect();
-        let mut lines = crate::core::ai_frontier::subscription_plan(&subs, 262_144);
-        if subs.is_empty() {
-            lines.insert(0, "no MCP resources advertised yet".into());
-        }
+        // UE-411 live: advertised resources; byte sizes only from real
+        // local-file metadata, unknown sizes deferred by name.
+        self.mcp_hub_refresh();
         self.open_ai_lines(
             "📡 MCP resource subscriptions",
             "subscribe only to what is in active context",
-            lines,
+            crate::core::ai_live_mcp::subscription_lines(&self.mcp_hub_view),
         );
     }
 
     pub(in crate::app) fn mcp_schema_drift_list(&mut self) {
-        let mut current: std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<String, String>,
-        > = Default::default();
-        for s in &self.mcp_hub_view.servers {
-            for t in &s.tools {
-                current.insert(format!("{}__{}", s.name, t.name), Default::default());
+        // UE-429 live: current advertised schemas vs the persisted
+        // baseline under .termed/; first run establishes it.
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let current = live::current_baseline_tools(&self.mcp_hub_view);
+        let mut lines = Vec::new();
+        match live::read_baseline(&root) {
+            live::BaselineState::Missing => {
+                if current.is_empty() {
+                    lines.push(
+                        "schema drift: no baseline and no advertised tools yet —                          baseline is established on first run with a connected server"
+                            .into(),
+                    );
+                } else {
+                    match live::rotate_baseline(&root, &current) {
+                        Ok(outcome) => lines.push(format!(
+                            "first run: baseline established at {} ({} tool(s),                              checksum {}); drift detection armed from here",
+                            outcome.path.display(),
+                            outcome.tool_count,
+                            outcome.checksum_after
+                        )),
+                        Err(e) => lines.push(format!("baseline establish failed: {e}")),
+                    }
+                }
+            }
+            live::BaselineState::Corrupt { reason, size_bytes } => {
+                lines.push(format!(
+                    "! persisted baseline at {} is corrupt ({reason}, {size_bytes} B) —                      drift cannot be judged; run baseline rotation (UE-489) to                      quarantine it as evidence and re-baseline",
+                    live::baseline_path(&root).display()
+                ));
+            }
+            live::BaselineState::Present {
+                tools,
+                age_secs,
+                checksum,
+                ..
+            } => {
+                lines.push(format!(
+                    "baseline: {} tool(s), age {age_secs}s, checksum {checksum} ({})",
+                    tools.len(),
+                    live::baseline_path(&root).display()
+                ));
+                lines.extend(crate::core::ai_orchestration::schema_drift(
+                    &live::schemas_as_drift_map(&tools),
+                    &live::schemas_as_drift_map(&current),
+                ));
             }
         }
         self.open_ai_lines(
             "🧩 MCP schema drift detector",
             "breaking changes require fresh authority approval",
-            crate::core::ai_orchestration::schema_drift(&current, &current),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_elicitation_form_list(&mut self) {
-        let fields = vec![
-            crate::core::ai_orchestration::ElicitField {
-                name: "purpose".into(),
-                kind: "string",
-                required: true,
-                value: String::new(),
-            },
-            crate::core::ai_orchestration::ElicitField {
-                name: "api_key".into(),
-                kind: "secret",
-                required: false,
-                value: String::new(),
-            },
-        ];
+        // UE-430 live: fields derived from advertised prompt
+        // arguments; no invented fields, secret names masked by kind.
+        self.mcp_hub_refresh();
+        let fields = crate::core::ai_live_mcp::elicitation_form_fields(&self.mcp_hub_view);
+        let lines = if fields.is_empty() {
+            vec![
+                "elicitation form: no prompt arguments advertised yet — no fields to render"
+                    .into(),
+                "  fields derive from connected servers' prompt arguments; a real                  elicitation request renders its own typed fields here"
+                    .into(),
+            ]
+        } else {
+            let mut lines = crate::core::ai_orchestration::elicitation_lines(&fields);
+            lines.push(
+                "fields derived from advertised prompt arguments; values are empty                  until a server actually elicits them"
+                    .into(),
+            );
+            lines
+        };
         self.open_ai_lines(
             "📝 MCP elicitation form",
             "typed fields, validation, secrets masked everywhere",
-            crate::core::ai_orchestration::elicitation_lines(&fields),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_sampling_budget_list(&mut self) {
-        let mut lines: Vec<String> = self
+        // UE-431 live: spend from the persisted ledger, ceilings from
+        // config (per-server sampling budget, AI token budget).
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let (entries, malformed) =
+            live::read_sampling_entries(&live::sampling_ledger_path(&root), "router");
+        let mcp_cfg = &self.preferences.agent.ai.mcp;
+        let token_cap_cfg = self.preferences.agent.ai.budget.max_tokens;
+        let mut servers: Vec<String> = self
             .mcp_hub_view
             .servers
             .iter()
-            .map(|s| {
-                crate::core::ai_orchestration::sampling_verdict(
-                    &crate::core::ai_orchestration::SamplingBudget {
-                        server: s.name.clone(),
-                        tokens_used: 0,
-                        token_cap: 100_000,
-                        cents_used: 0.0,
-                        cent_cap: 100.0,
-                    },
-                    4_000,
-                    2.0,
-                )
-            })
+            .map(|s| s.name.clone())
             .collect();
-        if lines.is_empty() {
-            lines.push("no MCP servers — sampling budget governor idle".into());
+        for e in &entries {
+            if !servers.contains(&e.server) {
+                servers.push(e.server.clone());
+            }
+        }
+        let mut lines = vec![format!(
+            "sampling ledger: {} entr(ies) at {}{}",
+            entries.len(),
+            live::sampling_ledger_path(&root).display(),
+            if malformed > 0 {
+                format!(" ({malformed} malformed line(s) skipped)")
+            } else {
+                String::new()
+            }
+        )];
+        if servers.is_empty() {
+            lines.push("no MCP servers discovered and no ledger entries — governor idle".into());
+        }
+        for server in &servers {
+            let tokens_used: u64 = entries
+                .iter()
+                .filter(|e| &e.server == server)
+                .map(|e| e.tokens)
+                .sum();
+            let cents_used: u64 = entries
+                .iter()
+                .filter(|e| &e.server == server)
+                .map(|e| e.cents)
+                .sum();
+            let cent_cap = mcp_cfg.sampling_budget_for(server);
+            if cent_cap == 0 {
+                lines.push(format!(
+                    "DENIED {server}: sampling budget is 0c in config (sampling off);                      ledger spend so far {cents_used}c / {tokens_used} tokens"
+                ));
+                continue;
+            }
+            lines.push(crate::core::ai_orchestration::sampling_verdict(
+                &crate::core::ai_orchestration::SamplingBudget {
+                    server: server.clone(),
+                    tokens_used,
+                    // 0 in config means uncapped (settings label).
+                    token_cap: if token_cap_cfg == 0 {
+                        u64::MAX / 2
+                    } else {
+                        token_cap_cfg
+                    },
+                    cents_used: cents_used as f64,
+                    cent_cap: cent_cap as f64,
+                },
+                0,
+                0.0,
+            ));
+        }
+        lines.push(format!(
+            "headroom probe (0-token estimate); real requests are checked with their              own estimate, approval {} per config",
+            if mcp_cfg.sampling_require_approval { "required" } else { "not required" }
+        ));
+        if token_cap_cfg == 0 {
+            lines.push("token ceiling: uncapped in AI budget config (0 = uncapped)".into());
         }
         self.open_ai_lines(
             "💰 MCP sampling budget governor",
@@ -378,26 +463,41 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_schema_snapshot_list(&mut self) {
+        // UE-449 live: encode/decode the real current schemas and
+        // persist them as the baseline on disk.
+        use crate::core::ai_live_mcp as live;
         self.mcp_hub_refresh();
-        let current: Vec<crate::core::ai_synthesis::ToolSchema> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .flat_map(|srv| {
-                srv.tools
-                    .iter()
-                    .map(move |t| crate::core::ai_synthesis::ToolSchema {
-                        server: srv.name.clone(),
-                        tool: t.name.clone(),
-                        params: t.arg_names.clone(),
-                    })
-            })
-            .collect();
-        let mut lines = crate::core::ai_synthesis::schema_snapshot_lines(&[], &current);
-        lines.push(format!(
-            "snapshot text ({} tool(s)) ready to persist as baseline",
-            current.len()
-        ));
+        let root = self.explorer.root.clone();
+        let current = live::current_baseline_tools(&self.mcp_hub_view);
+        let baseline_before = match live::read_baseline(&root) {
+            live::BaselineState::Present { tools, .. } => tools,
+            _ => Vec::new(),
+        };
+        let mut lines = crate::core::ai_synthesis::schema_snapshot_lines(
+            &live::baseline_to_tool_schemas(&baseline_before),
+            &live::baseline_to_tool_schemas(&current),
+        );
+        if current.is_empty() {
+            lines.push(
+                "no advertised tools — snapshot not persisted (an empty baseline                  would mask real drift when a server connects)"
+                    .into(),
+            );
+        } else {
+            match live::rotate_baseline(&root, &current) {
+                Ok(outcome) => lines.push(format!(
+                    "persisted: {} ({} tool(s), checksum {}{})",
+                    outcome.path.display(),
+                    outcome.tool_count,
+                    outcome.checksum_after,
+                    if outcome.unchanged {
+                        ", unchanged on disk"
+                    } else {
+                        ""
+                    }
+                )),
+                Err(e) => lines.push(format!("persist failed: {e}")),
+            }
+        }
         self.open_ai_lines(
             "📸 MCP schema snapshot",
             "stored baseline arms breaking-drift detection across sessions",
@@ -406,216 +506,637 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_decision_replay_list(&mut self) {
-        let log: Vec<crate::core::ai_synthesis::LoggedDecision> = self
-            .authority_lattice
-            .decision_log
-            .iter()
-            .filter_map(|entry| {
-                let tool = entry.split_whitespace().next()?.to_string();
-                let authority = if entry.contains("authority=Read") {
-                    "read"
-                } else if entry.contains("authority=Write") {
-                    "write"
-                } else if entry.contains("authority=Execute") {
-                    "execute"
-                } else if entry.contains("authority=Delegate") {
-                    "delegate"
-                } else if entry.contains("authority=Payment") {
-                    "payment"
-                } else {
-                    "execute"
-                };
-                Some(crate::core::ai_synthesis::LoggedDecision {
-                    tool,
-                    authority,
-                    allowed: entry.ends_with("allow"),
-                })
-            })
-            .collect();
+        // UE-450 live: persisted decision log merged with the
+        // in-memory lattice log, replayed under configured ceilings.
+        use crate::core::ai_live_mcp as live;
+        let root = self.explorer.root.clone();
+        let (log, malformed) = live::read_decision_log(
+            &live::decision_log_path(&root),
+            &self.authority_lattice.decision_log,
+        );
+        let mut ceilings: Vec<String> = Vec::new();
+        for cfg in self.preferences.agent.ai.mcp.servers.values() {
+            let label = cfg.authority_ceiling.to_authority().label().to_string();
+            if !ceilings.contains(&label) {
+                ceilings.push(label);
+            }
+        }
+        let mut lines = vec![format!(
+            "decision log: {} decision(s) ({} in-memory lattice, rest from {}){}",
+            log.len(),
+            self.authority_lattice.decision_log.len(),
+            live::decision_log_path(&root).display(),
+            if malformed > 0 {
+                format!("; {malformed} malformed line(s) skipped")
+            } else {
+                String::new()
+            }
+        )];
+        if log.is_empty() {
+            lines.push(
+                "no authority decisions recorded yet — decisions append here as                  tool calls are authorized/denied; replay proves nothing until then"
+                    .into(),
+            );
+        }
+        if ceilings.is_empty() {
+            lines.push(
+                "no per-server ceiling configured; replaying under the config                  default ceiling 'execute'"
+                    .into(),
+            );
+            ceilings.push("execute".into());
+        }
+        for ceiling in &ceilings {
+            lines.extend(crate::core::ai_synthesis::decision_log_replay_lines(
+                &log, ceiling,
+            ));
+        }
         self.open_ai_lines(
             "⏪ MCP decision-log replay",
             "proposed ceiling tested against what actually happened",
-            crate::core::ai_synthesis::decision_log_replay_lines(&log, "write"),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_sampling_model_route_list(&mut self) {
+        // UE-451 live: policy from config allowlist, options from the
+        // configured provider/model, budget headroom from the ledger.
+        // Remote model prices are unknown and named as such — only
+        // on-device local inference is priced (0c) honestly.
+        use crate::core::ai_live_mcp as live;
         self.mcp_hub_refresh();
-        let server = self
-            .mcp_hub_view
-            .servers
-            .first()
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| "no server discovered".into());
+        let root = self.explorer.root.clone();
+        let (entries, _malformed) =
+            live::read_sampling_entries(&live::sampling_ledger_path(&root), "router");
+        let agent = &self.preferences.agent;
+        let mcp_cfg = &agent.ai.mcp;
+        let local = matches!(agent.provider.as_str(), "local" | "onnx");
+        let configured_model = if agent.model.trim().is_empty() {
+            if local {
+                "local-onnx".to_string()
+            } else {
+                "(provider default)".to_string()
+            }
+        } else {
+            agent.model.clone()
+        };
+        let mut lines = Vec::new();
+        if self.mcp_hub_view.servers.is_empty() {
+            lines.push(
+                "sampling model router: no MCP servers discovered — no server can                  request sampling yet"
+                    .into(),
+            );
+        }
+        for server in &self.mcp_hub_view.servers {
+            let spent: u64 = entries
+                .iter()
+                .filter(|e| e.server == server.name)
+                .map(|e| e.cents)
+                .sum();
+            let budget = mcp_cfg.sampling_budget_for(&server.name);
+            let remaining = budget as f64 - spent as f64;
+            let allowed: Vec<String> = if mcp_cfg.sampling_allowed_models.is_empty() {
+                lines.push(format!(
+                    "{}: model allowlist empty in config (= any model); routing to                      the configured {} model",
+                    server.name,
+                    if local { "local" } else { "provider" }
+                ));
+                vec![configured_model.clone()]
+            } else {
+                mcp_cfg.sampling_allowed_models.clone()
+            };
+            let options: Vec<crate::core::ai_synthesis::SamplingModelOption> = if local {
+                vec![crate::core::ai_synthesis::SamplingModelOption {
+                    model: configured_model.clone(),
+                    cents_per_1k: 0.0,
+                    local: true,
+                }]
+            } else {
+                Vec::new()
+            };
+            lines.extend(crate::core::ai_synthesis::sampling_model_route_lines(
+                &server.name,
+                &allowed,
+                &options,
+                remaining.max(0.0),
+                0,
+            ));
+            for model in &allowed {
+                if !options.iter().any(|o| &o.model == model) {
+                    lines.push(format!(
+                        "  {model}: allowed by policy, price unknown (remote) — not                          price-routed; a real request is budget-checked with its                          provider-reported cost"
+                    ));
+                }
+            }
+            if budget == 0 {
+                lines.push(format!(
+                    "  {}: sampling budget 0c — route is moot until Michael sets one",
+                    server.name
+                ));
+            }
+        }
+        lines.push(
+            "estimate is a 0-token headroom probe; each real sampling request is              re-checked with its own token estimate before routing"
+                .into(),
+        );
         self.open_ai_lines(
             "🧭 MCP sampling model router",
             "policy-allowed models only, budget forces downgrade",
-            crate::core::ai_synthesis::sampling_model_route_lines(
-                &server,
-                &["local-onnx".into()],
-                &[crate::core::ai_synthesis::SamplingModelOption {
-                    model: "local-onnx".into(),
-                    cents_per_1k: 0.0,
-                    local: true,
-                }],
-                100.0,
-                2000,
-            ),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_schema_baseline_store_list(&mut self) {
+        // UE-469 live: checksum-verified baseline store, rotation
+        // executed on disk under .termed/.
+        use crate::core::ai_live_mcp as live;
         self.mcp_hub_refresh();
-        let current: Vec<crate::core::ai_assurance::BaselineTool> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .flat_map(|srv| {
-                srv.tools
-                    .iter()
-                    .map(move |t| crate::core::ai_assurance::BaselineTool {
-                        server: srv.name.clone(),
-                        tool: t.name.clone(),
-                        params: t.arg_names.clone(),
-                    })
-            })
-            .collect();
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        let root = self.explorer.root.clone();
+        let current = live::current_baseline_tools(&self.mcp_hub_view);
+        let existing = std::fs::read_to_string(live::baseline_path(&root)).unwrap_or_default();
+        let workspace = root.to_string_lossy().into_owned();
+        let mut lines =
+            crate::core::ai_assurance::schema_baseline_store_lines(&current, &existing, &workspace);
+        if current.is_empty() {
+            lines.push(
+                "no advertised tools — store not written (empty baseline would                  mask drift)"
+                    .into(),
+            );
+        } else {
+            match live::rotate_baseline(&root, &current) {
+                Ok(outcome) => {
+                    if let Some(q) = &outcome.quarantined {
+                        lines.push(format!(
+                            "corrupt baseline quarantined to {} (kept as evidence)",
+                            q.display()
+                        ));
+                    }
+                    lines.push(format!(
+                        "rotation executed: {} tool(s), checksum {}, backups on disk: {}",
+                        outcome.tool_count,
+                        outcome.checksum_after,
+                        live::baseline_backups(&root)
+                    ));
+                }
+                Err(e) => lines.push(format!("rotation failed: {e}")),
+            }
+        }
         self.open_ai_lines(
             "🗄 MCP schema baseline store",
             "corrupt baselines refused, never silently overwritten",
-            crate::core::ai_assurance::schema_baseline_store_lines(&current, "", &workspace),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_authority_ceiling_sim_list(&mut self) {
+        // UE-470 live: actual advertised tools under each server's
+        // configured authority ceiling.
         self.mcp_hub_refresh();
-        let tools: Vec<crate::core::ai_assurance::CeilingTool> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .flat_map(|srv| {
-                srv.tools
-                    .iter()
-                    .map(move |t| crate::core::ai_assurance::CeilingTool {
-                        server: srv.name.clone(),
-                        tool: t.name.clone(),
-                        authority: crate::core::research::classify_tool_authority(
-                            &srv.name,
-                            &t.name,
-                            &t.description,
-                        )
-                        .authority
-                        .label(),
-                    })
-            })
-            .collect();
+        let mut lines = Vec::new();
+        if self.mcp_hub_view.servers.iter().all(|s| s.tools.is_empty()) {
+            lines.push(
+                "authority ceiling simulator: no MCP tools advertised yet — connect                  a server to simulate its configured ceiling over real tools"
+                    .into(),
+            );
+        }
+        for server in &self.mcp_hub_view.servers {
+            if server.tools.is_empty() {
+                continue;
+            }
+            let ceiling = self.preferences.agent.ai.mcp.ceiling(&server.name);
+            let tools: Vec<crate::core::ai_assurance::CeilingTool> = server
+                .tools
+                .iter()
+                .map(|t| crate::core::ai_assurance::CeilingTool {
+                    server: server.name.clone(),
+                    tool: t.name.clone(),
+                    authority: match crate::core::research::classify_tool_authority(
+                        &server.name,
+                        &t.name,
+                        &t.description,
+                    )
+                    .authority
+                    .label()
+                    {
+                        // Draft ranks as write in the ceiling engine.
+                        "draft" => "write",
+                        other => other,
+                    },
+                })
+                .collect();
+            lines.push(format!(
+                "{}: configured ceiling '{}'{}",
+                server.name,
+                ceiling.to_authority().label(),
+                if self
+                    .preferences
+                    .agent
+                    .ai
+                    .mcp
+                    .servers
+                    .contains_key(&server.name)
+                {
+                    ""
+                } else {
+                    " (config default, not set per-server)"
+                }
+            ));
+            lines.extend(crate::core::ai_assurance::authority_ceiling_sim_lines(
+                &tools,
+                ceiling.to_authority().label(),
+            ));
+        }
         self.open_ai_lines(
             "🎚 MCP authority ceiling simulator",
             "every widening named before a ceiling is adopted",
-            crate::core::ai_assurance::authority_ceiling_sim_lines(&tools, "write"),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_sampling_cost_ledger_list(&mut self) {
+        // UE-471 live: persisted ledger entries aggregated per server
+        // against configured budgets; honest empty when none.
+        use crate::core::ai_live_mcp as live;
+        let root = self.explorer.root.clone();
+        let (entries, malformed) =
+            live::read_sampling_entries(&live::sampling_ledger_path(&root), "router");
+        let mcp_cfg = self.preferences.agent.ai.mcp.clone();
+        let rows =
+            live::sampling_spend_rows(&entries, &|server| mcp_cfg.sampling_budget_for(server));
+        let mut lines = crate::core::ai_assurance::sampling_cost_ledger_lines(&rows);
+        lines.push(format!(
+            "source: {} ({} entr(ies){})",
+            live::sampling_ledger_path(&root).display(),
+            entries.len(),
+            if malformed > 0 {
+                format!(", {malformed} malformed skipped")
+            } else {
+                String::new()
+            }
+        ));
+        if entries.is_empty() {
+            lines.push(
+                "entries append when a server-requested completion is metered                  through the sampling gate; nothing is estimated into existence"
+                    .into(),
+            );
+        }
         self.open_ai_lines(
             "💸 MCP sampling cost ledger",
             "per-server spend, burn forecast, downgrade triggers",
-            crate::core::ai_assurance::sampling_cost_ledger_lines(&[]),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_baseline_rotation_list(&mut self) {
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
-        let state = crate::core::ai_governance::BaselineRotation {
-            path: format!("{workspace}/.termed/mcp-schema-baseline.txt"),
-            exists: false,
-            size_bytes: 0,
-            checksum_ok: false,
-            backups: 0,
-        };
+        // UE-489 live: real on-disk state, then the rotation executes
+        // (atomic temp+fsync+rename, corrupt quarantined).
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let state = live::baseline_rotation_state(&root);
+        let mut lines =
+            crate::core::ai_governance::baseline_rotation_lines(&state, live::BASELINE_KEEP);
+        let current = live::current_baseline_tools(&self.mcp_hub_view);
+        if current.is_empty() {
+            lines.push(
+                "rotation not executed: no advertised tools to baseline (existing                  baseline, corrupt or not, left untouched as evidence)"
+                    .into(),
+            );
+        } else {
+            match live::rotate_baseline(&root, &current) {
+                Ok(outcome) => {
+                    if let Some(q) = &outcome.quarantined {
+                        lines.push(format!(
+                            "executed: corrupt baseline quarantined to {}",
+                            q.display()
+                        ));
+                    }
+                    lines.push(format!(
+                        "executed: {} ({} tool(s), checksum {}, steps: {})",
+                        outcome.path.display(),
+                        outcome.tool_count,
+                        outcome.checksum_after,
+                        outcome.steps_done.join(" -> ")
+                    ));
+                }
+                Err(e) => lines.push(format!("rotation execution failed: {e}")),
+            }
+        }
         self.open_ai_lines(
             "🔄 MCP schema baseline rotation",
             "atomic write, rotation kept, corrupt baseline never clobbered",
-            crate::core::ai_governance::baseline_rotation_lines(&state, 5),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_sampling_meter_list(&mut self) {
+        // UE-490 live: metered spend from the persisted ledger, per
+        // server against its configured ceiling.
+        use crate::core::ai_live_mcp as live;
+        let root = self.explorer.root.clone();
+        let (entries, malformed) =
+            live::read_sampling_entries(&live::sampling_ledger_path(&root), "router");
+        let mut lines = Vec::new();
+        if entries.is_empty() {
+            lines.extend(crate::core::ai_governance::sampling_meter_lines(
+                &[],
+                self.preferences.agent.ai.mcp.sampling_budget_cents,
+            ));
+        } else {
+            let mut servers: Vec<String> = Vec::new();
+            for e in &entries {
+                if !servers.contains(&e.server) {
+                    servers.push(e.server.clone());
+                }
+            }
+            for server in &servers {
+                let mine: Vec<live::SamplingEntry> = entries
+                    .iter()
+                    .filter(|e| &e.server == server)
+                    .cloned()
+                    .collect();
+                lines.push(format!("server {server}:"));
+                lines.extend(crate::core::ai_governance::sampling_meter_lines(
+                    &live::meter_events(&mine),
+                    self.preferences.agent.ai.mcp.sampling_budget_for(server),
+                ));
+            }
+        }
+        lines.push(format!(
+            "source: {} ({} entr(ies){})",
+            live::sampling_ledger_path(&root).display(),
+            entries.len(),
+            if malformed > 0 {
+                format!(", {malformed} malformed skipped")
+            } else {
+                String::new()
+            }
+        ));
         self.open_ai_lines(
             "🧮 MCP sampling spend meter",
             "per-server metered spend against the approved ceiling",
-            crate::core::ai_governance::sampling_meter_lines(&[], 0),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_roots_trust_list(&mut self) {
+        // UE-491 live: real workspace root, writability from metadata,
+        // secret-name scan (names only), shared with enabled servers.
+        use crate::core::ai_live_mcp as live;
         self.mcp_hub_refresh();
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
-        let roots: Vec<crate::core::ai_governance::RootTrust> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .map(|srv| crate::core::ai_governance::RootTrust {
-                root: workspace.clone(),
-                writable: false,
-                contains_secrets: false,
-                shared_with: srv.name.clone(),
-            })
-            .collect();
+        let root = self.explorer.root.clone();
+        let (rows, secret_names) = live::roots_trust_rows(&self.mcp_hub_view, &root);
+        let mut lines = crate::core::ai_governance::roots_trust_lines(&rows);
+        if secret_names.is_empty() {
+            lines.push("secret-name scan (top level, names only): none found".into());
+        } else {
+            lines.push(format!(
+                "secret-name scan (top level, names only, values never read): {}",
+                secret_names.join(", ")
+            ));
+        }
+        lines.push(
+            "no additional roots are configured in settings today; the workspace              root above is the only root term-ed advertises"
+                .into(),
+        );
+        for server in &self.mcp_hub_view.servers {
+            if !server.env_keys.is_empty() {
+                lines.push(format!(
+                    "  {} receives env keys (names only): {}",
+                    server.name,
+                    server.env_keys.join(", ")
+                ));
+            }
+        }
         self.open_ai_lines(
             "🌱 MCP roots trust boundary (RP-06)",
             "what each server may see, write, or never touch",
-            crate::core::ai_governance::roots_trust_lines(&roots),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_baseline_rotation_receipt_list(&mut self) {
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
-        let receipts = vec![crate::core::ai_stewardship::BaselineRotationReceipt {
-            path: format!("{workspace}/.termed/mcp-schema-baseline.txt"),
-            steps_done: vec![],
-            checksum_before: String::new(),
-            checksum_after: String::new(),
-            expected_checksum: String::new(),
-            backup_present: false,
-        }];
+        // UE-509 live: receipt of the rotation actually performed now
+        // (or the honest state when there is nothing to rotate).
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let current = live::current_baseline_tools(&self.mcp_hub_view);
+        let mut lines = Vec::new();
+        if current.is_empty() {
+            lines.extend(crate::core::ai_stewardship::baseline_rotation_receipt_lines(&[]));
+            lines.push(format!(
+                "no advertised tools, so no rotation executed; baseline state at {}: {}",
+                live::baseline_path(&root).display(),
+                match live::read_baseline(&root) {
+                    live::BaselineState::Missing => "missing".to_string(),
+                    live::BaselineState::Corrupt { reason, .. } => format!("corrupt ({reason})"),
+                    live::BaselineState::Present {
+                        tools, checksum, ..
+                    } => format!("{} tool(s), checksum {checksum}", tools.len()),
+                }
+            ));
+        } else {
+            match live::rotate_baseline(&root, &current) {
+                Ok(outcome) => {
+                    lines.extend(
+                        crate::core::ai_stewardship::baseline_rotation_receipt_lines(&[
+                            live::rotation_receipt(&outcome),
+                        ]),
+                    );
+                    lines.push(format!(
+                        "actual execution order: {}; receipt steps are presented in                          the engine's canonical order",
+                        outcome.steps_done.join(" -> ")
+                    ));
+                    if outcome.unchanged {
+                        lines.push(
+                            "baseline already encoded the current schemas exactly;                              no write or backup churn was performed"
+                                .into(),
+                        );
+                    }
+                    if !outcome.backup_present && !outcome.unchanged {
+                        lines.push(
+                            "no backup flagged above because this was the first                              baseline (or followed a quarantine) — no predecessor                              existed to keep"
+                                .into(),
+                        );
+                    }
+                    if let Some(q) = &outcome.quarantined {
+                        lines.push(format!(
+                            "corrupt predecessor quarantined to {}",
+                            q.display()
+                        ));
+                    }
+                }
+                Err(e) => lines.push(format!("rotation failed, no receipt: {e}")),
+            }
+        }
         self.open_ai_lines(
             "🧾 MCP baseline rotation receipt",
             "atomic steps in order, checksum-after must match",
-            crate::core::ai_stewardship::baseline_rotation_receipt_lines(&receipts),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_sampling_meter_reconciliation_list(&mut self) {
+        // UE-510 live: router ledger vs meter file, both on disk.
+        use crate::core::ai_live_mcp as live;
+        let root = self.explorer.root.clone();
+        let (router, router_bad) =
+            live::read_sampling_entries(&live::sampling_ledger_path(&root), "router");
+        let (meter, meter_bad) =
+            live::read_sampling_entries(&live::sampling_meter_path(&root), "meter");
+        let events = live::reconciliation_events(&router, &meter);
+        let mut lines = crate::core::ai_stewardship::sampling_reconciliation_lines(&events);
+        lines.push(format!(
+            "sources: router {} ({} entr(ies)), meter {} ({} entr(ies)){}",
+            live::sampling_ledger_path(&root).display(),
+            router.len(),
+            live::sampling_meter_path(&root).display(),
+            meter.len(),
+            if router_bad + meter_bad > 0 {
+                format!("; {} malformed line(s) skipped", router_bad + meter_bad)
+            } else {
+                String::new()
+            }
+        ));
+        if router.is_empty() && meter.is_empty() {
+            lines.push(
+                "both files populate when sampling runs through the gate; until                  then there is nothing to reconcile and nothing is invented"
+                    .into(),
+            );
+        }
         self.open_ai_lines(
             "⚖ MCP sampling meter reconciliation",
             "router spend vs meter records, every cent twice",
-            crate::core::ai_stewardship::sampling_reconciliation_lines(&[]),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_elicitation_authority_list(&mut self) {
+        // UE-511 live: advertised prompt-argument fields plus any
+        // persisted feed requests, none pre-approved.
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let mut fields = live::elicitation_authority_fields(&self.mcp_hub_view);
+        let (feed, _malformed) = live::read_elicitation_feed(&live::elicitation_feed_path(&root));
+        for request in &feed {
+            fields.push(crate::core::ai_stewardship::ElicitationField {
+                server: request.server.clone(),
+                field: request.field.clone(),
+                kind: if request.secret || live::secret_looking_name(&request.field) {
+                    "secret".into()
+                } else {
+                    "plain".into()
+                },
+                approved: false,
+            });
+        }
+        let mut lines = crate::core::ai_stewardship::elicitation_authority_lines(&fields);
+        if fields.is_empty() {
+            lines.push(
+                "no prompt arguments advertised and no feed requests recorded —                  nothing to gate yet"
+                    .into(),
+            );
+        }
         self.open_ai_lines(
             "🙋 MCP elicitation authority gate (RP-06)",
             "secrets are never elicited; sensitive fields need approval",
-            crate::core::ai_stewardship::elicitation_authority_lines(&[]),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_elicitation_requests_list(&mut self) {
+        // UE-529 live: persisted elicitation feed; honest empty.
+        use crate::core::ai_live_mcp as live;
+        let root = self.explorer.root.clone();
+        let (requests, malformed) =
+            live::read_elicitation_feed(&live::elicitation_feed_path(&root));
+        let mut lines = crate::core::ai_custody::elicitation_request_lines(&requests);
+        lines.push(format!(
+            "source: {} ({} request(s){})",
+            live::elicitation_feed_path(&root).display(),
+            requests.len(),
+            if malformed > 0 {
+                format!(", {malformed} malformed skipped")
+            } else {
+                String::new()
+            }
+        ));
+        if requests.is_empty() {
+            lines.push(
+                "requests append here when a connected server elicits input;                  secret fields are refused before any form renders"
+                    .into(),
+            );
+        }
         self.open_ai_lines(
             "🙋 MCP elicitation request feed",
             "secret fields refused, expiry and validation tracked",
-            crate::core::ai_custody::elicitation_request_lines(&[]),
+            lines,
         );
     }
 
     pub(in crate::app) fn mcp_tool_cache_invalidation_list(&mut self) {
+        // UE-530 live: persisted cache store when it exists (current
+        // schema versions refreshed from the live inventory), else a
+        // labelled projection over actual tools aged by the baseline.
+        use crate::core::ai_live_mcp as live;
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let (mut entries, malformed) = live::read_tool_cache(&live::tool_cache_path(&root));
+        let mut lines = Vec::new();
+        if !entries.is_empty() {
+            let current = live::current_baseline_tools(&self.mcp_hub_view);
+            for entry in &mut entries {
+                if let Some(tool) = current
+                    .iter()
+                    .find(|t| t.server == entry.server && t.tool == entry.tool)
+                {
+                    entry.current_schema_version = live::schema_fingerprint(&tool.params);
+                }
+            }
+            lines.push(format!(
+                "auditing persisted cache store {} ({} entr(ies){})",
+                live::tool_cache_path(&root).display(),
+                entries.len(),
+                if malformed > 0 {
+                    format!(", {malformed} malformed skipped")
+                } else {
+                    String::new()
+                }
+            ));
+            lines.extend(crate::core::ai_custody::tool_cache_invalidation_lines(
+                &entries,
+            ));
+        } else if self.mcp_hub_view.servers.iter().all(|s| s.tools.is_empty()) {
+            lines.push(
+                "tool cache invalidation: no cache store and no advertised tools —                  nothing cached, nothing to invalidate"
+                    .into(),
+            );
+            lines.push(format!(
+                "store path when caching runs: {}",
+                live::tool_cache_path(&root).display()
+            ));
+        } else {
+            let (baseline, age) = match live::read_baseline(&root) {
+                live::BaselineState::Present {
+                    tools, age_secs, ..
+                } => (tools, age_secs),
+                _ => (Vec::new(), 0),
+            };
+            lines.push(format!(
+                "no persisted cache store at {} yet — projection over {} advertised                  tool(s), aged by the baseline's real age ({age}s); hit/miss/size                  are zero because nothing has been cached",
+                live::tool_cache_path(&root).display(),
+                self.mcp_hub_view.servers.iter().map(|s| s.tools.len()).sum::<usize>()
+            ));
+            let projected = live::projected_cache_entries(&self.mcp_hub_view, &baseline, age);
+            lines.extend(crate::core::ai_custody::tool_cache_invalidation_lines(
+                &projected,
+            ));
+        }
         self.open_ai_lines(
             "🗑 MCP tool-result cache invalidation",
             "stale-schema and non-idempotent entries invalidated",
-            crate::core::ai_custody::tool_cache_invalidation_lines(&[]),
+            lines,
         );
     }
 

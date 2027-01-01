@@ -84,4 +84,8 @@ pub mod ai_decipher;
 pub mod ai_sentinel;
 // UE round 32: AI horizon engines, live inputs (UE-621..UE-640).
 pub mod ai_horizon;
+// UE round 33: live-input adapters for MCP governance spines.
+pub mod ai_live_mcp;
+// UE round 34: live-input adapters for A2A delegation spines.
+pub mod ai_live_a2a;
 pub mod edit_transactions;

@@ -257,18 +257,6 @@ pub fn namespaced(server: &str, tool: &str) -> String {
     format!("{}__{}", clean(server), clean(tool))
 }
 
-/// A prompt as a slash command: slug `mcp:<server>:<prompt>`, human title,
-/// and the arguments a form must collect. Whitespace/`:` in names fold to
-/// `-` in the slug so it stays one parseable token; ordinary names unchanged.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PromptCommand {
-    pub slug: String,
-    pub title: String,
-    pub server: String,
-    pub prompt: String,
-    pub required_args: Vec<String>,
-}
-
 fn slug_part(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -421,30 +409,6 @@ impl Hub {
             resources,
             prompts
         )
-    }
-    /// Slash-command entries for every prompt on every enabled server.
-    pub fn prompt_commands(&self) -> Vec<PromptCommand> {
-        let mut out = Vec::new();
-        for server in self.servers.iter().filter(|s| s.enabled) {
-            for prompt in &server.prompts {
-                let mut title = format!("MCP {}: {}", server.name, prompt.name);
-                if !prompt.description.is_empty() {
-                    title.push_str(&format!(" — {}", prompt.description));
-                }
-                out.push(PromptCommand {
-                    slug: format!(
-                        "mcp:{}:{}",
-                        slug_part(&server.name),
-                        slug_part(&prompt.name)
-                    ),
-                    title,
-                    server: server.name.clone(),
-                    prompt: prompt.name.clone(),
-                    required_args: prompt.required_args(),
-                });
-            }
-        }
-        out
     }
     /// `@`-mention labels for every resource on enabled servers:
     /// `@<server>:<uri>`. Attaching one is the caller's `resources/read`.
@@ -2315,9 +2279,9 @@ mod tests {
     }
 
     #[test]
-    fn prompt_commands_and_mentions_skip_disabled() {
+    fn prompt_menu_entries_and_mentions_skip_disabled() {
         let mut hub = Hub::new(vec![fs_server(), gh_server()]);
-        let commands = hub.prompt_commands();
+        let commands = hub.prompt_menu_entries();
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].slug, "mcp:fs:summarize");
         assert_eq!(commands[0].required_args, strings(&["path"]));
@@ -2327,7 +2291,7 @@ mod tests {
             strings(&["@fs:file:///tmp/notes.md"])
         );
         assert!(hub.toggle_server("fs"));
-        assert!(hub.prompt_commands().is_empty() && hub.resource_mentions().is_empty());
+        assert!(hub.prompt_menu_entries().is_empty() && hub.resource_mentions().is_empty());
     }
 
     #[test]

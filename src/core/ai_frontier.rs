@@ -542,21 +542,6 @@ pub struct CapabilityMatrix {
     pub rows: Vec<(String, bool, bool)>,
 }
 impl CapabilityMatrix {
-    pub fn standard() -> Self {
-        Self {
-            rows: vec![
-                ("tools".into(), true, true),
-                ("resources".into(), true, true),
-                ("prompts".into(), true, true),
-                ("sampling".into(), true, false),
-                ("roots".into(), true, false),
-                ("elicitation".into(), true, false),
-                ("subscriptions".into(), true, true),
-                ("streamable-http".into(), true, true),
-                ("oauth".into(), false, false),
-            ],
-        }
-    }
     pub fn lines(&self) -> Vec<String> {
         let mut v = vec!["capability matrix (client / server -> negotiated)".to_string()];
         for (name, client, server) in &self.rows {
@@ -1109,12 +1094,10 @@ mod tests {
     #[test]
     fn mcp_cache_and_caps() {
         assert!(cache_decision(ToolEffect::Write, true, 60).contains("never cached"));
-        assert!(
-            CapabilityMatrix::standard()
-                .lines()
-                .iter()
-                .any(|l| l.contains("sampling"))
-        );
+        let matrix = CapabilityMatrix {
+            rows: vec![("sampling".into(), true, false)],
+        };
+        assert!(matrix.lines().iter().any(|l| l.contains("sampling")));
     }
     #[test]
     fn a2a_negotiation_trust_checkpoint() {

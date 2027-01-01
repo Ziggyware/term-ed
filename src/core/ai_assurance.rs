@@ -676,7 +676,7 @@ pub fn schema_baseline_store_lines(
     existing_baseline_text: &str,
     workspace: &str,
 ) -> Vec<String> {
-    let path = format!("{workspace}/.term-ed/mcp-schema-baseline.txt");
+    let path = format!("{workspace}/.termed/mcp-schema-baseline.txt");
     let mut lines = vec![
         format!("schema baseline store: {} live tool(s)", current.len()),
         format!("  baseline path: {path}"),

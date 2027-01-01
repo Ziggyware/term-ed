@@ -3041,3 +3041,160 @@ feeds them. Nothing auto-applies, writes or releases.
 Purge (Michael 2026-12-31 22:14 CST): see commit message / index
 for removals this round; audit of AI/agent/settings paths for
 provably dead code ran alongside.
+
+## UE round 33 — 20 features (2026-12-31): finish-incomplete MCP live wiring, AI only
+
+Finish-incomplete first: 20 MCP governance spines that showed
+static/sample/zero-state panels now compute from live inputs via new
+shared-core `src/core/ai_live_mcp.rs`; handlers in `src/app/mcp.rs`
+rewired, no command/registry changes (existing palette commands,
+both surfaces). Live inputs: discovered hub inventory
+(servers/tools/resources/prompts as advertised), MCP/AI config
+(sampling budget + per-server override, model allowlist, approval
+flag, authority ceilings, AI token cap — settings rows that were
+no-ops for these panels), and persisted state under workspace
+`.termed/`: schema baseline (checksum encode/decode, atomic
+temp+fsync+rename rotation keeping .1-.3, corrupt baseline
+quarantined to `.corrupt-<unix>` never overwritten, identical
+content is a no-op), sampling ledger + meter JSONL, elicitation
+feed JSONL, decision log (JSONL or lattice text) merged with the
+in-memory lattice log, tool-cache store JSONL. Unknowns named, never
+invented: resource byte sizes (real local-file metadata or
+deferred-unknown), remote model prices, cache hit counts (labelled
+projection over advertised tools aged by real baseline age when no
+store exists). Secret values never read/rendered (env/field names
+only). Tests written in-file (12), not run per Michael's cadence;
+no cargo test/check; release build after check-in by coordinator.
+
+- UE-409 [MCP] Cache/idempotency planner per advertised tool;
+  effect from authority classifier, determinism heuristic, TTL
+  policy named (300s).
+- UE-410 [MCP] Capability matrix from advertised inventory +
+  configured sampling budget; downgrades named per server.
+- UE-411 [MCP] Subscription planner over advertised resources;
+  known-size byte-budgeted, unknown-size deferred by name.
+- UE-429 [flagship MCP] Schema drift: current vs persisted
+  baseline; first run establishes baseline and says so; corrupt
+  baseline named, drift not judged against it.
+- UE-430 [MCP] Elicitation form fields from advertised prompt
+  arguments; secret-looking names masked by kind.
+- UE-431 [MCP] Sampling budget governor: ledger spend vs config
+  ceilings; 0c budget = sampling off, denied by name.
+- UE-449 [flagship MCP] Schema snapshot encode/decode of real
+  schemas, persisted to disk.
+- UE-450 [MCP] Decision-log replay from persisted log + in-memory
+  lattice log under configured ceilings.
+- UE-451 [MCP] Sampling model router: config allowlist, configured
+  provider/model, ledger headroom; unpriced remote models named.
+- UE-469 [flagship MCP] Baseline store executed on disk with
+  checksum, rotation, quarantine.
+- UE-470 [MCP] Authority ceiling simulator over advertised tools
+  under each server's configured ceiling.
+- UE-471 [MCP] Sampling cost ledger from persisted entries vs
+  configured budgets; honest empty.
+- UE-489 [flagship MCP] Baseline rotation: real state, then
+  executed atomically; corrupt quarantined.
+- UE-490 [MCP] Sampling spend meter from persisted ledger, per
+  server vs its ceiling.
+- UE-491 [MCP RP-06] Roots trust: real workspace root, metadata
+  writability, secret-name scan (names only), enabled servers.
+- UE-509 [flagship MCP] Rotation receipt of the rotation actually
+  performed; checksum-after verified by re-read.
+- UE-510 [MCP] Meter reconciliation: router ledger vs meter file
+  by id; gaps/duplicates/mismatches named.
+- UE-511 [MCP RP-06] Elicitation authority gate over prompt-
+  argument fields + feed requests; none pre-approved.
+- UE-529 [MCP] Elicitation request feed from persisted JSONL;
+  honest empty naming path.
+- UE-530 [MCP] Cache invalidation over persisted store (schema
+  versions refreshed live) or labelled projection + baseline age.
+
+Partials (honest): inventory is as advertised by discovery/hub —
+tools/resources/prompts populate when a server connects (UE-357
+partial unchanged); sampling ledger/meter/feed/cache files populate
+when sampling/elicitation/caching execution paths append through
+the new writers (`append_sampling_entry` etc.), panels are honest
+empty until then; UE-451 estimate is a 0-token headroom probe,
+real requests re-checked with their estimate; UE-509 receipt steps
+presented in engine canonical order with actual execution order
+named in-panel (backup shift runs before temp-write); no extra
+configured roots exist in settings (UE-491 names this). Nothing
+auto-applies; only writes are the ordered baseline rotation.
+
+Purge (Michael 2026-12-31 22:14 CST): removed
+`CapabilityMatrix::standard` (fake static rows; test retargeted)
+and superseded `PromptCommand`/`Hub::prompt_commands` (strict
+subset of `prompt_menu_entries`; test retargeted) — 2 functions +
+1 struct. Wired instead of deleting 3 zero-caller useful functions
+(`prompt_menu_entries`, `validate_prompt_args`,
+`AuthorityCeiling::to_authority`). Baseline path unified on
+`.termed/`. Inventory: completed 431 / incomplete 269 /
+not-started 351.
+
+Backlog candidates discovered: sampling/elicitation/cache
+execution paths appending to the .termed JSONL stores (writers
+landed, callers pending); decision-log append on every lattice
+authorize; remaining no-op AI settings rows; 19 zero-caller
+decipher engines (wire-or-delete); next incomplete MCP items
+UE-531/549/550 in numeric order.
+
+## Round 34 (2027-01-01) — finish incomplete A2A delegation spines
+
+20 incomplete items completed (finish-incomplete-first; no new
+features): UE-391, 412, 413, 414, 432, 433, 434, 452, 465, 472,
+474, 485, 492, 493, 512, 513, 532, 533, 548, 552. New shared-core
+`src/core/ai_live_a2a.rs` feeds the existing engines from live
+state; handlers in `src/app/a2a.rs` rewired (no command/registry
+changes, both surfaces via existing palette commands):
+
+- UE-391 task events folded per task through the reducer from
+  `.termed/a2a-task-events.jsonl` (duplicates/out-of-order kept).
+- UE-412 bids: remaining-budget cost, outcome-ledger trust, canary
+  pass-rate fit (0.5 prior named), mean canary latency (unknown
+  named), payment/delegate permission or above-delegate peer
+  ceiling = widening bid rejected.
+- UE-413/492 trust + decay from `a2a-outcomes.jsonl` tallies with
+  last-seen decay; two consecutive canary failures quarantine.
+- UE-414 checkpoints from `a2a-checkpoints.jsonl` beside live
+  contract state/budgets; no checkpoint = restart, named.
+- UE-432 DAG from roster parent graph + contract plan-step chains;
+  estimate basis named (remaining tokens/10 ms).
+- UE-433 live contract terms vs approved baseline ledger
+  (`a2a-contract-baseline.jsonl`, established on first open, named);
+  UE-512 recorded amendments audited per contract.
+- UE-434/452/472 advertised skills (role + scoped tools + peer
+  card skills) vs canary verdict ledger; unproven scheduled,
+  proven named not re-probed; verdict history quarantines/releases.
+- UE-465/485/493/533 escrow milestones/bindings/evidence gates/
+  release requirements from `a2a-escrow.jsonl`, else derived from
+  live contracts (criteria split budget evenly, unverified named,
+  released 0c, approver Michael unnamed until he approves).
+- UE-474 rollback inverses, UE-548 failure drills from ledgers,
+  undrilled/uninversed contracts named.
+- UE-513 roster tree governed by settings max-depth/subdelegation;
+  UE-532 heartbeats from ledger else live roster status with
+  interval = stall timeout/3; UE-552 schedule from settings
+  deadline + stall thresholds over approved/executing contracts.
+- Settings consumed: A2A peers, contract deadline/max-depth/
+  subdelegation/budget, agent stall timeout. Append writer
+  (`append_ledger`) for execution paths to record through.
+  Corrupt ledger lines counted/named, files never overwritten.
+  5 unit tests written, not run per cadence; no cargo test/check.
+
+Partials (honest): ledgers populate when delegation execution
+appends through the writer — panels are honest-empty (naming the
+path) until then, seeded only from live roster/contracts/settings
+where stated; peer bid cost unknown until a peer actually bids;
+missed/elapsed heartbeats unknown until beats report.
+
+Purge (Michael 2026-12-31 22:14 CST): removed every fake-static
+A2A panel input — hardcoded bids, zero trust records, placeholder
+checkpoint, flat DAG estimates, sample amendment terms, zero-count
+probes, 13 `&[]` panels. No feature removed; no file emptied.
+Inventory: completed 451 / incomplete 249 / not-started 351.
+
+Backlog candidates discovered: delegation execution appending
+outcomes/canary/heartbeats/escrow records through `append_ledger`;
+next incomplete A2A items UE-553/568/572/573/588/592/593/613/614;
+UE-393 external sub-agent self-registration; UE-400 model
+enrichment; 19 zero-caller decipher engines (wire-or-delete).
