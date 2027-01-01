@@ -605,11 +605,11 @@ pub fn render_palette(
             for line in wrap_text(&detail.title, dw).into_iter().take(3) {
                 put_line(buf, &line, bold(fgbg(pal.popup_fg, pal.popup_bg)));
             }
-            dy += 1;
+            put_line(buf, "", fgbg(pal.popup_fg, pal.popup_bg));
             for line in wrap_text(&detail.description, dw) {
                 put_line(buf, &line, fgbg(pal.popup_fg, pal.popup_bg));
             }
-            dy += 1;
+            put_line(buf, "", fgbg(pal.popup_fg, pal.popup_bg));
             for (label, value) in &detail.lines {
                 for (i, line) in wrap_text(&format!("{label}: {value}"), dw)
                     .into_iter()
@@ -624,7 +624,7 @@ pub fn render_palette(
                 }
             }
             if !detail.related.is_empty() {
-                dy += 1;
+                put_line(buf, "", fgbg(pal.popup_fg, pal.popup_bg));
                 put_line(buf, "Related", bold(fgbg(pal.accent, pal.popup_bg)));
                 for rel in &detail.related {
                     put_line(
