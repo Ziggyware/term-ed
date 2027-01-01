@@ -20,7 +20,7 @@ use crate::theme::Palette;
 
 const KEY_HELP: &str = "Tab focus · ←/→ tabs · ↑↓ move · Enter select · / search · \
 e edit field · Ctrl+R run · r reconnect · p ping · s save test · b batch · \
-y copy · j raw JSON · o open config · Esc close";
+y copy · j raw JSON · u subscribe · i insert · o open config · Esc close";
 
 /// Status glyph + colour for one server. `status` is the core's free-form
 /// label ("connected", "connecting", "failed", "disabled", ...); matching

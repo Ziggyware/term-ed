@@ -18,7 +18,7 @@ use crate::core::mcp_utility::{
 
 const KEY_HELP: &str = "Tab focus · ←/→ tabs · ↑↓ move · Enter select · / search · \
 e edit field · Ctrl+R run · r reconnect · p ping · s save test · b batch · \
-y copy · j raw JSON · o open config · Esc close";
+y copy · j raw JSON · u subscribe · i insert · o open config · Esc close";
 
 fn status_glyph(server: &ServerInfo, pal: &Palette) -> (&'static str, Color32) {
     let s = server.status.to_ascii_lowercase();
