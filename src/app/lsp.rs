@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Jump to the definition: language server first, built-in fallback.
-    fn goto_definition(&mut self) {
+    pub(in crate::app) fn goto_definition(&mut self) {
         let Some(word) = self.symbol_under_caret() else {
             self.toast("Put the cursor on a name first", ToastKind::Info);
             return;
@@ -44,7 +44,7 @@ impl App {
     }
 
     /// Ask for the new name, then apply it as one undoable edit.
-    fn rename_symbol(&mut self) {
+    pub(in crate::app) fn rename_symbol(&mut self) {
         let Some(word) = self.symbol_under_caret() else {
             self.toast("Put the cursor on a name first", ToastKind::Info);
             return;
@@ -148,7 +148,7 @@ impl App {
     /// UE-77: append the active file's diagnostics to the agent input
     /// (file:line:col severity message), then focus the panel. Nothing
     /// is sent — the user still types the question and presses Enter.
-    fn send_diagnostics_to_agent(&mut self) {
+    pub(in crate::app) fn send_diagnostics_to_agent(&mut self) {
         let Some(e) = self.editor() else {
             self.toast("Open a file first", ToastKind::Info);
             return;
@@ -206,7 +206,7 @@ impl App {
 
     /// UE-86: copy the active file's diagnostics (same lines UE-77
     /// sends to the agent) to the clipboard.
-    fn copy_diagnostics(&mut self) {
+    pub(in crate::app) fn copy_diagnostics(&mut self) {
         let Some(e) = self.editor() else {
             self.toast("Open a file first", ToastKind::Info);
             return;
@@ -251,7 +251,7 @@ impl App {
 
     /// UE-87/88/89/100: flip a real IntelliSense preference, persist it,
     /// and say so — the same shape as UE-57/78.
-    fn toggle_intellisense_pref(
+    pub(in crate::app) fn toggle_intellisense_pref(
         &mut self,
         label: &str,
         field: fn(&mut crate::config::IntellisenseConfig) -> &mut bool,
@@ -280,7 +280,7 @@ impl App {
     /// IntelliSense struct `toggle_intellisense_pref` handles, so it
     /// gets the same flip-persist-toast shape here; `App::ludicrous`
     /// refuses L-17 while it is off.
-    fn toggle_ghost_completions(&mut self) {
+    pub(in crate::app) fn toggle_ghost_completions(&mut self) {
         self.preferences.ludicrous.ghost_completions =
             !self.preferences.ludicrous.ghost_completions;
         let on = self.preferences.ludicrous.ghost_completions;

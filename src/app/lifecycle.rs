@@ -355,7 +355,7 @@ impl App {
 
     // ---- UE round 17 integration (UE-327..UE-340) ----
 
-    fn poll_jobs(&mut self) -> bool {
+    pub(in crate::app) fn poll_jobs(&mut self) -> bool {
         let done = self.job_runner.poll();
         if done.is_empty() {
             return false;
@@ -461,7 +461,7 @@ impl App {
         }
     }
 
-    fn close_editors(&mut self, mode: &str) {
+    pub(in crate::app) fn close_editors(&mut self, mode: &str) {
         let active = self.active;
         let active_id = self.editors.get(active).map(|e| e.doc.id);
         let mut kept_dirty = 0usize;
@@ -515,7 +515,7 @@ impl App {
         self.toast(msg, ToastKind::Info);
     }
 
-    fn save_active(&mut self) {
+    pub(in crate::app) fn save_active(&mut self) {
         if self.preferences.intellisense.format_on_save && self.lsp_format(true) {
             return;
         }
@@ -551,7 +551,7 @@ impl App {
     /// Save all dirty, path-backed documents without hiding individual
     /// failures. Returns the saved count, error messages, and the number of
     /// untitled buffers that still need an explicit Save As.
-    fn save_dirty_documents(&mut self) -> (usize, Vec<String>, usize) {
+    pub(in crate::app) fn save_dirty_documents(&mut self) -> (usize, Vec<String>, usize) {
         let mut saved = 0;
         let mut paths = Vec::new();
         let mut errors = Vec::new();
@@ -587,7 +587,7 @@ impl App {
         (saved, errors, untitled)
     }
 
-    fn request_close(&mut self, what: PendingClose) {
+    pub(in crate::app) fn request_close(&mut self, what: PendingClose) {
         let dirty: Vec<usize> = match what {
             PendingClose::Tab(i) => self
                 .editors
@@ -620,7 +620,7 @@ impl App {
         });
     }
 
-    fn do_close(&mut self, what: PendingClose) {
+    pub(in crate::app) fn do_close(&mut self, what: PendingClose) {
         match what {
             PendingClose::DeleteExplorer(path) => self.explorer_delete_confirmed(&path),
             PendingClose::Quit => {
@@ -657,7 +657,7 @@ impl App {
 
     /// Store "never ask" in the user settings without restarting the running
     /// turn. The live agent already has the same permission for this session.
-    fn persist_never_ask(&mut self) {
+    pub(in crate::app) fn persist_never_ask(&mut self) {
         let mut prefs = self.preferences.clone();
         prefs.agent.commands = crate::config::CommandPolicy::Allow;
         let saved = self

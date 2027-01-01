@@ -8,7 +8,7 @@ impl App {
     /// dispatch through the normal permission flow, verification plan
     /// recorded. Never auto-applies; the agent proposes, machinery
     /// verifies, Michael approves.
-    fn ai_spine_task(&mut self, kind: crate::core::ai_spine::AiTaskKind) {
+    pub(in crate::app) fn ai_spine_task(&mut self, kind: crate::core::ai_spine::AiTaskKind) {
         use crate::core::ai_spine::{AiTaskKind, ContextPack};
         let root = self.explorer.root.clone();
         let pack = match kind {
@@ -164,7 +164,7 @@ impl App {
         self.agent_send();
     }
 
-    fn ai_menu_enrichment_list(&mut self) {
+    pub(in crate::app) fn ai_menu_enrichment_list(&mut self) {
         // UE-400: build the live enrichment request for current context.
         let mut lines = Vec::new();
         match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
@@ -202,7 +202,7 @@ impl App {
         );
     }
 
-    fn ai_environment_list(&mut self) {
+    pub(in crate::app) fn ai_environment_list(&mut self) {
         let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
         let mut lines = recipe.lines();
         lines.push("failure classes: product vs dependency vs environment vs unknown".into());
@@ -213,7 +213,7 @@ impl App {
         );
     }
 
-    fn ai_trace_recorder_list(&mut self) {
+    pub(in crate::app) fn ai_trace_recorder_list(&mut self) {
         let mut rec = crate::core::ai_orchestration::TraceRecorder::default();
         for line in self.agent_trace.lines(None).into_iter().take(20) {
             rec.record("agent", &line, 0, 0);
@@ -226,7 +226,7 @@ impl App {
     }
 
     // ---- UE round 23: AI improvements only (UE-441..UE-460) ----
-    fn ai_changed_lines(&self, cap_files: usize, cap_lines: usize) -> Vec<(String, usize, String)> {
+    pub(in crate::app) fn ai_changed_lines(&self, cap_files: usize, cap_lines: usize) -> Vec<(String, usize, String)> {
         let (changed, _) = self.ai_live_signals();
         let mut out = Vec::new();
         for path in changed.iter().take(cap_files) {
@@ -239,7 +239,7 @@ impl App {
         out
     }
 
-    fn ai_semantic_diff_risk_list(&mut self) {
+    pub(in crate::app) fn ai_semantic_diff_risk_list(&mut self) {
         let hunks: Vec<(String, String)> = self
             .ai_changed_lines(12, 200)
             .into_iter()
@@ -252,7 +252,7 @@ impl App {
         );
     }
 
-    fn ai_toolchain_fingerprint_list(&mut self) {
+    pub(in crate::app) fn ai_toolchain_fingerprint_list(&mut self) {
         let files = self.root_file_names();
         let recipe = crate::core::ai_frontier::infer_toolchain(&files);
         let lockfile = files
@@ -280,7 +280,7 @@ impl App {
     }
 
     // ---- UE round 25: AI improvements only (UE-481..UE-500) ----
-    fn ai_acceptance_record_list(&mut self) {
+    pub(in crate::app) fn ai_acceptance_record_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let records: Vec<crate::core::ai_governance::AcceptanceRecord> = changed
             .iter()
@@ -302,7 +302,7 @@ impl App {
         );
     }
 
-    fn ai_clean_reproduction_list(&mut self) {
+    pub(in crate::app) fn ai_clean_reproduction_list(&mut self) {
         let files = self.root_file_names();
         let recipe = crate::core::ai_frontier::infer_toolchain(&files);
         let steps = vec![crate::core::ai_governance::ReproStep {
@@ -318,7 +318,7 @@ impl App {
         );
     }
 
-    fn ai_environment_scorecard_list(&mut self) {
+    pub(in crate::app) fn ai_environment_scorecard_list(&mut self) {
         let files = self.root_file_names();
         let recipe = crate::core::ai_frontier::infer_toolchain(&files);
         let checks = vec![
@@ -342,7 +342,7 @@ impl App {
         );
     }
 
-    fn ai_profile_ingestion_list(&mut self) {
+    pub(in crate::app) fn ai_profile_ingestion_list(&mut self) {
         self.open_ai_lines(
             "🔮 Profile ingestion and regression attribution",
             "build/config identity, freshness, honest attribution",
@@ -350,7 +350,7 @@ impl App {
         );
     }
 
-    fn ai_stale_plan_list(&mut self) {
+    pub(in crate::app) fn ai_stale_plan_list(&mut self) {
         self.open_ai_lines(
             "🔀 Dual-Control Stale-Plan Rebase (RP-08)",
             "human edits rebase the plan; approvals bind to one diff",

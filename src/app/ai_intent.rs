@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_intent_graph_list(&mut self) {
+    pub(in crate::app) fn ai_intent_graph_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let graph = crate::core::ai_frontier::IntentGraph {
             edges: changed
@@ -19,7 +19,7 @@ impl App {
         );
     }
 
-    fn ai_heal_loop_planner_list(&mut self) {
+    pub(in crate::app) fn ai_heal_loop_planner_list(&mut self) {
         let (_, diagnostics) = self.ai_live_signals();
         let iters = if diagnostics > 0 {
             vec![crate::core::ai_orchestration::HealIteration {
@@ -37,7 +37,7 @@ impl App {
         );
     }
 
-    fn ai_dead_code_triage_list(&mut self) {
+    pub(in crate::app) fn ai_dead_code_triage_list(&mut self) {
         self.open_ai_lines(
             "🧹 Dead-code triage (AI paths)",
             "wire, delete, or keep-with-reason; warnings toward zero",
@@ -45,7 +45,7 @@ impl App {
         );
     }
 
-    fn ai_recipe_drift_list(&mut self) {
+    pub(in crate::app) fn ai_recipe_drift_list(&mut self) {
         let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
         let mut pinned = std::collections::BTreeMap::new();
         pinned.insert(recipe.language.clone(), recipe.build.clone());
@@ -59,7 +59,7 @@ impl App {
         );
     }
 
-    fn ai_hot_path_prophecy_list(&mut self) {
+    pub(in crate::app) fn ai_hot_path_prophecy_list(&mut self) {
         let changed = self.ai_changed_lines(12, 400);
         self.open_ai_lines(
             "🔮 Performance prophecy",
@@ -68,7 +68,7 @@ impl App {
         );
     }
 
-    fn ai_intent_archaeology_audit_list(&mut self) {
+    pub(in crate::app) fn ai_intent_archaeology_audit_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let signals: Vec<crate::core::ai_assurance::IntentSignal> = changed
             .iter()
@@ -89,7 +89,7 @@ impl App {
         );
     }
 
-    fn ai_architecture_drift_list(&mut self) {
+    pub(in crate::app) fn ai_architecture_drift_list(&mut self) {
         self.open_ai_lines(
             "🏛 Architecture drift oracle",
             "edges the codebase implies vs edges it actually has",
@@ -97,7 +97,7 @@ impl App {
         );
     }
 
-    fn ai_refactor_transaction_list(&mut self) {
+    pub(in crate::app) fn ai_refactor_transaction_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let steps: Vec<crate::core::ai_governance::RefactorStep> = changed
             .iter()
@@ -116,7 +116,7 @@ impl App {
         );
     }
 
-    fn ai_docs_drift_list(&mut self) {
+    pub(in crate::app) fn ai_docs_drift_list(&mut self) {
         self.open_ai_lines(
             "📖 Living documentation drift",
             "docs that fail when they drift from behavior",
@@ -124,7 +124,7 @@ impl App {
         );
     }
 
-    fn ai_self_healing_governor_list(&mut self) {
+    pub(in crate::app) fn ai_self_healing_governor_list(&mut self) {
         self.open_ai_lines(
             "🩹 Self-healing build loop governor",
             "sandbox-only, capped, oscillation stops the loop",
@@ -132,7 +132,7 @@ impl App {
         );
     }
 
-    fn ai_dead_code_wiring_audit_list(&mut self) {
+    pub(in crate::app) fn ai_dead_code_wiring_audit_list(&mut self) {
         self.open_ai_lines(
             "🪦 Dead-code wiring audit",
             "wire, delete, or keep-with-reason; warnings priced",
@@ -140,7 +140,7 @@ impl App {
         );
     }
 
-    fn ai_intent_archaeology_list(&mut self) {
+    pub(in crate::app) fn ai_intent_archaeology_list(&mut self) {
         self.open_ai_lines(
             "🏺 Intent archaeology evidence pack",
             "why a line exists, proven before deletion",
@@ -148,7 +148,7 @@ impl App {
         );
     }
 
-    fn ai_perf_prophecy_list(&mut self) {
+    pub(in crate::app) fn ai_perf_prophecy_list(&mut self) {
         self.open_ai_lines(
             "🔮 Performance prophecy verification",
             "predictions scored against measured profiles",
@@ -156,7 +156,7 @@ impl App {
         );
     }
 
-    fn ai_blame_archaeology_list(&mut self) {
+    pub(in crate::app) fn ai_blame_archaeology_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let records: Vec<crate::core::ai_closure::BlameArchaeology> = changed
             .iter()
@@ -179,7 +179,7 @@ impl App {
         );
     }
 
-    fn ai_blame_coverage_list(&mut self) {
+    pub(in crate::app) fn ai_blame_coverage_list(&mut self) {
         self.open_ai_lines(
             "🗺 Blame Extraction Coverage and Cache Honesty",
             "partial blame labeled partial; stale cache never impersonates head",

@@ -7,12 +7,26 @@ use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 mod editing;
+#[allow(unused_imports)]
+use editing::*;
 mod field_values;
+#[allow(unused_imports)]
+use field_values::*;
 mod fields;
+#[allow(unused_imports)]
+use fields::*;
 mod kinds;
+#[allow(unused_imports)]
+use kinds::*;
 mod menu_items;
+#[allow(unused_imports)]
+use menu_items::*;
 mod picker;
+#[allow(unused_imports)]
+use picker::*;
 mod preferences;
+#[allow(unused_imports)]
+use preferences::*;
 
 pub use fields::{CONFIG_UI_ALLOWLIST, registered_config_paths};
 pub use picker::{FieldKind, PickerOption, PickerState, field_catalog, global_field_catalog};

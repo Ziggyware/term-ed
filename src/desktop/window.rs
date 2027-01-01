@@ -15,13 +15,29 @@ use crate::core::session::{self, SessionView};
 use crate::theme::Palette;
 
 mod ai_panels;
+#[allow(unused_imports)]
+use ai_panels::*;
 mod chrome;
+#[allow(unused_imports)]
+use chrome::*;
 mod dock_panels;
+#[allow(unused_imports)]
+use dock_panels::*;
 mod editor;
+#[allow(unused_imports)]
+use editor::*;
 mod explorer_search;
-mod input;
+#[allow(unused_imports)]
+use explorer_search::*;
+mod input_handling;
+#[allow(unused_imports)]
+use input_handling::*;
 mod overlays;
+#[allow(unused_imports)]
+use overlays::*;
 mod panels;
+#[allow(unused_imports)]
+use panels::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Activity {

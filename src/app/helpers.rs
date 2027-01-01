@@ -8,7 +8,7 @@ pub fn is_free_model(value: &str) -> bool {
 }
 
 
-fn byte_at(s: &str, char_idx: usize) -> usize {
+pub(super) fn byte_at(s: &str, char_idx: usize) -> usize {
     s.char_indices()
         .nth(char_idx)
         .map(|(b, _)| b)
@@ -19,7 +19,7 @@ fn byte_at(s: &str, char_idx: usize) -> usize {
 
 /// All matched bracket pairs in `chars` as (open, close) char indices,
 /// via a stack; mismatched closers are ignored.
-fn bracket_pairs(chars: &[char]) -> Vec<(usize, usize)> {
+pub(super) fn bracket_pairs(chars: &[char]) -> Vec<(usize, usize)> {
     let mut stack: Vec<(char, usize)> = Vec::new();
     let mut pairs = Vec::new();
     for (i, c) in chars.iter().enumerate() {
@@ -43,7 +43,7 @@ fn bracket_pairs(chars: &[char]) -> Vec<(usize, usize)> {
 }
 
 /// UE-72: percent-encode everything outside the RFC 3986 unreserved set.
-fn url_encode(text: &str) -> String {
+pub(super) fn url_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         match b {
@@ -58,7 +58,7 @@ fn url_encode(text: &str) -> String {
 
 /// UE-73: percent-decode (`+` = space, form-style); `None` on a bad
 /// escape or non-UTF-8 result.
-fn url_decode(text: &str) -> Option<String> {
+pub(super) fn url_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -86,7 +86,7 @@ fn url_decode(text: &str) -> Option<String> {
 /// UE-84: natural ordering — digit runs compare by value, so
 /// `file2` sorts before `file10`; text compares case-insensitively
 /// with the raw string as the tiebreak.
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(super) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let (mut i, mut j) = (0, 0);
@@ -125,7 +125,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 /// UE-85: pad the left-hand side of each `key = value` line so the
 /// `=` signs line up at the widest left side. Lines without `=` (or
 /// with `==`/`<=`/`>=`/`!=` as the first operator) are left alone.
-fn align_on_equals(lines: Vec<String>) -> Vec<String> {
+pub(super) fn align_on_equals(lines: Vec<String>) -> Vec<String> {
     let split = |line: &str| -> Option<(String, String)> {
         let bytes = line.as_bytes();
         for i in 0..bytes.len() {
@@ -168,7 +168,7 @@ fn align_on_equals(lines: Vec<String>) -> Vec<String> {
 
 /// UE-96: whitespace-tolerant hex decode; `None` on odd length, a
 /// non-hex digit, or a non-UTF-8 result.
-fn hex_decode(text: &str) -> Option<String> {
+pub(super) fn hex_decode(text: &str) -> Option<String> {
     let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if digits.is_empty() || digits.len() % 2 != 0 {
         return None;
@@ -184,7 +184,7 @@ fn hex_decode(text: &str) -> Option<String> {
 
 /// UE-98: Fisher–Yates shuffle seeded from the clock and pid (same
 /// entropy story as the UUID fallback — fine for shuffling lines).
-fn shuffle_lines(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn shuffle_lines(mut lines: Vec<String>) -> Vec<String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
@@ -207,7 +207,7 @@ fn shuffle_lines(mut lines: Vec<String>) -> Vec<String> {
 /// `find` locates lines up at the widest left side. `find` returns the
 /// separator's byte index; lines it rejects are left alone. Width is
 /// counted in chars (as UE-85), so wide glyphs can still misalign.
-fn align_on_separator(
+pub(super) fn align_on_separator(
     lines: Vec<String>,
     sep: char,
     find: impl Fn(&str) -> Option<usize>,
@@ -248,7 +248,7 @@ fn align_on_separator(
 /// UE-101: align on the first `:` that is not part of `::` (paths,
 /// generics) or `://` (URLs). A line whose first colon is one of
 /// those is still scanned for a later qualifying colon.
-fn align_on_colon(lines: Vec<String>) -> Vec<String> {
+pub(super) fn align_on_colon(lines: Vec<String>) -> Vec<String> {
     align_on_separator(lines, ':', |line| {
         let bytes = line.as_bytes();
         (0..bytes.len()).find(|&i| {
@@ -261,7 +261,7 @@ fn align_on_colon(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-108: align on the first `,` (CSV rows, argument lists).
-fn align_on_comma(lines: Vec<String>) -> Vec<String> {
+pub(super) fn align_on_comma(lines: Vec<String>) -> Vec<String> {
     align_on_separator(lines, ',', |line| line.find(','))
 }
 
@@ -269,7 +269,7 @@ fn align_on_comma(lines: Vec<String>) -> Vec<String> {
 /// Sort Lines) and drop duplicates, keeping the first of each —
 /// DedupeLines' key rules: trailing whitespace ignored, blank lines
 /// always kept.
-fn sort_lines_unique(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_unique(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| l.trim_start().to_ascii_lowercase());
     let mut seen = std::collections::HashSet::new();
     lines.retain(|l| {
@@ -282,7 +282,7 @@ fn sort_lines_unique(mut lines: Vec<String>) -> Vec<String> {
 /// UE-110: collapse each line's internal whitespace runs to one
 /// space, preserving its leading indent exactly; trailing whitespace
 /// goes, and an indent-only line becomes empty.
-fn collapse_whitespace_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn collapse_whitespace_lines(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .map(|line| {
@@ -301,7 +301,7 @@ fn collapse_whitespace_lines(lines: Vec<String>) -> Vec<String> {
 /// UE-113: whitespace-tolerant binary decode (space-separated or
 /// continuous whole bytes of 0/1); `None` on a partial byte, a
 /// non-binary digit, or a non-UTF-8 result.
-fn binary_decode(text: &str) -> Option<String> {
+pub(super) fn binary_decode(text: &str) -> Option<String> {
     let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if digits.is_empty() || digits.len() % 8 != 0 {
         return None;
@@ -324,7 +324,7 @@ fn binary_decode(text: &str) -> Option<String> {
 
 /// UE-114: ROT13 — letters rotate by 13 (its own inverse), everything
 /// else passes through.
-fn rot13(text: &str) -> String {
+pub(super) fn rot13(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
@@ -337,7 +337,7 @@ fn rot13(text: &str) -> String {
 /// UE-115: sentence case — lowercase everything, then capitalise the
 /// first letter and any letter starting a sentence after `.`/`!`/`?`
 /// plus whitespace (so `3.14 value` does not capitalise).
-fn sentence_case(text: &str) -> String {
+pub(super) fn sentence_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cap_next = true;
     let mut after_terminator = false;
@@ -363,7 +363,7 @@ fn sentence_case(text: &str) -> String {
 
 /// UE-116: CONSTANT_CASE — snake_case's word splitting (UE round 1),
 /// uppercased.
-fn constant_case(text: &str) -> String {
+pub(super) fn constant_case(text: &str) -> String {
     let mut out = String::new();
     let mut prev_lower = false;
     for c in text.chars() {
@@ -387,7 +387,7 @@ fn constant_case(text: &str) -> String {
 /// one line, as (open, close) char indices. Quotes pair sequentially
 /// per quote character; a quote preceded by `\` is skipped (a doubled
 /// backslash before a quote is not distinguished).
-fn inside_quotes(line: &str, col: usize) -> Option<(usize, usize)> {
+pub(super) fn inside_quotes(line: &str, col: usize) -> Option<(usize, usize)> {
     let chars: Vec<char> = line.chars().collect();
     let mut best: Option<(usize, usize)> = None;
     for quote in ['"', '\'', '`'] {
@@ -413,7 +413,7 @@ fn inside_quotes(line: &str, col: usize) -> Option<(usize, usize)> {
 /// UE-121: align on the first `|` that is not part of `||` and has
 /// non-blank text before it (so a Markdown table row's leading `|`
 /// is skipped in favour of the next cell separator).
-fn align_on_pipe(lines: Vec<String>) -> Vec<String> {
+pub(super) fn align_on_pipe(lines: Vec<String>) -> Vec<String> {
     align_on_separator(lines, '|', |line| {
         let bytes = line.as_bytes();
         (0..bytes.len()).find(|&i| {
@@ -428,7 +428,7 @@ fn align_on_pipe(lines: Vec<String>) -> Vec<String> {
 /// UE-125: slugify — lowercase, alphanumeric runs kept, every other
 /// run collapses to one `-`, no leading/trailing `-`. Unlike
 /// kebab-case (UE-24) camelCase humps are not split.
-fn slugify(text: &str) -> String {
+pub(super) fn slugify(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if c.is_alphanumeric() {
@@ -441,7 +441,7 @@ fn slugify(text: &str) -> String {
 }
 
 /// UE-126: escape the five HTML-significant characters.
-fn html_escape(text: &str) -> String {
+pub(super) fn html_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -459,7 +459,7 @@ fn html_escape(text: &str) -> String {
 /// UE-127: decode HTML entities. Every `&` must open a well-formed
 /// `&name;` / `&#123;` / `&#x1F600;` entity from the known set below;
 /// anything else is `None` so the buffer stays untouched.
-fn html_unescape(text: &str) -> Option<String> {
+pub(super) fn html_unescape(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('&') {
@@ -538,7 +538,7 @@ fn html_unescape(text: &str) -> Option<String> {
 /// UE-131..UE-133 word splitting: non-alphanumeric separators and
 /// camelCase humps (including acronym ends, `HTTPServer` ->
 /// `HTTP`, `Server`) delimit words; words come back as written.
-fn split_case_words(text: &str) -> Vec<String> {
+pub(super) fn split_case_words(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut words = Vec::new();
     let mut cur = String::new();
@@ -569,7 +569,7 @@ fn split_case_words(text: &str) -> Vec<String> {
 }
 
 /// UE-131: Train-Case — each word capitalised, joined with `-`.
-fn train_case(text: &str) -> String {
+pub(super) fn train_case(text: &str) -> String {
     split_case_words(text)
         .iter()
         .map(|w| {
@@ -586,7 +586,7 @@ fn train_case(text: &str) -> String {
 }
 
 /// UE-132: dot.case — lowercase words joined with `.`.
-fn dot_case(text: &str) -> String {
+pub(super) fn dot_case(text: &str) -> String {
     split_case_words(text)
         .iter()
         .map(|w| w.to_lowercase())
@@ -595,7 +595,7 @@ fn dot_case(text: &str) -> String {
 }
 
 /// UE-133: path/case — lowercase words joined with `/`.
-fn path_case(text: &str) -> String {
+pub(super) fn path_case(text: &str) -> String {
     split_case_words(text)
         .iter()
         .map(|w| w.to_lowercase())
@@ -605,7 +605,7 @@ fn path_case(text: &str) -> String {
 
 /// UE-134: aLtErNaTiNg CaSe — letters alternate lower/upper,
 /// starting lowercase; non-letters pass through without flipping.
-fn alternating_case(text: &str) -> String {
+pub(super) fn alternating_case(text: &str) -> String {
     let mut upper = false;
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -626,7 +626,7 @@ fn alternating_case(text: &str) -> String {
 /// UE-136: split each line on commas into trimmed lines (the
 /// inverse of Join Lines, UE-06). Quoted commas are not honoured;
 /// empty parts are dropped, comma-free lines pass through.
-fn split_lines_on_comma(lines: Vec<String>) -> Vec<String> {
+pub(super) fn split_lines_on_comma(lines: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for line in lines {
         if line.contains(',') {
@@ -644,7 +644,7 @@ fn split_lines_on_comma(lines: Vec<String>) -> Vec<String> {
 
 /// UE-137: flip a boolean-ish word, preserving its casing style;
 /// anything else comes back unchanged (a no-op toast upstream).
-fn toggle_boolean(text: &str) -> String {
+pub(super) fn toggle_boolean(text: &str) -> String {
     match text {
         "true" => "false",
         "false" => "true",
@@ -671,7 +671,7 @@ fn toggle_boolean(text: &str) -> String {
 
 /// UE-138: prefix lines with `1. `, `2. `, ... (every line,
 /// blanks included, so numbering matches line position).
-fn number_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn number_lines(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .enumerate()
@@ -681,7 +681,7 @@ fn number_lines(lines: Vec<String>) -> Vec<String> {
 
 /// UE-139: Markdown blockquote toggle — prefix `> ` (bare `>` on
 /// blank lines), or strip it when every non-blank line has it.
-fn quote_lines_markdown(lines: Vec<String>) -> Vec<String> {
+pub(super) fn quote_lines_markdown(lines: Vec<String>) -> Vec<String> {
     let quoted = lines
         .iter()
         .filter(|l| !l.trim().is_empty())
@@ -711,30 +711,30 @@ fn quote_lines_markdown(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-141: align on the first `;` (CSS/declaration lists).
-fn align_on_semicolon(lines: Vec<String>) -> Vec<String> {
+pub(super) fn align_on_semicolon(lines: Vec<String>) -> Vec<String> {
     align_on_separator(lines, ';', |line| line.find(';'))
 }
 
 /// UE-142: a strict JSON string literal for `text`.
 
 /// UE-161: sort by word count ascending (stable).
-fn sort_lines_by_word_count(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_word_count(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| l.split_whitespace().count());
     lines
 }
 
 /// UE-162: SQL string literal (single quotes doubled).
-fn sql_string(text: &str) -> String {
+pub(super) fn sql_string(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
 /// UE-163: POSIX shell single-quoting (`'\''` for embedded quotes).
-fn shell_quote(text: &str) -> String {
+pub(super) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// UE-172: lines as CSV fields (RFC 4180 quoting when needed).
-fn csv_row(text: &str) -> String {
+pub(super) fn csv_row(text: &str) -> String {
     text.lines()
         .map(|field| {
             if field.contains([',', '"', '\n']) {
@@ -748,7 +748,7 @@ fn csv_row(text: &str) -> String {
 }
 
 /// UE-167/179/180: toggle a multi-char wrap around the text.
-fn wrap_str(text: &str, open: &str, close: &str) -> String {
+pub(super) fn wrap_str(text: &str, open: &str, close: &str) -> String {
     if text.len() >= open.len() + close.len() && text.starts_with(open) && text.ends_with(close) {
         text[open.len()..text.len() - close.len()].to_owned()
     } else {
@@ -758,7 +758,7 @@ fn wrap_str(text: &str, open: &str, close: &str) -> String {
 
 /// UE-168: toggle `- [ ] ` checkboxes; existing `- ` items gain the
 /// box, checked/unchecked boxes are stripped when all lines have one.
-fn markdown_checkbox_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn markdown_checkbox_lines(lines: Vec<String>) -> Vec<String> {
     let has_box = |l: &str| {
         let t = l.trim_start();
         t.starts_with("- [ ] ") || t.starts_with("- [x] ") || t.starts_with("- [X] ")
@@ -790,7 +790,7 @@ fn markdown_checkbox_lines(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-169: URLs (http/https/www) in order, punctuation trimmed.
-fn extract_urls(text: &str) -> Vec<String> {
+pub(super) fn extract_urls(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|tok| {
             tok.trim_start_matches(['(', '<', '"', '\'', '['])
@@ -804,7 +804,7 @@ fn extract_urls(text: &str) -> Vec<String> {
 }
 
 /// UE-170: email addresses in order (shape-checked, mailto: stripped).
-fn extract_emails(text: &str) -> Vec<String> {
+pub(super) fn extract_emails(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|tok| {
             tok.trim_start_matches(['(', '<', '"', '\'', '['])
@@ -830,7 +830,7 @@ fn extract_emails(text: &str) -> Vec<String> {
 }
 
 /// UE-173: pad lines on the left so each is centred in the widest.
-fn center_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn center_lines(lines: Vec<String>) -> Vec<String> {
     let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     lines
         .into_iter()
@@ -844,7 +844,7 @@ fn center_lines(lines: Vec<String>) -> Vec<String> {
 
 /// UE-174: word-wrap lines at 80 columns, indent preserved; a single
 /// word longer than the width stays whole.
-fn hard_wrap_lines_80(lines: Vec<String>) -> Vec<String> {
+pub(super) fn hard_wrap_lines_80(lines: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for line in lines {
         let indent_len = line.len() - line.trim_start().len();
@@ -868,7 +868,7 @@ fn hard_wrap_lines_80(lines: Vec<String>) -> Vec<String> {
 
 /// UE-175: join consecutive non-blank lines into paragraphs (the
 /// inverse of hard wrap); blank lines separate paragraphs.
-fn unwrap_paragraphs(lines: Vec<String>) -> Vec<String> {
+pub(super) fn unwrap_paragraphs(lines: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut para: Vec<String> = Vec::new();
     for line in lines {
@@ -890,8 +890,8 @@ fn unwrap_paragraphs(lines: Vec<String>) -> Vec<String> {
 
 /// UE-176: sort by the first number in each line; numberless lines
 /// keep their relative order at the end.
-fn sort_lines_by_numeric_value(mut lines: Vec<String>) -> Vec<String> {
-    fn first_number(line: &str) -> Option<f64> {
+pub(super) fn sort_lines_by_numeric_value(mut lines: Vec<String>) -> Vec<String> {
+    pub(in crate::app) fn first_number(line: &str) -> Option<f64> {
         let bytes: Vec<char> = line.chars().collect();
         let mut i = 0;
         while i < bytes.len() {
@@ -922,7 +922,7 @@ fn sort_lines_by_numeric_value(mut lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-177: uppercase the first alphabetic char of each line.
-fn capitalize_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn capitalize_lines(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .map(|l| {
@@ -942,11 +942,11 @@ fn capitalize_lines(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-178: add `;` to lines lacking it, or strip it when all have it.
-fn toggle_trailing_semicolon_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn toggle_trailing_semicolon_lines(lines: Vec<String>) -> Vec<String> {
     toggle_trailing_char_lines(lines, ';')
 }
 
-fn toggle_trailing_char_lines(lines: Vec<String>, ch: char) -> Vec<String> {
+pub(super) fn toggle_trailing_char_lines(lines: Vec<String>, ch: char) -> Vec<String> {
     let all = lines
         .iter()
         .filter(|l| !l.trim().is_empty())
@@ -969,7 +969,7 @@ fn toggle_trailing_char_lines(lines: Vec<String>, ch: char) -> Vec<String> {
 }
 
 /// UE-181: TOML basic string (escapes incl. \uXXXX for controls/DEL).
-fn toml_string(text: &str) -> String {
+pub(super) fn toml_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -993,13 +993,13 @@ fn toml_string(text: &str) -> String {
 
 /// UE-182: YAML single-quoted string (quotes doubled; newlines are
 /// kept literal, which YAML folds to spaces on read).
-fn yaml_string(text: &str) -> String {
+pub(super) fn yaml_string(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
 /// UE-185: renumber `1.` / `2)` list items sequentially per indent
 /// level; non-list lines pass through and do not reset a level.
-fn renumber_ordered_list(lines: Vec<String>) -> Vec<String> {
+pub(super) fn renumber_ordered_list(lines: Vec<String>) -> Vec<String> {
     let mut counters: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     lines
         .into_iter()
@@ -1022,7 +1022,7 @@ fn renumber_ordered_list(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-186: sort by leading-indent depth (tab counts 4), stable.
-fn sort_lines_by_indent(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_indent(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| {
         l.chars()
             .take_while(|c| *c == ' ' || *c == '\t')
@@ -1034,7 +1034,7 @@ fn sort_lines_by_indent(mut lines: Vec<String>) -> Vec<String> {
 
 /// UE-187: `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa` colours in order;
 /// a longer hex run is not a colour and is skipped whole.
-fn extract_hex_colors(text: &str) -> Vec<String> {
+pub(super) fn extract_hex_colors(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1057,7 +1057,7 @@ fn extract_hex_colors(text: &str) -> Vec<String> {
 }
 
 /// UE-188: dotted-quad IPv4 addresses, each octet validated 0-255.
-fn extract_ip_addresses(text: &str) -> Vec<String> {
+pub(super) fn extract_ip_addresses(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1085,13 +1085,13 @@ fn extract_ip_addresses(text: &str) -> Vec<String> {
 }
 
 /// UE-192: trailing-comma toggle (UE-178's rule, comma).
-fn toggle_trailing_comma_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn toggle_trailing_comma_lines(lines: Vec<String>) -> Vec<String> {
     toggle_trailing_char_lines(lines, ',')
 }
 
 /// UE-193: cycle heading level none -> # -> ... -> ###### -> none,
 /// per line, indent preserved.
-fn cycle_markdown_heading_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn cycle_markdown_heading_lines(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .map(|l| {
@@ -1115,7 +1115,7 @@ fn cycle_markdown_heading_lines(lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-194: numbers (optional sign, one decimal point) in order.
-fn extract_numbers(text: &str) -> Vec<String> {
+pub(super) fn extract_numbers(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1143,7 +1143,7 @@ fn extract_numbers(text: &str) -> Vec<String> {
 }
 
 /// UE-195: escape regex metacharacters for a literal search.
-fn regex_escape(text: &str) -> String {
+pub(super) fn regex_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if "\\.+*?()|[]{}^$#&-~".contains(c) {
@@ -1157,7 +1157,7 @@ fn regex_escape(text: &str) -> String {
 /// UE-196: undo regex escaping (`\n`/`\t`/`\r` become the control
 /// chars, `\` + punctuation becomes the punctuation, anything else
 /// keeps both characters).
-fn regex_unescape(text: &str) -> String {
+pub(super) fn regex_unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -1182,7 +1182,7 @@ fn regex_unescape(text: &str) -> String {
 
 /// UE-197: sort by file extension (after the last dot of the last
 /// path segment, case-insensitive); extensionless lines first.
-fn sort_lines_by_extension(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_extension(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| {
         let name = l.trim().rsplit(['/', '\\']).next().unwrap_or("");
         match name.rsplit_once('.') {
@@ -1195,7 +1195,7 @@ fn sort_lines_by_extension(mut lines: Vec<String>) -> Vec<String> {
 
 /// UE-241: Python string literal (double-quoted; `\xXX` for other
 /// control chars/DEL, non-ASCII kept as Python 3 source text).
-fn python_string(text: &str) -> String {
+pub(super) fn python_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -1222,7 +1222,7 @@ fn python_string(text: &str) -> String {
 /// UE-242: Rust raw string; the hash count is one more than the
 /// longest run of `#` following a `"` in the text, so the closing
 /// delimiter can never occur inside the literal.
-fn rust_raw_string(text: &str) -> String {
+pub(super) fn rust_raw_string(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut hashes = 1usize;
     for (i, c) in chars.iter().enumerate() {
@@ -1237,7 +1237,7 @@ fn rust_raw_string(text: &str) -> String {
 
 /// UE-244: canonical 8-4-4-4-12 hex UUIDs in order, case preserved;
 /// a longer hex/hyphen run around a candidate rejects it.
-fn extract_uuids(text: &str) -> Vec<String> {
+pub(super) fn extract_uuids(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let groups = [8usize, 4, 4, 4, 12];
     let mut out = Vec::new();
@@ -1287,8 +1287,8 @@ fn extract_uuids(text: &str) -> Vec<String> {
 /// UE-245: semver `X.Y.Z` (optional `v` prefix, prerelease and build
 /// metadata) in order. Core components reject leading zeroes; a
 /// fourth dotted component (IP address, file name) rejects the match.
-fn extract_semver_versions(text: &str) -> Vec<String> {
-    fn parse_at(chars: &[char], start: usize) -> Option<usize> {
+pub(super) fn extract_semver_versions(text: &str) -> Vec<String> {
+    pub(in crate::app) fn parse_at(chars: &[char], start: usize) -> Option<usize> {
         let mut pos = start;
         if chars.get(pos) == Some(&'v') {
             pos += 1;
@@ -1374,7 +1374,7 @@ fn extract_semver_versions(text: &str) -> Vec<String> {
 }
 
 /// UE-246: sort by first-word length (chars), stable; blank lines first.
-fn sort_lines_by_first_word_length(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_first_word_length(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| {
         l.split_whitespace()
             .next()
@@ -1385,7 +1385,7 @@ fn sort_lines_by_first_word_length(mut lines: Vec<String>) -> Vec<String> {
 }
 
 /// UE-248: trailing-colon toggle (UE-178's rule, colon).
-fn toggle_trailing_colon_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn toggle_trailing_colon_lines(lines: Vec<String>) -> Vec<String> {
     toggle_trailing_char_lines(lines, ':')
 }
 
@@ -1394,7 +1394,7 @@ fn toggle_trailing_colon_lines(lines: Vec<String>) -> Vec<String> {
 /// needs a file extension or at least two separators, so prose like
 /// `and/or` is skipped. URLs are excluded, `file://` is unwrapped,
 /// and a `:line:col` suffix is kept.
-fn extract_file_paths(text: &str) -> Vec<String> {
+pub(super) fn extract_file_paths(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for tok in text.split_whitespace() {
         let tok = tok.rsplit('=').next().unwrap_or(tok);
@@ -1447,7 +1447,7 @@ fn extract_file_paths(text: &str) -> Vec<String> {
 /// UE-251: C string literal (double-quoted; three-digit octal for
 /// other control chars/DEL so a following digit cannot merge into
 /// the escape, non-ASCII kept as source text).
-fn c_string(text: &str) -> String {
+pub(super) fn c_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -1474,7 +1474,7 @@ fn c_string(text: &str) -> String {
 /// UE-252: Go raw string (backtick-quoted). Partial: Go raw strings
 /// cannot contain a backtick and strip carriage returns, so text
 /// with either falls back to an interpreted double-quoted literal.
-fn go_raw_string(text: &str) -> String {
+pub(super) fn go_raw_string(text: &str) -> String {
     if !text.contains('`') && !text.contains('\r') {
         return format!("`{text}`");
     }
@@ -1498,13 +1498,13 @@ fn go_raw_string(text: &str) -> String {
 }
 
 /// UE-254: trailing-period toggle (UE-178's rule, period).
-fn toggle_trailing_period_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn toggle_trailing_period_lines(lines: Vec<String>) -> Vec<String> {
     toggle_trailing_char_lines(lines, '.')
 }
 
 /// UE-255: `#hashtags` in order (`#` + letter/underscore + word
 /// chars); a `#` glued to a word or another `#` does not start one.
-fn extract_hashtags(text: &str) -> Vec<String> {
+pub(super) fn extract_hashtags(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1534,7 +1534,7 @@ fn extract_hashtags(text: &str) -> Vec<String> {
 
 /// UE-256: `@mentions` in order; the `@` in an email address is
 /// glued to the local part, so emails are not extracted.
-fn extract_mentions(text: &str) -> Vec<String> {
+pub(super) fn extract_mentions(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1567,7 +1567,7 @@ fn extract_mentions(text: &str) -> Vec<String> {
 }
 
 /// UE-258: sort by last-word length (chars), stable; blank lines first.
-fn sort_lines_by_last_word_length(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_last_word_length(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| {
         l.split_whitespace()
             .last()
@@ -1577,7 +1577,7 @@ fn sort_lines_by_last_word_length(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-fn json_string(text: &str) -> String {
+pub(super) fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -1598,7 +1598,7 @@ fn json_string(text: &str) -> String {
 }
 
 /// UE-143: `text` as an HTML blockquote; trailing newline dropped.
-fn html_blockquote(text: &str) -> String {
+pub(super) fn html_blockquote(text: &str) -> String {
     let body = text.trim_end_matches('\n');
     let inner = body
         .lines()
@@ -1611,7 +1611,7 @@ fn html_blockquote(text: &str) -> String {
 /// UE-146: drop HTML tags (and comments), keeping the text between
 /// them. A `<` with no closing `>` is kept literally; entities are
 /// left for HTML Unescape (UE-127).
-fn strip_html_tags(text: &str) -> String {
+pub(super) fn strip_html_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('<') {
@@ -1637,20 +1637,20 @@ fn strip_html_tags(text: &str) -> String {
 
 /// UE-147: words sorted case-insensitively, rejoined with one space
 /// (the selection's own line breaks are not preserved).
-fn sort_words(text: &str) -> String {
+pub(super) fn sort_words(text: &str) -> String {
     let mut words: Vec<&str> = text.split_whitespace().collect();
     words.sort_by_key(|w| w.to_ascii_lowercase());
     words.join(" ")
 }
 
 /// UE-148: words in reverse order, rejoined with one space.
-fn reverse_words(text: &str) -> String {
+pub(super) fn reverse_words(text: &str) -> String {
     text.split_whitespace().rev().collect::<Vec<_>>().join(" ")
 }
 
 /// UE-149: first occurrence of each word kept (case-sensitive),
 /// rejoined with one space.
-fn dedupe_words(text: &str) -> String {
+pub(super) fn dedupe_words(text: &str) -> String {
     let mut seen = std::collections::HashSet::new();
     text.split_whitespace()
         .filter(|w| seen.insert(*w))
@@ -1660,7 +1660,7 @@ fn dedupe_words(text: &str) -> String {
 
 /// UE-154: Markdown list toggle — prefix `- ` on non-blank lines, or
 /// strip it when every non-blank line has it (UE-139's rule).
-fn markdown_list_lines(lines: Vec<String>) -> Vec<String> {
+pub(super) fn markdown_list_lines(lines: Vec<String>) -> Vec<String> {
     let listed = lines
         .iter()
         .filter(|l| !l.trim().is_empty())
@@ -1693,7 +1693,7 @@ fn markdown_list_lines(lines: Vec<String>) -> Vec<String> {
 
 /// UE-155: sort by each line's last word (case-insensitive), so
 /// surname-style lists order by the trailing token.
-fn sort_lines_by_last_word(mut lines: Vec<String>) -> Vec<String> {
+pub(super) fn sort_lines_by_last_word(mut lines: Vec<String>) -> Vec<String> {
     lines.sort_by_key(|l| {
         l.split_whitespace()
             .last()
@@ -1705,7 +1705,7 @@ fn sort_lines_by_last_word(mut lines: Vec<String>) -> Vec<String> {
 
 /// UE-156: split each line on semicolons into trimmed lines (the
 /// UE-136 comma analogue; quoted semicolons are not honoured).
-fn split_lines_on_semicolon(lines: Vec<String>) -> Vec<String> {
+pub(super) fn split_lines_on_semicolon(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .flat_map(|l| {
@@ -1719,7 +1719,7 @@ fn split_lines_on_semicolon(lines: Vec<String>) -> Vec<String> {
 
 /// UE-157: escape every non-ASCII or control char as \uXXXX
 /// (surrogate pairs past the BMP); printable ASCII passes through.
-fn unicode_escape(text: &str) -> String {
+pub(super) fn unicode_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if (' '..='~').contains(&c) {
@@ -1737,8 +1737,8 @@ fn unicode_escape(text: &str) -> String {
 /// UE-158: decode \uXXXX escapes. Every `\u` must be well-formed and
 /// surrogates must pair up, else None and the buffer is untouched.
 /// Other backslashes pass through literally.
-fn unicode_unescape(text: &str) -> Option<String> {
-    fn hex4(chars: &[char]) -> Option<u16> {
+pub(super) fn unicode_unescape(text: &str) -> Option<String> {
+    pub(in crate::app) fn hex4(chars: &[char]) -> Option<u16> {
         if chars.len() < 4 {
             return None;
         }
@@ -1782,7 +1782,7 @@ fn unicode_unescape(text: &str) -> Option<String> {
 
 /// UE-159: strip a leading `1. ` / `2) ` number from each line (the
 /// inverse of Number Lines, UE-138; indented numbers keep indent).
-fn remove_line_numbers(lines: Vec<String>) -> Vec<String> {
+pub(super) fn remove_line_numbers(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .map(|l| {
@@ -1803,7 +1803,7 @@ fn remove_line_numbers(lines: Vec<String>) -> Vec<String> {
 
 /// UE-79: unix seconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), via
 /// the civil-from-days algorithm — no chrono dependency.
-fn format_unix_utc(secs: u64) -> String {
+pub(super) fn format_unix_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let tod = secs % 86_400;
     let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
@@ -1820,7 +1820,7 @@ fn format_unix_utc(secs: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
-fn utc_timestamp_now() -> String {
+pub(super) fn utc_timestamp_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -1831,7 +1831,7 @@ fn utc_timestamp_now() -> String {
 /// UE-80: a version-4 UUID. Entropy from `/dev/urandom` where present;
 /// elsewhere a xorshift seeded from time, pid and a counter (unique,
 /// not cryptographic — labelled as such in the ledger).
-fn new_uuid_v4() -> String {
+pub(super) fn new_uuid_v4() -> String {
     let mut bytes = [0u8; 16];
     let filled = std::fs::File::open("/dev/urandom")
         .and_then(|mut f| {
@@ -1886,7 +1886,7 @@ fn new_uuid_v4() -> String {
 /// The real git dir for `root` or any parent: `.git` directory, or the
 /// `gitdir:` file a worktree/submodule leaves behind. Shared by the
 /// branch, HEAD-hash and remote lookups so they cannot drift.
-fn git_dir_for(root: &Path) -> Option<PathBuf> {
+pub(super) fn git_dir_for(root: &Path) -> Option<PathBuf> {
     let mut dir = Some(root);
     while let Some(d) = dir {
         let dot = d.join(".git");
@@ -1911,7 +1911,7 @@ fn git_dir_for(root: &Path) -> Option<PathBuf> {
 
 /// UE-58: full HEAD commit hash, read straight from `.git` (loose ref,
 /// packed-refs, detached HEAD, worktrees) — no git subprocess.
-fn git_head_hash(root: &Path) -> Option<String> {
+pub(super) fn git_head_hash(root: &Path) -> Option<String> {
     let git_dir = git_dir_for(root)?;
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let head = head.trim();
@@ -1954,7 +1954,7 @@ fn git_head_hash(root: &Path) -> Option<String> {
     None
 }
 
-fn git_branch(root: &Path) -> Option<String> {
+pub(super) fn git_branch(root: &Path) -> Option<String> {
     let git_dir = git_dir_for(root)?;
     let s = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let s = s.trim();
@@ -1967,7 +1967,7 @@ fn git_branch(root: &Path) -> Option<String> {
 /// UE-76: the `origin` remote URL (first remote when there is no
 /// origin), parsed from `.git/config` — no git subprocess. Worktrees
 /// keep config in the common dir.
-fn git_remote_url(root: &Path) -> Option<String> {
+pub(super) fn git_remote_url(root: &Path) -> Option<String> {
     let git_dir = git_dir_for(root)?;
     let common = std::fs::read_to_string(git_dir.join("commondir"))
         .map(|s| {
@@ -2005,7 +2005,7 @@ fn git_remote_url(root: &Path) -> Option<String> {
 }
 
 
-fn dir_size(path: &Path, depth: usize) -> u64 {
+pub(super) fn dir_size(path: &Path, depth: usize) -> u64 {
     if depth == 0 {
         return 0;
     }
@@ -2033,6 +2033,69 @@ pub fn human_error(error: &anyhow::Error) -> String {
         )
     } else {
         first.to_string()
+    }
+}
+
+
+pub(super) fn unique_dest(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_string_lossy().into_owned());
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for n in 1..1000 {
+        let cand = if n == 1 {
+            dir.join(format!("{stem} copy{ext}"))
+        } else {
+            dir.join(format!("{stem} copy {n}{ext}"))
+        };
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    first
+}
+
+pub(super) fn copy_recursive(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        // Copy the target's contents, never follow into a link loop.
+        let target = std::fs::read_link(src)?;
+        let resolved = if target.is_absolute() {
+            target
+        } else {
+            src.parent().unwrap_or(Path::new(".")).join(target)
+        };
+        return copy_recursive(&resolved, dest);
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(src, dest).map(|_| ())
+    }
+}
+
+pub(super) fn remove_recursive(path: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }
 

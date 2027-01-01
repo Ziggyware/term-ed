@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// UE-357: rebuild the MCP hub view from autodiscovered configs.
-    fn mcp_hub_refresh(&mut self) {
+    pub(in crate::app) fn mcp_hub_refresh(&mut self) {
         use crate::core::mcp_hub::{McpServerView, ServerStatus, Transport};
         let discovery = crate::autodiscover::cached(&self.explorer.root);
         let mut hub = crate::core::mcp_hub::Hub::default();
@@ -52,7 +52,7 @@ impl App {
         self.mcp_hub_view = hub;
     }
 
-    fn mcp_hub_list(&mut self) {
+    pub(in crate::app) fn mcp_hub_list(&mut self) {
         self.mcp_hub_refresh();
         let mut rows = vec![(
             format!("🔌 {}", self.mcp_hub_view.health_summary()),
@@ -100,7 +100,7 @@ impl App {
         self.open_list(ListKind::McpServers, rows);
     }
 
-    fn mcp_prompts_list(&mut self) {
+    pub(in crate::app) fn mcp_prompts_list(&mut self) {
         self.mcp_hub_refresh();
         let commands = self.mcp_hub_view.prompt_commands();
         let mut rows = vec![(
@@ -129,7 +129,7 @@ impl App {
         self.open_list(ListKind::McpPrompts, rows);
     }
 
-    fn mcp_resources_list(&mut self) {
+    pub(in crate::app) fn mcp_resources_list(&mut self) {
         self.mcp_hub_refresh();
         let mentions = self.mcp_hub_view.resource_mentions();
         let mut rows = vec![(
@@ -150,7 +150,7 @@ impl App {
         self.open_list(ListKind::McpResources, rows);
     }
 
-    fn mcp_sampling_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_list(&mut self) {
         let mut rows = vec![(
             format!("🎲 sampling policy: {}", self.mcp_sampling.summary_line()),
             "servers request completions only through this gate".into(),
@@ -178,7 +178,7 @@ impl App {
         self.open_list(ListKind::Info, rows);
     }
 
-    fn mcp_sampling_authority_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_authority_list(&mut self) {
         // UE-387: compose the gate against current policy; no request sent.
         let mut gate = crate::mcp::authority::AuthorityGate::default();
         let input = crate::mcp::authority::SamplingGateInput {
@@ -200,7 +200,7 @@ impl App {
         );
     }
 
-    fn mcp_roots_elicitation_list(&mut self) {
+    pub(in crate::app) fn mcp_roots_elicitation_list(&mut self) {
         // UE-388
         let root = self.explorer.root.display().to_string();
         let mut lines = Vec::new();
@@ -224,7 +224,7 @@ impl App {
         );
     }
 
-    fn mcp_server_catalog_list(&mut self) {
+    pub(in crate::app) fn mcp_server_catalog_list(&mut self) {
         // UE-389: catalog only; no token secret is minted or shown here.
         let catalog = crate::mcp::server::ServerToolCatalog::standard(false, false);
         let mut lines = catalog.lines();
@@ -236,7 +236,7 @@ impl App {
         );
     }
 
-    fn mcp_reconnect_health_list(&mut self) {
+    pub(in crate::app) fn mcp_reconnect_health_list(&mut self) {
         // UE-390
         let machine = crate::mcp::client::ReconnectStateMachine::new(
             crate::mcp::client::BackoffPolicy::default(),
@@ -252,7 +252,7 @@ impl App {
         );
     }
 
-    fn mcp_cache_idempotency_list(&mut self) {
+    pub(in crate::app) fn mcp_cache_idempotency_list(&mut self) {
         use crate::core::ai_frontier::{ToolEffect, cache_decision};
         let lines = vec![
             format!(
@@ -274,7 +274,7 @@ impl App {
         );
     }
 
-    fn mcp_capability_matrix_list(&mut self) {
+    pub(in crate::app) fn mcp_capability_matrix_list(&mut self) {
         self.open_ai_lines(
             "🧩 MCP capability negotiation",
             "downgrades named, never silent feature loss",
@@ -282,7 +282,7 @@ impl App {
         );
     }
 
-    fn mcp_resource_subscriptions_list(&mut self) {
+    pub(in crate::app) fn mcp_resource_subscriptions_list(&mut self) {
         let subs: Vec<crate::core::ai_frontier::ResourceSub> = self
             .mcp_hub_view
             .servers
@@ -309,7 +309,7 @@ impl App {
         );
     }
 
-    fn mcp_schema_drift_list(&mut self) {
+    pub(in crate::app) fn mcp_schema_drift_list(&mut self) {
         let mut current: std::collections::BTreeMap<
             String,
             std::collections::BTreeMap<String, String>,
@@ -326,7 +326,7 @@ impl App {
         );
     }
 
-    fn mcp_elicitation_form_list(&mut self) {
+    pub(in crate::app) fn mcp_elicitation_form_list(&mut self) {
         let fields = vec![
             crate::core::ai_orchestration::ElicitField {
                 name: "purpose".into(),
@@ -348,7 +348,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_budget_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_budget_list(&mut self) {
         let mut lines: Vec<String> = self
             .mcp_hub_view
             .servers
@@ -377,7 +377,7 @@ impl App {
         );
     }
 
-    fn mcp_schema_snapshot_list(&mut self) {
+    pub(in crate::app) fn mcp_schema_snapshot_list(&mut self) {
         self.mcp_hub_refresh();
         let current: Vec<crate::core::ai_synthesis::ToolSchema> = self
             .mcp_hub_view
@@ -405,7 +405,7 @@ impl App {
         );
     }
 
-    fn mcp_decision_replay_list(&mut self) {
+    pub(in crate::app) fn mcp_decision_replay_list(&mut self) {
         let log: Vec<crate::core::ai_synthesis::LoggedDecision> = self
             .authority_lattice
             .decision_log
@@ -439,7 +439,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_model_route_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_model_route_list(&mut self) {
         self.mcp_hub_refresh();
         let server = self
             .mcp_hub_view
@@ -464,7 +464,7 @@ impl App {
         );
     }
 
-    fn mcp_schema_baseline_store_list(&mut self) {
+    pub(in crate::app) fn mcp_schema_baseline_store_list(&mut self) {
         self.mcp_hub_refresh();
         let current: Vec<crate::core::ai_assurance::BaselineTool> = self
             .mcp_hub_view
@@ -488,7 +488,7 @@ impl App {
         );
     }
 
-    fn mcp_authority_ceiling_sim_list(&mut self) {
+    pub(in crate::app) fn mcp_authority_ceiling_sim_list(&mut self) {
         self.mcp_hub_refresh();
         let tools: Vec<crate::core::ai_assurance::CeilingTool> = self
             .mcp_hub_view
@@ -517,7 +517,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_cost_ledger_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_cost_ledger_list(&mut self) {
         self.open_ai_lines(
             "💸 MCP sampling cost ledger",
             "per-server spend, burn forecast, downgrade triggers",
@@ -525,7 +525,7 @@ impl App {
         );
     }
 
-    fn mcp_baseline_rotation_list(&mut self) {
+    pub(in crate::app) fn mcp_baseline_rotation_list(&mut self) {
         let workspace = self.explorer.root.to_string_lossy().into_owned();
         let state = crate::core::ai_governance::BaselineRotation {
             path: format!("{workspace}/.termed/mcp-schema-baseline.txt"),
@@ -541,7 +541,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_meter_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_meter_list(&mut self) {
         self.open_ai_lines(
             "🧮 MCP sampling spend meter",
             "per-server metered spend against the approved ceiling",
@@ -549,7 +549,7 @@ impl App {
         );
     }
 
-    fn mcp_roots_trust_list(&mut self) {
+    pub(in crate::app) fn mcp_roots_trust_list(&mut self) {
         self.mcp_hub_refresh();
         let workspace = self.explorer.root.to_string_lossy().into_owned();
         let roots: Vec<crate::core::ai_governance::RootTrust> = self
@@ -570,7 +570,7 @@ impl App {
         );
     }
 
-    fn mcp_baseline_rotation_receipt_list(&mut self) {
+    pub(in crate::app) fn mcp_baseline_rotation_receipt_list(&mut self) {
         let workspace = self.explorer.root.to_string_lossy().into_owned();
         let receipts = vec![crate::core::ai_stewardship::BaselineRotationReceipt {
             path: format!("{workspace}/.termed/mcp-schema-baseline.txt"),
@@ -587,7 +587,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_meter_reconciliation_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_meter_reconciliation_list(&mut self) {
         self.open_ai_lines(
             "⚖ MCP sampling meter reconciliation",
             "router spend vs meter records, every cent twice",
@@ -595,7 +595,7 @@ impl App {
         );
     }
 
-    fn mcp_elicitation_authority_list(&mut self) {
+    pub(in crate::app) fn mcp_elicitation_authority_list(&mut self) {
         self.open_ai_lines(
             "🙋 MCP elicitation authority gate (RP-06)",
             "secrets are never elicited; sensitive fields need approval",
@@ -603,7 +603,7 @@ impl App {
         );
     }
 
-    fn mcp_elicitation_requests_list(&mut self) {
+    pub(in crate::app) fn mcp_elicitation_requests_list(&mut self) {
         self.open_ai_lines(
             "🙋 MCP elicitation request feed",
             "secret fields refused, expiry and validation tracked",
@@ -611,7 +611,7 @@ impl App {
         );
     }
 
-    fn mcp_tool_cache_invalidation_list(&mut self) {
+    pub(in crate::app) fn mcp_tool_cache_invalidation_list(&mut self) {
         self.open_ai_lines(
             "🗑 MCP tool-result cache invalidation",
             "stale-schema and non-idempotent entries invalidated",
@@ -619,7 +619,7 @@ impl App {
         );
     }
 
-    fn mcp_capability_drift_list(&mut self) {
+    pub(in crate::app) fn mcp_capability_drift_list(&mut self) {
         self.open_ai_lines(
             "🚧 MCP capability drift quarantine",
             "new write/execute tools quarantined pending re-approval",
@@ -627,7 +627,7 @@ impl App {
         );
     }
 
-    fn mcp_snapshot_capture_list(&mut self) {
+    pub(in crate::app) fn mcp_snapshot_capture_list(&mut self) {
         self.open_ai_lines(
             "📸 MCP capability snapshot on connect",
             "sealed baseline or read-only hold",
@@ -635,7 +635,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_budget_ledger_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_budget_ledger_list(&mut self) {
         self.open_ai_lines(
             "💸 MCP sampling budget ledger",
             "per-server budget and model policy enforced",
@@ -643,7 +643,7 @@ impl App {
         );
     }
 
-    fn mcp_roots_audit_list(&mut self) {
+    pub(in crate::app) fn mcp_roots_audit_list(&mut self) {
         self.open_ai_lines(
             "🌱 MCP roots exposure audit",
             "roots contained, secret paths never exposed",
@@ -651,7 +651,7 @@ impl App {
         );
     }
 
-    fn mcp_snapshot_handshake_list(&mut self) {
+    pub(in crate::app) fn mcp_snapshot_handshake_list(&mut self) {
         self.open_ai_lines(
             "📸 MCP snapshot capture in connect handshake",
             "sealed during initialize, before tools go callable",
@@ -659,7 +659,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_charges_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_charges_list(&mut self) {
         self.open_ai_lines(
             "💸 MCP sampling charge reconciliation",
             "router charges vs per-server ledger, netted honestly",
@@ -667,7 +667,7 @@ impl App {
         );
     }
 
-    fn mcp_roots_provenance_list(&mut self) {
+    pub(in crate::app) fn mcp_roots_provenance_list(&mut self) {
         self.open_ai_lines(
             "🌱 MCP roots configuration provenance",
             "server suggestions are not user consent",
@@ -675,7 +675,7 @@ impl App {
         );
     }
 
-    fn mcp_snapshot_ordering_list(&mut self) {
+    pub(in crate::app) fn mcp_snapshot_ordering_list(&mut self) {
         self.open_ai_lines(
             "⏱ Snapshot Capture Ordering in Initialize",
             "snapshot seals before any tool goes callable",
@@ -683,7 +683,7 @@ impl App {
         );
     }
 
-    fn mcp_sampling_source_list(&mut self) {
+    pub(in crate::app) fn mcp_sampling_source_list(&mut self) {
         self.open_ai_lines(
             "🧾 Sampling Charge Source Integrity",
             "router-measured charges, never server self-reports",
@@ -691,7 +691,7 @@ impl App {
         );
     }
 
-    fn mcp_roots_consent_list(&mut self) {
+    pub(in crate::app) fn mcp_roots_consent_list(&mut self) {
         self.open_ai_lines(
             "🤝 Roots Loader Consent Chain",
             "config source, consent, widening and write grants agree",
@@ -699,7 +699,7 @@ impl App {
         );
     }
 
-    fn mcp_idempotency_list(&mut self) {
+    pub(in crate::app) fn mcp_idempotency_list(&mut self) {
         self.open_ai_lines(
             "♻ Tool-Call Idempotency and Cache Safety",
             "retries never double-apply; cache keys carry authority",
@@ -707,7 +707,7 @@ impl App {
         );
     }
 
-    fn mcp_elicitation_list(&mut self) {
+    pub(in crate::app) fn mcp_elicitation_list(&mut self) {
         self.open_ai_lines(
             "🙋 Elicitation Consent Rendering",
             "server asks, Michael decides; forms render natively both surfaces",
@@ -715,7 +715,7 @@ impl App {
         );
     }
 
-    fn mcp_server_auth_list(&mut self) {
+    pub(in crate::app) fn mcp_server_auth_list(&mut self) {
         self.open_ai_lines(
             "🛂 Server-Mode Auth Token Scope",
             "loopback only, scoped token, editor tools never unauthenticated",
@@ -723,7 +723,7 @@ impl App {
         );
     }
 
-    fn mcp_authority_refresh(&mut self) {
+    pub(in crate::app) fn mcp_authority_refresh(&mut self) {
         self.mcp_hub_refresh();
         let servers = self.mcp_hub_view.servers.clone();
         for server in &servers {
@@ -737,7 +737,7 @@ impl App {
         }
     }
 
-    fn mcp_authority_list(&mut self) {
+    pub(in crate::app) fn mcp_authority_list(&mut self) {
         self.mcp_authority_refresh();
         let mut rows = vec![(
             "🛡 MCP Authority Lattice (RP-06) — Enter authorizes at Write ceiling".into(),
@@ -780,7 +780,7 @@ impl App {
         self.open_list(ListKind::McpAuthority, rows);
     }
 
-    fn mcp_inventory_list(&mut self) {
+    pub(in crate::app) fn mcp_inventory_list(&mut self) {
         self.mcp_hub_refresh();
         let mut rows = vec![(
             format!(
@@ -836,7 +836,7 @@ impl App {
         self.open_list(ListKind::McpInventory, rows);
     }
 
-    fn mcp_test_call_list(&mut self) {
+    pub(in crate::app) fn mcp_test_call_list(&mut self) {
         self.mcp_authority_refresh();
         let mut rows = vec![(
             "🧪 MCP test-call — Enter stages an authority-checked call".into(),

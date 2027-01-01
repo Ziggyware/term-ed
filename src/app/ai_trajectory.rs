@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_trajectory_list(&mut self) {
+    pub(in crate::app) fn ai_trajectory_list(&mut self) {
         let mut rows = vec![(
             "📈 TrajectoryMonitor — online failure prediction (RP-05)".into(),
             "repeated observations, patch oscillation, stale milestones".into(),
@@ -15,7 +15,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn ai_intervention_plan_list(&mut self) {
+    pub(in crate::app) fn ai_intervention_plan_list(&mut self) {
         // UE-386
         let plan = self.trajectory.intervention_plan(0.0);
         self.open_ai_lines(
@@ -25,7 +25,7 @@ impl App {
         );
     }
 
-    fn ai_trajectory_portfolio_list(&mut self) {
+    pub(in crate::app) fn ai_trajectory_portfolio_list(&mut self) {
         use crate::core::ai_frontier::TrajectoryArm;
         let arms = vec![
             TrajectoryArm {
@@ -64,7 +64,7 @@ impl App {
         );
     }
 
-    fn ai_trajectory_oscillation_list(&mut self) {
+    pub(in crate::app) fn ai_trajectory_oscillation_list(&mut self) {
         let events: Vec<crate::core::ai_synthesis::TrajectorySignal> = self
             .agent_trace
             .lines(None)
@@ -79,7 +79,7 @@ impl App {
         );
     }
 
-    fn ai_milestone_clock_list(&mut self) {
+    pub(in crate::app) fn ai_milestone_clock_list(&mut self) {
         let trace = self.agent_trace.lines(None);
         let milestones: Vec<String> = trace
             .iter()
@@ -101,7 +101,7 @@ impl App {
         );
     }
 
-    fn ai_trajectory_recovery_list(&mut self) {
+    pub(in crate::app) fn ai_trajectory_recovery_list(&mut self) {
         let trace = self.agent_trace.lines(None);
         let signals = vec![crate::core::ai_governance::TrajectorySignal {
             kind: "trace-events".into(),
@@ -115,7 +115,7 @@ impl App {
         );
     }
 
-    fn ai_trajectory_budget_governor_list(&mut self) {
+    pub(in crate::app) fn ai_trajectory_budget_governor_list(&mut self) {
         let trace = self.agent_trace.lines(None);
         let budgets = vec![crate::core::ai_stewardship::TrajectoryBudget {
             task: "current agent trajectory".into(),
@@ -131,7 +131,7 @@ impl App {
         );
     }
 
-    fn ai_stall_clock_list(&mut self) {
+    pub(in crate::app) fn ai_stall_clock_list(&mut self) {
         self.open_ai_lines(
             "⏱ Trajectory Stall-Clock Integrity (RP-05)",
             "progress resets the clock; heartbeat never does",

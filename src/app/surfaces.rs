@@ -3,14 +3,14 @@
 use super::*;
 
 impl App {
-    fn notebook_write_back(&mut self, nb: &crate::core::notebook::Notebook) {
+    pub(in crate::app) fn notebook_write_back(&mut self, nb: &crate::core::notebook::Notebook) {
         let text = nb.to_json_string();
         if let Some(e) = self.editor_mut() {
             e.replace_document(&text);
         }
     }
 
-    fn notebook_ensure_kernel(
+    pub(in crate::app) fn notebook_ensure_kernel(
         &mut self,
         nb: &crate::core::notebook::Notebook,
     ) -> Result<(), String> {
@@ -31,7 +31,7 @@ impl App {
     /// UE-334: applied extension contributions; keybindings merge into
     /// the live user keybindings (user bindings win), languages and
     /// themes are listed with first-wins resolution.
-    fn extension_contributions_list(&mut self) {
+    pub(in crate::app) fn extension_contributions_list(&mut self) {
         self.extensions_scan();
         // Merge contributed keybindings under user bindings.
         let contributed = self.extension_registry.contributed_keybinding_pairs();
@@ -93,14 +93,14 @@ impl App {
         self.open_list(ListKind::Info, rows);
     }
 
-    fn remote_resolve(&self, alias: &str) -> crate::core::remote::ResolvedHost {
+    pub(in crate::app) fn remote_resolve(&self, alias: &str) -> crate::core::remote::ResolvedHost {
         let config_path = dirs_home().join(".ssh/config");
         let text = std::fs::read_to_string(&config_path).unwrap_or_default();
         let config = crate::core::remote::parse_ssh_config(&text).unwrap_or_default();
         config.resolve(alias)
     }
 
-    fn remote_browse_start(&mut self) {
+    pub(in crate::app) fn remote_browse_start(&mut self) {
         let Some((host, _)) = self.remote_browse.clone() else {
             self.toast(
                 "Pick a host first (Remote: SSH Hosts, Enter connects and selects it)",
@@ -114,7 +114,7 @@ impl App {
     }
 
     /// UE-335: list a remote directory over SSH, off the UI thread.
-    fn remote_browse_fetch(&mut self) {
+    pub(in crate::app) fn remote_browse_fetch(&mut self) {
         let Some((alias, path)) = self.remote_browse.clone() else {
             return;
         };
@@ -128,7 +128,7 @@ impl App {
             });
     }
 
-    fn remote_browse_show(&mut self, text: &str) {
+    pub(in crate::app) fn remote_browse_show(&mut self, text: &str) {
         let Some((alias, path)) = self.remote_browse.clone() else {
             return;
         };
@@ -171,7 +171,7 @@ impl App {
 
     /// UE-336: sync presence + comment threads through the shared
     /// directory transport (.termed/collab in the workspace).
-    fn collab_sync(&mut self) {
+    pub(in crate::app) fn collab_sync(&mut self) {
         let dir = self.explorer.root.join(".termed/collab");
         let transport = crate::core::collab::CollabTransport::new(dir, self.collab_peer_id.clone());
         let now = now_ms();
@@ -216,7 +216,7 @@ impl App {
         self.collab_panel();
     }
 
-    fn http_env_resolver(&self) -> Option<crate::core::http_env::EnvResolver> {
+    pub(in crate::app) fn http_env_resolver(&self) -> Option<crate::core::http_env::EnvResolver> {
         if self.http_env_name.is_empty() {
             return None;
         }
@@ -240,7 +240,7 @@ impl App {
         None
     }
 
-    fn data_grid_list(&mut self) {
+    pub(in crate::app) fn data_grid_list(&mut self) {
         if self.data_table.is_none() && !self.load_data_table() {
             return;
         }
@@ -265,7 +265,7 @@ impl App {
     }
 
     /// UE-350: upload the current remote-cache file back to its host.
-    fn remote_save_back(&mut self) {
+    pub(in crate::app) fn remote_save_back(&mut self) {
         let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) else {
             self.toast(
                 "Open a remote file first (Remote: Browse Files)",
@@ -309,12 +309,12 @@ impl App {
             });
     }
 
-    fn current_notebook(&self) -> Option<crate::core::notebook::Notebook> {
+    pub(in crate::app) fn current_notebook(&self) -> Option<crate::core::notebook::Notebook> {
         let text = self.editor()?.doc.rope.to_string();
         crate::core::notebook::parse_notebook(&text).ok()
     }
 
-    fn notebook_cells(&mut self) {
+    pub(in crate::app) fn notebook_cells(&mut self) {
         let Some(nb) = self.current_notebook() else {
             self.toast("Open a .ipynb notebook first", ToastKind::Info);
             return;
@@ -334,7 +334,7 @@ impl App {
         self.open_list(ListKind::Notebook, rows);
     }
 
-    fn notebook_export_list(&mut self) {
+    pub(in crate::app) fn notebook_export_list(&mut self) {
         if self.current_notebook().is_none() {
             self.toast("Open a .ipynb notebook first", ToastKind::Info);
             return;
@@ -361,7 +361,7 @@ impl App {
         );
     }
 
-    fn extensions_scan(&mut self) {
+    pub(in crate::app) fn extensions_scan(&mut self) {
         let mut dirs = vec![
             self.explorer.root.join(".termed/extensions"),
             crate::config::config_dir().join("extensions"),
@@ -388,7 +388,7 @@ impl App {
         }
     }
 
-    fn extensions_list(&mut self) {
+    pub(in crate::app) fn extensions_list(&mut self) {
         self.extensions_scan();
         let conflicts = crate::core::extensions::detect_conflicts(&self.extension_registry);
         let mut rows = vec![(
@@ -427,7 +427,7 @@ impl App {
         self.open_list(ListKind::Extensions, rows);
     }
 
-    fn extension_commands_list(&mut self) {
+    pub(in crate::app) fn extension_commands_list(&mut self) {
         self.extensions_scan();
         let mut rows = Vec::new();
         for (ext_id, cmd) in self.extension_registry.enabled_commands() {
@@ -447,7 +447,7 @@ impl App {
         self.open_list(ListKind::ExtensionCommands, rows);
     }
 
-    fn remote_hosts_list(&mut self) {
+    pub(in crate::app) fn remote_hosts_list(&mut self) {
         let config_path = dirs_home().join(".ssh/config");
         let text = std::fs::read_to_string(&config_path).unwrap_or_default();
         let config = crate::core::remote::parse_ssh_config(&text).unwrap_or_default();
@@ -502,7 +502,7 @@ impl App {
         self.toast(format!("SSH → {}", host.destination()), ToastKind::Info);
     }
 
-    fn collab_panel(&mut self) {
+    pub(in crate::app) fn collab_panel(&mut self) {
         let rel = self.rel_current_file();
         let now = now_ms();
         let rows = crate::core::collab::render_collab_panel(
@@ -546,7 +546,7 @@ impl App {
         self.collab_panel();
     }
 
-    fn http_environments_list(&mut self) {
+    pub(in crate::app) fn http_environments_list(&mut self) {
         let root = self.explorer.root.clone();
         let mut rows = Vec::new();
         for rel in [".env", "http-client.env.json", ".termed/http-env.json"] {
@@ -582,7 +582,7 @@ impl App {
         self.open_list(ListKind::HttpEnv, rows);
     }
 
-    fn http_history_list(&mut self) {
+    pub(in crate::app) fn http_history_list(&mut self) {
         let stats = self.http_history.stats();
         let mut rows = vec![(
             format!(
@@ -625,7 +625,7 @@ impl App {
         }
     }
 
-    fn ensure_workspace_index(&mut self) {
+    pub(in crate::app) fn ensure_workspace_index(&mut self) {
         // UE-342: first build runs on the job runner; callers that
         // need the index immediately get a toast and retry on the
         // next invocation (poll_jobs installs the finished index).
@@ -657,7 +657,7 @@ impl App {
         }
     }
 
-    fn workspace_symbol_list(&mut self) {
+    pub(in crate::app) fn workspace_symbol_list(&mut self) {
         self.ensure_workspace_index();
         let Some(ix) = &self.workspace_index else {
             return;
@@ -682,7 +682,7 @@ impl App {
 
     /// Answer a plugin's request. Anything unrecognized returns `null` so a
     /// newer plugin degrades instead of hanging.
-    fn plugin_call(&mut self, method: &str, params: &Value) -> Value {
+    pub(in crate::app) fn plugin_call(&mut self, method: &str, params: &Value) -> Value {
         match method {
             "editor.text" => match self.editor() {
                 Some(e) => json!(e.doc.rope.to_string()),
@@ -868,7 +868,7 @@ impl App {
         true
     }
 
-    fn session_path(&self) -> PathBuf {
+    pub(in crate::app) fn session_path(&self) -> PathBuf {
         crate::config::config_dir().join("session.json")
     }
 

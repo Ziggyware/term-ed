@@ -7,7 +7,7 @@ impl App {
 
     /// Live deterministic signals shared by the research systems:
     /// (changed paths, diagnostic count on the active file).
-    fn ai_live_signals(&self) -> (Vec<String>, usize) {
+    pub(in crate::app) fn ai_live_signals(&self) -> (Vec<String>, usize) {
         let root = self.explorer.root.clone();
         let changed = crate::core::scm::status(&root)
             .map(|s| s.entries.iter().map(|e| e.path.clone()).collect())
@@ -21,7 +21,7 @@ impl App {
     }
 
     // ---- UE round 31: AI improvements only (UE-601..UE-620) ----
-    fn ai_decipher_spectrum_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_spectrum_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "📈 Decipher Rank-k Spectrum",
@@ -30,7 +30,7 @@ impl App {
         );
     }
 
-    fn ai_decipher_boundaries_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_boundaries_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🧭 Decipher Semantic Boundaries",
@@ -40,7 +40,7 @@ impl App {
     }
 
     // ---- Universal Structure Decipher (Michael-ordered 2026-12-31) ----
-    fn decipher_buffer(&self) -> (String, usize, usize) {
+    pub(in crate::app) fn decipher_buffer(&self) -> (String, usize, usize) {
         match self.editor() {
             Some(e) => {
                 let text: String = e.doc.rope.to_string().chars().take(2_000_000).collect();
@@ -50,7 +50,7 @@ impl App {
         }
     }
 
-    fn ai_decipher_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🔮 Universal structure decipher",
@@ -59,7 +59,7 @@ impl App {
         );
     }
 
-    fn ai_decipher_sequences_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_sequences_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🧬 Deciphered sequences",
@@ -68,7 +68,7 @@ impl App {
         );
     }
 
-    fn ai_decipher_anomalies_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_anomalies_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🎯 Decipher anomaly windows",
@@ -77,7 +77,7 @@ impl App {
         );
     }
 
-    fn ai_semantic_scroll_list(&mut self) {
+    pub(in crate::app) fn ai_semantic_scroll_list(&mut self) {
         let (text, line, viewport) = self.decipher_buffer();
         self.open_ai_lines(
             "🛬 Semantic scroll landing",
@@ -86,7 +86,7 @@ impl App {
         );
     }
 
-    fn ai_silhouette_list(&mut self) {
+    pub(in crate::app) fn ai_silhouette_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "👤 Silhouette streaming preview",
@@ -95,7 +95,7 @@ impl App {
         );
     }
 
-    fn ai_where_to_look_list(&mut self) {
+    pub(in crate::app) fn ai_where_to_look_list(&mut self) {
         let (text, line, viewport) = self.decipher_buffer();
         self.open_ai_lines(
             "🧭 Where to look first",
@@ -104,7 +104,7 @@ impl App {
         );
     }
 
-    fn ai_next_important(&mut self) {
+    pub(in crate::app) fn ai_next_important(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         if let Some((target, _why)) = crate::core::ai_decipher::next_important(&text, line) {
             if let Some(e) = self.editor_mut() {
@@ -113,7 +113,7 @@ impl App {
         }
     }
 
-    fn ai_decipher_features_list(&mut self) {
+    pub(in crate::app) fn ai_decipher_features_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "✨ Chapters, focus tunnel, architecture",
@@ -122,7 +122,7 @@ impl App {
         );
     }
 
-    fn ai_architecture_list(&mut self) {
+    pub(in crate::app) fn ai_architecture_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🏛 Auto-generated architecture",
@@ -131,7 +131,7 @@ impl App {
         );
     }
 
-    fn ai_predict_next_list(&mut self) {
+    pub(in crate::app) fn ai_predict_next_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "👻 Predictive next block",
@@ -140,7 +140,7 @@ impl App {
         );
     }
 
-    fn ai_why_cluster_list(&mut self) {
+    pub(in crate::app) fn ai_why_cluster_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         let root = self.explorer.root.clone();
         let blame = self
@@ -158,7 +158,7 @@ impl App {
         );
     }
 
-    fn ai_terrain_map_list(&mut self) {
+    pub(in crate::app) fn ai_terrain_map_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🗺 Living document map",
@@ -167,7 +167,7 @@ impl App {
         );
     }
 
-    fn ai_weather_list(&mut self) {
+    pub(in crate::app) fn ai_weather_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🌦 Codebase weather",
@@ -176,7 +176,7 @@ impl App {
         );
     }
 
-    fn ai_tour_list(&mut self) {
+    pub(in crate::app) fn ai_tour_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🧭 Codebase tour",
@@ -185,7 +185,7 @@ impl App {
         );
     }
 
-    fn ai_doppelganger_list(&mut self) {
+    pub(in crate::app) fn ai_doppelganger_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "👥 Doppelganger detector",
@@ -194,7 +194,7 @@ impl App {
         );
     }
 
-    fn ai_knowledge_debt_list(&mut self) {
+    pub(in crate::app) fn ai_knowledge_debt_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "📚 Knowledge debt",
@@ -203,7 +203,7 @@ impl App {
         );
     }
 
-    fn ai_drift_alarm_list(&mut self) {
+    pub(in crate::app) fn ai_drift_alarm_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🚨 Architecture drift alarm",
@@ -212,7 +212,7 @@ impl App {
         );
     }
 
-    fn ai_meaning_review_list(&mut self) {
+    pub(in crate::app) fn ai_meaning_review_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🔍 Meaning-based review",
@@ -221,7 +221,7 @@ impl App {
         );
     }
 
-    fn ai_swarm_list(&mut self) {
+    pub(in crate::app) fn ai_swarm_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🐝 Swarm territories",
@@ -230,7 +230,7 @@ impl App {
         );
     }
 
-    fn ai_outline_list(&mut self) {
+    pub(in crate::app) fn ai_outline_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🧭 Outline",
@@ -239,7 +239,7 @@ impl App {
         );
     }
 
-    fn ai_fold_repeats_list(&mut self) {
+    pub(in crate::app) fn ai_fold_repeats_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "📁 Fold all repeats",
@@ -248,7 +248,7 @@ impl App {
         );
     }
 
-    fn ai_reading_mode_list(&mut self) {
+    pub(in crate::app) fn ai_reading_mode_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "📖 Reading mode",
@@ -257,7 +257,7 @@ impl App {
         );
     }
 
-    fn ai_context_meter_list(&mut self) {
+    pub(in crate::app) fn ai_context_meter_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🎛 AI context meter",
@@ -266,7 +266,7 @@ impl App {
         );
     }
 
-    fn ai_teleport_list(&mut self) {
+    pub(in crate::app) fn ai_teleport_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🌀 Semantic teleport",
@@ -275,7 +275,7 @@ impl App {
         );
     }
 
-    fn ai_change_preview_list(&mut self) {
+    pub(in crate::app) fn ai_change_preview_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
         self.open_ai_lines(
             "🔮 Change preview",

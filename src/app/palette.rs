@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Enter in a PaletteMode::List palette (UE round 14).
-    fn list_accept(&mut self, index: usize) {
+    pub(in crate::app) fn list_accept(&mut self, index: usize) {
         let Some((label, _, payload)) = self.list_rows.get(index).cloned() else {
             return;
         };
@@ -798,13 +798,13 @@ impl App {
     }
 
     /// UE-218: a palette of only the invented entries for this context.
-    fn open_ai_menu(&mut self) {
+    pub(in crate::app) fn open_ai_menu(&mut self) {
         self.open_ai_menu_origin(crate::core::ai_menu::MenuOrigin::Editor);
     }
 
     /// UE-221..224: invented-actions palette for a specific menu origin
     /// (terminal / problems / git / agent), same palette both surfaces.
-    fn open_ai_menu_origin(&mut self, origin: crate::core::ai_menu::MenuOrigin) {
+    pub(in crate::app) fn open_ai_menu_origin(&mut self, origin: crate::core::ai_menu::MenuOrigin) {
         let entries = self.invented_ai_entries(origin);
         if entries.is_empty() {
             self.toast(
@@ -839,7 +839,7 @@ impl App {
     }
 
     /// UE-207: settings toggle for invented AI menus, persisted.
-    fn toggle_ai_menus(&mut self) {
+    pub(in crate::app) fn toggle_ai_menus(&mut self) {
         self.preferences.editor.ai_menus = !self.preferences.editor.ai_menus;
         let on = self.preferences.editor.ai_menus;
         let prefs = self.preferences.clone();
@@ -859,7 +859,7 @@ impl App {
     }
 
     /// UE-208: cycle the per-menu invented-entry cap, persisted.
-    fn cycle_ai_menu_cap(&mut self) {
+    pub(in crate::app) fn cycle_ai_menu_cap(&mut self) {
         let caps = [4u16, 8, 12, 16, 24];
         let cur = self.preferences.editor.ai_menu_cap;
         let next = caps.iter().copied().find(|&c| c > cur).unwrap_or(caps[0]);
@@ -877,7 +877,7 @@ impl App {
         }
     }
 
-    fn dialog_key(&mut self, code: KeyCode) {
+    pub(in crate::app) fn dialog_key(&mut self, code: KeyCode) {
         let Some(d) = &mut self.dialog else { return };
         let choice = match code {
             KeyCode::Left | KeyCode::BackTab => {
@@ -899,7 +899,7 @@ impl App {
         }
     }
 
-    fn dialog_choose(&mut self, choice: usize) {
+    pub(in crate::app) fn dialog_choose(&mut self, choice: usize) {
         let Some(d) = self.dialog.take() else { return };
         // UE-237: delete dialog — only the first button deletes.
         if let PendingClose::DeleteExplorer(path) = &d.action {
@@ -1318,7 +1318,7 @@ impl App {
         }
     }
 
-    fn palette_key(&mut self, code: KeyCode, ctrl: bool) {
+    pub(in crate::app) fn palette_key(&mut self, code: KeyCode, ctrl: bool) {
         if self
             .palette
             .as_ref()
@@ -1435,7 +1435,7 @@ impl App {
         }
     }
 
-    fn palette_accept(&mut self) {
+    pub(in crate::app) fn palette_accept(&mut self) {
         let Some(p) = self.palette.take() else { return };
         let chosen = p.filtered.get(p.selected).map(|s| p.items[s.index].clone());
         match p.mode {

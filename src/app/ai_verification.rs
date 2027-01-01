@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_task_foundry_list(&mut self) {
+    pub(in crate::app) fn ai_task_foundry_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let task = crate::core::ai_frontier::FoundryTask {
             id: "working-tree".into(),
@@ -22,7 +22,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_adequacy_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_adequacy_list(&mut self) {
         let report = crate::core::ai_frontier::MutationReport::default();
         let mut lines = report.lines();
         lines.push(format!(
@@ -38,7 +38,7 @@ impl App {
     }
 
     // ---- UE round 22: AI improvements only (UE-421..UE-440) ----
-    fn ai_mutation_execution_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_execution_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let mut seeds: Vec<(String, usize, String)> = Vec::new();
         for path in changed.iter().take(20) {
@@ -56,7 +56,7 @@ impl App {
         );
     }
 
-    fn ai_foundry_corpus_list(&mut self) {
+    pub(in crate::app) fn ai_foundry_corpus_list(&mut self) {
         let root = self.explorer.root.clone();
         let out = std::process::Command::new("git")
             .args([
@@ -95,7 +95,7 @@ impl App {
         );
     }
 
-    fn ai_leakage_audit_list(&mut self) {
+    pub(in crate::app) fn ai_leakage_audit_list(&mut self) {
         self.open_ai_lines(
             "🔒 TaskFoundry leakage auditor (RP-04)",
             "hidden validation identifiers must stay hidden",
@@ -103,7 +103,7 @@ impl App {
         );
     }
 
-    fn ai_spec_mining_list(&mut self) {
+    pub(in crate::app) fn ai_spec_mining_list(&mut self) {
         let signatures: Vec<String> = self
             .ai_changed_lines(12, 400)
             .into_iter()
@@ -118,7 +118,7 @@ impl App {
         );
     }
 
-    fn ai_foundry_holdout_guard_list(&mut self) {
+    pub(in crate::app) fn ai_foundry_holdout_guard_list(&mut self) {
         self.open_ai_lines(
             "🛡 TaskFoundry holdout guard (RP-04)",
             "temporal split integrity before any score is trusted",
@@ -126,7 +126,7 @@ impl App {
         );
     }
 
-    fn ai_foundry_split_list(&mut self) {
+    pub(in crate::app) fn ai_foundry_split_list(&mut self) {
         self.open_ai_lines(
             "🗂 TaskFoundry temporal split (RP-04)",
             "visible/hidden split by time; leaked tasks excluded",
@@ -134,7 +134,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_gate_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_gate_list(&mut self) {
         self.open_ai_lines(
             "🧬 Mutation adequacy gate (RP-03)",
             "surviving mutants in changed code block acceptance",
@@ -142,7 +142,7 @@ impl App {
         );
     }
 
-    fn ai_foundry_env_validity_list(&mut self) {
+    pub(in crate::app) fn ai_foundry_env_validity_list(&mut self) {
         self.open_ai_lines(
             "🏭 TaskFoundry environment validity (RP-04)",
             "env-invalid tasks excluded from the agent score",
@@ -150,7 +150,7 @@ impl App {
         );
     }
 
-    fn ai_synthesis_verifier_list(&mut self) {
+    pub(in crate::app) fn ai_synthesis_verifier_list(&mut self) {
         self.open_ai_lines(
             "🧪 Program synthesis verifier",
             "only fully-passing candidates are presented",
@@ -158,7 +158,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_runner_feed_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_runner_feed_list(&mut self) {
         self.open_ai_lines(
             "🧬 Mutation runner feed (RP-03)",
             "flaky mutants and unmutated changed files named",
@@ -166,7 +166,7 @@ impl App {
         );
     }
 
-    fn ai_test_selection_list(&mut self) {
+    pub(in crate::app) fn ai_test_selection_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let selections = vec![crate::core::ai_custody::TestSelection {
             change: "working tree".into(),
@@ -188,7 +188,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_invocation_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_invocation_list(&mut self) {
         self.open_ai_lines(
             "🧬 Mutation runner invocation (RP-03)",
             "sandbox-only, budget and timeout governed",
@@ -196,7 +196,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_subprocess_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_subprocess_list(&mut self) {
         self.open_ai_lines(
             "🧬 Mutation subprocess sandbox receipt (RP-03)",
             "escapes, timeout kills and leftovers void the receipt",
@@ -204,7 +204,7 @@ impl App {
         );
     }
 
-    fn ai_mutation_isolation_list(&mut self) {
+    pub(in crate::app) fn ai_mutation_isolation_list(&mut self) {
         self.open_ai_lines(
             "🧱 Mutation Runner Isolation Proof (RP-03)",
             "pinned, networkless, bounded; workspace clean afterwards",
@@ -212,7 +212,7 @@ impl App {
         );
     }
 
-    fn ai_spec_oracle_independence_list(&mut self) {
+    pub(in crate::app) fn ai_spec_oracle_independence_list(&mut self) {
         self.open_ai_lines(
             "📜 Specification-Mining Oracle Independence",
             "mined spec enforced by tests that can actually fail",

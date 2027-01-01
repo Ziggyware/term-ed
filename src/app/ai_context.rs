@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_repo_context_list(&mut self) {
+    pub(in crate::app) fn ai_repo_context_list(&mut self) {
         // Compile claims from live signals; facts/evidence stay
         // separated and sourced, never blurred (RP-02).
         let (changed, diagnostics) = self.ai_live_signals();
@@ -38,7 +38,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn ai_evidence_portfolio_list(&mut self) {
+    pub(in crate::app) fn ai_evidence_portfolio_list(&mut self) {
         // UE-382
         let proof = self.working_tree_proof();
         let mut lines = proof.portfolio_lines();
@@ -54,7 +54,7 @@ impl App {
         );
     }
 
-    fn ai_context_branches_list(&mut self) {
+    pub(in crate::app) fn ai_context_branches_list(&mut self) {
         // UE-385
         let branch = self.repo_context.fork_branch("working-tree");
         let conflicts = self.repo_context.branch_conflicts(&branch);
@@ -73,7 +73,7 @@ impl App {
         );
     }
 
-    fn ai_context_compiler_list(&mut self) {
+    pub(in crate::app) fn ai_context_compiler_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let mut items: Vec<crate::core::ai_frontier::ContextItem> = changed
             .iter()
@@ -103,7 +103,7 @@ impl App {
         );
     }
 
-    fn ai_context_provenance_list(&mut self) {
+    pub(in crate::app) fn ai_context_provenance_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let mut claims = vec![crate::core::ai_orchestration::ProvenanceClaim {
             id: "working-tree".into(),
@@ -124,7 +124,7 @@ impl App {
         );
     }
 
-    fn ai_evidence_bundle_list(&mut self) {
+    pub(in crate::app) fn ai_evidence_bundle_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let evidence = vec![crate::core::ai_synthesis::EvidenceItem {
             requirement: "working-tree change".into(),
@@ -145,7 +145,7 @@ impl App {
         );
     }
 
-    fn ai_context_compression_list(&mut self) {
+    pub(in crate::app) fn ai_context_compression_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let claims: Vec<crate::core::ai_synthesis::ContextClaim> = changed
             .iter()
@@ -164,7 +164,7 @@ impl App {
         );
     }
 
-    fn ai_context_value_audit_list(&mut self) {
+    pub(in crate::app) fn ai_context_value_audit_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let claims: Vec<crate::core::ai_assurance::ContextUse> = changed
             .iter()
@@ -183,7 +183,7 @@ impl App {
         );
     }
 
-    fn ai_context_citations_list(&mut self) {
+    pub(in crate::app) fn ai_context_citations_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let cites: Vec<crate::core::ai_governance::ContextCitation> = changed
             .iter()
@@ -202,7 +202,7 @@ impl App {
         );
     }
 
-    fn ai_turn_outcome_recorder_list(&mut self) {
+    pub(in crate::app) fn ai_turn_outcome_recorder_list(&mut self) {
         self.open_ai_lines(
             "🏁 Turn outcome recorder (RP-01)",
             "cost per accepted artifact by autonomy strategy",
@@ -210,7 +210,7 @@ impl App {
         );
     }
 
-    fn ai_context_staleness_list(&mut self) {
+    pub(in crate::app) fn ai_context_staleness_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let claims: Vec<crate::core::ai_stewardship::ContextClaim> = changed
             .iter()
@@ -231,7 +231,7 @@ impl App {
     }
 
     // ---- UE round 27: AI improvements only (UE-521..UE-540) ----
-    fn ai_turn_outcome_feed_list(&mut self) {
+    pub(in crate::app) fn ai_turn_outcome_feed_list(&mut self) {
         self.open_ai_lines(
             "📡 Turn-outcome feed audit (RP-05)",
             "agent-loop outcomes ingested, gaps and stalls named",
@@ -239,7 +239,7 @@ impl App {
         );
     }
 
-    fn ai_architecture_edges_list(&mut self) {
+    pub(in crate::app) fn ai_architecture_edges_list(&mut self) {
         self.open_ai_lines(
             "🕸 Architecture edge extraction (RP-02)",
             "coupling, cycles and forbidden directions from the index",
@@ -247,7 +247,7 @@ impl App {
         );
     }
 
-    fn ai_doc_claims_list(&mut self) {
+    pub(in crate::app) fn ai_doc_claims_list(&mut self) {
         self.open_ai_lines(
             "📑 Doc-claim extraction audit (RP-03)",
             "claims linked to evidence or named unverified",
@@ -255,7 +255,7 @@ impl App {
         );
     }
 
-    fn ai_caller_extraction_list(&mut self) {
+    pub(in crate::app) fn ai_caller_extraction_list(&mut self) {
         self.open_ai_lines(
             "🎯 Blast-radius caller extraction (RP-02)",
             "callers, tests and types ranked by risk",
@@ -263,7 +263,7 @@ impl App {
         );
     }
 
-    fn ai_context_refresh_list(&mut self) {
+    pub(in crate::app) fn ai_context_refresh_list(&mut self) {
         self.open_ai_lines(
             "♻ Stale-context refresh planner (RP-02)",
             "refresh order by value per token, budget-bound",
@@ -272,7 +272,7 @@ impl App {
     }
 
     // ---- UE round 28: AI improvements only (UE-541..UE-560) ----
-    fn ai_emission_contract_list(&mut self) {
+    pub(in crate::app) fn ai_emission_contract_list(&mut self) {
         self.open_ai_lines(
             "📡 Turn-outcome emission contract (RP-05)",
             "sequenced emission, backpressure and drops gated",
@@ -280,7 +280,7 @@ impl App {
         );
     }
 
-    fn ai_extraction_jobs_list(&mut self) {
+    pub(in crate::app) fn ai_extraction_jobs_list(&mut self) {
         self.open_ai_lines(
             "🗂 Index extraction job planner (RP-02)",
             "incremental by revision, dependency-ordered, budget-bound",
@@ -288,7 +288,7 @@ impl App {
         );
     }
 
-    fn ai_context_seal_list(&mut self) {
+    pub(in crate::app) fn ai_context_seal_list(&mut self) {
         self.open_ai_lines(
             "🔏 Context pack provenance seal (RP-02)",
             "facts linked to revisions, hypotheses labeled",
@@ -297,7 +297,7 @@ impl App {
     }
 
     // ---- UE round 29: AI improvements only (UE-561..UE-580) ----
-    fn ai_emitter_registration_list(&mut self) {
+    pub(in crate::app) fn ai_emitter_registration_list(&mut self) {
         self.open_ai_lines(
             "📡 Turn-outcome emitter registration (RP-05)",
             "register before emitting; unregistered outcomes rejected",
@@ -305,7 +305,7 @@ impl App {
         );
     }
 
-    fn ai_extraction_execution_list(&mut self) {
+    pub(in crate::app) fn ai_extraction_execution_list(&mut self) {
         self.open_ai_lines(
             "🗂 Index extraction execution ledger (RP-02)",
             "executed vs planned: pin, order, completeness, budget",
@@ -313,7 +313,7 @@ impl App {
         );
     }
 
-    fn ai_seal_consumption_list(&mut self) {
+    pub(in crate::app) fn ai_seal_consumption_list(&mut self) {
         self.open_ai_lines(
             "🔏 Context seal consumption verification (RP-02)",
             "broken seals refused, hypotheses stay labeled",
@@ -322,7 +322,7 @@ impl App {
     }
 
     // ---- UE round 30: AI improvements only (UE-581..UE-600) ----
-    fn ai_emitter_persistence_list(&mut self) {
+    pub(in crate::app) fn ai_emitter_persistence_list(&mut self) {
         self.open_ai_lines(
             "💾 Emitter Registry Persistence and Recovery (RP-05)",
             "registry survives restart; sequences continue, never duplicate",
@@ -330,7 +330,7 @@ impl App {
         );
     }
 
-    fn ai_extraction_feed_list(&mut self) {
+    pub(in crate::app) fn ai_extraction_feed_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let records: Vec<crate::core::ai_continuity::ExtractionFeed> = changed
             .iter()
@@ -353,7 +353,7 @@ impl App {
         );
     }
 
-    fn ai_seal_site_list(&mut self) {
+    pub(in crate::app) fn ai_seal_site_list(&mut self) {
         self.open_ai_lines(
             "🚪 Seal Verification at Consumption Sites (RP-02)",
             "every consumption site verifies before first use",
@@ -361,7 +361,7 @@ impl App {
         );
     }
 
-    fn ai_bench_provenance_list(&mut self) {
+    pub(in crate::app) fn ai_bench_provenance_list(&mut self) {
         self.open_ai_lines(
             "📐 Bench Harness Profile Provenance",
             "harness, machine, warmup and variance decide if a profile testifies",
@@ -369,7 +369,7 @@ impl App {
         );
     }
 
-    fn ai_stale_context_guard_list(&mut self) {
+    pub(in crate::app) fn ai_stale_context_guard_list(&mut self) {
         self.open_ai_lines(
             "🧊 Context-Pack Staleness Invalidation (RP-02)",
             "edits invalidate claims; stale context never prompts",
@@ -379,7 +379,7 @@ impl App {
 
     /// UE-202: snapshot the live editor context for the generator.
     /// `None` when invented menus are disabled or the file is secret.
-    fn ai_menu_context(
+    pub(in crate::app) fn ai_menu_context(
         &self,
         origin: crate::core::ai_menu::MenuOrigin,
     ) -> Option<crate::core::ai_menu::MenuContext> {

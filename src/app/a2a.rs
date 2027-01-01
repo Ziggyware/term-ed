@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn a2a_task_stream_list(&mut self) {
+    pub(in crate::app) fn a2a_task_stream_list(&mut self) {
         // UE-391: reducer surface over an empty stream (honest zero state).
         let task = crate::core::a2a::A2aTask::new("local-probe", "probe", 0);
         let (_task, report) = crate::core::a2a::reduce_task_stream(task, &[], 0);
@@ -18,7 +18,7 @@ impl App {
         );
     }
 
-    fn a2a_failure_injection_list(&mut self) {
+    pub(in crate::app) fn a2a_failure_injection_list(&mut self) {
         // UE-392: hardened reference contract proves the guarantees.
         let mut contract = crate::core::a2a::DelegationContract::new(
             "probe-contract",
@@ -44,7 +44,7 @@ impl App {
         );
     }
 
-    fn a2a_negotiation_list(&mut self) {
+    pub(in crate::app) fn a2a_negotiation_list(&mut self) {
         self.agent_roster_seed();
         let bids: Vec<crate::core::ai_frontier::PeerBid> = self
             .agent_roster
@@ -66,7 +66,7 @@ impl App {
         );
     }
 
-    fn a2a_trust_ledger_list(&mut self) {
+    pub(in crate::app) fn a2a_trust_ledger_list(&mut self) {
         self.agent_roster_seed();
         let mut lines = Vec::new();
         for n in &self.agent_roster.nodes {
@@ -91,7 +91,7 @@ impl App {
         );
     }
 
-    fn a2a_checkpoint_list(&mut self) {
+    pub(in crate::app) fn a2a_checkpoint_list(&mut self) {
         let cp = crate::core::ai_frontier::DelegationCheckpoint {
             task_id: "(none active)".into(),
             state: crate::core::ai_frontier::CheckpointState::Checkpointed,
@@ -106,7 +106,7 @@ impl App {
         );
     }
 
-    fn a2a_dag_scheduler_list(&mut self) {
+    pub(in crate::app) fn a2a_dag_scheduler_list(&mut self) {
         self.agent_roster_seed();
         let tasks: Vec<crate::core::ai_orchestration::DagTask> = self
             .agent_roster
@@ -130,7 +130,7 @@ impl App {
         );
     }
 
-    fn a2a_contract_amendment_list(&mut self) {
+    pub(in crate::app) fn a2a_contract_amendment_list(&mut self) {
         use crate::core::ai_orchestration::{ContractTerms, amendment_verdict};
         let old = ContractTerms {
             scope_files: 10,
@@ -167,7 +167,7 @@ impl App {
         );
     }
 
-    fn a2a_capability_attestation_list(&mut self) {
+    pub(in crate::app) fn a2a_capability_attestation_list(&mut self) {
         self.agent_roster_seed();
         let probes: Vec<crate::core::ai_orchestration::SkillProbe> = self
             .agent_roster
@@ -187,7 +187,7 @@ impl App {
         );
     }
 
-    fn a2a_contract_injection_list(&mut self) {
+    pub(in crate::app) fn a2a_contract_injection_list(&mut self) {
         let contract = crate::core::ai_synthesis::DelegationContract {
             task: "delegated edit".into(),
             budget_cents: 500,
@@ -202,7 +202,7 @@ impl App {
         );
     }
 
-    fn a2a_canary_probes_list(&mut self) {
+    pub(in crate::app) fn a2a_canary_probes_list(&mut self) {
         self.open_ai_lines(
             "🐤 A2A canary probes",
             "advertised skills routable only when proven",
@@ -210,7 +210,7 @@ impl App {
         );
     }
 
-    fn a2a_delegation_escrow_list(&mut self) {
+    pub(in crate::app) fn a2a_delegation_escrow_list(&mut self) {
         self.open_ai_lines(
             "🏦 Delegation escrow (RP-07)",
             "budget released only against verified milestones",
@@ -218,7 +218,7 @@ impl App {
         );
     }
 
-    fn a2a_canary_verdict_ledger_list(&mut self) {
+    pub(in crate::app) fn a2a_canary_verdict_ledger_list(&mut self) {
         self.open_ai_lines(
             "🐥 A2A canary verdict ledger",
             "quarantine and release decided by verdict history",
@@ -226,7 +226,7 @@ impl App {
         );
     }
 
-    fn a2a_escrow_binding_list(&mut self) {
+    pub(in crate::app) fn a2a_escrow_binding_list(&mut self) {
         self.open_ai_lines(
             "🔐 Escrow-contract binding (RP-07)",
             "no release without verified milestone and named evidence",
@@ -234,7 +234,7 @@ impl App {
         );
     }
 
-    fn a2a_peer_trust_decay_list(&mut self) {
+    pub(in crate::app) fn a2a_peer_trust_decay_list(&mut self) {
         self.open_ai_lines(
             "📉 A2A peer trust decay",
             "trust earned by outcomes, decayed by silence",
@@ -242,7 +242,7 @@ impl App {
         );
     }
 
-    fn a2a_evidence_gate_list(&mut self) {
+    pub(in crate::app) fn a2a_evidence_gate_list(&mut self) {
         self.open_ai_lines(
             "🚪 A2A evidence-before-accept gate",
             "no contract accepted on assertion alone",
@@ -250,7 +250,7 @@ impl App {
         );
     }
 
-    fn a2a_delegation_rollback_plan_list(&mut self) {
+    pub(in crate::app) fn a2a_delegation_rollback_plan_list(&mut self) {
         self.open_ai_lines(
             "⏪ Delegation rollback plan (RP-07)",
             "inverse steps in reverse, idempotency keys, gates per step",
@@ -258,7 +258,7 @@ impl App {
         );
     }
 
-    fn a2a_contract_amendment_audit_list(&mut self) {
+    pub(in crate::app) fn a2a_contract_amendment_audit_list(&mut self) {
         self.open_ai_lines(
             "📝 A2A contract amendment audit",
             "silent widening after approval is a violation",
@@ -266,7 +266,7 @@ impl App {
         );
     }
 
-    fn a2a_subdelegation_governor_list(&mut self) {
+    pub(in crate::app) fn a2a_subdelegation_governor_list(&mut self) {
         self.open_ai_lines(
             "🌳 A2A subdelegation depth governor",
             "depth, fanout and budget conservation; cycles refused",
@@ -274,7 +274,7 @@ impl App {
         );
     }
 
-    fn a2a_task_heartbeats_list(&mut self) {
+    pub(in crate::app) fn a2a_task_heartbeats_list(&mut self) {
         self.open_ai_lines(
             "💓 A2A task streaming heartbeats",
             "silent and stalled tasks escalated by name",
@@ -282,7 +282,7 @@ impl App {
         );
     }
 
-    fn a2a_escrow_release_list(&mut self) {
+    pub(in crate::app) fn a2a_escrow_release_list(&mut self) {
         self.open_ai_lines(
             "🔐 A2A evidence escrow release gate",
             "release only when every evidence gate passes",
@@ -290,7 +290,7 @@ impl App {
         );
     }
 
-    fn a2a_failure_drills_list(&mut self) {
+    pub(in crate::app) fn a2a_failure_drills_list(&mut self) {
         self.open_ai_lines(
             "💥 Delegation failure drills (RP-07)",
             "duplicate, crash, cancel, budget, expiry survived",
@@ -298,7 +298,7 @@ impl App {
         );
     }
 
-    fn a2a_heartbeat_schedule_list(&mut self) {
+    pub(in crate::app) fn a2a_heartbeat_schedule_list(&mut self) {
         self.open_ai_lines(
             "💓 A2A heartbeat emission scheduler",
             "intervals inside deadline and stall thresholds",
@@ -306,7 +306,7 @@ impl App {
         );
     }
 
-    fn a2a_agent_cards_list(&mut self) {
+    pub(in crate::app) fn a2a_agent_cards_list(&mut self) {
         self.open_ai_lines(
             "🪪 A2A agent-card freshness and trust",
             "fresh, signed, honest cards or untrusted",
@@ -314,7 +314,7 @@ impl App {
         );
     }
 
-    fn a2a_drill_execution_list(&mut self) {
+    pub(in crate::app) fn a2a_drill_execution_list(&mut self) {
         self.open_ai_lines(
             "💥 Delegation drill execution verdict (RP-07)",
             "injected, detected, recovered, nothing leaked",
@@ -322,7 +322,7 @@ impl App {
         );
     }
 
-    fn a2a_heartbeat_drift_list(&mut self) {
+    pub(in crate::app) fn a2a_heartbeat_drift_list(&mut self) {
         self.open_ai_lines(
             "💓 A2A heartbeat timer drift and escalation",
             "drift measured, missed beats must escalate",
@@ -330,7 +330,7 @@ impl App {
         );
     }
 
-    fn a2a_card_fetch_list(&mut self) {
+    pub(in crate::app) fn a2a_card_fetch_list(&mut self) {
         self.open_ai_lines(
             "🪪 A2A agent-card fetch verification",
             "endpoint, signature, key and origin verified",
@@ -338,7 +338,7 @@ impl App {
         );
     }
 
-    fn a2a_drill_harness_list(&mut self) {
+    pub(in crate::app) fn a2a_drill_harness_list(&mut self) {
         self.open_ai_lines(
             "🎯 Drill Harness Isolation and Scheduling (RP-07)",
             "drills on schedule, isolated, reported",
@@ -346,7 +346,7 @@ impl App {
         );
     }
 
-    fn a2a_heartbeat_lifecycle_list(&mut self) {
+    pub(in crate::app) fn a2a_heartbeat_lifecycle_list(&mut self) {
         self.open_ai_lines(
             "💓 Heartbeat Timer Lifecycle",
             "timers start with the task, stop on close, never leak",
@@ -354,7 +354,7 @@ impl App {
         );
     }
 
-    fn a2a_card_key_rotation_list(&mut self) {
+    pub(in crate::app) fn a2a_card_key_rotation_list(&mut self) {
         self.open_ai_lines(
             "🔑 Agent-Card Signature Key Rotation",
             "rotation distrusts the old key; revocation checked",
@@ -362,7 +362,7 @@ impl App {
         );
     }
 
-    fn a2a_lifecycle_list(&mut self) {
+    pub(in crate::app) fn a2a_lifecycle_list(&mut self) {
         self.open_ai_lines(
             "🔁 Task Lifecycle State-Machine Legality",
             "submitted, working, input-required, completed: no illegal jumps",
@@ -370,7 +370,7 @@ impl App {
         );
     }
 
-    fn a2a_artifact_provenance_list(&mut self) {
+    pub(in crate::app) fn a2a_artifact_provenance_list(&mut self) {
         self.open_ai_lines(
             "🏷 Artifact Provenance Chain",
             "every artifact names its agent, task, contract and verification",

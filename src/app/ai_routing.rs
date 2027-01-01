@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_autonomy_route_list(&mut self) {
+    pub(in crate::app) fn ai_autonomy_route_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let features = crate::core::research::TaskFeatures::from_signals(
             changed.len(),
@@ -34,7 +34,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn ai_run_economics_list(&mut self) {
+    pub(in crate::app) fn ai_run_economics_list(&mut self) {
         let mut rows = vec![(
             "💸 Run economics — cost per accepted result".into(),
             "equal budgets, Agentless baseline, false accept/reject counted".into(),
@@ -48,7 +48,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn ai_usage_ledger_list(&mut self) {
+    pub(in crate::app) fn ai_usage_ledger_list(&mut self) {
         // UE-383: ledger surface; provider usage events join as turns report them.
         let ledger = crate::core::research::UsageLedger::default();
         let mut lines = ledger.lines();
@@ -61,7 +61,7 @@ impl App {
         );
     }
 
-    fn ai_routing_calibration_list(&mut self) {
+    pub(in crate::app) fn ai_routing_calibration_list(&mut self) {
         // UE-384
         let log = crate::core::research::RoutingLog::default();
         let mut lines = log.calibration_lines();
@@ -73,7 +73,7 @@ impl App {
         );
     }
 
-    fn ai_provider_pareto_list(&mut self) {
+    pub(in crate::app) fn ai_provider_pareto_list(&mut self) {
         use crate::core::ai_frontier::ProviderOption;
         let options = vec![
             ProviderOption {
@@ -107,7 +107,7 @@ impl App {
         );
     }
 
-    fn ai_provider_quality_list(&mut self) {
+    pub(in crate::app) fn ai_provider_quality_list(&mut self) {
         let lines = vec![
             crate::core::ai_orchestration::ProviderStats {
                 provider: "local-onnx".into(),
@@ -127,7 +127,7 @@ impl App {
         );
     }
 
-    fn ai_autonomy_regret_list(&mut self) {
+    pub(in crate::app) fn ai_autonomy_regret_list(&mut self) {
         self.open_ai_lines(
             "🧭 Autonomy regret ledger (RP-01)",
             "was an agent necessary? cost per accepted artifact",
@@ -135,7 +135,7 @@ impl App {
         );
     }
 
-    fn ai_regret_outcome_recorder_list(&mut self) {
+    pub(in crate::app) fn ai_regret_outcome_recorder_list(&mut self) {
         self.open_ai_lines(
             "🧾 Regret outcome recorder (RP-01)",
             "turn outcomes close the autonomy regret loop",
@@ -143,7 +143,7 @@ impl App {
         );
     }
 
-    fn ai_autonomy_escalation_audit_list(&mut self) {
+    pub(in crate::app) fn ai_autonomy_escalation_audit_list(&mut self) {
         self.open_ai_lines(
             "🪜 Autonomy escalation audit (RP-01)",
             "every rung up must cite failure evidence, or it is regret",
@@ -151,7 +151,7 @@ impl App {
         );
     }
 
-    fn ai_provider_failover_list(&mut self) {
+    pub(in crate::app) fn ai_provider_failover_list(&mut self) {
         self.open_ai_lines(
             "🔀 Provider failover audit",
             "try-all rule enforced, failover cost priced",
@@ -159,7 +159,7 @@ impl App {
         );
     }
 
-    fn ai_autonomy_regret_pricing_list(&mut self) {
+    pub(in crate::app) fn ai_autonomy_regret_pricing_list(&mut self) {
         self.open_ai_lines(
             "🎚 Autonomy regret ledger (RP-01)",
             "was an agent necessary, priced per task class",
@@ -167,7 +167,7 @@ impl App {
         );
     }
 
-    fn ai_regret_calibration_list(&mut self) {
+    pub(in crate::app) fn ai_regret_calibration_list(&mut self) {
         self.open_ai_lines(
             "🎚 Autonomy regret calibration (RP-01)",
             "predicted vs actual mode, cost and confidence",
@@ -175,7 +175,7 @@ impl App {
         );
     }
 
-    fn ai_regret_linkage_list(&mut self) {
+    pub(in crate::app) fn ai_regret_linkage_list(&mut self) {
         self.open_ai_lines(
             "🔗 Regret Feed Outcome Linkage (RP-01)",
             "outcomes linked to mode, counterfactual and measured cost",
@@ -183,7 +183,7 @@ impl App {
         );
     }
 
-    fn ai_escalation_regret_list(&mut self) {
+    pub(in crate::app) fn ai_escalation_regret_list(&mut self) {
         self.open_ai_lines(
             "🎚 Autonomy Escalation Regret Calibration (RP-01)",
             "was an agent necessary? always answerable",

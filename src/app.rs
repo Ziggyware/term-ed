@@ -918,7 +918,7 @@ fn dirs_home() -> PathBuf {
 }
 
 mod a2a;
-mod agent;
+mod agent_methods;
 mod ai_authority;
 mod ai_context;
 mod ai_intent;
@@ -934,14 +934,14 @@ mod debug;
 mod decipher;
 mod dispatch;
 mod editing;
-mod explorer;
-mod input;
+mod explorer_methods;
+mod input_methods;
 mod lifecycle;
 mod lsp;
 mod mcp;
 mod palette;
 mod scm;
-mod search;
+mod search_methods;
 mod surfaces;
 mod terminal;
 mod ui_state;
@@ -949,4 +949,5 @@ mod helpers;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use helpers::*;
+pub use helpers::{human_error, is_free_model};
+use helpers::*;

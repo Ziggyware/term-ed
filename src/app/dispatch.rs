@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn run_inner(&mut self, cmd: Command) {
+    pub(in crate::app) fn run_inner(&mut self, cmd: Command) {
         use Command::*;
         *self
             .command_usage

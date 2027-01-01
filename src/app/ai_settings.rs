@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_settings_audit_list(&mut self) {
+    pub(in crate::app) fn ai_settings_audit_list(&mut self) {
         let mut lines: Vec<String> = crate::core::ai_frontier::AI_PRESETS
             .iter()
             .map(|(n, d)| format!("preset {n}: {d}"))
@@ -16,7 +16,7 @@ impl App {
         );
     }
 
-    fn ai_settings_migration_list(&mut self) {
+    pub(in crate::app) fn ai_settings_migration_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings migration compiler",
             "legacy knobs to presets, lossless, unmapped named",
@@ -24,7 +24,7 @@ impl App {
         );
     }
 
-    fn ai_settings_conflicts_list(&mut self) {
+    pub(in crate::app) fn ai_settings_conflicts_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings conflict resolver",
             "knob beats preset, legacy mapped losslessly, unmapped named",
@@ -36,7 +36,7 @@ impl App {
         );
     }
 
-    fn ai_dependency_migration_plan_list(&mut self) {
+    pub(in crate::app) fn ai_dependency_migration_plan_list(&mut self) {
         self.open_ai_lines(
             "📦 Dependency migration planner",
             "breaking usages become per-file verified steps",
@@ -44,7 +44,7 @@ impl App {
         );
     }
 
-    fn ai_settings_preset_diff_list(&mut self) {
+    pub(in crate::app) fn ai_settings_preset_diff_list(&mut self) {
         self.open_ai_lines(
             "🪞 Settings preset diff",
             "every deviation named with its effect; no-op knobs flagged",
@@ -56,7 +56,7 @@ impl App {
         );
     }
 
-    fn ai_settings_effective_list(&mut self) {
+    pub(in crate::app) fn ai_settings_effective_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings effective-value explainer",
             "preset vs effective, source named, no-op knobs flagged",
@@ -64,7 +64,7 @@ impl App {
         );
     }
 
-    fn ai_settings_migration_validator_list(&mut self) {
+    pub(in crate::app) fn ai_settings_migration_validator_list(&mut self) {
         self.open_ai_lines(
             "🧳 Settings migration validator",
             "lossless or flagged; unknown keys preserved",
@@ -72,7 +72,7 @@ impl App {
         );
     }
 
-    fn ai_legacy_settings_list(&mut self) {
+    pub(in crate::app) fn ai_legacy_settings_list(&mut self) {
         self.open_ai_lines(
             "🧳 Settings legacy-key feed",
             "unknown, renamed and no-op keys classified",
@@ -80,7 +80,7 @@ impl App {
         );
     }
 
-    fn ai_preset_compiler_list(&mut self) {
+    pub(in crate::app) fn ai_preset_compiler_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings preset compiler",
             "presets compile or conflicts are named",
@@ -88,7 +88,7 @@ impl App {
         );
     }
 
-    fn ai_preset_registry_list(&mut self) {
+    pub(in crate::app) fn ai_preset_registry_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings preset definition registry",
             "described, audience named, built-ins unshadowed",
@@ -96,7 +96,7 @@ impl App {
         );
     }
 
-    fn ai_preset_exposure_list(&mut self) {
+    pub(in crate::app) fn ai_preset_exposure_list(&mut self) {
         self.open_ai_lines(
             "🎛 Preset UI Exposure and Apply Preview",
             "findable in the UI, previewed before apply, revertible",
@@ -104,7 +104,7 @@ impl App {
         );
     }
 
-    fn ai_preset_conflicts_list(&mut self) {
+    pub(in crate::app) fn ai_preset_conflicts_list(&mut self) {
         self.open_ai_lines(
             "🎛 Settings Preset Conflict Resolution",
             "presets over knobs; conflicts named, old configs still parse",

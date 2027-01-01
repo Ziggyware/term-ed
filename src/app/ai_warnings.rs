@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_failure_warning_list(&mut self) {
+    pub(in crate::app) fn ai_failure_warning_list(&mut self) {
         let (_, diagnostics) = self.ai_live_signals();
         let features = crate::core::ai_frontier::TrajectoryFeatures {
             stale_context_items: diagnostics as u32,
@@ -16,7 +16,7 @@ impl App {
         );
     }
 
-    fn ai_warning_budget_list(&mut self) {
+    pub(in crate::app) fn ai_warning_budget_list(&mut self) {
         self.open_ai_lines(
             "⚠ Warning-budget governor",
             "wire, delete, or fix — budget only ratchets down",
@@ -24,7 +24,7 @@ impl App {
         );
     }
 
-    fn ai_warning_feed_ingest_list(&mut self) {
+    pub(in crate::app) fn ai_warning_feed_ingest_list(&mut self) {
         self.open_ai_lines(
             "📥 Warning feed ingest",
             "compiler warnings classified into the ratcheting budget",
@@ -32,7 +32,7 @@ impl App {
         );
     }
 
-    fn ai_warning_ratchet_list(&mut self) {
+    pub(in crate::app) fn ai_warning_ratchet_list(&mut self) {
         self.open_ai_lines(
             "🪤 Build warning ratchet",
             "warnings parsed from build output, budget only tightens",
@@ -40,7 +40,7 @@ impl App {
         );
     }
 
-    fn ai_warning_feed_audit_list(&mut self) {
+    pub(in crate::app) fn ai_warning_feed_audit_list(&mut self) {
         self.open_ai_lines(
             "⚠ Build warning feed audit",
             "new vs known warnings, dead code routed to wiring audit",
@@ -48,7 +48,7 @@ impl App {
         );
     }
 
-    fn ai_warning_burndown_list(&mut self) {
+    pub(in crate::app) fn ai_warning_burndown_list(&mut self) {
         self.open_ai_lines(
             "🔥 Warning burn-down queue",
             "owner, disposition and deadline per class",
@@ -56,7 +56,7 @@ impl App {
         );
     }
 
-    fn ai_burndown_feed_list(&mut self) {
+    pub(in crate::app) fn ai_burndown_feed_list(&mut self) {
         self.open_ai_lines(
             "🔥 Warning burn-down feed enforcement",
             "audit feeds the queue; ratchet only turns one way",
@@ -64,7 +64,7 @@ impl App {
         );
     }
 
-    fn ai_warning_reconciliation_list(&mut self) {
+    pub(in crate::app) fn ai_warning_reconciliation_list(&mut self) {
         self.open_ai_lines(
             "⚖ Warning Audit-to-Queue Reconciliation",
             "audit and queue reconcile exactly, owner and deadline set",
@@ -72,7 +72,7 @@ impl App {
         );
     }
 
-    fn ai_warning_burndown_ratchet_list(&mut self) {
+    pub(in crate::app) fn ai_warning_burndown_ratchet_list(&mut self) {
         self.open_ai_lines(
             "📉 AI-Path Warning Burn-Down Ratchet",
             "warnings in agent/MCP/A2A/settings paths only ever decrease",

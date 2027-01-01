@@ -20,7 +20,7 @@ impl App {
     /// `invalidate_project_files`). The tree walk honors .gitignore and
     /// stats the whole tree, so repeat callers (Quick Open, semantic
     /// search, project review) share one walk per limit.
-    fn cached_project_files(&mut self, limit: usize) -> &[String] {
+    pub(in crate::app) fn cached_project_files(&mut self, limit: usize) -> &[String] {
         if self.project_files.as_ref().is_none_or(|(l, _)| *l != limit) {
             let root = self.explorer.root.clone();
             self.project_files = Some((limit, explorer::project_files(&root, limit)));
@@ -61,7 +61,7 @@ impl App {
 
     // ---- UE round 20 (UE-381..UE-400): AI improvements only ----
 
-    fn open_ai_lines(&mut self, title: &str, subtitle: &str, lines: Vec<String>) {
+    pub(in crate::app) fn open_ai_lines(&mut self, title: &str, subtitle: &str, lines: Vec<String>) {
         let mut rows = vec![(title.to_string(), subtitle.to_string(), String::new())];
         for line in lines {
             rows.push((line.clone(), String::new(), line));
@@ -69,7 +69,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn working_tree_proof(&self) -> crate::core::research::PatchProof {
+    pub(in crate::app) fn working_tree_proof(&self) -> crate::core::research::PatchProof {
         let (changed, diagnostics) = self.ai_live_signals();
         let mut proof = crate::core::research::PatchProof {
             requirement: "working-tree change".into(),
@@ -87,7 +87,7 @@ impl App {
     }
 
     // ---- UE round 21: AI improvements only (UE-401..UE-420) ----
-    fn root_file_names(&self) -> Vec<String> {
+    pub(in crate::app) fn root_file_names(&self) -> Vec<String> {
         std::fs::read_dir(&self.explorer.root)
             .map(|rd| {
                 rd.flatten()
@@ -97,7 +97,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn edit_ledger_store(&mut self) -> &mut crate::core::edit_transactions::Ledger {
+    pub(in crate::app) fn edit_ledger_store(&mut self) -> &mut crate::core::edit_transactions::Ledger {
         if self.edit_ledger.is_none() {
             let path = self.explorer.root.join(".term-ed/edit-transactions.json");
             let mut ledger = crate::core::edit_transactions::Ledger::load(&path);
@@ -115,7 +115,7 @@ impl App {
         self.edit_ledger.as_mut().expect("ledger just loaded")
     }
 
-    fn load_coverage(&mut self) -> bool {
+    pub(in crate::app) fn load_coverage(&mut self) -> bool {
         if self.coverage_report.is_some() {
             return true;
         }
@@ -143,7 +143,7 @@ impl App {
         false
     }
 
-    fn coverage_list(&mut self) {
+    pub(in crate::app) fn coverage_list(&mut self) {
         self.coverage_report = None;
         if !self.load_coverage() {
             return;
@@ -173,7 +173,7 @@ impl App {
         self.open_list(ListKind::Coverage, rows);
     }
 
-    fn coverage_uncovered(&mut self) {
+    pub(in crate::app) fn coverage_uncovered(&mut self) {
         if !self.load_coverage() {
             return;
         }
@@ -209,13 +209,13 @@ impl App {
 
     // ---- UE round 14 helpers (UE-261..UE-280) ----
 
-    fn open_list(&mut self, kind: ListKind, rows: Vec<(String, String, String)>) {
+    pub(in crate::app) fn open_list(&mut self, kind: ListKind, rows: Vec<(String, String, String)>) {
         self.list_kind = kind;
         self.list_rows = rows;
         self.open_palette(PaletteMode::List);
     }
 
-    fn prompt_edit(
+    pub(in crate::app) fn prompt_edit(
         &mut self,
         title: &str,
         hint: &str,
@@ -232,12 +232,12 @@ impl App {
         self.open_palette(PaletteMode::Input);
     }
 
-    fn rel_current_file(&self) -> Option<String> {
+    pub(in crate::app) fn rel_current_file(&self) -> Option<String> {
         let path = self.editor()?.doc.path.clone()?;
         Some(crate::search::relative(&self.explorer.root, &path))
     }
 
-    fn play_macro(&mut self, steps: &[String]) {
+    pub(in crate::app) fn play_macro(&mut self, steps: &[String]) {
         if steps.is_empty() {
             self.toast("No macro recorded yet", ToastKind::Info);
             return;
@@ -261,7 +261,7 @@ impl App {
         );
     }
 
-    fn macro_list(&mut self, delete: bool) {
+    pub(in crate::app) fn macro_list(&mut self, delete: bool) {
         if self.macro_store.macros.is_empty() {
             self.toast(
                 "No named macros — record one, then Macro: Save Last Recording As",
@@ -296,7 +296,7 @@ impl App {
     }
 
     /// UE-342: install an index built on the job thread.
-    fn install_built_index(&mut self, text: &str) {
+    pub(in crate::app) fn install_built_index(&mut self, text: &str) {
         self.index_building = false;
         let mut lines = text.lines();
         let (files_scanned, bytes_scanned) = lines
@@ -327,7 +327,7 @@ impl App {
         self.toast("Workspace index ready", ToastKind::Success);
     }
 
-    fn test_results_summary(&mut self) {
+    pub(in crate::app) fn test_results_summary(&mut self) {
         let Some(t) = self.terminals.last() else {
             self.toast("Run tests in the terminal first", ToastKind::Info);
             return;
@@ -350,7 +350,7 @@ impl App {
         }
     }
 
-    fn perf_report(&mut self) {
+    pub(in crate::app) fn perf_report(&mut self) {
         let rows: Vec<(String, String, String)> = self
             .perf
             .slowest(50)
@@ -373,7 +373,7 @@ impl App {
         self.open_list(ListKind::Perf, all);
     }
 
-    fn edit_command(&mut self, cmd: Command) {
+    pub(in crate::app) fn edit_command(&mut self, cmd: Command) {
         use Command::*;
         if self.editors.is_empty() {
             return;
@@ -492,7 +492,7 @@ impl App {
     /// how to get it and offers the text search instead of returning nothing.
     /// Unsaved-buffer contents by path: exactly one rope materialization
     /// per open buffer, shared by the project-wide search/code commands.
-    fn buffer_overrides(&self) -> Vec<(PathBuf, String)> {
+    pub(in crate::app) fn buffer_overrides(&self) -> Vec<(PathBuf, String)> {
         self.editors
             .iter()
             .filter_map(|e| e.doc.path.clone().map(|p| (p, e.doc.rope.to_string())))
@@ -501,7 +501,7 @@ impl App {
 
     /// Analyse the project for obvious problems and show what it found. Every
     /// suggestion is a proposal: nothing is written.
-    fn review_project(&mut self) {
+    pub(in crate::app) fn review_project(&mut self) {
         let root = self.explorer.root.clone();
         let files: Vec<PathBuf> = self
             .cached_project_files(5000)
@@ -570,7 +570,7 @@ impl App {
 
     /// UE-219: never invent entries (or prompt excerpts) for secret-bearing
     /// files: credentials, .env, keys, seed phrases.
-    fn ai_menu_path_is_secret(path: &Path) -> bool {
+    pub(in crate::app) fn ai_menu_path_is_secret(path: &Path) -> bool {
         if crate::credentials::is_private_path(path) {
             return true;
         }
@@ -620,7 +620,7 @@ impl App {
         self.pinned_tabs.contains(&doc_id)
     }
 
-    fn record_nav(&mut self) {
+    pub(in crate::app) fn record_nav(&mut self) {
         let Some(e) = self.editor() else { return };
         let Some(path) = e.doc.path.clone() else {
             return;
@@ -640,7 +640,7 @@ impl App {
         self.nav_index = Some(self.nav_history.len() - 1);
     }
 
-    fn jump_nav(&mut self, forward: bool) {
+    pub(in crate::app) fn jump_nav(&mut self, forward: bool) {
         let Some(i) = self.nav_index else {
             self.toast("No navigation history yet", ToastKind::Info);
             return;
@@ -684,7 +684,7 @@ impl App {
         self.focus = Focus::Editor;
     }
 
-    fn toggle_zen(&mut self) {
+    pub(in crate::app) fn toggle_zen(&mut self) {
         if let Some((sidebar, agent, toolbar)) = self.zen_restore.take() {
             self.show_sidebar = sidebar;
             self.show_agent = agent;
@@ -704,7 +704,7 @@ impl App {
     }
 
     /// UE-166: cycle rust-analyzer check clippy -> check -> none.
-    fn cycle_rust_check(&mut self) {
+    pub(in crate::app) fn cycle_rust_check(&mut self) {
         let next = match self.preferences.intellisense.rust_check.as_str() {
             "clippy" => "check",
             "check" => "none",
@@ -721,7 +721,7 @@ impl App {
         }
     }
 
-    fn refilter(&mut self) {
+    pub(in crate::app) fn refilter(&mut self) {
         let Some(p) = &mut self.palette else { return };
         let paths = p.mode == PaletteMode::Files;
         let already_ranked = p
@@ -823,7 +823,7 @@ impl App {
     /// position right after a line's '\n' is a slice artifact (the
     /// whole-text scan has no match there — that is the next line's
     /// start) and is neither counted nor pushed.
-    fn scan_find_matches(matches: &mut Vec<(usize, usize)>, rope: &ropey::Rope, re: &Regex) {
+    pub(in crate::app) fn scan_find_matches(matches: &mut Vec<(usize, usize)>, rope: &ropey::Rope, re: &Regex) {
         fn scan_line(
             matches: &mut Vec<(usize, usize)>,
             line: &str,
@@ -893,7 +893,7 @@ impl App {
         self.pump_automation() || changed
     }
 
-    fn answer_permission(&mut self, entry: usize, option: Option<&str>) {
+    pub(in crate::app) fn answer_permission(&mut self, entry: usize, option: Option<&str>) {
         self.agent.choose(entry, option);
         // UE-324: only an explicit "never" card persists forever;
         // "always" means always-allow for this session (the agent
@@ -1011,7 +1011,7 @@ impl App {
         self.open_info_list("Model Manager", rows);
     }
 
-    fn open_info_list(&mut self, _title: &str, rows: Vec<(String, String)>) {
+    pub(in crate::app) fn open_info_list(&mut self, _title: &str, rows: Vec<(String, String)>) {
         let (items, hints): (Vec<String>, Vec<String>) = rows.into_iter().unzip();
         self.palette = Some(Palette {
             mode: PaletteMode::LspList,
@@ -1038,5 +1038,1083 @@ impl App {
             ai_rows: Vec::new(),
         });
         self.lsp.list_actions = vec![crate::intellisense::ListAction::None; 256];
+    }
+
+    pub(in crate::app) fn conflict_resolution_list(&mut self, rel: &str, index: usize) {
+        self.conflict_target = Some((rel.to_string(), index));
+        let rows = [
+            ("Accept Ours", "ours"),
+            ("Accept Theirs", "theirs"),
+            ("Accept Both (ours then theirs)", "both"),
+            ("Accept Base (diff3)", "base"),
+        ]
+        .iter()
+        .map(|(label, key)| (label.to_string(), String::new(), key.to_string()))
+        .collect();
+        self.open_list(ListKind::ConflictResolve, rows);
+    }
+
+    // ---- UE-287/292: index, references, rename ----
+
+    pub(in crate::app) fn index_refresh(&mut self) {
+        let files = self.cached_project_files(20_000).to_vec();
+        let root = self.explorer.root.clone();
+        if self.workspace_index.is_none() {
+            self.workspace_index = Some(crate::core::workspace_index::WorkspaceIndex::build(
+                &root, &files,
+            ));
+            if let Some(ix) = &self.workspace_index {
+                self.toast(ix.summary(), ToastKind::Success);
+            }
+            return;
+        }
+        let refreshed = self.workspace_index.as_mut().map(|ix| {
+            let report = ix.refresh_incremental(&root, &files);
+            format!("{} — {}", report.summary(), ix.summary())
+        });
+        if let Some(message) = refreshed {
+            self.toast(message, ToastKind::Success);
+        }
+    }
+
+    pub(in crate::app) fn indexed_references(&mut self) {
+        let Some(word) = self.symbol_under_caret() else {
+            self.toast("Put the cursor on a name first", ToastKind::Info);
+            return;
+        };
+        self.ensure_workspace_index();
+        let root = self.explorer.root.clone();
+        let Some(ix) = &self.workspace_index else {
+            return;
+        };
+        let refs = ix.references(&root, &word.text, 2000);
+        if refs.is_empty() {
+            self.toast(
+                format!("No indexed references to {}", word.text),
+                ToastKind::Info,
+            );
+            return;
+        }
+        let rows = refs
+            .iter()
+            .map(|r| {
+                (
+                    format!(
+                        "{} {}:{}:{}  {}",
+                        if r.is_definition { "◆ def" } else { "· ref" },
+                        r.path,
+                        r.line + 1,
+                        r.col + 1,
+                        r.text
+                    ),
+                    String::new(),
+                    format!("{}\t{}", r.path, r.line),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::References, rows);
+    }
+
+    pub(crate) fn workspace_rename_preview(&mut self, old: &str, new: &str) {
+        self.ensure_workspace_index();
+        let root = self.explorer.root.clone();
+        let Some(ix) = &self.workspace_index else {
+            return;
+        };
+        match crate::core::workspace_index::plan_rename(ix, &root, old, new.trim()) {
+            Ok(plans) if plans.is_empty() => self.toast(
+                format!("No occurrences of {old} in indexed files"),
+                ToastKind::Info,
+            ),
+            Ok(plans) => {
+                let total: usize = plans.iter().map(|p| p.occurrences).sum();
+                let mut rows = vec![(
+                    format!(
+                        "✎ Rename {old} → {} : {total} occurrence(s) in {} file(s) — Enter here applies",
+                        new.trim(),
+                        plans.len()
+                    ),
+                    "Nothing written yet".into(),
+                    "apply".into(),
+                )];
+                for plan in &plans {
+                    rows.push((
+                        format!("{} — {} occurrence(s)", plan.path, plan.occurrences),
+                        String::new(),
+                        String::new(),
+                    ));
+                    for (line, preview) in &plan.previews {
+                        rows.push((
+                            format!("    {}:{}  {preview}", plan.path, line + 1),
+                            String::new(),
+                            String::new(),
+                        ));
+                    }
+                }
+                self.rename_plan = Some((old.to_string(), new.trim().to_string(), plans));
+                self.open_list(ListKind::RenamePlan, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    // ---- UE-288: structured tests ----
+
+    pub(in crate::app) fn workspace_framework(&self) -> &'static str {
+        let root = &self.explorer.root;
+        if root.join("Cargo.toml").exists() {
+            "cargo"
+        } else if root.join("go.mod").exists() {
+            "go"
+        } else if root.join("package.json").exists() {
+            "jest"
+        } else {
+            "pytest"
+        }
+    }
+
+    pub(in crate::app) fn test_run_structured(&mut self) {
+        let framework = self.workspace_framework();
+        self.test_framework = framework.to_string();
+        let argv = match framework {
+            "cargo" => vec!["cargo".into(), "test".into()],
+            "go" => vec!["go".into(), "test".into(), "./...".into(), "-v".into()],
+            "jest" => vec!["npx".into(), "jest".into(), "--verbose".into()],
+            _ => vec!["python3".into(), "-m".into(), "pytest".into(), "-v".into()],
+        };
+        self.run_argv_in_terminal(&argv);
+        self.toast(
+            "Tests running — Test: Results Status parses per-test results",
+            ToastKind::Info,
+        );
+    }
+
+    pub(in crate::app) fn refresh_test_results(&mut self) -> bool {
+        let Some(t) = self.terminals.last() else {
+            return false;
+        };
+        let text = t.lines.join("\n");
+        let framework = if self.test_framework.is_empty() {
+            self.workspace_framework().to_string()
+        } else {
+            self.test_framework.clone()
+        };
+        let results = crate::core::test_explorer::parse_results(&framework, &text);
+        if results.is_empty() {
+            return false;
+        }
+        self.test_results = results;
+        true
+    }
+
+    pub(in crate::app) fn test_status_list(&mut self) {
+        if !self.refresh_test_results() && self.test_results.is_empty() {
+            self.toast(
+                "No structured test results yet — run tests first",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let passed = self
+            .test_results
+            .iter()
+            .filter(|r| r.status == crate::core::test_explorer::TestStatus::Passed)
+            .count();
+        let failed = self
+            .test_results
+            .iter()
+            .filter(|r| r.status == crate::core::test_explorer::TestStatus::Failed)
+            .count();
+        let mut rows = vec![(
+            format!(
+                "🧪 {passed} passed, {failed} failed ({} total)",
+                self.test_results.len()
+            ),
+            "Enter on a failure copies its detail".into(),
+            String::new(),
+        )];
+        for r in &self.test_results {
+            rows.push((
+                format!("{} {}", r.status.glyph(), r.name),
+                r.detail.clone(),
+                r.name.clone(),
+            ));
+        }
+        self.open_list(ListKind::TestStatus, rows);
+    }
+
+    pub(in crate::app) fn test_rerun_failed(&mut self) {
+        self.refresh_test_results();
+        let framework = if self.test_framework.is_empty() {
+            self.workspace_framework().to_string()
+        } else {
+            self.test_framework.clone()
+        };
+        let argv = crate::core::test_explorer::rerun_failed_argv(&framework, &self.test_results);
+        if argv.is_empty() {
+            self.toast("No failed tests to rerun", ToastKind::Info);
+            return;
+        }
+        self.run_argv_in_terminal(&argv);
+    }
+
+    // ---- UE-289: tasks ----
+
+    pub(in crate::app) fn all_tasks(&self) -> Vec<crate::core::tasks::Task> {
+        let root = &self.explorer.root;
+        let mut tasks = crate::core::tasks::discover_all(root);
+        for builtin in crate::core::tasks::builtin_tasks(root) {
+            if !tasks.iter().any(|t| t.label == builtin.label) {
+                tasks.push(builtin);
+            }
+        }
+        tasks
+    }
+
+    pub(in crate::app) fn task_run_list(&mut self) {
+        if self.workspace_restricted() {
+            self.toast(
+                "Workspace is restricted — trust it before running tasks",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let tasks = self.all_tasks();
+        if tasks.is_empty() {
+            self.toast(
+                "No tasks found (tasks.json or project markers)",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let rows = tasks
+            .iter()
+            .map(|t| {
+                (
+                    format!("⚙ {}", t.label),
+                    format!("{} — {}", t.group, t.display()),
+                    t.label.clone(),
+                )
+            })
+            .collect();
+        self.task_cache = tasks;
+        self.open_list(ListKind::Tasks, rows);
+    }
+
+    pub(in crate::app) fn run_task_label(&mut self, label: &str) {
+        let root = self.explorer.root.clone();
+        match crate::core::tasks::resolve_order(&self.task_cache, label) {
+            Ok(order) => {
+                let lines: Vec<String> = order
+                    .iter()
+                    .map(|t| crate::core::tasks::shell_line(t, &root))
+                    .collect();
+                // UE-347: output channel records every task run.
+                self.task_output_push(format!("▶ task '{label}'"));
+                for line in &lines {
+                    self.task_output_push(format!("$ {line}"));
+                }
+                self.run_shell_line(&lines.join(" && "));
+                if let Some(t) = order.last() {
+                    self.last_task_matcher = t.problem_matcher.clone();
+                }
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn run_shell_line(&mut self, line: &str) {
+        if self.terminals.is_empty() {
+            self.new_terminal();
+        }
+        if let Some(t) = self.terminals.last_mut() {
+            t.input = line.to_string();
+            t.input_cursor = t.input.len();
+            t.submit_input();
+        }
+        self.focus = Focus::Terminal;
+    }
+
+    pub(in crate::app) fn task_problems_list(&mut self) {
+        let Some(t) = self.terminals.last() else {
+            self.toast("Run a task in the terminal first", ToastKind::Info);
+            return;
+        };
+        let text = t.lines.join("\n");
+        let matcher = if self.last_task_matcher.is_empty() {
+            "$rustc".to_string()
+        } else {
+            self.last_task_matcher.clone()
+        };
+        let problems = crate::core::tasks::match_problems(&matcher, &text);
+        if problems.is_empty() {
+            self.toast("No problems parsed from terminal output", ToastKind::Info);
+            return;
+        }
+        let rows = problems
+            .iter()
+            .map(|p| {
+                (
+                    format!("{} {}", if p.is_error() { "✗" } else { "⚠" }, p.label()),
+                    p.severity.clone(),
+                    format!("{}\t{}", p.path, p.line.saturating_sub(1)),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::Problems, rows);
+    }
+
+    // ---- UE-290: HTTP client ----
+
+    pub(in crate::app) fn http_requests(&mut self) -> Vec<crate::core::http_client::HttpRequest> {
+        let Some(e) = self.editor() else {
+            return Vec::new();
+        };
+        let text = e.doc.rope.to_string();
+        crate::core::http_client::parse_http_file(&text)
+    }
+
+    pub(in crate::app) fn http_run_list(&mut self, copy_curl: bool) {
+        let requests = self.http_requests();
+        if requests.is_empty() {
+            self.toast("Open a .http file with requests first", ToastKind::Info);
+            return;
+        }
+        let rows = requests
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                (
+                    format!("🌐 {}", r.display_name()),
+                    if copy_curl {
+                        "Enter copies curl command".into()
+                    } else {
+                        "Enter executes".into()
+                    },
+                    i.to_string(),
+                )
+            })
+            .collect();
+        self.http_cache = requests;
+        self.open_list(
+            if copy_curl {
+                ListKind::HttpCurl
+            } else {
+                ListKind::HttpRequests
+            },
+            rows,
+        );
+    }
+
+    pub(in crate::app) fn http_execute(&mut self, index: usize) {
+        let Some(raw_req) = self.http_cache.get(index).cloned() else {
+            return;
+        };
+        // UE-337: selected environment actually substitutes now.
+        let req = match self.http_env_resolver() {
+            Some(resolver) => {
+                let (resolved, missing) =
+                    crate::core::http_client::apply_environment(&raw_req, &resolver);
+                if !missing.is_empty() {
+                    self.toast(
+                        format!(
+                            "HTTP env '{}' missing: {}",
+                            self.http_env_name,
+                            missing.join(", ")
+                        ),
+                        ToastKind::Error,
+                    );
+                }
+                resolved
+            }
+            None => raw_req,
+        };
+        self.toast(format!("🌐 {} …", req.display_name()), ToastKind::Info);
+        match crate::core::http_client::execute(&req) {
+            Ok(resp) => {
+                // UE-317: record into response history for assertions/diff.
+                self.http_history.push(crate::core::http_env::Response {
+                    name: req.name.clone(),
+                    method: req.method.clone(),
+                    url: req.url.clone(),
+                    status: resp.status,
+                    status_text: resp.status_text.clone(),
+                    headers: resp.headers.clone(),
+                    body: resp.body.clone(),
+                    elapsed_ms: resp.elapsed_ms as u64,
+                    timestamp_ms: now_ms(),
+                });
+                let mut rows = vec![(resp.summary(), req.display_name(), String::new())];
+                for line in resp.render().lines().take(300) {
+                    rows.push((line.to_string(), String::new(), String::new()));
+                }
+                self.open_list(ListKind::Info, rows);
+            }
+            Err(e) => self.toast(format!("HTTP request failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    // ---- UE-291/295: data table SQL / export / profile / pivot ----
+
+    pub(crate) fn data_table_query_sql(&mut self, sql: &str) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        match crate::core::table_query::query(table, sql.trim()) {
+            Ok(result) => {
+                let (rows_n, cols_n) = result.shape();
+                let mut rows = vec![(
+                    format!("▦ Query result — {rows_n} row(s) × {cols_n} column(s)"),
+                    sql.trim().to_string(),
+                    String::new(),
+                )];
+                for line in result.render(200).lines() {
+                    rows.push((line.to_string(), String::new(), String::new()));
+                }
+                self.data_table = Some(result);
+                self.open_list(ListKind::Info, rows);
+            }
+            Err(e) => self.toast(format!("SQL error: {e}"), ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn data_table_export_list(&mut self) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let rows = ["csv", "tsv", "json", "markdown", "html"]
+            .iter()
+            .map(|f| {
+                (
+                    format!("Export as {}", f.to_uppercase()),
+                    "Enter copies to clipboard".into(),
+                    f.to_string(),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::DataExport, rows);
+    }
+
+    pub(in crate::app) fn data_table_profile(&mut self) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        let rows = crate::core::table_query::profile(table)
+            .iter()
+            .map(|p| (p.summary(), p.inferred_type.clone(), String::new()))
+            .collect();
+        self.open_list(ListKind::Info, rows);
+    }
+
+    pub(crate) fn data_table_pivot_spec(&mut self, spec: &str) {
+        if self.data_table.is_none() && !self.load_data_table() {
+            return;
+        }
+        let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+        if parts.len() < 2 {
+            self.toast(
+                "Pivot spec: rowColumn, colColumn[, valueColumn]",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let Some(table) = &self.data_table else {
+            return;
+        };
+        match crate::core::table_query::pivot(table, parts[0], parts[1], parts.get(2).copied()) {
+            Ok(result) => {
+                let mut rows = vec![(
+                    format!("▦ Pivot {} × {}", parts[0], parts[1]),
+                    String::new(),
+                    String::new(),
+                )];
+                for line in result.render(200).lines() {
+                    rows.push((line.to_string(), String::new(), String::new()));
+                }
+                self.data_table = Some(result);
+                self.open_list(ListKind::Info, rows);
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    // ---- UE-293: keybinding recorder ----
+
+    pub(crate) fn keybinding_record_bind(&mut self, keys: &str, command_id: &str) {
+        let command_id = command_id.trim();
+        if crate::core::registry::by_id(command_id).is_none() {
+            self.toast(
+                format!("Unknown command id `{command_id}`"),
+                ToastKind::Error,
+            );
+            return;
+        }
+        let path = self.keybindings_path();
+        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        let updated = crate::core::keybindings::upsert_binding_text(&existing, keys, command_id);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&path, updated) {
+            Ok(()) => {
+                self.keybindings_reload(false);
+                self.toast(format!("Bound {keys} → {command_id}"), ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("Cannot write keybindings: {e}"), ToastKind::Error),
+        }
+    }
+
+    // ---- UE-294: macro repeat / edit / import / export ----
+
+    pub(crate) fn macro_repeat_n(&mut self, input: &str) {
+        let Ok(n) = input.trim().parse::<usize>() else {
+            self.toast("Enter a repeat count", ToastKind::Error);
+            return;
+        };
+        let steps = crate::core::macros::repeat_plan(&self.macro_last, n);
+        if steps.is_empty() {
+            self.toast("Record a macro first", ToastKind::Info);
+            return;
+        }
+        self.play_macro(&steps);
+    }
+
+    pub(in crate::app) fn macro_edit_list(&mut self) {
+        if self.macro_store.macros.is_empty() {
+            self.toast("No named macros to edit", ToastKind::Info);
+            return;
+        }
+        let rows = self
+            .macro_store
+            .macros
+            .iter()
+            .map(|m| {
+                (
+                    format!("✎ {}", m.name),
+                    format!("{} step(s)", m.steps.len()),
+                    m.name.clone(),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::MacroEdit, rows);
+    }
+
+    pub(in crate::app) fn macro_steps_list(&mut self, name: &str) {
+        self.macro_edit_name = Some(name.to_string());
+        let Some(m) = self.macro_store.get(name) else {
+            return;
+        };
+        let mut rows = vec![(
+            format!("✎ {name} — Enter deletes a step"),
+            String::new(),
+            String::new(),
+        )];
+        for (i, line) in m.step_lines().into_iter().enumerate() {
+            rows.push((line, "Enter deletes".into(), i.to_string()));
+        }
+        self.open_list(ListKind::MacroSteps, rows);
+    }
+
+    pub(in crate::app) fn macro_export_list(&mut self) {
+        if self.macro_store.macros.is_empty() {
+            self.toast("No named macros to export", ToastKind::Info);
+            return;
+        }
+        let rows = self
+            .macro_store
+            .names()
+            .into_iter()
+            .map(|n| (format!("⇪ {n}"), "Enter copies JSON".into(), n))
+            .collect();
+        self.open_list(ListKind::MacroExport, rows);
+    }
+
+    pub(in crate::app) fn macro_import_clipboard(&mut self) {
+        let text = self.clipboard.get();
+        match self.macro_store.import_json(&text) {
+            Ok(name) => {
+                let path = crate::config::config_dir().join("macros.txt");
+                match self.macro_store.save(&path) {
+                    Ok(()) => self.toast(format!("Macro `{name}` imported"), ToastKind::Success),
+                    Err(e) => self.toast(
+                        format!("Macro imported in memory but save failed: {e}"),
+                        ToastKind::Error,
+                    ),
+                }
+            }
+            Err(e) => self.toast(format!("Macro import failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    // ---- UE-296: perf graph / startup ----
+
+    pub(in crate::app) fn perf_graph(&mut self) {
+        let lines = self.perf.graph_report(30, 40, 16.7);
+        if lines.is_empty() {
+            self.toast("No performance samples yet", ToastKind::Info);
+            return;
+        }
+        let mut rows = vec![(
+            "⏱ Command frame graph (last samples, budget 16.7ms)".into(),
+            String::new(),
+            String::new(),
+        )];
+        rows.extend(lines.into_iter().map(|l| (l, String::new(), String::new())));
+        self.open_list(ListKind::Info, rows);
+    }
+
+    pub(in crate::app) fn perf_startup(&mut self) {
+        let mut rows = vec![(
+            format!(
+                "🚀 Startup trace — {:.1}ms total",
+                self.startup_trace.total_ms()
+            ),
+            String::new(),
+            String::new(),
+        )];
+        rows.extend(
+            self.startup_trace
+                .report()
+                .into_iter()
+                .map(|l| (l, String::new(), String::new())),
+        );
+        self.open_list(ListKind::Info, rows);
+    }
+
+    // ---- UE-297: fold to level ----
+
+    pub(crate) fn fold_to_level(&mut self, input: &str) {
+        let Ok(level) = input.trim().parse::<usize>() else {
+            self.toast("Enter a fold level (1 = top level only)", ToastKind::Error);
+            return;
+        };
+        let lines = self.doc_lines();
+        let ranges = crate::core::folding::fold_ranges(&lines);
+        // Depth of a header = number of other ranges containing it.
+        let headers: Vec<usize> = ranges
+            .iter()
+            .filter(|(h, _)| {
+                let depth = ranges.iter().filter(|(oh, oe)| oh < h && h <= oe).count() + 1;
+                depth >= level.max(1)
+            })
+            .map(|(h, _)| *h)
+            .collect();
+        if let Some(state) = self.fold_state_mut() {
+            state.unfold_all();
+            for h in &headers {
+                if !state.is_folded(*h) {
+                    state.toggle(*h);
+                }
+            }
+            self.toast(
+                format!("Folded {} region(s) at level {level}+", headers.len()),
+                ToastKind::Success,
+            );
+        }
+    }
+
+    // ---- UE-298/299: theme lab + accessibility ----
+
+    pub(in crate::app) fn theme_tokens(&self) -> Vec<(String, (u8, u8, u8))> {
+        let p = &self.theme.palette;
+        let raw: Vec<(&str, ratatui::style::Color)> = vec![
+            ("editor.background", p.bg),
+            ("editor.foreground", p.fg),
+            ("editorLineNumber.foreground", p.gutter_fg),
+            ("editorLineNumber.activeForeground", p.gutter_fg_active),
+            ("editor.lineHighlightBackground", p.line_highlight),
+            ("editor.selectionBackground", p.selection),
+            ("sideBar.background", p.sidebar_bg),
+            ("sideBar.foreground", p.sidebar_fg),
+            ("sideBar.dimForeground", p.sidebar_dim),
+            ("titleBar.background", p.titlebar_bg),
+            ("tab.activeBackground", p.tab_active_bg),
+            ("tab.activeForeground", p.tab_active_fg),
+            ("tab.inactiveForeground", p.tab_inactive_fg),
+            ("accent", p.accent),
+            ("accentForeground", p.accent_fg),
+            ("statusBar.background", p.status_bg),
+            ("statusBar.foreground", p.status_fg),
+            ("editorWidget.border", p.border),
+            ("editorWidget.background", p.popup_bg),
+            ("editorWidget.foreground", p.popup_fg),
+            ("errorForeground", p.error),
+            ("warningForeground", p.warning),
+            ("successForeground", p.success),
+        ];
+        raw.into_iter()
+            .map(|(name, c)| (name.to_string(), theme::rgb(c)))
+            .collect()
+    }
+
+    pub(in crate::app) fn theme_audit(&mut self) {
+        let tokens = self.theme_tokens();
+        let bg = theme::rgb(self.theme.palette.bg);
+        let audits = crate::core::theme_lab::audit_tokens(&tokens, bg);
+        let mut rows = vec![(
+            format!(
+                "🎨 {} — {}",
+                self.theme.name,
+                crate::core::theme_lab::audit_summary(&audits)
+            ),
+            "Worst contrast first; Enter copies a suggested fix".into(),
+            String::new(),
+        )];
+        for a in &audits {
+            let fix = crate::core::theme_lab::suggest_fix(a.fg, a.bg, 4.5);
+            rows.push((
+                a.line(),
+                format!("fix → {}", crate::core::theme_lab::to_hex(fix)),
+                crate::core::theme_lab::to_hex(fix),
+            ));
+        }
+        self.open_list(ListKind::ThemeFix, rows);
+    }
+
+    pub(in crate::app) fn theme_harmonies(&mut self) {
+        let accent = theme::rgb(self.theme.palette.accent);
+        let mut rows = vec![(
+            format!(
+                "🎨 Harmonies of accent {}",
+                crate::core::theme_lab::to_hex(accent)
+            ),
+            "Enter copies hex".into(),
+            String::new(),
+        )];
+        for (name, c) in crate::core::theme_lab::harmonies(accent) {
+            let hex = crate::core::theme_lab::to_hex(c);
+            rows.push((format!("{name}  {hex}"), String::new(), hex));
+        }
+        self.open_list(ListKind::ThemeFix, rows);
+    }
+
+    pub(in crate::app) fn theme_export(&mut self) {
+        let tokens = self.theme_tokens();
+        let json = crate::core::theme_lab::export_theme_json(&self.theme.name, &tokens);
+        let css = crate::core::theme_lab::export_css_variables(&tokens);
+        self.clipboard.set(json, false);
+        let rows = vec![
+            (
+                format!(
+                    "🎨 {} exported as VS Code theme JSON (copied)",
+                    self.theme.name
+                ),
+                String::new(),
+                String::new(),
+            ),
+            (
+                "CSS variables below — Enter copies CSS".into(),
+                String::new(),
+                css.clone(),
+            ),
+        ];
+        self.open_list(ListKind::ThemeCss, rows);
+        let _ = css;
+    }
+
+    pub(in crate::app) fn a11y_audit(&mut self) {
+        let tokens = self.theme_tokens();
+        let bg = theme::rgb(self.theme.palette.bg);
+        let audits = crate::core::theme_lab::audit_tokens(&tokens, bg);
+        let p = &self.theme.palette;
+        let pairs: Vec<(&str, (u8, u8, u8), (u8, u8, u8))> = vec![
+            (
+                "error vs success",
+                theme::rgb(p.error),
+                theme::rgb(p.success),
+            ),
+            (
+                "error vs warning",
+                theme::rgb(p.error),
+                theme::rgb(p.warning),
+            ),
+            (
+                "diff added vs deleted",
+                theme::rgb(p.diff_added),
+                theme::rgb(p.diff_deleted),
+            ),
+            ("accent vs error", theme::rgb(p.accent), theme::rgb(p.error)),
+        ];
+        let mut rows = vec![(
+            format!(
+                "♿ Accessibility — {}",
+                crate::core::theme_lab::audit_summary(&audits)
+            ),
+            String::new(),
+            String::new(),
+        )];
+        for a in audits.iter().filter(|a| a.fails_aa()) {
+            rows.push((
+                format!("✗ {}", a.line()),
+                "fails WCAG AA".into(),
+                String::new(),
+            ));
+        }
+        for kind in ["protanopia", "deuteranopia", "tritanopia", "achromatopsia"] {
+            for (label, a, b) in &pairs {
+                let d = crate::core::theme_lab::distinguishable(*a, *b, kind);
+                rows.push((
+                    format!(
+                        "{} {label} under {kind}: {:.0}% distinguishable",
+                        if d < 0.15 { "⚠" } else { "✓" },
+                        d * 100.0
+                    ),
+                    String::new(),
+                    String::new(),
+                ));
+            }
+        }
+        self.open_list(ListKind::Info, rows);
+    }
+
+    // ---- UE-300: profiles + workspace trust ----
+
+    pub(in crate::app) fn profiles_path(&self) -> PathBuf {
+        crate::config::config_dir().join("profiles.txt")
+    }
+
+    pub(in crate::app) fn trust_path(&self) -> PathBuf {
+        crate::config::config_dir().join("workspace-trust.txt")
+    }
+
+    pub fn workspace_restricted(&self) -> bool {
+        self.trust_store.decision(&self.explorer.root) == crate::core::profiles::Trust::Restricted
+    }
+
+    pub(in crate::app) fn capture_profile_settings(&self) -> Vec<(String, String)> {
+        let e = &self.preferences.editor;
+        vec![
+            ("theme".into(), self.theme.name.clone()),
+            ("minimap".into(), e.minimap.to_string()),
+            ("whitespace".into(), e.whitespace.to_string()),
+            ("indent_guides".into(), e.indent_guides.to_string()),
+            ("line_numbers".into(), e.line_numbers.to_string()),
+            ("word_wrap".into(), self.word_wrap().to_string()),
+            ("sticky_scroll".into(), e.sticky_scroll.to_string()),
+            ("ai_menus".into(), e.ai_menus.to_string()),
+            ("ai_menu_cap".into(), e.ai_menu_cap.to_string()),
+            ("zoom".into(), format!("{:.2}", self.zoom)),
+            ("reduced_motion".into(), self.reduced_motion.to_string()),
+            (
+                "cursor_line_highlight".into(),
+                self.cursor_line_highlight.to_string(),
+            ),
+            (
+                "relative_line_numbers".into(),
+                self.relative_line_numbers.to_string(),
+            ),
+        ]
+    }
+
+    pub(crate) fn profile_save_named(&mut self, name: &str) {
+        let settings = self.capture_profile_settings();
+        match self.profile_store.upsert(name.trim(), settings) {
+            Ok(()) => {
+                let _ = self.profile_store.set_active(name.trim());
+                match self.profile_store.save(&self.profiles_path()) {
+                    Ok(()) => self.toast(
+                        format!("Profile `{}` saved and active", name.trim()),
+                        ToastKind::Success,
+                    ),
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn profile_list(&mut self) {
+        let mut rows = Vec::new();
+        for name in self.profile_store.names() {
+            let active = name == self.profile_store.active;
+            let count = self.profile_store.get(&name).map(|p| p.len()).unwrap_or(0);
+            rows.push((
+                format!("{} {name}", if active { "●" } else { "○" }),
+                format!("{count} setting(s) — Enter applies"),
+                name,
+            ));
+        }
+        if rows.is_empty() {
+            rows.push(("No profiles yet".into(), String::new(), String::new()));
+        }
+        self.open_list(ListKind::Profiles, rows);
+    }
+
+    pub(in crate::app) fn profile_apply(&mut self, name: &str) {
+        let Some(profile) = self.profile_store.get(name).cloned() else {
+            return;
+        };
+        let get = |k: &str| profile.get(k).map(str::to_string);
+        let bool_of = |k: &str| get(k).and_then(|v| v.parse::<bool>().ok());
+        if let Some(theme_name) = get("theme")
+            && !theme_name.is_empty()
+        {
+            self.set_theme(&theme_name);
+        }
+        if let Some(v) = bool_of("minimap") {
+            self.settings.minimap = v;
+            self.preferences.editor.minimap = v;
+        }
+        if let Some(v) = bool_of("whitespace") {
+            self.settings.whitespace = v;
+            self.preferences.editor.whitespace = v;
+        }
+        if let Some(v) = bool_of("indent_guides") {
+            self.settings.indent_guides = v;
+            self.preferences.editor.indent_guides = v;
+        }
+        if let Some(v) = bool_of("line_numbers") {
+            self.settings.line_numbers = v;
+            self.preferences.editor.line_numbers = v;
+        }
+        if let Some(v) = bool_of("word_wrap") {
+            self.settings.word_wrap = Some(v);
+        }
+        if let Some(v) = bool_of("sticky_scroll") {
+            self.preferences.editor.sticky_scroll = v;
+        }
+        if let Some(v) = bool_of("ai_menus") {
+            self.preferences.editor.ai_menus = v;
+        }
+        if let Some(v) = get("ai_menu_cap").and_then(|v| v.parse::<u16>().ok()) {
+            self.preferences.editor.ai_menu_cap = v;
+        }
+        if let Some(v) = get("zoom").and_then(|v| v.parse::<f32>().ok()) {
+            self.zoom = v.clamp(0.5, 3.0);
+        }
+        if let Some(v) = bool_of("reduced_motion") {
+            self.reduced_motion = v;
+        }
+        if let Some(v) = bool_of("cursor_line_highlight") {
+            self.cursor_line_highlight = v;
+        }
+        if let Some(v) = bool_of("relative_line_numbers") {
+            self.relative_line_numbers = v;
+        }
+        let _ = self.profile_store.set_active(name);
+        let saved = self.profile_store.save(&self.profiles_path());
+        self.persist_editor_preferences();
+        match saved {
+            Ok(()) => self.toast(format!("Profile `{name}` applied"), ToastKind::Success),
+            Err(e) => self.toast(
+                format!("Profile `{name}` applied but save failed: {e}"),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    pub(in crate::app) fn trust_set(&mut self, trust: crate::core::profiles::Trust) {
+        let root = self.explorer.root.clone();
+        self.trust_store.set(&root, trust);
+        if let Err(e) = self.trust_store.save(&self.trust_path()) {
+            self.toast(
+                format!("Trust set in memory but save failed: {e}"),
+                ToastKind::Error,
+            );
+            return;
+        }
+        self.toast(
+            format!(
+                "Workspace {}: {}",
+                match trust {
+                    crate::core::profiles::Trust::Trusted => "trusted",
+                    crate::core::profiles::Trust::Restricted => "restricted",
+                    crate::core::profiles::Trust::Unknown => "trust cleared",
+                },
+                root.display()
+            ),
+            ToastKind::Success,
+        );
+    }
+
+    // ---- UE-283/284 support: split layout persistence + focus prev ----
+
+    pub(in crate::app) fn split_focus_prev(&mut self) {
+        let cur = self.split_layout.active_group;
+        self.split_group_editors.retain(|(g, _)| *g != cur);
+        self.split_group_editors.push((cur, self.active));
+        let group = self.split_layout.focus_prev();
+        self.split_activate_group_editor();
+        self.toast(format!("Editor group #{group} focused"), ToastKind::Info);
+    }
+
+    pub(in crate::app) fn split_layout_path(&self) -> PathBuf {
+        crate::config::config_dir().join("split-layout.txt")
+    }
+
+    pub(in crate::app) fn split_layout_save(&mut self) {
+        let text = format!(
+            "{}\n{}",
+            self.split_layout.serialize(),
+            self.split_group_editors
+                .iter()
+                .map(|(g, i)| format!("{g}:{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        match std::fs::write(self.split_layout_path(), text) {
+            Ok(()) => self.toast(self.split_summary(), ToastKind::Success),
+            Err(e) => self.toast(format!("Cannot save split layout: {e}"), ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn split_layout_restore(&mut self) {
+        let Ok(text) = std::fs::read_to_string(self.split_layout_path()) else {
+            self.toast("No saved split layout", ToastKind::Info);
+            return;
+        };
+        let mut lines = text.lines();
+        let Some(serialized) = lines.next() else {
+            return;
+        };
+        match crate::core::splits::SplitLayout::deserialize(serialized) {
+            Ok(layout) => {
+                self.split_layout = layout;
+                if let Some(map) = lines.next() {
+                    self.split_group_editors = map
+                        .split(',')
+                        .filter_map(|pair| {
+                            let (g, i) = pair.split_once(':')?;
+                            Some((g.parse().ok()?, i.parse().ok()?))
+                        })
+                        .collect();
+                }
+                self.split_activate_group_editor();
+                self.toast(self.split_summary(), ToastKind::Success);
+            }
+            Err(e) => self.toast(
+                format!("Saved split layout is invalid: {e}"),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// UE-283: focus the editor group whose pane contains (x, y) in the
+    /// last painted split rects. Returns true when focus changed.
+    pub fn split_focus_at(&mut self, x: u16, y: u16) -> bool {
+        let hit = self
+            .split_pane_rects
+            .iter()
+            .find(|(_, r)| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            .map(|(g, _)| *g);
+        let Some(group) = hit else { return false };
+        if group == self.split_layout.active_group {
+            return false;
+        }
+        let cur = self.split_layout.active_group;
+        self.split_group_editors.retain(|(g, _)| *g != cur);
+        self.split_group_editors.push((cur, self.active));
+        if self.split_layout.focus_group(group) {
+            self.split_activate_group_editor();
+            true
+        } else {
+            false
+        }
     }
 }

@@ -18,7 +18,7 @@ impl App {
     }
 
     /// Give keyboard focus to terminal `id` and raise its window.
-    fn focus_terminal(&mut self, id: u64) {
+    pub(in crate::app) fn focus_terminal(&mut self, id: u64) {
         if !self.terminals.iter().any(|t| t.id == id) {
             self.dock.focused = None;
             return;
@@ -51,7 +51,7 @@ impl App {
         }
     }
 
-    fn notebook_run_cell(&mut self, index: usize) {
+    pub(in crate::app) fn notebook_run_cell(&mut self, index: usize) {
         let Some(mut nb) = self.current_notebook() else {
             self.toast("Open a .ipynb notebook first", ToastKind::Info);
             return;
@@ -88,7 +88,7 @@ impl App {
         }
     }
 
-    fn notebook_run_all(&mut self) {
+    pub(in crate::app) fn notebook_run_all(&mut self) {
         let Some(mut nb) = self.current_notebook() else {
             self.toast("Open a .ipynb notebook first", ToastKind::Info);
             return;
@@ -113,7 +113,7 @@ impl App {
     }
 
     /// UE-340: watch mode — rerun a task when its files change.
-    fn task_watch_toggle(&mut self) {
+    pub(in crate::app) fn task_watch_toggle(&mut self) {
         if self.task_watcher.take().is_some() {
             self.toast("Task watch mode off", ToastKind::Info);
             return;
@@ -146,7 +146,7 @@ impl App {
         self.run_task_label(&label);
     }
 
-    fn poll_task_watcher(&mut self) -> bool {
+    pub(in crate::app) fn poll_task_watcher(&mut self) -> bool {
         let Some((label, watcher)) = &mut self.task_watcher else {
             return false;
         };
@@ -165,7 +165,7 @@ impl App {
 
     // ---- UE round 18 helpers (UE-341..UE-360) ----
 
-    fn task_output_push(&mut self, line: String) {
+    pub(in crate::app) fn task_output_push(&mut self, line: String) {
         self.task_output_lines.push(line);
         if self.task_output_lines.len() > 1000 {
             let excess = self.task_output_lines.len() - 1000;
@@ -173,7 +173,7 @@ impl App {
         }
     }
 
-    fn task_output_list(&mut self) {
+    pub(in crate::app) fn task_output_list(&mut self) {
         // Refresh from the terminal tail so the channel shows real
         // task output, not just launch lines (UE-347).
         if let Some(term) = self.terminals.last() {
@@ -207,7 +207,7 @@ impl App {
         self.open_list(ListKind::TaskOutput, rows);
     }
 
-    fn run_argv_in_terminal(&mut self, argv: &[String]) {
+    pub(in crate::app) fn run_argv_in_terminal(&mut self, argv: &[String]) {
         if argv.is_empty() {
             return;
         }
@@ -234,7 +234,7 @@ impl App {
         self.focus = Focus::Terminal;
     }
 
-    fn test_run_all(&mut self) {
+    pub(in crate::app) fn test_run_all(&mut self) {
         // Framework from the workspace shape: Cargo.toml wins, then go.mod,
         // package.json, else pytest.
         let root = &self.explorer.root;

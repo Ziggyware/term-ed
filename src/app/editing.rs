@@ -9,7 +9,7 @@ impl App {
 
     // ---- UE round 16 helpers (UE-301..UE-320) ----
 
-    fn transform_list(&mut self) {
+    pub(in crate::app) fn transform_list(&mut self) {
         let rows = crate::core::transform::catalog()
             .into_iter()
             .map(|t| {
@@ -23,7 +23,7 @@ impl App {
         self.open_list(ListKind::Transform, rows);
     }
 
-    fn transform_apply(&mut self, id: &str) {
+    pub(in crate::app) fn transform_apply(&mut self, id: &str) {
         let Some(info) = crate::core::transform::find(id) else {
             return;
         };
@@ -70,7 +70,7 @@ impl App {
     // ============================================================ code intel
 
     /// The identifier under (or just before) the caret, if there is one.
-    fn symbol_under_caret(&self) -> Option<crate::code_intel::Word> {
+    pub(in crate::app) fn symbol_under_caret(&self) -> Option<crate::code_intel::Word> {
         let e = self.editor()?;
         let (line, col) = e.cursor();
         crate::code_intel::word_at(&e.doc.line_str(line), col)
@@ -82,14 +82,14 @@ impl App {
         self.symbol_under_caret().map(|w| w.text)
     }
 
-    fn doc_lines(&self) -> Vec<String> {
+    pub(in crate::app) fn doc_lines(&self) -> Vec<String> {
         match self.editor() {
             Some(e) => (0..e.doc.len_lines()).map(|l| e.doc.line_str(l)).collect(),
             None => Vec::new(),
         }
     }
 
-    fn fold_state_mut(&mut self) -> Option<&mut crate::core::folding::FoldState> {
+    pub(in crate::app) fn fold_state_mut(&mut self) -> Option<&mut crate::core::folding::FoldState> {
         let path = self.editor()?.doc.path.clone()?;
         if !self.folds.iter().any(|(p, _)| *p == path) {
             self.folds
@@ -102,7 +102,7 @@ impl App {
     }
 
     /// UE-238: fold/unfold the region headed at (or enclosing) the caret.
-    fn toggle_fold(&mut self) {
+    pub(in crate::app) fn toggle_fold(&mut self) {
         let lines = self.doc_lines();
         if lines.is_empty() {
             return;
@@ -124,7 +124,7 @@ impl App {
         }
     }
 
-    fn set_all_folds(&mut self, fold: bool) {
+    pub(in crate::app) fn set_all_folds(&mut self, fold: bool) {
         let lines = self.doc_lines();
         let ranges = crate::core::folding::fold_ranges(&lines);
         if let Some(state) = self.fold_state_mut() {
@@ -200,7 +200,7 @@ impl App {
     }
 
     /// Explain what the symbol under the caret is and where it is used.
-    fn inspect_symbol(&mut self) {
+    pub(in crate::app) fn inspect_symbol(&mut self) {
         let Some(e) = self.editor() else { return };
         let (line, col) = e.cursor();
         let Some(word) = crate::code_intel::word_at(&e.doc.line_str(line), col) else {
@@ -238,7 +238,7 @@ impl App {
 
     /// Copy the enclosing block into a new buffer, so it can be moved or
     /// reused without touching the original.
-    fn extract_block(&mut self) {
+    pub(in crate::app) fn extract_block(&mut self) {
         let Some(e) = self.editor() else { return };
         let (line, _) = e.cursor();
         let text = e.doc.rope.to_string();
@@ -283,7 +283,7 @@ impl App {
             .collect()
     }
 
-    fn toggle_bookmark(&mut self) {
+    pub(in crate::app) fn toggle_bookmark(&mut self) {
         let Some(e) = self.editor() else { return };
         let Some(path) = e.doc.path.clone() else {
             self.toast("Save the file before bookmarking it", ToastKind::Info);
@@ -310,7 +310,7 @@ impl App {
         }
     }
 
-    fn goto_bookmark(&mut self, forward: bool) {
+    pub(in crate::app) fn goto_bookmark(&mut self, forward: bool) {
         if self.bookmarks.is_empty() {
             self.toast("No bookmarks — toggle one first", ToastKind::Info);
             return;
@@ -342,7 +342,7 @@ impl App {
     }
 
     /// (start_line, end_line) the selection touches, or the whole document.
-    fn line_span(e: &Editor) -> (usize, usize) {
+    pub(in crate::app) fn line_span(e: &Editor) -> (usize, usize) {
         if e.sel.is_empty() {
             (0, e.doc.len_lines().saturating_sub(1))
         } else {
@@ -353,7 +353,7 @@ impl App {
     }
 
     /// Apply a line transform to the selected lines (or whole document).
-    fn transform_selected_lines(&mut self, label: &str, f: impl Fn(Vec<String>) -> Vec<String>) {
+    pub(in crate::app) fn transform_selected_lines(&mut self, label: &str, f: impl Fn(Vec<String>) -> Vec<String>) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -375,7 +375,7 @@ impl App {
         self.toast(label.to_owned(), ToastKind::Success);
     }
 
-    fn transform_selection_text(&mut self, label: &str, f: impl Fn(&str) -> String) {
+    pub(in crate::app) fn transform_selection_text(&mut self, label: &str, f: impl Fn(&str) -> String) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -403,7 +403,7 @@ impl App {
         self.toast(label.to_owned(), ToastKind::Success);
     }
 
-    fn expand_selection(&mut self) {
+    pub(in crate::app) fn expand_selection(&mut self) {
         // Remember the pre-expand selection so Shrink Selection (UE-22)
         // can walk back down the same ladder.
         if let Some(e) = self.editor() {
@@ -459,7 +459,7 @@ impl App {
         }
     }
 
-    fn document_statistics(&mut self) {
+    pub(in crate::app) fn document_statistics(&mut self) {
         let Some(e) = self.editor() else { return };
         let text = e.doc.rope.to_string();
         let words = text.split_whitespace().count();
@@ -481,7 +481,7 @@ impl App {
         );
     }
 
-    fn format_selection(&mut self) {
+    pub(in crate::app) fn format_selection(&mut self) {
         // Built-in fallback formatter for the selection (or document):
         // trim trailing whitespace and normalize leading indentation to
         // the document's indent style. LSP Format Document stays primary.
@@ -517,7 +517,7 @@ impl App {
     }
 
     // ---- UE round 2 helpers ----
-    fn shrink_selection(&mut self) {
+    pub(in crate::app) fn shrink_selection(&mut self) {
         let Some(id) = self.editor().map(|e| e.doc.id) else {
             return;
         };
@@ -536,7 +536,7 @@ impl App {
         );
     }
 
-    fn adjust_number(&mut self, delta: i64) {
+    pub(in crate::app) fn adjust_number(&mut self, delta: i64) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -579,7 +579,7 @@ impl App {
         self.toast(format!("{raw} -> {rendered}"), ToastKind::Success);
     }
 
-    fn transpose_characters(&mut self) {
+    pub(in crate::app) fn transpose_characters(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -608,7 +608,7 @@ impl App {
         e.sel = Selection::caret(b + 1);
     }
 
-    fn duplicate_selection(&mut self) {
+    pub(in crate::app) fn duplicate_selection(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -629,7 +629,7 @@ impl App {
         self.toast("Duplicated selection", ToastKind::Success);
     }
 
-    fn ensure_final_newline(&mut self) {
+    pub(in crate::app) fn ensure_final_newline(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -646,7 +646,7 @@ impl App {
         self.toast("Added final newline", ToastKind::Success);
     }
 
-    fn highlight_all_occurrences(&mut self) {
+    pub(in crate::app) fn highlight_all_occurrences(&mut self) {
         let word = self
             .editor()
             .and_then(|e| {
@@ -675,7 +675,7 @@ impl App {
 
     /// UE-47/48: jump to the start of the next/previous paragraph
     /// (blank-line-delimited block), landing on its first non-blank line.
-    fn goto_paragraph(&mut self, forward: bool) {
+    pub(in crate::app) fn goto_paragraph(&mut self, forward: bool) {
         let Some(e) = self.editor() else { return };
         let total = e.doc.len_lines();
         let cur = e.cursor().0;
@@ -737,7 +737,7 @@ impl App {
     /// UE-49/50: delete from the caret to the line start/end. At the very
     /// edge, Delete-to-End also eats the newline (joins the next line),
     /// matching VS Code's kill-line behaviour.
-    fn delete_to_line_edge(&mut self, to_start: bool) {
+    pub(in crate::app) fn delete_to_line_edge(&mut self, to_start: bool) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -766,7 +766,7 @@ impl App {
 
     /// UE-51: swap the caret line with the next one (the previous one on
     /// the last line); the caret follows its line.
-    fn transpose_lines(&mut self) {
+    pub(in crate::app) fn transpose_lines(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -796,7 +796,7 @@ impl App {
     /// UE-53/54: pretty-print or minify JSON in the selection, or the
     /// whole document when nothing is selected. Invalid JSON is reported,
     /// never half-applied.
-    fn json_selection(&mut self, pretty: bool) {
+    pub(in crate::app) fn json_selection(&mut self, pretty: bool) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -840,7 +840,7 @@ impl App {
     /// as a fenced block with its file:line provenance, then focus the
     /// agent panel so the user can type the actual question. Nothing is
     /// sent — the user still presses Enter.
-    fn send_selection_to_agent(&mut self) {
+    pub(in crate::app) fn send_selection_to_agent(&mut self) {
         let Some(e) = self.editor() else {
             self.toast("Open a file first", ToastKind::Info);
             return;
@@ -883,7 +883,7 @@ impl App {
     /// UE-68/69: jump to the next/previous line that differs from the
     /// saved file (the same change markers both gutters paint), wrapping
     /// around the document.
-    fn goto_change(&mut self, forward: bool) {
+    pub(in crate::app) fn goto_change(&mut self, forward: bool) {
         let (cur, changed) = match self.editor_mut() {
             Some(e) => {
                 let cur = e.cursor().0;
@@ -934,7 +934,7 @@ impl App {
     }
 
     /// UE-70: select the blank-line-delimited paragraph under the caret.
-    fn select_paragraph(&mut self) {
+    pub(in crate::app) fn select_paragraph(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         let total = e.doc.len_lines();
         let cur = e.cursor().0.min(total.saturating_sub(1));
@@ -959,7 +959,7 @@ impl App {
     /// UE-71: select the contents of the innermost bracket pair around
     /// the caret (or the pair the caret touches). The scan is bracket-
     /// stack based and does not skip brackets inside strings/comments.
-    fn select_inside_brackets(&mut self) {
+    pub(in crate::app) fn select_inside_brackets(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         let head = e.sel.head;
         let chars: Vec<char> = e.doc.rope.chars().collect();
@@ -985,7 +985,7 @@ impl App {
 
     /// UE-74/75: wrap the selection (or word) in a bracket pair, or
     /// unwrap it when it already carries that pair.
-    fn wrap_selection(&mut self, label: &str, open: char, close: char) {
+    pub(in crate::app) fn wrap_selection(&mut self, label: &str, open: char, close: char) {
         self.transform_selection_text(label, move |t| {
             let inner = t.strip_prefix(open).and_then(|s| s.strip_suffix(close));
             match inner {
@@ -997,7 +997,7 @@ impl App {
 
     /// UE-79/80: insert generated text at the caret, replacing any
     /// selection; the caret lands after the inserted text.
-    fn insert_at_caret(&mut self, text: &str, label: &str) {
+    pub(in crate::app) fn insert_at_caret(&mut self, text: &str, label: &str) {
         let Some(e) = self.editor_mut() else { return };
         if e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -1011,7 +1011,7 @@ impl App {
     }
 
     /// UE-91: drop only the active file's bookmarks (UE-21 clears all).
-    fn clear_bookmarks_in_file(&mut self) {
+    pub(in crate::app) fn clear_bookmarks_in_file(&mut self) {
         let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) else {
             self.toast("Open a saved file first", ToastKind::Info);
             return;
@@ -1033,7 +1033,7 @@ impl App {
     /// UE-92/93: copy (or cut) the caret line — or every line the
     /// selection touches — as whole lines, so paste drops them in as
     /// lines. Cut is one undo step via `delete_lines`.
-    fn copy_current_line(&mut self, cut: bool) {
+    pub(in crate::app) fn copy_current_line(&mut self, cut: bool) {
         let Some(e) = self.editor() else { return };
         if cut && e.doc.is_read_only() {
             self.toast("Read-only buffer", ToastKind::Info);
@@ -1059,7 +1059,7 @@ impl App {
 
     /// UE-94: select the word under the caret (the seed for expand /
     /// highlight-occurrences / case transforms).
-    fn select_word(&mut self) {
+    pub(in crate::app) fn select_word(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         match e.word_at(e.sel.head) {
             Some((s, en)) => {
@@ -1075,7 +1075,7 @@ impl App {
     /// quote analogue of Select Inside Brackets (UE-71). Pairing is
     /// sequential per quote character on the line, not syntax-aware:
     /// apostrophes in prose can pair up.
-    fn select_inside_quotes(&mut self) {
+    pub(in crate::app) fn select_inside_quotes(&mut self) {
         let Some(e) = self.editor_mut() else { return };
         let (line, col) = e.cursor();
         let text = e.doc.line_str(line);
@@ -1092,7 +1092,7 @@ impl App {
 
     /// UE-142/143: the selection, or the word under the caret, for the
     /// copy-as commands that work on a word (UE-140's rule).
-    fn selection_or_word_text(&self) -> Option<String> {
+    pub(in crate::app) fn selection_or_word_text(&self) -> Option<String> {
         let e = self.editor()?;
         if e.sel.is_empty() {
             let (s, en) = e.word_at(e.sel.head)?;
@@ -1102,7 +1102,7 @@ impl App {
         }
     }
 
-    fn transform_lines(&mut self, dedupe: bool) {
+    pub(in crate::app) fn transform_lines(&mut self, dedupe: bool) {
         let Some(e) = self.editor_mut() else { return };
         let text = e.doc.rope.to_string();
         let (from, to) = if e.sel.start() == e.sel.end() {
@@ -1136,7 +1136,7 @@ impl App {
         );
     }
 
-    fn copy_symbol_path(&mut self) {
+    pub(in crate::app) fn copy_symbol_path(&mut self) {
         let Some(word) = self.symbol_under_caret() else {
             self.toast("Put the cursor on a name first", ToastKind::Info);
             return;
@@ -1154,7 +1154,7 @@ impl App {
         self.toast(format!("Copied {text}"), ToastKind::Success);
     }
 
-    fn convert_indent(&mut self, to_tabs: bool) {
+    pub(in crate::app) fn convert_indent(&mut self, to_tabs: bool) {
         let Some(e) = self.editor_mut() else { return };
         let width = match e.doc.indent {
             Indent::Spaces(n) => n,
@@ -1191,7 +1191,7 @@ impl App {
     /// Toggle the agent panel between docked and full-window. Expanding hides
     /// the editor behind the panel and focuses the agent; collapsing gives the
     /// editor back.
-    fn toggle_agent_expanded(&mut self) {
+    pub(in crate::app) fn toggle_agent_expanded(&mut self) {
         if self.compact {
             // On phones the agent already fills the screen; expanding is a no-op.
             return;

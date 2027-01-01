@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn ai_patch_proof_list(&mut self) {
+    pub(in crate::app) fn ai_patch_proof_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let mut proof = crate::core::research::PatchProof {
             requirement: "working-tree change".into(),
@@ -37,7 +37,7 @@ impl App {
         self.open_list(ListKind::AiResearch, rows);
     }
 
-    fn ai_verification_gate_list(&mut self) {
+    pub(in crate::app) fn ai_verification_gate_list(&mut self) {
         // UE-381: standard gate; static step seeded from live diagnostics,
         // remaining steps pending execution evidence (never faked).
         let (_, diagnostics) = self.ai_live_signals();
@@ -62,7 +62,7 @@ impl App {
         );
     }
 
-    fn ai_proof_obligations_list(&mut self) {
+    pub(in crate::app) fn ai_proof_obligations_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let mut surfaces = Vec::new();
         for path in &changed {
@@ -84,7 +84,7 @@ impl App {
         );
     }
 
-    fn ai_sandbox_recipe_list(&mut self) {
+    pub(in crate::app) fn ai_sandbox_recipe_list(&mut self) {
         let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
         let sandbox = crate::core::ai_frontier::sandbox_recipe("candidate-patch", &recipe);
         self.open_ai_lines(
@@ -94,7 +94,7 @@ impl App {
         );
     }
 
-    fn ai_patchproof_attestation_list(&mut self) {
+    pub(in crate::app) fn ai_patchproof_attestation_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let chain = crate::core::ai_orchestration::attest_chain(&[
             ("files", &format!("{} changed", changed.len())),
@@ -111,7 +111,7 @@ impl App {
         );
     }
 
-    fn ai_blast_radius_list(&mut self) {
+    pub(in crate::app) fn ai_blast_radius_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         self.open_ai_lines(
             "💥 Counterfactual blast radius",
@@ -126,7 +126,7 @@ impl App {
     }
 
     // ---- UE round 24: AI improvements only (UE-461..UE-480) ----
-    fn ai_false_acceptance_audit_list(&mut self) {
+    pub(in crate::app) fn ai_false_acceptance_audit_list(&mut self) {
         let (changed, diagnostics) = self.ai_live_signals();
         let patches: Vec<crate::core::ai_assurance::AcceptedPatch> = changed
             .iter()
@@ -147,7 +147,7 @@ impl App {
         );
     }
 
-    fn ai_security_adversary_plan_list(&mut self) {
+    pub(in crate::app) fn ai_security_adversary_plan_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let lines_in = self.ai_changed_lines(12, 400);
         self.open_ai_lines(
@@ -157,7 +157,7 @@ impl App {
         );
     }
 
-    fn ai_blast_radius_simulator_list(&mut self) {
+    pub(in crate::app) fn ai_blast_radius_simulator_list(&mut self) {
         let (changed, _) = self.ai_live_signals();
         let changes: Vec<crate::core::ai_stewardship::BlastRadiusChange> = changed
             .iter()
@@ -178,7 +178,7 @@ impl App {
         );
     }
 
-    fn ai_dependency_migration_verification_list(&mut self) {
+    pub(in crate::app) fn ai_dependency_migration_verification_list(&mut self) {
         self.open_ai_lines(
             "📦 Dependency migration verification",
             "unverified usages block; rollback pin required",
@@ -186,7 +186,7 @@ impl App {
         );
     }
 
-    fn ai_security_adversary_list(&mut self) {
+    pub(in crate::app) fn ai_security_adversary_list(&mut self) {
         self.open_ai_lines(
             "🛡 Security adversary proof gate",
             "exploit test before the fix, blocked after",
@@ -194,7 +194,7 @@ impl App {
         );
     }
 
-    fn ai_exploit_sandbox_list(&mut self) {
+    pub(in crate::app) fn ai_exploit_sandbox_list(&mut self) {
         self.open_ai_lines(
             "🛡 Exploit test sandbox execution",
             "sandbox only, no egress, reproducible proof",
@@ -202,7 +202,7 @@ impl App {
         );
     }
 
-    fn ai_exploit_attestation_list(&mut self) {
+    pub(in crate::app) fn ai_exploit_attestation_list(&mut self) {
         self.open_ai_lines(
             "🛡 Exploit Runner Containment Attestation",
             "containment attested before any proof executes",
@@ -210,7 +210,7 @@ impl App {
         );
     }
 
-    fn ai_proof_bundle_list(&mut self) {
+    pub(in crate::app) fn ai_proof_bundle_list(&mut self) {
         self.open_ai_lines(
             "🧾 PatchProof Bundle Completeness Gate (RP-03)",
             "no bundle, no merge; generated tests are not an oracle",
@@ -218,7 +218,7 @@ impl App {
         );
     }
 
-    fn ai_counterfactual_gate_list(&mut self) {
+    pub(in crate::app) fn ai_counterfactual_gate_list(&mut self) {
         self.open_ai_lines(
             "🔮 Counterfactual Blast-Radius Simulation",
             "predicted failures shown before the change exists",

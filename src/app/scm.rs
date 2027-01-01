@@ -26,7 +26,7 @@ impl App {
     }
 
     /// UE-337: diff the last two recorded responses.
-    fn http_diff_last(&mut self) {
+    pub(in crate::app) fn http_diff_last(&mut self) {
         let (Some(newer), Some(older)) = (
             self.http_history.get_from_newest(0).cloned(),
             self.http_history.get_from_newest(1).cloned(),
@@ -49,7 +49,7 @@ impl App {
         self.open_list(ListKind::Info, rows);
     }
 
-    fn scm_simple(&mut self, ok_label: &str, f: impl FnOnce(&Path) -> Result<String, String>) {
+    pub(in crate::app) fn scm_simple(&mut self, ok_label: &str, f: impl FnOnce(&Path) -> Result<String, String>) {
         let root = self.explorer.root.clone();
         match f(&root) {
             Ok(out) => {
@@ -67,7 +67,7 @@ impl App {
         }
     }
 
-    fn scm_status_list(&mut self) {
+    pub(in crate::app) fn scm_status_list(&mut self) {
         let root = self.explorer.root.clone();
         match crate::core::scm::status(&root) {
             Ok(st) => {
@@ -98,7 +98,7 @@ impl App {
         }
     }
 
-    fn scm_stage_current(&mut self) {
+    pub(in crate::app) fn scm_stage_current(&mut self) {
         let Some(rel) = self.rel_current_file() else {
             self.toast("Open a saved file first", ToastKind::Info);
             return;
@@ -110,7 +110,7 @@ impl App {
         }
     }
 
-    fn scm_diff_stat(&mut self) {
+    pub(in crate::app) fn scm_diff_stat(&mut self) {
         let root = self.explorer.root.clone();
         let mut rows = Vec::new();
         for staged in [false, true] {
@@ -141,7 +141,7 @@ impl App {
         self.open_list(ListKind::Info, rows);
     }
 
-    fn scm_stash_list(&mut self) {
+    pub(in crate::app) fn scm_stash_list(&mut self) {
         let root = self.explorer.root.clone();
         match crate::core::scm::stash_list(&root) {
             Ok(list) => {
@@ -158,7 +158,7 @@ impl App {
         }
     }
 
-    fn scm_blame_line(&mut self) {
+    pub(in crate::app) fn scm_blame_line(&mut self) {
         let Some(rel) = self.rel_current_file() else {
             self.toast("Open a saved file first", ToastKind::Info);
             return;
@@ -174,7 +174,7 @@ impl App {
         }
     }
 
-    fn scm_history(&mut self) {
+    pub(in crate::app) fn scm_history(&mut self) {
         let root = self.explorer.root.clone();
         match crate::core::scm::log(&root, 100) {
             Ok(lines) => {
@@ -191,7 +191,7 @@ impl App {
         }
     }
 
-    fn scm_branch_list(&mut self) {
+    pub(in crate::app) fn scm_branch_list(&mut self) {
         let root = self.explorer.root.clone();
         match crate::core::scm::branches(&root) {
             Ok(list) => {
@@ -234,5 +234,84 @@ impl App {
             ),
             Err(e) => self.toast(e, ToastKind::Error),
         }
+    }
+
+    // ---- UE-285: diff hunks ----
+
+    pub(in crate::app) fn scm_diff_hunks(&mut self) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let root = self.explorer.root.clone();
+        let mut rows = Vec::new();
+        for staged in [false, true] {
+            if let Ok(fd) = crate::core::diff_hunks::file_diff(&root, &rel, staged) {
+                for (i, h) in fd.hunks.iter().enumerate() {
+                    rows.push((
+                        format!(
+                            "{} {} (+{} −{})",
+                            if staged { "● staged" } else { "○ unstaged" },
+                            h.label(),
+                            h.added(),
+                            h.removed()
+                        ),
+                        format!(
+                            "Enter {} this hunk",
+                            if staged { "unstages" } else { "stages" }
+                        ),
+                        format!("{}\t{}\t{}", if staged { 1 } else { 0 }, rel, i),
+                    ));
+                    for line in h.preview(6).lines() {
+                        rows.push((format!("    {line}"), String::new(), String::new()));
+                    }
+                }
+            }
+        }
+        if rows.is_empty() {
+            self.toast(format!("No diff hunks for {rel}"), ToastKind::Info);
+            return;
+        }
+        self.open_list(ListKind::Hunks, rows);
+    }
+
+    // ---- UE-286: merge conflicts ----
+
+    pub(in crate::app) fn scm_conflicts(&mut self) {
+        let root = self.explorer.root.clone();
+        let mut files = crate::core::diff_hunks::conflicted_files(&root).unwrap_or_default();
+        if files.is_empty()
+            && let Some(rel) = self.rel_current_file()
+        {
+            files.push(rel);
+        }
+        let mut rows = Vec::new();
+        for rel in &files {
+            let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+                continue;
+            };
+            for (i, c) in crate::core::diff_hunks::parse_conflicts(&text)
+                .iter()
+                .enumerate()
+            {
+                rows.push((
+                    format!(
+                        "⚔ {rel}:{} — {} vs {} ({} vs {} lines)",
+                        c.start_line + 1,
+                        c.ours_label,
+                        c.theirs_label,
+                        c.ours.len(),
+                        c.theirs.len()
+                    ),
+                    "Enter chooses a resolution".into(),
+                    format!("{rel}\t{i}"),
+                ));
+            }
+        }
+        if rows.is_empty() {
+            self.toast("No merge conflicts found", ToastKind::Info);
+            return;
+        }
+        self.open_list(ListKind::Conflicts, rows);
     }
 }

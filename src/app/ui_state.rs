@@ -25,7 +25,7 @@ impl App {
 
     /// UE-348: paint a contributed extension theme's workbench colors
     /// onto the live palette (both surfaces share `self.theme`).
-    fn extension_theme_apply(&mut self) {
+    pub(in crate::app) fn extension_theme_apply(&mut self) {
         self.extensions_scan();
         let themes = self.extension_registry.applied_themes();
         let Some((ext, theme)) = themes.first() else {
@@ -113,11 +113,11 @@ impl App {
         );
     }
 
-    fn keybindings_path(&self) -> PathBuf {
+    pub(in crate::app) fn keybindings_path(&self) -> PathBuf {
         crate::config::config_dir().join("keybindings.txt")
     }
 
-    fn keybindings_reload(&mut self, announce: bool) {
+    pub(in crate::app) fn keybindings_reload(&mut self, announce: bool) {
         let (bindings, mut errors) = crate::core::keybindings::load_file(&self.keybindings_path());
         let known: Vec<&str> = crate::core::registry::registry()
             .iter()
@@ -146,7 +146,7 @@ impl App {
         }
     }
 
-    fn keybindings_list(&mut self) {
+    pub(in crate::app) fn keybindings_list(&mut self) {
         if self.user_keybindings.is_empty() && self.keybinding_errors.is_empty() {
             self.keybindings_reload(false);
         }
@@ -174,7 +174,7 @@ impl App {
         self.open_list(ListKind::Keybindings, rows);
     }
 
-    fn split_summary(&self) -> String {
+    pub(in crate::app) fn split_summary(&self) -> String {
         format!(
             "Editor groups: {} (active #{}, layout {})",
             self.split_layout.group_count(),
@@ -183,7 +183,7 @@ impl App {
         )
     }
 
-    fn split_editor(&mut self, dir: crate::core::splits::SplitDirection) {
+    pub(in crate::app) fn split_editor(&mut self, dir: crate::core::splits::SplitDirection) {
         let group = self.split_layout.split_active(dir);
         self.split_group_editors.retain(|(g, _)| *g != group);
         self.split_group_editors.push((group, self.active));
@@ -196,7 +196,7 @@ impl App {
         );
     }
 
-    fn split_close(&mut self) {
+    pub(in crate::app) fn split_close(&mut self) {
         let closing = self.split_layout.active_group;
         if self.split_layout.close_active() {
             self.split_group_editors.retain(|(g, _)| *g != closing);
@@ -207,7 +207,7 @@ impl App {
         }
     }
 
-    fn split_focus_next(&mut self) {
+    pub(in crate::app) fn split_focus_next(&mut self) {
         // Remember where the current group points before moving.
         let cur = self.split_layout.active_group;
         self.split_group_editors.retain(|(g, _)| *g != cur);
@@ -217,7 +217,7 @@ impl App {
         self.toast(format!("Editor group #{group} focused"), ToastKind::Info);
     }
 
-    fn split_activate_group_editor(&mut self) {
+    pub(in crate::app) fn split_activate_group_editor(&mut self) {
         let group = self.split_layout.active_group;
         if let Some((_, idx)) = self
             .split_group_editors
@@ -234,7 +234,7 @@ impl App {
         }
     }
 
-    fn load_data_table(&mut self) -> bool {
+    pub(in crate::app) fn load_data_table(&mut self) -> bool {
         let Some(e) = self.editor() else {
             self.toast("Open a CSV/TSV/JSONL file first", ToastKind::Info);
             return false;
@@ -263,7 +263,7 @@ impl App {
         true
     }
 
-    fn data_table_view(&mut self) {
+    pub(in crate::app) fn data_table_view(&mut self) {
         if !self.load_data_table() {
             return;
         }
@@ -292,7 +292,7 @@ impl App {
         self.open_list(ListKind::Info, rows);
     }
 
-    fn data_table_columns(&mut self) {
+    pub(in crate::app) fn data_table_columns(&mut self) {
         if self.data_table.is_none() && !self.load_data_table() {
             return;
         }
@@ -317,7 +317,7 @@ impl App {
     // ---- UE round 3 helpers (UE-41..UE-60) ----
 
     /// UE-44/45: move the active tab one slot; the active editor follows.
-    fn move_tab(&mut self, right: bool) {
+    pub(in crate::app) fn move_tab(&mut self, right: bool) {
         if self.editors.len() < 2 {
             self.toast("Only one editor open", ToastKind::Info);
             return;

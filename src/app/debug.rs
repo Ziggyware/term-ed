@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    fn debug_panel_list(&mut self) {
+    pub(in crate::app) fn debug_panel_list(&mut self) {
         let mut rows = vec![(
             format!(
                 "⬤ session: {}",
@@ -38,7 +38,7 @@ impl App {
         self.open_list(ListKind::DebugPanel, rows);
     }
 
-    fn debug_watch_list(&mut self) {
+    pub(in crate::app) fn debug_watch_list(&mut self) {
         let mut rows = vec![(
             format!("👁 {} watch expression(s)", self.debug_console.watches.len()),
             "Enter removes; add via prompt row below".to_string(),
@@ -69,7 +69,7 @@ impl App {
         }
     }
 
-    fn debug_console_list(&mut self) {
+    pub(in crate::app) fn debug_console_list(&mut self) {
         let mut rows: Vec<(String, String, String)> = self
             .debug_console
             .transcript_lines()
@@ -101,14 +101,14 @@ impl App {
         }
     }
 
-    fn save_breakpoints(&mut self) {
+    pub(in crate::app) fn save_breakpoints(&mut self) {
         let path = crate::config::config_dir().join("breakpoints.txt");
         if let Err(e) = self.breakpoints.save(&path) {
             self.toast(e, ToastKind::Error);
         }
     }
 
-    fn breakpoint_toggle(&mut self) {
+    pub(in crate::app) fn breakpoint_toggle(&mut self) {
         let Some(rel) = self.rel_current_file() else {
             self.toast("Open a saved file first", ToastKind::Info);
             return;
@@ -126,7 +126,7 @@ impl App {
         );
     }
 
-    fn breakpoint_list(&mut self) {
+    pub(in crate::app) fn breakpoint_list(&mut self) {
         if self.breakpoints.breakpoints.is_empty() {
             self.toast("No breakpoints — toggle one at the caret", ToastKind::Info);
             return;
@@ -147,7 +147,7 @@ impl App {
         self.open_list(ListKind::Breakpoints, rows);
     }
 
-    fn breakpoint_condition_prompt(&mut self) {
+    pub(in crate::app) fn breakpoint_condition_prompt(&mut self) {
         let Some(rel) = self.rel_current_file() else {
             self.toast("Open a saved file first", ToastKind::Info);
             return;
@@ -191,7 +191,7 @@ impl App {
         );
     }
 
-    fn launch_config_list(&mut self) {
+    pub(in crate::app) fn launch_config_list(&mut self) {
         let root = self.explorer.root.clone();
         let candidates = [
             root.join(".termed/launch.json"),
@@ -234,5 +234,297 @@ impl App {
             }
             Err(e) => self.toast(e, ToastKind::Error),
         }
+    }
+
+    // ---- UE-281/282: live DAP session ----
+
+    pub(in crate::app) fn launch_configs(&self) -> Result<Vec<crate::core::debug::LaunchConfig>, String> {
+        let root = &self.explorer.root;
+        for rel in [".termed/launch.json", ".vscode/launch.json"] {
+            let path = root.join(rel);
+            if path.exists() {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("Cannot read {rel}: {e}"))?;
+                return crate::core::debug::parse_launch(&text);
+            }
+        }
+        Err("No launch.json — create .termed/launch.json (VS Code format)".into())
+    }
+
+    pub(in crate::app) fn debug_launch_live(&mut self) {
+        if self.workspace_restricted() {
+            self.toast(
+                "Workspace is restricted — trust it before debug launch",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let configs = match self.launch_configs() {
+            Ok(c) if !c.is_empty() => c,
+            Ok(_) => {
+                self.toast("launch.json has no configurations", ToastKind::Error);
+                return;
+            }
+            Err(e) => {
+                self.toast(e, ToastKind::Error);
+                return;
+            }
+        };
+        let rows = configs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                (
+                    format!("▶ {} (live DAP)", c.name),
+                    format!("{} {}", c.program, c.args.join(" ")),
+                    i.to_string(),
+                )
+            })
+            .collect();
+        self.launch_cache = configs;
+        self.open_list(ListKind::LaunchLive, rows);
+    }
+
+    pub(in crate::app) fn debug_start_config(&mut self, index: usize) {
+        let Some(config) = self.launch_cache.get(index).cloned() else {
+            return;
+        };
+        let Some(adapter) = crate::core::dap_session::adapter_for_program(&config.program) else {
+            self.toast(
+                format!(
+                    "No known debug adapter for {} — running in terminal instead",
+                    config.program
+                ),
+                ToastKind::Info,
+            );
+            let mut argv = vec![config.program.clone()];
+            argv.extend(config.args.iter().cloned());
+            self.run_argv_in_terminal(&argv);
+            return;
+        };
+        let root = self.explorer.root.clone();
+        match crate::core::dap_session::DapSession::launch(
+            &adapter,
+            &config,
+            &self.breakpoints,
+            &root,
+        ) {
+            Ok(session) => {
+                self.dap_session = Some(session);
+                self.dap_stopped = None;
+                self.toast(
+                    format!("Debug session starting: {} via {}", config.name, adapter[0]),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast(format!("Debug launch failed: {e}"), ToastKind::Error),
+        }
+    }
+
+    /// Poll the live session from tick(); surface state changes and jump
+    /// to the stopped line. Returns true when a redraw is worthwhile.
+    pub fn dap_poll(&mut self) -> bool {
+        let Some(session) = &mut self.dap_session else {
+            return false;
+        };
+        let events = session.poll();
+        if events.is_empty() {
+            return false;
+        }
+        let state = session.state().clone();
+        for ev in &events {
+            if ev.kind == "stopped" {
+                if let Some(s) = &mut self.dap_session {
+                    let _ = s.request_stack();
+                }
+                // UE-338: auto-evaluate watch expressions on stop,
+                // sequentially (DAP evaluate has one result slot).
+                self.watch_eval_queue = self
+                    .debug_console
+                    .watches
+                    .pending_evaluations()
+                    .into_iter()
+                    .collect();
+                self.watch_eval_inflight = None;
+            }
+            if (ev.kind == "evaluate" || ev.kind == "error")
+                && let Some(id) = self.watch_eval_inflight.take()
+            {
+                let value = self
+                    .dap_session
+                    .as_ref()
+                    .and_then(|s| s.last_evaluation().map(str::to_string))
+                    .unwrap_or_else(|| ev.summary.clone());
+                if let Some(err) = value.strip_prefix("error: ") {
+                    self.debug_console.watches.record_error(id, err.to_string());
+                } else {
+                    self.debug_console
+                        .watches
+                        .record_value(id, value, None, Some(now_ms()));
+                }
+            }
+        }
+        // UE-338: send the next queued watch evaluation, one at a time.
+        if self.watch_eval_inflight.is_none()
+            && let Some((id, expr)) = self.watch_eval_queue.pop_front()
+        {
+            match self.dap_session.as_mut().map(|s| s.evaluate(&expr)) {
+                Some(Ok(())) => self.watch_eval_inflight = Some(id),
+                Some(Err(e)) => {
+                    self.debug_console.watches.record_error(id, e);
+                }
+                None => self.watch_eval_queue.clear(),
+            }
+        }
+        match state {
+            crate::core::dap_session::SessionState::Stopped { reason, .. } => {
+                self.toast(format!("⏸ Debug stopped: {reason}"), ToastKind::Info);
+                // Jump once stack frames arrive (next poll sees them).
+                if let Some(frame) = self
+                    .dap_session
+                    .as_ref()
+                    .and_then(|s| s.stack().first().cloned())
+                    && let Some(path) = &frame.path
+                {
+                    let target = (path.clone(), frame.line);
+                    if self.dap_stopped.as_ref() != Some(&target) {
+                        self.dap_stopped = Some(target);
+                        let full = if Path::new(path).is_absolute() {
+                            PathBuf::from(path)
+                        } else {
+                            self.explorer.root.join(path)
+                        };
+                        self.open_file(&full);
+                        if let Some(e) = self.editor_mut() {
+                            e.goto_line(frame.line);
+                            e.scroll_into_view();
+                        }
+                        self.focus = Focus::Editor;
+                    }
+                }
+            }
+            crate::core::dap_session::SessionState::Terminated => {
+                self.toast("Debug session terminated", ToastKind::Info);
+                self.dap_stopped = None;
+            }
+            crate::core::dap_session::SessionState::Failed(e) => {
+                self.toast(format!("Debug session failed: {e}"), ToastKind::Error);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub(in crate::app) fn debug_control(&mut self, action: &str) {
+        let Some(session) = &mut self.dap_session else {
+            self.toast(
+                "No live debug session — Debug: Launch Live Session",
+                ToastKind::Info,
+            );
+            return;
+        };
+        let result = match action {
+            "continue" => session.continue_exec(),
+            "next" => session.next(),
+            "step-in" => session.step_in(),
+            "step-out" => session.step_out(),
+            "pause" => session.pause(),
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => self.toast(format!("Debug: {action}"), ToastKind::Info),
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn debug_call_stack(&mut self) {
+        let Some(session) = &mut self.dap_session else {
+            self.toast("No live debug session", ToastKind::Info);
+            return;
+        };
+        let _ = session.request_stack();
+        let frames = session.stack().to_vec();
+        if frames.is_empty() {
+            self.toast("Call stack requested — reopen in a moment", ToastKind::Info);
+            return;
+        }
+        let rows = frames
+            .iter()
+            .map(|f| {
+                (
+                    format!(
+                        "{}  {}:{}",
+                        f.name,
+                        f.path.as_deref().unwrap_or("?"),
+                        f.line + 1
+                    ),
+                    "Enter jumps + loads variables".into(),
+                    format!("{}\t{}\t{}", f.path.as_deref().unwrap_or(""), f.line, f.id),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::DebugStack, rows);
+    }
+
+    pub(in crate::app) fn debug_variables(&mut self) {
+        let Some(session) = &mut self.dap_session else {
+            self.toast("No live debug session", ToastKind::Info);
+            return;
+        };
+        if let Some(frame) = session.stack().first().cloned() {
+            let _ = session.request_variables(frame.id);
+        }
+        let vars = session.variables().to_vec();
+        if vars.is_empty() {
+            self.toast("Variables requested — reopen in a moment", ToastKind::Info);
+            return;
+        }
+        let rows = vars
+            .iter()
+            .map(|v| {
+                (
+                    format!("{} = {}", v.name, v.value),
+                    v.ty.clone(),
+                    format!("{}\t{}", v.name, v.variables_reference),
+                )
+            })
+            .collect();
+        self.open_list(ListKind::DebugVars, rows);
+    }
+
+    pub(crate) fn debug_evaluate_expr(&mut self, expr: &str) {
+        let Some(session) = &mut self.dap_session else {
+            self.toast("No live debug session", ToastKind::Info);
+            return;
+        };
+        match session.evaluate(expr.trim()) {
+            Ok(()) => self.toast(
+                format!(
+                    "Evaluating `{}` — result in Debug: Session Output",
+                    expr.trim()
+                ),
+                ToastKind::Info,
+            ),
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    pub(in crate::app) fn debug_output(&mut self) {
+        let Some(session) = &self.dap_session else {
+            self.toast("No live debug session", ToastKind::Info);
+            return;
+        };
+        let mut rows = vec![(
+            format!("🐞 Debug session — {:?}", session.state()),
+            String::new(),
+            String::new(),
+        )];
+        if let Some(v) = session.last_evaluation() {
+            rows.push((format!("= {v}"), "last evaluation".into(), String::new()));
+        }
+        for line in session.output_log() {
+            rows.push((line.clone(), String::new(), String::new()));
+        }
+        self.open_list(ListKind::Info, rows);
     }
 }
