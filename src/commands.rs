@@ -723,6 +723,8 @@ command_table! {
     AiSemanticScroll, "ai.semantic-scroll", "AI: Semantic Scroll Landing", "";
     AiSilhouette, "ai.silhouette", "AI: Silhouette Streaming Preview", "";
     AiWhereToLook, "ai.where-to-look", "AI: Where To Look First", "";
+    AiNextImportant, "ai.next-important", "AI: Next Important Thing", "";
+    AiDecipherFeatures, "ai.decipher-features", "AI: Chapters, Focus Tunnel, Architecture", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

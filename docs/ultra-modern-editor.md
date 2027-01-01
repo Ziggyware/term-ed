@@ -2859,3 +2859,24 @@ command/minimap-cache, not per keystroke). Honest partials: duplicate
 collapse/teleport/signal-only reading are data-model + report, not yet
 folding/navigation gestures; place anchor relocates on demand, not yet
 persisted across sessions; hashed-embedding fallback until BGE feed.
+
+Concrete features + wild ambition (Michael 2026-12-31 20:59, twice):
+implemented foundations — one-key next-important-thing jump (real
+goto), ask-the-file intent matching, smart selection expand by
+sequence boundaries, paste cleaner re-indent, stale-comment flag,
+log chaptering with titles, intent-cursor relevance ranking,
+predictive next-section shape, focus tunnel (current cluster +
+coupled glow), architecture coupling graph data, refactor-by-
+demonstration candidates (= blast radius). Named backlog, wilder:
+living document terrain map fly-through edit-at-any-zoom; time
+scrubber with concept diff; parallel-universe branch ghost overlay;
+self-writing property tests for high-importance untested sequences;
+conversation with codebase timeline; swarm view with predicted
+conflicts; semantic version control / bisect by concept; immersive
+focus tunnel rendering; auto-generated architecture diagram click-to-
+edit; smart scrollbar with boundary snap + hover section name;
+auto-outline sidebar; fold-all-repeats; duplicate badge cycle;
+error-first minimap; reading mode signal-only; change preview before
+save; AI context meter with one-click add-missing. Honest partials:
+foundations are core computations + palette/jump wiring; terrain,
+scrubber, ghost overlay, swarm and diagram are ledger backlog, not UI.

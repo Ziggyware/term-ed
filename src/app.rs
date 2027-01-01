@@ -3692,6 +3692,8 @@ impl App {
             AiSemanticScroll => self.ai_semantic_scroll_list(),
             AiSilhouette => self.ai_silhouette_list(),
             AiWhereToLook => self.ai_where_to_look_list(),
+            AiNextImportant => self.ai_next_important(),
+            AiDecipherFeatures => self.ai_decipher_features_list(),
         }
         if matches!(
             cmd,
@@ -7846,6 +7848,23 @@ impl App {
             "🧭 Where to look first",
             "orientation, hotspots, duplicates, agent context — no setup",
             crate::core::ai_decipher::qol_lines(&text, line, viewport),
+        );
+    }
+
+    fn ai_next_important(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        if let Some((target, _why)) = crate::core::ai_decipher::next_important(&text, line) {
+            if let Some(e) = self.editor_mut() {
+                e.goto_line(target);
+            }
+        }
+    }
+    fn ai_decipher_features_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "✨ Chapters, focus tunnel, architecture",
+            "next important thing, stale comments, predicted next section",
+            crate::core::ai_decipher::feature_lines(&text, line),
         );
     }
 

@@ -1494,6 +1494,221 @@ pub fn qol_lines(text: &str, current_line: usize, viewport_lines: usize) -> Vec<
     out
 }
 
+// ---------- Concrete QoL features + wild-but-adoptable foundations ----------
+
+/// One-key "next important thing": next hotspot/anomaly/boundary below.
+pub fn next_important(text: &str, after_line: usize) -> Option<(usize, &'static str)> {
+    let d = decipher(text);
+    let mut cands: Vec<(usize, &'static str)> = Vec::new();
+    for (a, _, _) in hotspots(text).iter().take(10) {
+        cands.push((*a, "complex + unusual section"));
+    }
+    for cp in &d.change_points {
+        cands.push((*cp, "topic/structure shifts here"));
+    }
+    let emb = window_embeddings(text, 16, None);
+    for (w, s) in anomaly_scores(&emb).iter().enumerate() {
+        if *s > 0.6 {
+            cands.push((w * 16, "looks unlike everything around it"));
+        }
+    }
+    cands.sort();
+    cands.into_iter().find(|(l, _)| *l > after_line)
+}
+
+/// Ask-the-file: intent text -> best-matching span start line.
+pub fn ask_file(text: &str, intent: &str) -> Option<(usize, f32)> {
+    let emb = window_embeddings(text, 8, None);
+    let q = hashed_embedding(intent);
+    emb.iter()
+        .enumerate()
+        .map(|(i, e)| (i * 8, cosine(e, &q)))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Smart selection expand: grow a line range by sequence boundaries.
+pub fn expand_selection(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let d = decipher(text);
+    let mut containing: Vec<&Sequence> = d
+        .sequences
+        .iter()
+        .filter(|s| s.start_line <= start && s.end_line >= end)
+        .collect();
+    containing.sort_by_key(|s| s.end_line - s.start_line);
+    // Next boundary strictly larger than current selection.
+    for s in containing {
+        if s.start_line < start || s.end_line > end {
+            return (s.start_line, s.end_line);
+        }
+    }
+    (start, end)
+}
+
+/// Paste cleaner: re-indent a pasted block to match surrounding indent.
+pub fn clean_paste(block: &str, surrounding_indent: usize) -> String {
+    let lines: Vec<&str> = block.lines().collect();
+    let min_indent = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    lines
+        .iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                String::new()
+            } else {
+                " ".repeat(surrounding_indent) + &l[min_indent.min(l.len())..]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Stale comment flag: comment-like line whose meaning diverges from the
+/// code below it (low embedding similarity to following window).
+pub fn stale_comments(text: &str) -> Vec<(usize, f32)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_start();
+        let commentish = t.starts_with("//") || t.starts_with('#') || t.starts_with("--") || t.starts_with("/*");
+        if commentish && t.len() > 20 {
+            let below = lines.get(i + 1..(i + 9).min(lines.len())).map(|s| s.join("\n")).unwrap_or_default();
+            if below.trim().len() > 20 {
+                let sim = cosine(&hashed_embedding(t), &hashed_embedding(&below));
+                if sim < 0.08 {
+                    out.push((i, sim));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Log chaptering: split at semantic/entropy boundaries with titles from
+/// each chapter's most distinctive line.
+pub fn chapters(text: &str) -> Vec<(usize, String)> {
+    let d = decipher(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut bounds = vec![0usize];
+    bounds.extend(d.change_points.iter().copied());
+    bounds.sort();
+    bounds.dedup();
+    bounds
+        .iter()
+        .map(|b| {
+            let title = lines
+                .get(*b..(*b + 16).min(lines.len()))
+                .and_then(|w| w.iter().max_by_key(|l| l.trim().len()))
+                .map(|l| l.trim().chars().take(60).collect::<String>())
+                .unwrap_or_default();
+            (*b, title)
+        })
+        .collect()
+}
+
+/// Intent cursor: spans relevant to a goal, ranked, workspace-ready.
+pub fn intent_relevant(text: &str, goal: &str) -> Vec<(usize, f32)> {
+    let emb = window_embeddings(text, 8, None);
+    let q = hashed_embedding(goal);
+    let mut ranked: Vec<(usize, f32)> =
+        emb.iter().enumerate().map(|(i, e)| (i * 8, cosine(e, &q))).collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.truncate(12);
+    ranked
+}
+
+/// Predictive editing foundation: next sequence predicted from dominant
+/// tensor structure — the most typical following window shape.
+pub fn predicted_next_shape(text: &str, at_line: usize) -> Option<(usize, f32)> {
+    let emb = window_embeddings(text, 8, None);
+    let cur = emb.get(at_line / 8)?;
+    // Windows similar to current; what follows them predicts what follows here.
+    let mut best: Option<(usize, f32)> = None;
+    for i in 0..emb.len().saturating_sub(1) {
+        if i == at_line / 8 {
+            continue;
+        }
+        let sim = cosine(&emb[i], cur);
+        if best.map(|(_, s)| sim > s).unwrap_or(true) {
+            best = Some(((i + 1) * 8, sim));
+        }
+    }
+    best
+}
+
+/// Focus tunnel: current meaning-cluster lines stay, coupled spans glow.
+pub fn focus_tunnel(text: &str, line: usize) -> (Vec<usize>, Vec<(usize, usize)>) {
+    let emb = window_embeddings(text, 16, None);
+    let ids = cluster(&emb, 0.55);
+    let mine = ids.get(line / 16).copied().unwrap_or(0);
+    let keep: Vec<usize> = ids
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c == mine)
+        .map(|(i, _)| i * 16)
+        .collect();
+    (keep, blast_radius(text, line).into_iter().map(|(a, b, _)| (a, b)).collect())
+}
+
+/// Architecture graph data: coupling edges between top sequences.
+pub fn architecture_edges(text: &str) -> Vec<(usize, usize, f32)> {
+    let d = decipher(text);
+    coupling_pairs(text, &d.sequences)
+        .into_iter()
+        .map(|(i, j, sim)| (d.sequences[i].start_line, d.sequences[j].start_line, sim))
+        .collect()
+}
+
+/// Refactor-by-demonstration candidates: paraphrase instances of the
+/// section at `line` that would receive the same meaning-change.
+pub fn demonstration_candidates(text: &str, line: usize) -> Vec<(usize, usize, f32)> {
+    blast_radius(text, line)
+}
+
+pub fn feature_lines(text: &str, current_line: usize) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec!["Open any file — next-important jump, chapters and focus appear instantly.".into()];
+    }
+    let mut out = Vec::new();
+    match next_important(text, current_line) {
+        Some((line, why)) => out.push(format!("Next important thing: line {} — {why}", line + 1)),
+        None => out.push("Next important thing: nothing flagged below here.".into()),
+    }
+    out.push("Chapters:".into());
+    for (line, title) in chapters(text).iter().take(10) {
+        out.push(format!("  line {}: {title}", line + 1));
+    }
+    let stale = stale_comments(text);
+    if stale.is_empty() {
+        out.push("Stale comments: none flagged.".into());
+    } else {
+        out.push("Comments that may no longer match the code below:".into());
+        for (line, sim) in stale.iter().take(8) {
+            out.push(format!("  line {} (meaning match {sim:.2})", line + 1));
+        }
+    }
+    let (keep, glow) = focus_tunnel(text, current_line);
+    out.push(format!(
+        "Focus tunnel: {} windows share your current topic; {} coupled spans glow at the edges",
+        keep.len(),
+        glow.len()
+    ));
+    if let Some((line, sim)) = predicted_next_shape(text, current_line) {
+        out.push(format!(
+            "Predicted next section shape resembles line {} (similarity {sim:.2})",
+            line + 1
+        ));
+    }
+    out.push("Architecture (sections that move together):".into());
+    for (a, b, sim) in architecture_edges(text).iter().take(8) {
+        out.push(format!("  line {} <-> line {} strength {sim:.2}", a + 1, b + 1));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1622,6 +1837,17 @@ mod tests {
         assert!(relocate_place(&text, &anchor).is_some());
         let (cov, _, _) = context_coverage(&text, 4000);
         assert!((0.0..=1.0).contains(&cov));
+    }
+
+    #[test]
+    fn concrete_features_work() {
+        let text = "// retry logic with backoff and timeout handling\nfn a() { retry(); }\n".repeat(20);
+        assert!(ask_file(&text, "retry backoff").is_some());
+        assert_eq!(clean_paste("    x\n      y", 2), "  x\n    y");
+        assert!(!chapters(&text).is_empty());
+        assert!(!feature_lines(&text, 0).is_empty());
+        let (a, b) = expand_selection(&text, 1, 1);
+        assert!(b >= a);
     }
 
     #[test]
