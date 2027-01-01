@@ -2926,3 +2926,68 @@ signal-only reading, error-first order. Commands: ai.outline,
 ai.fold-repeats, ai.reading-mode, ai.context-meter, ai.teleport,
 ai.change-preview. Partials: gesture-level wiring (scrollbar snap,
 fold execution, dimming paint) pending; engines + palette live.
+
+## UE round 31 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; decipher live analysis plus
+continuity spines — decipher spectrum/boundaries (UE-601..602,
+computed live from buffer), research programs RP-01/02/03/05/06/07/08
+(UE-603..609), MCP idempotency/elicitation/server-auth
+(UE-610..612), A2A lifecycle/artifact provenance + agentic leases/
+memory (UE-613..616), counterfactual simulation + spec mining
+(UE-617..618), standing mandate warning ratchet + preset conflicts
+(UE-619..620). Quotas: 7 flagship (UE-601, 603, 605, 607, 610, 613,
+615, 617 — eight), A2A/agentic UE-613..616, MCP UE-610..612,
+research-program UE-603..609, decipher UE-601..602, standing
+mandate UE-619..620. New shared-core module `core::ai_sentinel`;
+20 new palette commands, both surfaces. Tests written in-file
+(2 per feature), not run per Michael's cadence ("add 20 at a time,
+no testing. i will test it"); release build after check-in.
+
+- UE-601 [flagship decipher] Rank-k spectrum/deflation: singular
+  values, energy share, cumulative, knee rank, residual — live.
+- UE-602 [decipher] Semantic boundary confidence: entropy curve
+  sparkline + change-points with |delta-entropy| strength — live.
+- UE-603 [flagship RP-05] Stall-clock integrity: heartbeat never
+  resets stall, tool-only streams count, approval wait excluded.
+- UE-604 [RP-02] Context-pack staleness invalidation on edit.
+- UE-605 [flagship RP-03] PatchProof bundle completeness gate;
+  self-review/generated tests never count as oracle.
+- UE-606 [RP-01] Escalation regret calibration vs Agentless baseline.
+- UE-607 [flagship RP-06] Delegation authority attenuation;
+  retrieved text stays untrusted data.
+- UE-608 [RP-07] Contract budget/scope/subdelegation burn.
+- UE-609 [RP-08] Stale-plan rebase on human edits, diff-scoped approval.
+- UE-610 [flagship MCP] Tool-call idempotency + authority-keyed cache.
+- UE-611 [MCP] Elicitation consent rendering; secrets solicitation named.
+- UE-612 [MCP] Server-mode auth token scope; loopback only.
+- UE-613 [flagship A2A] Task lifecycle state-machine legality.
+- UE-614 [A2A] Artifact provenance chain agent->task->contract->proof.
+- UE-615 [flagship agentic] Multi-agent edit lease conflicts.
+- UE-616 [agentic] Agent memory write governance.
+- UE-617 [flagship AI] Counterfactual blast-radius simulation gate.
+- UE-618 [AI] Specification-mining oracle independence.
+- UE-619 [standing mandate] AI-path warning burn-down ratchet.
+- UE-620 [standing mandate] Settings preset conflict resolution.
+
+Partials (honest): UE-601/602 compute live from the buffer; the
+audit spines show honest zero state until execution wiring feeds
+them (trajectory monitor, context compiler, PatchProof bundler,
+AutonomyRouter, authority lattice, contract enforcer, dual-control
+planner, MCP client/server, A2A client, lease manager, agent
+memory store, counterfactual simulator, spec miner, warning audit,
+preset composer). Nothing writes, mints, samples, releases or
+applies from these panels.
+
+New backlog candidates: wire stall-clock into Overwatch heartbeat;
+context invalidation from file watcher; PatchProof bundle assembly
+in review gate; regret feed into AutonomyRouter; attenuation check
+at delegation mint; contract burn into Overwatch; stale-plan rebase
+in planner; idempotency keys in MCP client retry path; elicitation
+forms in MCP panel; server-mode token minting UI; A2A lifecycle
+guard in client; artifact provenance at merge; lease manager in
+edit transactions; memory governance in agent memory store;
+counterfactual run before apply; spec-miner test generation;
+warning ratchet CI gate; preset composer conflict UI; decipher
+spectrum-driven rank choice for silhouette; boundary-snapped
+scrollbar.

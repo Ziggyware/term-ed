@@ -736,6 +736,27 @@ command_table! {
     AiDriftAlarm, "ai.drift-alarm", "AI: Architecture Drift Alarm", "";
     AiMeaningReview, "ai.meaning-review", "AI: Meaning-Based Review", "";
     AiSwarm, "ai.swarm", "AI: Swarm Territories", "";
+    // UE round 31: AI improvements only (UE-601..UE-620).
+    AiDecipherSpectrum, "ai.decipher-spectrum", "AI: Decipher Rank-k Spectrum and Deflation", "";
+    AiDecipherBoundaries, "ai.decipher-boundaries", "AI: Decipher Semantic Boundary Confidence", "";
+    AiStallClock, "ai.stall-clock", "AI: Trajectory Stall-Clock Integrity (RP-05)", "";
+    AiContextStaleness, "ai.context-staleness", "AI: Context-Pack Staleness Invalidation (RP-02)", "";
+    AiProofBundle, "ai.proof-bundle", "AI: PatchProof Bundle Completeness Gate (RP-03)", "";
+    AiEscalationRegret, "ai.escalation-regret", "AI: Autonomy Escalation Regret Calibration (RP-01)", "";
+    AiAuthorityAttenuation, "ai.authority-attenuation", "AI: Delegation Authority Attenuation (RP-06)", "";
+    AiContractBurn, "ai.contract-burn", "AI: Delegation Contract Budget Burn (RP-07)", "";
+    AiStalePlan, "ai.stale-plan", "AI: Dual-Control Stale-Plan Rebase (RP-08)", "";
+    McpIdempotency, "mcp.idempotency", "MCP: Tool-Call Idempotency and Cache Safety", "";
+    McpElicitation, "mcp.elicitation", "MCP: Elicitation Consent Rendering", "";
+    McpServerAuth, "mcp.server-auth", "MCP: Server-Mode Auth Token Scope", "";
+    A2aLifecycle, "a2a.lifecycle", "A2A: Task Lifecycle State-Machine Legality", "";
+    A2aArtifactProvenance, "a2a.artifact-provenance", "A2A: Artifact Provenance Chain", "";
+    AgentEditLeases, "agent.edit-leases", "Agents: Multi-Agent Edit Lease Conflicts", "";
+    AgentMemoryGovernance, "agent.memory-governance", "Agents: Agent Memory Write Governance", "";
+    AiCounterfactual, "ai.counterfactual", "AI: Counterfactual Blast-Radius Simulation", "";
+    AiSpecMining, "ai.spec-mining", "AI: Specification-Mining Oracle Independence", "";
+    AiWarningBurndown, "ai.warning-burndown", "AI: AI-Path Warning Burn-Down Ratchet", "";
+    AiPresetConflicts, "ai.preset-conflicts", "AI: Settings Preset Conflict Resolution", "";
     AiOutline, "ai.outline", "AI: Outline (Any File)", "";
     AiFoldRepeats, "ai.fold-repeats", "AI: Fold All Repeats", "";
     AiReadingMode, "ai.reading-mode", "AI: Reading Mode (Signal Only)", "";

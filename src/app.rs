@@ -3705,6 +3705,27 @@ impl App {
             AiDriftAlarm => self.ai_drift_alarm_list(),
             AiMeaningReview => self.ai_meaning_review_list(),
             AiSwarm => self.ai_swarm_list(),
+            // UE round 31: AI improvements only (UE-601..UE-620).
+            AiDecipherSpectrum => self.ai_decipher_spectrum_list(),
+            AiDecipherBoundaries => self.ai_decipher_boundaries_list(),
+            AiStallClock => self.ai_stall_clock_list(),
+            AiContextStaleness => self.ai_context_staleness_list(),
+            AiProofBundle => self.ai_proof_bundle_list(),
+            AiEscalationRegret => self.ai_escalation_regret_list(),
+            AiAuthorityAttenuation => self.ai_authority_attenuation_list(),
+            AiContractBurn => self.ai_contract_burn_list(),
+            AiStalePlan => self.ai_stale_plan_list(),
+            McpIdempotency => self.mcp_idempotency_list(),
+            McpElicitation => self.mcp_elicitation_list(),
+            McpServerAuth => self.mcp_server_auth_list(),
+            A2aLifecycle => self.a2a_lifecycle_list(),
+            A2aArtifactProvenance => self.a2a_artifact_provenance_list(),
+            AgentEditLeases => self.agent_edit_leases_list(),
+            AgentMemoryGovernance => self.agent_memory_governance_list(),
+            AiCounterfactual => self.ai_counterfactual_list(),
+            AiSpecMining => self.ai_spec_mining_list(),
+            AiWarningBurndown => self.ai_warning_burndown_list(),
+            AiPresetConflicts => self.ai_preset_conflicts_list(),
             AiOutline => self.ai_outline_list(),
             AiFoldRepeats => self.ai_fold_repeats_list(),
             AiReadingMode => self.ai_reading_mode_list(),
@@ -7808,6 +7829,150 @@ impl App {
         );
     }
 
+    // ---- UE round 31: AI improvements only (UE-601..UE-620) ----
+    fn ai_decipher_spectrum_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "📈 Decipher Rank-k Spectrum",
+            "singular spectrum, energy share, knee and residual — live from buffer",
+            crate::core::ai_sentinel::decipher_spectrum_lines(&text),
+        );
+    }
+    fn ai_decipher_boundaries_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🧭 Decipher Semantic Boundaries",
+            "entropy change-points with per-boundary confidence — live from buffer",
+            crate::core::ai_sentinel::decipher_boundary_lines(&text),
+        );
+    }
+    fn ai_stall_clock_list(&mut self) {
+        self.open_ai_lines(
+            "⏱ Trajectory Stall-Clock Integrity (RP-05)",
+            "progress resets the clock; heartbeat never does",
+            crate::core::ai_sentinel::stall_clock_lines(&[]),
+        );
+    }
+    fn ai_context_staleness_list(&mut self) {
+        self.open_ai_lines(
+            "🧊 Context-Pack Staleness Invalidation (RP-02)",
+            "edits invalidate claims; stale context never prompts",
+            crate::core::ai_sentinel::context_staleness_lines(&[]),
+        );
+    }
+    fn ai_proof_bundle_list(&mut self) {
+        self.open_ai_lines(
+            "🧾 PatchProof Bundle Completeness Gate (RP-03)",
+            "no bundle, no merge; generated tests are not an oracle",
+            crate::core::ai_sentinel::proof_bundle_lines(&[]),
+        );
+    }
+    fn ai_escalation_regret_list(&mut self) {
+        self.open_ai_lines(
+            "🎚 Autonomy Escalation Regret Calibration (RP-01)",
+            "was an agent necessary? always answerable",
+            crate::core::ai_sentinel::escalation_regret_lines(&[]),
+        );
+    }
+    fn ai_authority_attenuation_list(&mut self) {
+        self.open_ai_lines(
+            "🔐 Delegation Authority Attenuation (RP-06)",
+            "authority only narrows down the chain, never widens",
+            crate::core::ai_sentinel::authority_attenuation_lines(&[]),
+        );
+    }
+    fn ai_contract_burn_list(&mut self) {
+        self.open_ai_lines(
+            "💸 Delegation Contract Budget Burn (RP-07)",
+            "budget, scope and subdelegation enforced by Overwatch",
+            crate::core::ai_sentinel::contract_burn_lines(&[]),
+        );
+    }
+    fn ai_stale_plan_list(&mut self) {
+        self.open_ai_lines(
+            "🔀 Dual-Control Stale-Plan Rebase (RP-08)",
+            "human edits rebase the plan; approvals bind to one diff",
+            crate::core::ai_sentinel::stale_plan_lines(&[]),
+        );
+    }
+    fn mcp_idempotency_list(&mut self) {
+        self.open_ai_lines(
+            "♻ Tool-Call Idempotency and Cache Safety",
+            "retries never double-apply; cache keys carry authority",
+            crate::core::ai_sentinel::mcp_idempotency_lines(&[]),
+        );
+    }
+    fn mcp_elicitation_list(&mut self) {
+        self.open_ai_lines(
+            "🙋 Elicitation Consent Rendering",
+            "server asks, Michael decides; forms render natively both surfaces",
+            crate::core::ai_sentinel::mcp_elicitation_lines(&[]),
+        );
+    }
+    fn mcp_server_auth_list(&mut self) {
+        self.open_ai_lines(
+            "🛂 Server-Mode Auth Token Scope",
+            "loopback only, scoped token, editor tools never unauthenticated",
+            crate::core::ai_sentinel::mcp_server_auth_lines(&[]),
+        );
+    }
+    fn a2a_lifecycle_list(&mut self) {
+        self.open_ai_lines(
+            "🔁 Task Lifecycle State-Machine Legality",
+            "submitted, working, input-required, completed: no illegal jumps",
+            crate::core::ai_sentinel::a2a_lifecycle_lines(&[]),
+        );
+    }
+    fn a2a_artifact_provenance_list(&mut self) {
+        self.open_ai_lines(
+            "🏷 Artifact Provenance Chain",
+            "every artifact names its agent, task, contract and verification",
+            crate::core::ai_sentinel::a2a_artifact_lines(&[]),
+        );
+    }
+    fn agent_edit_leases_list(&mut self) {
+        self.open_ai_lines(
+            "🔒 Multi-Agent Edit Lease Conflicts",
+            "concurrent agents, leased regions, merge through review",
+            crate::core::ai_sentinel::edit_lease_lines(&[]),
+        );
+    }
+    fn agent_memory_governance_list(&mut self) {
+        self.open_ai_lines(
+            "🧠 Agent Memory Write Governance",
+            "decisions and conventions remembered; secrets and guesses never",
+            crate::core::ai_sentinel::memory_governance_lines(&[]),
+        );
+    }
+    fn ai_counterfactual_list(&mut self) {
+        self.open_ai_lines(
+            "🔮 Counterfactual Blast-Radius Simulation",
+            "predicted failures shown before the change exists",
+            crate::core::ai_sentinel::counterfactual_lines(&[]),
+        );
+    }
+    fn ai_spec_mining_list(&mut self) {
+        self.open_ai_lines(
+            "📜 Specification-Mining Oracle Independence",
+            "mined spec enforced by tests that can actually fail",
+            crate::core::ai_sentinel::spec_mining_lines(&[]),
+        );
+    }
+    fn ai_warning_burndown_list(&mut self) {
+        self.open_ai_lines(
+            "📉 AI-Path Warning Burn-Down Ratchet",
+            "warnings in agent/MCP/A2A/settings paths only ever decrease",
+            crate::core::ai_sentinel::warning_burndown_lines(&[]),
+        );
+    }
+    fn ai_preset_conflicts_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings Preset Conflict Resolution",
+            "presets over knobs; conflicts named, old configs still parse",
+            crate::core::ai_sentinel::preset_conflict_lines(&[]),
+        );
+    }
+
     // ---- Universal Structure Decipher (Michael-ordered 2026-12-31) ----
     fn decipher_buffer(&self) -> (String, usize, usize) {
         match self.editor() {
@@ -7921,60 +8086,116 @@ impl App {
 
     fn ai_terrain_map_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🗺 Living document map", "terrain of meaning", crate::core::ai_decipher::terrain_map_lines(&text));
+        self.open_ai_lines(
+            "🗺 Living document map",
+            "terrain of meaning",
+            crate::core::ai_decipher::terrain_map_lines(&text),
+        );
     }
     fn ai_weather_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🌦 Codebase weather", "where breakage storms form", crate::core::ai_decipher::weather_lines(&text));
+        self.open_ai_lines(
+            "🌦 Codebase weather",
+            "where breakage storms form",
+            crate::core::ai_decipher::weather_lines(&text),
+        );
     }
     fn ai_tour_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🧭 Codebase tour", "guided path through what matters", crate::core::ai_decipher::tour_lines(&text));
+        self.open_ai_lines(
+            "🧭 Codebase tour",
+            "guided path through what matters",
+            crate::core::ai_decipher::tour_lines(&text),
+        );
     }
     fn ai_doppelganger_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("👥 Doppelganger detector", "same job, different words", crate::core::ai_decipher::doppelganger_lines(&text));
+        self.open_ai_lines(
+            "👥 Doppelganger detector",
+            "same job, different words",
+            crate::core::ai_decipher::doppelganger_lines(&text),
+        );
     }
     fn ai_knowledge_debt_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("📚 Knowledge debt", "important and undocumented, priced", crate::core::ai_decipher::knowledge_debt_lines(&text));
+        self.open_ai_lines(
+            "📚 Knowledge debt",
+            "important and undocumented, priced",
+            crate::core::ai_decipher::knowledge_debt_lines(&text),
+        );
     }
     fn ai_drift_alarm_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🚨 Architecture drift alarm", "unexpected coupling glows", crate::core::ai_decipher::drift_alarm_lines(&text));
+        self.open_ai_lines(
+            "🚨 Architecture drift alarm",
+            "unexpected coupling glows",
+            crate::core::ai_decipher::drift_alarm_lines(&text),
+        );
     }
     fn ai_meaning_review_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🔍 Meaning-based review", "walk clusters, coverage proven", crate::core::ai_decipher::meaning_review_lines(&text));
+        self.open_ai_lines(
+            "🔍 Meaning-based review",
+            "walk clusters, coverage proven",
+            crate::core::ai_decipher::meaning_review_lines(&text),
+        );
     }
     fn ai_swarm_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
-        self.open_ai_lines("🐝 Swarm territories", "agent attention by meaning cluster", crate::core::ai_decipher::swarm_lines(&text, 4));
+        self.open_ai_lines(
+            "🐝 Swarm territories",
+            "agent attention by meaning cluster",
+            crate::core::ai_decipher::swarm_lines(&text, 4),
+        );
     }
 
     fn ai_outline_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("🧭 Outline", "any file, jump by section", crate::core::ai_decipher::outline_lines(&text));
+        self.open_ai_lines(
+            "🧭 Outline",
+            "any file, jump by section",
+            crate::core::ai_decipher::outline_lines(&text),
+        );
     }
     fn ai_fold_repeats_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("📁 Fold all repeats", "read each idea once", crate::core::ai_decipher::fold_repeats_lines(&text));
+        self.open_ai_lines(
+            "📁 Fold all repeats",
+            "read each idea once",
+            crate::core::ai_decipher::fold_repeats_lines(&text),
+        );
     }
     fn ai_reading_mode_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("📖 Reading mode", "boilerplate dimmed, signal full", crate::core::ai_decipher::reading_mode_lines(&text));
+        self.open_ai_lines(
+            "📖 Reading mode",
+            "boilerplate dimmed, signal full",
+            crate::core::ai_decipher::reading_mode_lines(&text),
+        );
     }
     fn ai_context_meter_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("🎛 AI context meter", "what the agent sees, what is missing", crate::core::ai_decipher::context_meter_lines(&text));
+        self.open_ai_lines(
+            "🎛 AI context meter",
+            "what the agent sees, what is missing",
+            crate::core::ai_decipher::context_meter_lines(&text),
+        );
     }
     fn ai_teleport_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("🌀 Semantic teleport", "next relevant place", crate::core::ai_decipher::teleport_lines(&text, line));
+        self.open_ai_lines(
+            "🌀 Semantic teleport",
+            "next relevant place",
+            crate::core::ai_decipher::teleport_lines(&text, line),
+        );
     }
     fn ai_change_preview_list(&mut self) {
         let (text, line, _) = self.decipher_buffer();
-        self.open_ai_lines("🔮 Change preview", "coupled spans that may break", crate::core::ai_decipher::change_preview_lines(&text, line));
+        self.open_ai_lines(
+            "🔮 Change preview",
+            "coupled spans that may break",
+            crate::core::ai_decipher::change_preview_lines(&text, line),
+        );
     }
 
     fn mcp_authority_refresh(&mut self) {

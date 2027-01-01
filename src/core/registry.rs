@@ -522,6 +522,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDriftAlarm
         | AiMeaningReview
         | AiSwarm
+        | AiDecipherSpectrum
+        | AiDecipherBoundaries
+        | AiStallClock
+        | AiContextStaleness
+        | AiProofBundle
+        | AiEscalationRegret
+        | AiAuthorityAttenuation
+        | AiContractBurn
+        | AiStalePlan
+        | McpIdempotency
+        | McpElicitation
+        | McpServerAuth
+        | A2aLifecycle
+        | A2aArtifactProvenance
+        | AgentEditLeases
+        | AgentMemoryGovernance
+        | AiCounterfactual
+        | AiSpecMining
+        | AiWarningBurndown
+        | AiPresetConflicts
         | AiOutline
         | AiFoldRepeats
         | AiReadingMode
