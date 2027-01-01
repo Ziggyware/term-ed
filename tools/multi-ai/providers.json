@@ -84,7 +84,7 @@
    ],
    "free_limits": "Free models: 20 RPM/50 RPD; 1000 RPD after >=$10 credits all-time (not required)",
    "concurrency_cap": 4,
-   "status": "needs-key",
+   "status": "connected-live",
    "signup_url": "https://openrouter.ai/keys",
    "likely_existing_account": true,
    "notes": "Pack tokens per call; free roster rotates, verify :free ids",
