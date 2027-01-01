@@ -49,3 +49,36 @@ At least 2 items per UE round advance this subsystem until decipher +
 embeddings + sparse tensor core + scroll landing + silhouette rendering
 are wired end-to-end both surfaces, settings toggles, honest partials in
 docs/ultra-modern-editor.md ledger.
+
+## 30 features only possible with this quality of information availability
+
+1. Semantic teleport: jump to the next place about the same thing, across any file, by embedding intent rather than text search.
+2. Structure-aware folding for any data: fold discovered sequences in logs, prose, binary dumps — no grammar required.
+3. Anomaly surfacing: the one span whose embedding/statistics break the pattern is pinned in the gutter before you scroll to it.
+4. Duplicate-meaning collapse: paraphrased repeats fold into one representative with a count, expandable in place.
+5. Reading-time terrain map: document rendered as elevation by information density; skim valleys, climb peaks.
+6. Boundary-snapped selection: selection expands/contracts along discovered sequence boundaries at every scale.
+7. Cross-file sequence matching: same structure in different notation (config vs code vs docs) linked and navigable.
+8. Intent-preserving minimap: minimap colored by concept cluster with anomaly spikes, clickable by meaning.
+9. Predictive prefetch: scroll trajectory + structure model prefetches and pre-renders where you will land, not where you are.
+10. Semantic diff: changes described as structure/meaning deltas, not line deltas, for any content type.
+11. Compression-guided summarization: summary generated from the low-rank tensor factors — the mathematically dominant content first.
+12. Drift detection while typing: edit shifts the document's embedding/structure signature; unintended semantic drift flagged live.
+13. Sequence-level undo: undo grouped by discovered sequence, not keystroke or arbitrary time chunk.
+14. Meaning-based bookmarks: bookmark a concept; it tracks the span even as text around it is rewritten.
+15. Structural search: query by shape ("a long sequence containing three short repeats and an anomaly") instead of text.
+16. Adaptive density rendering: repetitive regions render compressed, unique regions full size, live as you scroll.
+17. Cross-scale zoom: zoom out from characters to sequences to sections to whole-document tensor factors, continuous.
+18. Provenance by structure: pasted/generated content detected by statistical signature mismatch with surrounding sequences.
+19. Attention heatmap from structure: predicted reading difficulty per span from entropy + embedding novelty; hard parts pre-highlighted.
+20. Semantic autocomplete of structure: completing a sequence suggests its mathematically expected closing pattern for any format.
+21. Whole-workspace concept graph: files as nodes in embedding/structure space; navigate by concept adjacency, not folders.
+22. Change-impact by meaning: editing a sequence highlights every semantically coupled sequence workspace-wide before you save.
+23. Log/story segmentation: any stream auto-chaptered at semantic change-points with generated chapter titles.
+24. Redundancy meter: live measure of how much of the buffer is predictable from the rest; dead weight visualized.
+25. Structure-preserving refactor for unknown formats: rename/reorder discovered sequences safely without a parser.
+26. Multi-document alignment: two versions/translations aligned sequence-by-sequence by embedding + structure, side by side.
+27. Query-by-example scrolling: point at a span, fling lands only on spans similar in structure and meaning.
+28. Entropy-guided test focus: tests/coverage prioritized where structure is densest and embeddings most novel.
+29. Temporal structure replay: document history replayed as evolving tensor factors — watch meaning migrate over commits.
+30. Ambient context pack: agent context compiled from tensor factors + embedding clusters, provably covering dominant structure within token budget.
