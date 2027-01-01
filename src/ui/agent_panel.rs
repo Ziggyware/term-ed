@@ -2804,13 +2804,19 @@ fn entry_rows(
                     } else {
                         format!("  │ {pin}{l}")
                     };
-                    let sp = swatch_spans(&[(ellipsize(&body, w), st)]);
-                    let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
-                    rows.push(Row {
-                        spans: sp,
-                        buttons,
-                        ..Default::default()
-                    });
+                    // Chat wrapping: long tool lines wrap to panel
+                    // width (continuations indented) instead of
+                    // ellipsizing/clipping.
+                    for (k, wl) in wrap_text(&body, w).into_iter().enumerate() {
+                        let wl = if k == 0 { wl } else { format!("  │ {wl}") };
+                        let sp = swatch_spans(&[(wl, st)]);
+                        let (sp, buttons) = linkify_spans(&sp, &app.explorer.root, pal);
+                        rows.push(Row {
+                            spans: sp,
+                            buttons,
+                            ..Default::default()
+                        });
+                    }
                 }
                 let more = collapsed
                     .len()

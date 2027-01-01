@@ -30,6 +30,16 @@ enum Activity {
     A2a,
 }
 
+/// Chat text wrapping (Michael, 2026-12-31): every AI chat label wraps
+/// to the panel width — long lines and unbroken tokens (URLs, paths,
+/// code) break instead of overflowing/clipping. Frames size to their
+/// content in egui, so callers also constrain max width; without that
+/// a label inside a frame sees infinite width and never wraps.
+fn wrap_label(ui: &mut egui::Ui, text: egui::RichText) {
+    ui.set_max_width(ui.available_width());
+    ui.add(egui::Label::new(text).wrap());
+}
+
 pub struct DesktopApp {
     app: App,
     activity: Activity,
@@ -2128,7 +2138,7 @@ impl DesktopApp {
     fn agent_panel(&mut self, ui: &mut egui::Ui, view: &SessionView) {
         let pal = self.app.theme.palette.clone();
         ui.horizontal(|ui| {
-            ui.label(
+            wrap_label(ui,
                 egui::RichText::new("AI AGENT")
                     .color(col(pal.sidebar_dim))
                     .size(11.0)
@@ -2166,7 +2176,7 @@ impl DesktopApp {
         if let Some(context) = &view.agent.context_label {
             meta.push_str(&format!(" · {context}"));
         }
-        ui.label(
+        wrap_label(ui,
             egui::RichText::new(meta)
                 .color(col(pal.sidebar_dim))
                 .size(12.0),
@@ -2174,7 +2184,7 @@ impl DesktopApp {
         if view.agent.working {
             let turn = view.agent.turn_secs.unwrap_or(0);
             let idle = view.agent.idle_secs;
-            ui.label(
+            wrap_label(ui,
                 egui::RichText::new(format!(
                     "Working {turn}s · last activity {idle}s ago{}",
                     if idle >= 20 {
@@ -2197,8 +2207,9 @@ impl DesktopApp {
             .stick_to_bottom(view.agent.working)
             .max_height((ui.available_height() - 110.0).max(80.0))
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width());
                 if view.agent.lines.is_empty() {
-                    ui.label(
+                    wrap_label(ui,
                         egui::RichText::new(
                             "Ask the agent to edit, explain or build. Enter sends; permission prompts appear here as buttons.",
                         )
@@ -2214,7 +2225,7 @@ impl DesktopApp {
                     ui.indent(("agent-line", line_idx), |ui| {
                         let text = &line.text;
                         let tag_label = |ui: &mut egui::Ui, tag: &str, color: Color32| {
-                            ui.label(
+                            wrap_label(ui,
                                 egui::RichText::new(tag).color(color).size(11.0).strong(),
                             );
                         };
@@ -2222,7 +2233,7 @@ impl DesktopApp {
                             "heading" => {
                                 ui.add_space(4.0);
                                 if !text.is_empty() {
-                                    ui.label(
+                                    wrap_label(ui,
                                         egui::RichText::new(text)
                                             .color(col(pal.accent))
                                             .size(14.0)
@@ -2242,7 +2253,8 @@ impl DesktopApp {
                                     .fill(tint(color, 36))
                                     .inner_margin(egui::Margin::symmetric(8, 3))
                                     .show(ui, |ui| {
-                                        ui.label(
+                                        ui.set_max_width(ui.available_width());
+                                        wrap_label(ui,
                                             egui::RichText::new(text)
                                                 .color(col(pal.fg))
                                                 .font(FontId::monospace(12.5)),
@@ -2263,7 +2275,8 @@ impl DesktopApp {
                                     .corner_radius(4.0)
                                     .inner_margin(egui::Margin::symmetric(8, 5))
                                     .show(ui, |ui| {
-                                        ui.label(
+                                        ui.set_max_width(ui.available_width());
+                                        wrap_label(ui,
                                             egui::RichText::new(text)
                                                 .color(col(pal.fg))
                                                 .font(FontId::monospace(12.5)),
@@ -2283,6 +2296,7 @@ impl DesktopApp {
                                     .corner_radius(4.0)
                                     .inner_margin(egui::Margin::symmetric(8, 5))
                                     .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width());
                                         tag_label(
                                             ui,
                                             if failed { "Tool error" } else { "Tool" },
@@ -2293,7 +2307,7 @@ impl DesktopApp {
                                             },
                                         );
                                         if !text.is_empty() {
-                                            ui.label(
+                                            wrap_label(ui,
                                                 egui::RichText::new(text)
                                                     .color(if failed {
                                                         col(pal.error)
@@ -2317,9 +2331,10 @@ impl DesktopApp {
                                     .fill(tint(col(pal.error), 32))
                                     .inner_margin(egui::Margin::symmetric(8, 5))
                                     .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width());
                                         tag_label(ui, "Error", col(pal.error));
                                         if !text.is_empty() {
-                                            ui.label(
+                                            wrap_label(ui,
                                                 egui::RichText::new(text)
                                                     .color(col(pal.error))
                                                     .size(13.0),
@@ -2340,9 +2355,10 @@ impl DesktopApp {
                                     .corner_radius(4.0)
                                     .inner_margin(egui::Margin::symmetric(8, 5))
                                     .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width());
                                         tag_label(ui, "Permission needed", col(pal.accent));
                                         if !text.is_empty() {
-                                            ui.label(
+                                            wrap_label(ui,
                                                 egui::RichText::new(text)
                                                     .color(col(pal.fg))
                                                     .size(13.0),
@@ -2356,9 +2372,10 @@ impl DesktopApp {
                                     .corner_radius(4.0)
                                     .inner_margin(egui::Margin::symmetric(8, 5))
                                     .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width());
                                         tag_label(ui, "You", col(pal.accent));
                                         if !text.is_empty() {
-                                            ui.label(
+                                            wrap_label(ui,
                                                 egui::RichText::new(text)
                                                     .color(col(pal.fg))
                                                     .size(13.0),
@@ -2368,7 +2385,7 @@ impl DesktopApp {
                             }
                             "thought" | "notice" => {
                                 if !text.is_empty() {
-                                    ui.label(
+                                    wrap_label(ui,
                                         egui::RichText::new(text)
                                             .color(col(pal.sidebar_dim))
                                             .size(12.5)
@@ -2383,7 +2400,7 @@ impl DesktopApp {
                                     tag_label(ui, "Plan", col(pal.accent));
                                 }
                                 if !text.is_empty() {
-                                    ui.label(
+                                    wrap_label(ui,
                                         egui::RichText::new(text)
                                             .color(col(pal.fg))
                                             .size(13.0),
@@ -2422,6 +2439,21 @@ impl DesktopApp {
             format!("{before}▏{after}")
         };
         let focused = view.focus == Focus::Agent;
+        // Wrapped input: long messages wrap to panel width and the
+        // row grows with the wrapped line count (capped), instead of
+        // clipping at the panel edge.
+        let input_wrap_w = (ui.available_width() - 16.0).max(40.0);
+        let input_galley = ui.painter().layout(
+            input_text.clone(),
+            FontId::proportional(13.0),
+            if view.agent.input.is_empty() {
+                col(pal.sidebar_dim)
+            } else {
+                col(pal.fg)
+            },
+            input_wrap_w,
+        );
+        let input_h = (input_galley.size().y + 14.0).clamp(30.0, 120.0);
         let resp = row(
             ui,
             &pal,
@@ -2429,18 +2461,12 @@ impl DesktopApp {
             false,
             focused,
             false,
-            30.0,
+            input_h,
             |painter, rect| {
-                painter.text(
-                    Pos2::new(rect.left() + 8.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &input_text,
-                    FontId::proportional(13.0),
-                    if view.agent.input.is_empty() {
-                        col(pal.sidebar_dim)
-                    } else {
-                        col(pal.fg)
-                    },
+                painter.galley(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 7.0),
+                    input_galley.clone(),
+                    col(pal.fg),
                 );
             },
         );
