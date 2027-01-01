@@ -13,8 +13,8 @@ integrates, or that pass the gate as standalone modules.
 
 Lanes (probed 2027-01-01, see docs/multi-ai-throughput.md):
   kono:free:fast / free:auto / free:smart / free:code / free:reasoning
-      https://kono-router-1.onrender.com/v1/chat/completions (no auth;
-      slow: 19-63s trivial, code can exceed 150s -> hedge, long timeout)
+      https://kono-router-1.onrender.com/v1/chat/completions (authenticated via custom.kono-router helper;
+      auth does not widen the free pool - exhaustion at concurrency 3-4 probed)
   nokey:free:code|smart|fast|reasoning
       via custom connector helper; BLOCKED from sandbox (authd 403,
       credentials not available to sandbox) until policy allows it.
@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 KONO = "https://kono-router-1.onrender.com"
 NOKEY_HELPER = Path.home() / "workspace/custom-connectors/custom.nokey-router/bin/router.py"
+KONO_HELPER = Path.home() / "workspace/custom-connectors/custom.kono-router/bin/kono.py"  # authenticated via custom.kono-router surrogate; no key here
 BANNED = re.compile(r"copy.selection|wrap.selection|extract.*selection|"
                     r"sort.lines.by|toggle.trailing|insert.file.name", re.I)
 FAKE = re.compile(r"todo!\(\)|unimplemented!\(\)|placeholder|hardcoded|"
@@ -83,18 +84,33 @@ def brief(p):
 
 # ---------------------------------------------------------------- lanes
 def kono_call(model, prompt, timeout):
-    payload = json.dumps({"model": model, "max_tokens": 4096,
-        "messages": [{"role": "system", "content":
-            "You are a senior Rust engineer. Be concrete, no filler."},
-            {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(KONO + "/v1/chat/completions",
-        data=payload, headers={"Content-Type": "application/json"})
+    # Authenticated through the custom.kono-router connector helper
+    # (surrogate credential exchange; the key never appears here).
+    # Probed 2027-01-01 authenticated: auth works from sandbox, but
+    # capacity is unchanged - free lanes still exhaust the shared
+    # pool (47-79k exhaustion text at concurrency 3-4). Keep
+    # concurrency low; specific model ids can succeed via fallback.
+    import tempfile
     t = time.time()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        d = json.loads(r.read())
-    return {"content": d["choices"][0]["message"]["content"],
-            "model": d.get("model"), "provider": d.get("provider"),
-            "usage": d.get("usage"), "secs": round(time.time() - t, 2)}
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+        f.write(prompt); pf = f.name
+    try:
+        r = subprocess.run([sys.executable, str(KONO_HELPER), "chat",
+            "--model", model, "--prompt-file", pf,
+            "--system", "You are a senior Rust engineer. Be concrete, no filler.",
+            "--max-tokens", "4096", "--timeout", str(int(timeout))],
+            capture_output=True, text=True, timeout=timeout + 30)
+    finally:
+        os.unlink(pf)
+    try:
+        d = json.loads(r.stdout)
+    except Exception:
+        raise RuntimeError(f"kono helper failed: {(r.stderr or r.stdout)[-300:]}")
+    if not d.get("content"):
+        raise RuntimeError(f"kono HTTP {d.get('http')}: {str(d.get('error'))[:200]}")
+    return {"content": d["content"], "model": d.get("model_returned", model),
+            "provider": "kono-auth", "usage": d.get("usage"),
+            "secs": d.get("seconds", round(time.time() - t, 2))}
 
 def nokey_call(model, prompt, timeout):
     t = time.time()

@@ -103,3 +103,38 @@ No-key probes 2027-01-01: Pollinations anonymous 402 FREE_LIMIT
 lanes only, 429 cooldown wired in dispatcher. Batch proof: 2 packets
 via auto lanes, 0 accepted in 3.9s (both no-key lanes exhausted);
 keyed lanes pending Michael's secure key capture.
+
+## Authenticated KONO re-probe 2027-01-01 (key connected)
+
+Michael supplied the KONO key; it is stored as the `custom.kono-router`
+connector credential (bearer header, host kono-router-1.onrender.com)
+and reaches requests only via surrogate exchange through
+`~/workspace/custom-connectors/custom.kono-router/bin/kono.py`.
+dispatch.py `kono_call` now goes through that helper; no key in code,
+env, or logs. Unlike Nokey, the surrogate exchange works from the
+sandbox for this connector (health 200 in 1.87s, auth_enabled true,
+366 model ids, 31 endpoints).
+
+Authenticated lane probes (real small Rust task, DIRECT ANSWER ONLY):
+
+| Lane | Result |
+|---|---|
+| free:auto / fast / code / smart (concurrency 4) | all HTTP 200 in 63-65s, 47-50k chars, no usable code (pool exhaustion text) |
+| free:auto trivial | 200 in 21.2s but routed to an image model, returned an image link |
+| free:reasoning | 200 in 62.9s, 79k exhaustion text (690 dispatch attempts) |
+| services_json_apipie...::gpt-4o-mini | 200 in 61.2s, 75k exhaustion text (654 attempts) |
+| opencode::glm-5.3-flash-free | 200 in 49.0s, correct Rust via openrouter/free fallback |
+
+Verdict: authentication works but does NOT widen capacity. The key
+authenticates to KONO itself; behind it is still the shared free
+provider pool, which exhausts under parallel load exactly as
+unauthenticated. Throughput change vs unauthenticated: none measured.
+Keep KONO concurrency 2-3, no hedging, prefer specific model ids
+(opencode::glm-5.3-flash-free) over free:* lanes, gate rejects
+exhaustion text. True external parallelism still needs provider
+keys/credits on the KONO host or direct provider lanes
+(tools/multi-ai/providers.json).
+- Authenticated packet batch 2027-01-01: 2 incomplete-queue packets,
+  lanes kono:opencode::glm-5.3-flash-free + kono:free:auto,
+  concurrency 2: 0/2 accepted, 504.2s wall (rejected drafts kept in
+  results dir; gate held). Same acceptance as unauthenticated batches.
