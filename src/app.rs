@@ -7803,7 +7803,7 @@ impl App {
         self.open_ai_lines(
             "🔮 Universal structure decipher",
             "all data the same; structure discovered mathematically",
-            crate::core::ai_decipher::decipher_lines(&text),
+            crate::core::ai_decipher::analysis_lines(&text),
         );
     }
     fn ai_decipher_sequences_list(&mut self) {
@@ -7819,7 +7819,7 @@ impl App {
         self.open_ai_lines(
             "🎯 Decipher anomaly windows",
             "the span far from everything around it",
-            crate::core::ai_decipher::anomaly_lines(&text),
+            crate::core::ai_decipher::anomaly_evidence_lines(&text),
         );
     }
     fn ai_semantic_scroll_list(&mut self) {
@@ -7827,7 +7827,7 @@ impl App {
         self.open_ai_lines(
             "🛬 Semantic scroll landing",
             "flings land at sequence ends, not where physics dies",
-            crate::core::ai_decipher::scroll_landing_lines(&text, line, viewport),
+            crate::core::ai_decipher::landing_rationale_lines(&text, line, viewport),
         );
     }
     fn ai_silhouette_list(&mut self) {
@@ -7835,7 +7835,7 @@ impl App {
         self.open_ai_lines(
             "👤 Silhouette streaming preview",
             "rough shape instantly, progressive sharpening",
-            crate::core::ai_decipher::silhouette_lines(&text, line),
+            crate::core::ai_decipher::annotated_silhouette_lines(&text, line),
         );
     }
 

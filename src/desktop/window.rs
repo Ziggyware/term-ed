@@ -53,6 +53,10 @@ pub struct DesktopApp {
     /// UE-332: palette identity the egui Visuals were last derived
     /// from (light?, bg, fg, accent); re-derive only on change.
     visuals_key: Option<(bool, Color32, Color32, Color32)>,
+    /// Decipher minimap cache keyed by document version: per-line
+    /// (length, indent, statistical class, cluster, anomaly, boundary
+    /// confidence). Every painted element encodes a computed quantity.
+    decipher_mm: Option<(u64, Vec<(usize, usize, &'static str, usize, f32, f64)>)>,
 }
 
 pub fn run(app: App) -> anyhow::Result<()> {
@@ -88,6 +92,7 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 last_tab_revealed: usize::MAX,
                 image_tex: None,
                 visuals_key: None,
+                decipher_mm: None,
             }))
         }),
     )
@@ -3827,21 +3832,71 @@ impl DesktopApp {
             );
             painter.rect_filled(mm, 0.0, col(pal.sidebar_bg));
             let scale = mm.height() / view.line_count as f32;
+            // Ultra-graphics decipher minimap: bar length = line length,
+            // x offset = indent, color = embedding cluster (data channel),
+            // red tick = anomaly spike, accent tick = entropy boundary.
             if let Some(editor) = self.app.editor() {
+                let version = editor.doc.version;
+                if self.decipher_mm.as_ref().map(|(v, _)| *v) != Some(version) {
+                    let text: String =
+                        editor.doc.rope.to_string().chars().take(2_000_000).collect();
+                    let (sil, _) = crate::core::ai_decipher::silhouette(&text, 0);
+                    let emb = crate::core::ai_decipher::window_embeddings(&text, 16, None);
+                    let scores = crate::core::ai_decipher::anomaly_scores(&emb);
+                    let curve = crate::core::ai_decipher::entropy_curve(&text, 16);
+                    let rows = sil
+                        .iter()
+                        .map(|l| {
+                            (
+                                l.length,
+                                l.indent,
+                                l.class,
+                                l.cluster,
+                                scores.get(l.line / 16).copied().unwrap_or(0.0),
+                                curve.get(l.line / 16).map(|(_, _, c)| *c).unwrap_or(0.0),
+                            )
+                        })
+                        .collect();
+                    self.decipher_mm = Some((version, rows));
+                }
+            }
+            if let Some((_, rows)) = &self.decipher_mm {
                 let step = (view.line_count / 600).max(1);
                 let mut l = 0usize;
-                while l < view.line_count {
-                    let len = editor.doc.line_len(l).min(90);
+                while l < view.line_count && l < rows.len() {
+                    let (len, indent, _class, cluster, anomaly, boundary) = rows[l];
                     if len > 0 {
                         let y = mm.top() + l as f32 * scale;
+                        let h = (scale * step as f32).max(1.0);
+                        let (r, g, b) = crate::core::ai_decipher::cluster_color(cluster);
                         painter.rect_filled(
                             Rect::from_min_size(
-                                Pos2::new(mm.left() + 4.0, y),
-                                Vec2::new(len as f32 * 0.7, (scale * step as f32).max(1.0)),
+                                Pos2::new(mm.left() + 4.0 + indent.min(24) as f32 * 0.5, y),
+                                Vec2::new((len.min(90) as f32 * 0.7).max(1.0), h),
                             ),
                             0.0,
-                            col(pal.sidebar_dim),
+                            Color32::from_rgb(r, g, b),
                         );
+                        if anomaly > 0.6 {
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(mm.right() - 4.0, y),
+                                    Vec2::new(3.0, h.max(2.0)),
+                                ),
+                                0.0,
+                                Color32::from_rgb(255, 70, 60),
+                            );
+                        }
+                        if boundary >= 0.35 {
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(mm.left(), y),
+                                    Vec2::new(3.0, h.max(2.0)),
+                                ),
+                                0.0,
+                                col(pal.accent),
+                            );
+                        }
                     }
                     l += step;
                 }

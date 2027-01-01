@@ -2820,3 +2820,23 @@ key pinning/rotation store; review gate dispatch wiring; spend
 record ingestion; blame cache with rev keying; exploit runner
 attestation handshake; bench harness provenance capture; warning
 audit/queue reconciliation feed; preset preview in settings UI.
+
+Ultra-graphics deep-analysis treatment (Michael 2026-12-31 20:54-20:55:
+"upgrade the ui to ultra graphics", "don't just add colors that change,
+i want to see deep analysis"): every visual encodes a computed quantity
+labeled with values — singular-value spectrum with rank-1 energy share,
+entropy curve with per-boundary confidence, delimiter nesting-depth
+profile, embedding cluster map (members, intra-cluster cosine, cluster
+color as data channel), sequence hierarchy bars by MDL score, anomaly
+evidence (semantic distance + entropy deviation), scroll-landing
+rationale (chosen endpoint, rejected alternatives with distances,
+decay-curve sparkline, overshoot-settle keyframes), annotated braille
+silhouette terrain with boundary/anomaly markers and per-region
+analysis. Desktop minimap is now the decipher silhouette at full
+fidelity: bar length = line length, offset = indent, color = embedding
+cluster, red tick = anomaly spike, accent tick = entropy boundary,
+cached by document version. TUI gets equivalent density via braille/
+block rendering in the palette views. Honest partials: analysis views
+are palette-rendered text graphics (not custom egui panels yet);
+landing keyframes are a view-model, fling animation not yet driving
+real scrolling.

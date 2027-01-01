@@ -841,6 +841,394 @@ pub fn silhouette_lines(text: &str, viewport_line: usize) -> Vec<String> {
     out
 }
 
+// ---------- Ultra-graphics deep-analysis views ----------
+// Every visual element encodes a computed quantity, labeled with values:
+// singular-value spectra, entropy/change-point curves with confidence,
+// delimiter nesting-depth profiles, embedding cluster distances, sequence
+// hierarchy with MDL scores, anomaly evidence, landing rationale with
+// rejected alternatives, annotated silhouette. No decorative color:
+// class/cluster colors are data channels (statistical class, cluster id).
+
+const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// Sparkline of a numeric series, scaled to its own min/max.
+pub fn sparkline(values: &[f64]) -> String {
+    if values.is_empty() {
+        return String::new();
+    }
+    let min = values.iter().cloned().fold(f64::MAX, f64::min);
+    let max = values.iter().cloned().fold(f64::MIN, f64::max);
+    let span = (max - min).max(1e-9);
+    values
+        .iter()
+        .map(|v| BLOCKS[(((v - min) / span) * 7.0).round() as usize])
+        .collect()
+}
+
+/// Singular-value spectrum via deflation: rank-1 power iteration,
+/// subtract, repeat. Decay rate = intrinsic dimensionality of structure.
+pub fn singular_spectrum(text: &str, ranks: usize) -> Vec<f32> {
+    let tensor = build_tensor(text);
+    let mut rows = tensor.unfold_position_symbol();
+    let mut spectrum = Vec::new();
+    for _ in 0..ranks.max(1) {
+        let (u, v, sigma) = power_iteration_rank1(&rows, tensor.dims[1], 24);
+        if sigma < 1e-6 {
+            break;
+        }
+        spectrum.push(sigma);
+        // Deflate: A -= sigma * u v^T (sparse rows updated in place).
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (s, w) in row.iter_mut() {
+                *w -= sigma * u[i] * v.get(*s).copied().unwrap_or(0.0);
+            }
+            row.retain(|(_, w)| w.abs() > 1e-6);
+        }
+    }
+    spectrum
+}
+
+/// Per-window entropy curve + change-point confidence (|Δentropy|).
+pub fn entropy_curve(text: &str, window_lines: usize) -> Vec<(usize, f64, f64)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let w = window_lines.max(1);
+    let mut out = Vec::new();
+    let mut prev: Option<f64> = None;
+    for (i, chunk) in lines.chunks(w).enumerate() {
+        let e = entropy(&chunk.join("\n"));
+        let confidence = prev.map(|p| (e - p).abs()).unwrap_or(0.0);
+        out.push((i * w, e, confidence));
+        prev = Some(e);
+    }
+    out
+}
+
+/// Nesting-depth profile for a discovered delimiter pair, per line.
+pub fn nesting_profile(text: &str, pair: &DelimiterPair) -> Vec<usize> {
+    let mut depth = 0i64;
+    text.lines()
+        .map(|l| {
+            for c in l.chars() {
+                if c == pair.open {
+                    depth += 1;
+                } else if c == pair.close {
+                    depth = (depth - 1).max(0);
+                }
+            }
+            depth as usize
+        })
+        .collect()
+}
+
+/// Cluster map: centroid distances + member counts (embedding geometry).
+pub fn cluster_map(embeddings: &[Vec<f32>], threshold: f32) -> Vec<(usize, usize, f32)> {
+    let ids = cluster(embeddings, threshold);
+    let n = ids.iter().max().map(|m| m + 1).unwrap_or(0);
+    (0..n)
+        .map(|id| {
+            let members: Vec<&Vec<f32>> = embeddings
+                .iter()
+                .zip(&ids)
+                .filter(|(_, c)| **c == id)
+                .map(|(e, _)| e)
+                .collect();
+            let mean_sim = if members.len() > 1 {
+                let mut s = 0f32;
+                let mut cnt = 0;
+                for a in &members {
+                    for b in &members {
+                        if !std::ptr::eq(a, b) {
+                            s += cosine(a, b);
+                            cnt += 1;
+                        }
+                    }
+                }
+                s / cnt.max(1) as f32
+            } else {
+                1.0
+            };
+            (id, members.len(), mean_sim)
+        })
+        .collect()
+}
+
+/// Animation keyframes for overshoot-settle landing: position offsets
+/// over time from a damped spring solved to the endpoint.
+pub fn landing_keyframes(landing: &ScrollLanding, from_line: usize, frames: usize) -> Vec<f64> {
+    let target = landing.landing_line as f64;
+    let start = from_line as f64;
+    (0..frames.max(2))
+        .map(|i| {
+            let t = i as f64 / (frames - 1) as f64 * landing.duration_sec;
+            let decay = (-landing.decay_per_sec * t).exp();
+            // Exponential approach + overshoot bump that settles to zero.
+            let overshoot = landing.overshoot_lines
+                * (std::f64::consts::PI * t / landing.duration_sec.max(0.01)).sin()
+                * decay;
+            target + (start - target) * decay + overshoot * (target - start).signum()
+        })
+        .collect()
+}
+
+/// Braille encoding of the silhouette: 2x4 dots per cell, dot = non-blank
+/// content at that line/column band. Same data as minimap, full fidelity.
+pub fn braille_silhouette(lines: &[SilhouetteLine], width_cells: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for chunk in lines.chunks(4) {
+        let mut row = String::new();
+        for cx in 0..width_cells {
+            let mut bits = 0u32;
+            for (dy, l) in chunk.iter().enumerate() {
+                for dx in 0..2 {
+                    let col = (cx * 2 + dx) * 4;
+                    if l.length > col + l.indent {
+                        bits |= match (dx, dy) {
+                            (0, 0) => 0x01,
+                            (0, 1) => 0x02,
+                            (0, 2) => 0x04,
+                            (0, _) => 0x40,
+                            (1, 0) => 0x08,
+                            (1, 1) => 0x10,
+                            (1, 2) => 0x20,
+                            _ => 0x80,
+                        };
+                    }
+                }
+            }
+            row.push(char::from_u32(0x2800 + bits).unwrap_or(' '));
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// RGB data-channel color for a statistical class (desktop painting).
+pub fn class_color(class: &str) -> (u8, u8, u8) {
+    match class {
+        "dense" => (255, 170, 60),
+        "repetitive" => (90, 140, 220),
+        "blank" => (60, 60, 70),
+        _ => (170, 200, 170),
+    }
+}
+
+/// RGB data-channel color for an embedding cluster id (golden-angle hue).
+pub fn cluster_color(id: usize) -> (u8, u8, u8) {
+    let h = (id as f64 * 137.508) % 360.0;
+    let (s, l) = (0.65f64, 0.6f64);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match h {
+        h if h < 60.0 => (c, x, 0.0),
+        h if h < 120.0 => (x, c, 0.0),
+        h if h < 180.0 => (0.0, c, x),
+        h if h < 240.0 => (0.0, x, c),
+        h if h < 300.0 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (
+        ((r + m) * 255.0) as u8,
+        ((g + m) * 255.0) as u8,
+        ((b + m) * 255.0) as u8,
+    )
+}
+
+/// Deep-analysis report: spectra, curves, profiles, cluster geometry,
+/// hierarchy — every line a computed quantity with values.
+pub fn analysis_lines(text: &str) -> Vec<String> {
+    if text.trim().is_empty() {
+        return zero_state("analysis");
+    }
+    let d = decipher(text);
+    let mut out = decipher_lines(text);
+    let spectrum = singular_spectrum(text, 8);
+    if !spectrum.is_empty() {
+        let energy: f32 = spectrum.iter().map(|s| s * s).sum();
+        out.push(format!(
+            "Singular spectrum σ: {}",
+            spectrum.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(" ≥ ")
+        ));
+        out.push(format!(
+            "Spectrum shape {} | rank-1 energy share {:.1}% (intrinsic structure dimensionality)",
+            sparkline(&spectrum.iter().map(|s| *s as f64).collect::<Vec<_>>()),
+            100.0 * spectrum[0] * spectrum[0] / energy.max(1e-9)
+        ));
+    }
+    let curve = entropy_curve(text, 16);
+    out.push(format!(
+        "Entropy curve (bits/char per 16 lines): {}",
+        sparkline(&curve.iter().map(|(_, e, _)| *e).collect::<Vec<_>>())
+    ));
+    for (line, e, conf) in curve.iter().filter(|(_, _, c)| *c >= 0.35).take(12) {
+        out.push(format!(
+            "  boundary near line {}: entropy {e:.2} bits/char, change confidence {conf:.2}",
+            line + 1
+        ));
+    }
+    if let Some(pair) = d.delimiters.first() {
+        let profile = nesting_profile(text, pair);
+        let sampled: Vec<f64> = profile.iter().step_by((profile.len() / 60).max(1)).map(|d| *d as f64).collect();
+        out.push(format!(
+            "Nesting depth '{}'..'{}' profile: {} (max {})",
+            pair.open,
+            pair.close,
+            sparkline(&sampled),
+            profile.iter().max().copied().unwrap_or(0)
+        ));
+    }
+    let emb = window_embeddings(text, 16, None);
+    for (id, members, cohesion) in cluster_map(&emb, 0.55) {
+        let (r, g, b) = cluster_color(id);
+        out.push(format!(
+            "Cluster {id} rgb({r},{g},{b}): {members} windows, mean intra-cluster cosine {cohesion:.3}"
+        ));
+    }
+    out.push("Sequence hierarchy by MDL importance:".into());
+    for s in d.sequences.iter().take(15) {
+        let bar = "█".repeat(((s.importance * 400.0) as usize).clamp(1, 40));
+        out.push(format!(
+            "  lines {}-{} [{}] MDL {:.4} {bar}",
+            s.start_line + 1,
+            s.end_line + 1,
+            s.kind,
+            s.importance
+        ));
+    }
+    out
+}
+
+/// Anomaly evidence: why flagged — semantic distance + statistical
+/// deviation, both quantified.
+pub fn anomaly_evidence_lines(text: &str) -> Vec<String> {
+    if text.trim().is_empty() {
+        return zero_state("anomalies");
+    }
+    let emb = window_embeddings(text, 16, None);
+    let scores = anomaly_scores(&emb);
+    let curve = entropy_curve(text, 16);
+    let mean_entropy =
+        curve.iter().map(|(_, e, _)| e).sum::<f64>() / curve.len().max(1) as f64;
+    let mut ranked: Vec<(usize, f32)> = scores.into_iter().enumerate().collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out = vec![
+        "Anomaly evidence (hashed-embedding fallback, lexical): semantic distance + entropy deviation".into(),
+    ];
+    for (w, score) in ranked.iter().take(20) {
+        let e = curve.get(*w).map(|(_, e, _)| *e).unwrap_or(0.0);
+        out.push(format!(
+            "lines {}-{}: anomaly {score:.3} (mean cosine to rest {:.3}), entropy {e:.2} vs buffer mean {mean_entropy:.2} (Δ{:+.2}){}",
+            w * 16 + 1,
+            w * 16 + 16,
+            1.0 - score,
+            e - mean_entropy,
+            if *score > 0.6 { " ▲ spike" } else { "" }
+        ));
+    }
+    out
+}
+
+/// Scroll-landing rationale: chosen endpoint, rejected alternatives, scores.
+pub fn landing_rationale_lines(text: &str, current_line: usize, viewport_lines: usize) -> Vec<String> {
+    if text.trim().is_empty() {
+        return zero_state("scroll landing");
+    }
+    let d = decipher(text);
+    let velocity = 240.0;
+    let physics_end = current_line as f64 + velocity / 2.2;
+    let landing = semantic_scroll_landing(&d.sequences, current_line, velocity, viewport_lines, d.lines);
+    let mut out = vec![
+        format!(
+            "Hard fling down from line {} at {velocity:.0} lines/s: physics alone dies at line {:.0}",
+            current_line + 1,
+            physics_end + 1.0
+        ),
+        format!(
+            "Chosen: line {} decay {:.2}/s duration {:.2}s overshoot {:.1} lines{}",
+            landing.landing_line + 1,
+            landing.decay_per_sec,
+            landing.duration_sec,
+            landing.overshoot_lines,
+            match landing.chosen_sequence {
+                Some((a, b)) => format!(" — end of sequence lines {}-{} (span {} > 3 screens)", a + 1, b + 1, b - a),
+                None => " — physics endpoint, no qualifying sequence".into(),
+            }
+        ),
+        format!(
+            "Decay curve (position over time): {}",
+            sparkline(&landing_keyframes(&landing, current_line, 40))
+        ),
+        "Alternatives considered:".into(),
+    ];
+    let min_span = viewport_lines * 3;
+    let mut cands: Vec<&Sequence> = d
+        .sequences
+        .iter()
+        .filter(|s| s.end_line - s.start_line >= min_span && s.end_line > current_line)
+        .collect();
+    cands.sort_by_key(|s| (s.end_line as i64 - physics_end as i64).abs());
+    for s in cands.iter().take(8) {
+        out.push(format!(
+            "  {} sequence lines {}-{} span {} MDL {:.4} distance-from-physics {} lines",
+            if landing.chosen_sequence == Some((s.start_line, s.end_line)) {
+                "CHOSEN  "
+            } else {
+                "rejected"
+            },
+            s.start_line + 1,
+            s.end_line + 1,
+            s.end_line - s.start_line,
+            s.importance,
+            (s.end_line as i64 - physics_end as i64).abs()
+        ));
+    }
+    if cands.is_empty() {
+        out.push(format!("  none span > {min_span} lines below current position"));
+    }
+    out
+}
+
+/// Annotated silhouette: braille terrain + per-region analysis labels.
+pub fn annotated_silhouette_lines(text: &str, viewport_line: usize) -> Vec<String> {
+    if text.trim().is_empty() {
+        return zero_state("silhouette");
+    }
+    let (lines, order) = silhouette(text, viewport_line);
+    let emb = window_embeddings(text, 16, None);
+    let scores = anomaly_scores(&emb);
+    let curve = entropy_curve(text, 16);
+    let mut out = vec![format!(
+        "Silhouette terrain (braille, {} lines; ◆ boundary ▲ anomaly, color=cluster data channel):",
+        lines.len()
+    )];
+    for (i, row) in braille_silhouette(&lines, 40).iter().take(40).enumerate() {
+        let w = i; // 4 lines per braille row, 16-line windows
+        let marker = if scores.get(w / 4).map(|s| *s > 0.6).unwrap_or(false) {
+            " ▲"
+        } else if curve.get(w / 4).map(|(_, _, c)| *c >= 0.35).unwrap_or(false) {
+            " ◆"
+        } else {
+            ""
+        };
+        out.push(format!("{:>5} {row}{marker}", i * 4 + 1));
+    }
+    out.push("Per-region analysis (16-line windows):".into());
+    for (w, (line, e, conf)) in curve.iter().enumerate().take(30) {
+        out.push(format!(
+            "  lines {}-{}: entropy {e:.2} bits/char, boundary confidence {conf:.2}, anomaly {:.3}, cluster {}",
+            line + 1,
+            line + 16,
+            scores.get(w).copied().unwrap_or(0.0),
+            lines.get(*line).map(|l| l.cluster).unwrap_or(0)
+        ));
+    }
+    out.push(format!(
+        "Progressive resolution order (first 20): {}",
+        order.iter().take(20).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ")
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -942,6 +1330,20 @@ mod tests {
         let (lines, order) = silhouette(&text, 25);
         assert_eq!(lines.len(), 50);
         assert_eq!(order[0], 25);
+    }
+
+    #[test]
+    fn spectrum_decays_and_curves_encode_values() {
+        let text = "fn a() { x(); }\nfn b() { y(); }\n".repeat(30);
+        let spectrum = singular_spectrum(&text, 4);
+        assert!(!spectrum.is_empty());
+        assert!(spectrum.windows(2).all(|w| w[0] >= w[1] - 1e-3));
+        assert_eq!(sparkline(&[0.0, 1.0]).chars().count(), 2);
+        assert!(!entropy_curve(&text, 16).is_empty());
+        assert!(!analysis_lines(&text).is_empty());
+        assert!(!anomaly_evidence_lines(&text).is_empty());
+        assert!(!landing_rationale_lines(&text, 0, 40).is_empty());
+        assert!(!annotated_silhouette_lines(&text, 0).is_empty());
     }
 
     #[test]
