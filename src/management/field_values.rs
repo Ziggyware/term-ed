@@ -140,6 +140,11 @@ pub(super) fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::PaletteDensity => prefs.editor.palette_density.clone(),
         GlobalField::PaletteDetail => on(prefs.editor.palette_detail).into(),
         GlobalField::PaletteFilterChips => on(prefs.editor.palette_filter_chips).into(),
+        GlobalField::McpUtilityDensity => prefs.editor.mcp_utility_density.clone(),
+        GlobalField::McpUtilityHistoryCap => prefs.editor.mcp_utility_history_cap.to_string(),
+        GlobalField::McpUtilityAutoRefresh => {
+            prefs.editor.mcp_utility_auto_refresh_secs.to_string()
+        }
         GlobalField::LudicrousEnabled => on(prefs.ludicrous.enabled).into(),
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled.join(", "),
         GlobalField::LudicrousGhost => on(prefs.ludicrous.ghost_completions).into(),
@@ -363,6 +368,15 @@ pub(super) fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::PaletteFilterChips => {
             "Show filter chips (domain, recent, bound, invented, effect) above the palette list"
         }
+        GlobalField::McpUtilityDensity => {
+            "MCP Utility rows: comfortable (wrapped descriptions) or compact (single line)"
+        }
+        GlobalField::McpUtilityHistoryCap => {
+            "MCP Utility call-history records kept on the page, 10-5000"
+        }
+        GlobalField::McpUtilityAutoRefresh => {
+            "MCP Utility re-pings servers every N seconds while open; 0 = manual only"
+        }
         GlobalField::LudicrousEnabled => {
             "Master switch for the twenty ludicrous AI commands (docs/ludicrous-ai.md)"
         }
@@ -500,6 +514,29 @@ pub(super) fn set_global_field(prefs: &mut Preferences, field: GlobalField, inpu
                 bail!("Enter comfortable or compact");
             }
             prefs.editor.palette_density = v;
+        }
+        GlobalField::McpUtilityDensity => {
+            let v = input.trim().to_ascii_lowercase();
+            if !matches!(v.as_str(), "comfortable" | "compact") {
+                bail!("Enter comfortable or compact");
+            }
+            prefs.editor.mcp_utility_density = v;
+        }
+        GlobalField::McpUtilityHistoryCap => {
+            let v: usize = input
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a history cap from 10 to 5000"))?;
+            if !(10..=5000).contains(&v) {
+                bail!("Enter a history cap from 10 to 5000");
+            }
+            prefs.editor.mcp_utility_history_cap = v;
+        }
+        GlobalField::McpUtilityAutoRefresh => {
+            prefs.editor.mcp_utility_auto_refresh_secs = input
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter seconds, 0 = manual only"))?;
         }
         GlobalField::MlcPreset => {
             let v = input.trim().to_ascii_lowercase();

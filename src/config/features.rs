@@ -52,6 +52,12 @@ pub struct EditorConfig {
     pub palette_detail: bool,
     /// Show palette filter chips (domain/recent/bound/invented/effect).
     pub palette_filter_chips: bool,
+    /// MCP Utility page row density: "comfortable" or "compact".
+    pub mcp_utility_density: String,
+    /// MCP Utility call-history cap (records kept on the page).
+    pub mcp_utility_history_cap: usize,
+    /// MCP Utility auto-refresh interval seconds (0 = manual only).
+    pub mcp_utility_auto_refresh_secs: u64,
 }
 
 impl Default for EditorConfig {
@@ -80,6 +86,9 @@ impl Default for EditorConfig {
             palette_density: "comfortable".into(),
             palette_detail: true,
             palette_filter_chips: true,
+            mcp_utility_density: "comfortable".into(),
+            mcp_utility_history_cap: 200,
+            mcp_utility_auto_refresh_secs: 0,
         }
     }
 }

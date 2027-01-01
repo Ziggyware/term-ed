@@ -3457,3 +3457,30 @@ retrieval uses workspace-index signatures (embeddings index not
 queried per keystroke); desktop ghost is a caret-anchored card, not
 inline row insertion. Also fixed: duplicate PaletteSize/Density
 setter arms misplaced in management `global_hint`.
+
+## MCP Utility page (Michael, 2027-01-01 15:25 CST)
+
+Michael-directed: "make an mcp utility page in termed that lets me
+view and test the services in a much better way". One flagship page,
+shared core (`src/core/mcp_utility.rs` model, `src/app/mcp_utility.rs`
+bridge+input, `src/ui/mcp_utility.rs` TUI, `src/desktop/window/mcp_utility.rs`
+desktop), palette command "MCP: Utility — View and Test Services"
+(`mcp.utility`). Background thread owns a live `mcp::McpHub`
+(connect_discovered over autodiscovered configs) so the page connects
+for real — server rail with status/transport/latency/counts/error/
+config source, health header (up/total, tools, calls, error rate,
+sampling line), Tools/Resources/Prompts/Log/Config tabs with search,
+schema-driven argument form (types/required/enums/defaults) + raw
+JSON toggle validated before send, test console with result pane,
+duration + authority decision, call history with replay, saved test
+cases persisted `.termed/mcp-tests.json` with batch run, resource
+read/subscribe, prompt render + stage into agent input, decision log,
+config view with env values masked (key names only), no-servers
+guidance listing checked files + template .mcp.json. Keyboard-first
+both surfaces; desktop mouse select + action buttons synthesize the
+same keys. Settings: editor.mcp_utility_density / _history_cap /
+_auto_refresh_secs (Settings rows, old configs parse). Honest
+partials: sampling/elicitation requests from servers are auto-denied
+by the page's host (no approve/deny UI yet — budget line shown);
+per-tool authority override control not yet on the page (authority
+level shown, decision logged); Windows visual check is Michael's.

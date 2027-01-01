@@ -1223,6 +1223,7 @@ impl App {
             }
             AgentTrace => self.agent_trace_list(),
             McpHubPanel => self.mcp_hub_list(),
+            McpUtility => self.mcp_utility_open(),
             McpPrompts => self.mcp_prompts_list(),
             McpResources => self.mcp_resources_list(),
             McpSampling => self.mcp_sampling_list(),

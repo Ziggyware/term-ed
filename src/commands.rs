@@ -464,6 +464,7 @@ command_table! {
     AgentAdversarialReview, "agent.adversarial-review", "Agents: Adversarial Review of Diff", "";
     AgentTrace, "agent.trace", "Agents: Observability Trace and Routing", "";
     McpHubPanel, "mcp.hub", "MCP: Servers, Tools and Health", "";
+    McpUtility, "mcp.utility", "MCP: Utility — View and Test Services", "";
     McpPrompts, "mcp.prompts", "MCP: Server Prompts as Commands", "";
     McpResources, "mcp.resources", "MCP: Resources and @-Mentions", "";
     McpSampling, "mcp.sampling", "MCP: Sampling Budget and Approval Policy", "";

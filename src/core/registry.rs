@@ -262,6 +262,7 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AgentAdversarialReview
         | AgentTrace
         | McpHubPanel
+        | McpUtility
         | McpPrompts
         | McpResources
         | McpSampling

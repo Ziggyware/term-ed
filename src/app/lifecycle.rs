@@ -195,6 +195,8 @@ impl App {
             agent_trace: crate::core::agent_trace::TraceLog::default(),
             mcp_hub_view: crate::core::mcp_hub::Hub::default(),
             mcp_sampling: crate::core::mcp_hub::SamplingPolicy::default(),
+            mcp_utility: None,
+            mcp_utility_bridge: None,
             ai_verify_plan: None,
             repo_context: crate::core::research::RepoContext::default(),
             trajectory: crate::core::research::TrajectoryMonitor::default(),
@@ -288,6 +290,9 @@ impl App {
             }
         }
         let lsp_changed = self.lsp_poll() || dap_changed || self.mlc_poll();
+        if self.mcp_utility.is_some() {
+            self.mcp_utility_poll();
+        }
         self.update_search();
         let search_changed = self.pump_search();
         let mut diagnostics_changed = false;

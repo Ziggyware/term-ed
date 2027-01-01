@@ -4,6 +4,7 @@
 mod agent_panel;
 mod editor_view;
 mod image_canvas;
+mod mcp_utility;
 mod overlay;
 pub mod util;
 
@@ -345,6 +346,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, truecolor: bool) {
     }
     if app.palette.is_some() {
         cursor = overlay::render_palette(buf, area, app, &pal);
+    }
+    if app.mcp_utility.is_some() {
+        cursor = mcp_utility::render_mcp_utility(buf, area, app, &pal);
     }
     if app.dialog.is_some() {
         overlay::render_dialog(buf, area, app, &pal);

@@ -30,6 +30,7 @@ mod explorer_search;
 #[allow(unused_imports)]
 use explorer_search::*;
 mod input_handling;
+mod mcp_utility;
 #[allow(unused_imports)]
 use input_handling::*;
 mod overlays;
@@ -368,6 +369,7 @@ impl eframe::App for DesktopApp {
                 });
         }
         self.overlays(ctx, &view);
+        self.mcp_utility_overlay(ctx);
         if busy || self.app.agent_animating() || self.app.search_running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else if view.reduced_motion {

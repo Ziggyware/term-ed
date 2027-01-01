@@ -879,6 +879,10 @@ pub struct App {
     pub mcp_hub_view: crate::core::mcp_hub::Hub,
     /// UE-359: MCP sampling budget/approval policy.
     pub mcp_sampling: crate::core::mcp_hub::SamplingPolicy,
+    /// MCP Utility page state (None = closed); shared core, both surfaces.
+    pub mcp_utility: Option<crate::core::mcp_utility::UtilityState>,
+    /// Background thread bridge owning the live MCP hub for the page.
+    pub mcp_utility_bridge: Option<crate::app::mcp_utility::McpUtilityBridge>,
     /// UE-351: last AI verification plan (gate state for apply).
     pub ai_verify_plan: Option<crate::core::ai_spine::VerificationPlan>,
     /// UE-362: RepoContext claims compiled from live workspace signals.
@@ -949,6 +953,7 @@ mod input_methods;
 mod lifecycle;
 mod lsp;
 mod mcp;
+mod mcp_utility;
 mod multiline;
 mod palette;
 mod scm;

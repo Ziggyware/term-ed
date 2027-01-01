@@ -325,6 +325,10 @@ impl App {
             self.palette_key(code, ctrl);
             return;
         }
+        if self.mcp_utility.is_some() {
+            self.mcp_utility_key(code, ctrl, alt);
+            return;
+        }
 
         if self.chord {
             self.chord = false;

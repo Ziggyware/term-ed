@@ -606,6 +606,9 @@ pub(crate) enum GlobalField {
     PaletteDensity,
     PaletteDetail,
     PaletteFilterChips,
+    McpUtilityDensity,
+    McpUtilityHistoryCap,
+    McpUtilityAutoRefresh,
     LudicrousEnabled,
     LudicrousDisabled,
     LudicrousGhost,
@@ -1094,6 +1097,21 @@ pub(super) const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         GlobalField::PaletteFilterChips,
         "Palette filter chips",
         "editor.palette_filter_chips",
+    ),
+    (
+        GlobalField::McpUtilityDensity,
+        "MCP Utility density",
+        "editor.mcp_utility_density",
+    ),
+    (
+        GlobalField::McpUtilityHistoryCap,
+        "MCP Utility history cap",
+        "editor.mcp_utility_history_cap",
+    ),
+    (
+        GlobalField::McpUtilityAutoRefresh,
+        "MCP Utility auto-refresh (seconds)",
+        "editor.mcp_utility_auto_refresh_secs",
     ),
     (
         GlobalField::LudicrousEnabled,
