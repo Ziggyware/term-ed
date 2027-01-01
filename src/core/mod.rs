@@ -70,4 +70,6 @@ pub mod ai_assurance;
 pub mod ai_governance;
 // UE round 26: AI stewardship spines (UE-501..UE-520).
 pub mod ai_stewardship;
+// UE round 27: AI custody/feed spines (UE-521..UE-540).
+pub mod ai_custody;
 pub mod edit_transactions;

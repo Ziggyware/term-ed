@@ -423,6 +423,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiSelfHealingGovernor
         | AiDeadCodeWiringAudit
         | AiSettingsMigrationValidator
+        | AiTurnOutcomeFeed
+        | AiArchitectureEdges
+        | AiDocClaims
+        | AgentApprovalCaptureWrite
+        | AiCallerExtraction
+        | AiMutationRunnerFeed
+        | AiContextRefresh
+        | AiAuthorityReceipts
+        | McpElicitationRequests
+        | McpToolCacheInvalidation
+        | McpCapabilityDrift
+        | A2aTaskHeartbeats
+        | A2aEscrowRelease
+        | AgentMemoryConflictResolution
+        | AgentCheckpointReplay
+        | AiTestSelection
+        | AiDependencyMigrationVerification
+        | AiProviderFailover
+        | AiWarningFeedAudit
+        | AiLegacySettings
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
