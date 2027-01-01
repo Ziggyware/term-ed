@@ -534,7 +534,7 @@ pub fn approval_capture_write_lines(writes: &[ApprovalCaptureWrite]) -> Vec<Stri
                 .into(),
         ];
     }
-    let parent = |p: &str| -> &str {
+    let parent: fn(&str) -> &str = |p: &str| -> &str {
         p.trim()
             .rsplit_once('/')
             .map(|(dir, _)| dir)
