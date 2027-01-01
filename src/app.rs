@@ -269,6 +269,13 @@ pub struct Palette {
     /// index into this vec for rows that are invented entries.
     pub ai_entries: Vec<crate::core::ai_menu::InventedEntry>,
     pub ai_rows: Vec<Option<usize>>,
+    /// Structured per-row metadata (description/category/domain/slug/
+    /// keys/usage/kind/effect), parallel to `items`. Populated for the
+    /// command palette; empty for modes whose hint is the description.
+    pub rows_meta: Vec<crate::core::palette_info::RowMeta>,
+    /// Composable focus filters (domain/category/recent/bound/
+    /// invented/effect), ANDed with the fuzzy query.
+    pub filters: crate::core::palette_info::PaletteFilters,
 }
 
 /// A sticky modifier for touch screens: soft keyboards cannot hold Ctrl,

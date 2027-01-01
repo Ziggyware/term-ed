@@ -64,6 +64,48 @@ impl DesktopApp {
                             );
                             ui.separator();
                         }
+                        // Information-density segments: every value is
+                        // real computed state from the session snapshot.
+                        let seg = |ui: &mut egui::Ui, text: String| {
+                            ui.label(
+                                egui::RichText::new(text)
+                                    .color(col(pal.status_fg))
+                                    .size(12.0),
+                            );
+                        };
+                        if s.git_changed > 0 {
+                            seg(ui, format!("± {} changed", s.git_changed));
+                        }
+                        if s.tab_count > 0 {
+                            seg(
+                                ui,
+                                format!("▤ {} tabs · {} dirty", s.tab_count, s.dirty_tabs),
+                            );
+                        }
+                        if s.mcp_total > 0 {
+                            seg(ui, format!("MCP {}/{}", s.mcp_connected, s.mcp_total));
+                        }
+                        if s.a2a_active > 0 || s.contracts_open > 0 {
+                            seg(
+                                ui,
+                                format!(
+                                    "A2A {} active · {} contracts",
+                                    s.a2a_active, s.contracts_open
+                                ),
+                            );
+                        }
+                        if s.tests_passed + s.tests_failed > 0 {
+                            seg(
+                                ui,
+                                format!("✓ {} ✕ {} tests", s.tests_passed, s.tests_failed),
+                            );
+                        }
+                        if s.selection_lines > 1 {
+                            seg(ui, format!("sel {} lines", s.selection_lines));
+                        }
+                        if s.find_matches > 0 {
+                            seg(ui, format!("⌕ {} matches", s.find_matches));
+                        }
                         if chip(
                             ui,
                             &pal,
@@ -75,7 +117,12 @@ impl DesktopApp {
                         {
                             self.app.run(Command::Problems);
                         }
-                        if chip(ui, &pal, &format!("Ln {}, Col {}", s.line, s.col), false)
+                        if chip(
+                            ui,
+                            &pal,
+                            &format!("Ln {}, Col {} · {}%", s.line, s.col, s.cursor_pct),
+                            false,
+                        )
                             .on_hover_text("Go to line")
                             .clicked()
                         {

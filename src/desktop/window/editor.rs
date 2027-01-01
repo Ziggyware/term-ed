@@ -11,19 +11,34 @@ impl DesktopApp {
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 for tab in &view.tabs {
-                    let label = format!(
+                    let mut label = format!(
                         "{}{}{}{}",
                         if tab.pinned { "📌 " } else { "" },
                         if tab.read_only { "🔒 " } else { "" },
                         tab.title,
                         if tab.dirty { " ●" } else { "" }
                     );
-                    let resp = chip(ui, &pal, &label, tab.active).on_hover_text(
+                    if tab.errors > 0 {
+                        label.push_str(&format!(" ✖{}", tab.errors));
+                    }
+                    if tab.warnings > 0 {
+                        label.push_str(&format!(" ⚠{}", tab.warnings));
+                    }
+                    let hover = format!(
+                        "{}\n{} lines{}{}",
                         tab.path
                             .as_ref()
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|| tab.title.clone()),
+                        tab.lines,
+                        if tab.dirty { " · unsaved" } else { "" },
+                        if tab.errors + tab.warnings > 0 {
+                            format!(" · ✖{} ⚠{}", tab.errors, tab.warnings)
+                        } else {
+                            String::new()
+                        }
                     );
+                    let resp = chip(ui, &pal, &label, tab.active).on_hover_text(hover);
                     if tab.active && self.last_tab_revealed != tab.index {
                         self.last_tab_revealed = tab.index;
                         resp.scroll_to_me(Some(egui::Align::Center));
@@ -123,6 +138,27 @@ impl DesktopApp {
                             self.app.focus = Focus::Explorer;
                         }
                     }
+                }
+                if let Some(tab) = view.tabs.iter().find(|t| t.active) {
+                    let s = &view.status;
+                    let mut facts = format!("{} lines", tab.lines);
+                    if !s.language.is_empty() {
+                        facts.push_str(&format!(" · {}", s.language));
+                    }
+                    if s.git_changed > 0 {
+                        facts.push_str(&format!(" · ±{} changed", s.git_changed));
+                    }
+                    if tab.errors + tab.warnings > 0 {
+                        facts.push_str(&format!(" · ✖{} ⚠{}", tab.errors, tab.warnings));
+                    }
+                    if tab.dirty {
+                        facts.push_str(" · ● unsaved");
+                    }
+                    ui.label(
+                        egui::RichText::new(facts)
+                            .color(col(pal.sidebar_dim))
+                            .size(12.0),
+                    );
                 }
             });
         }

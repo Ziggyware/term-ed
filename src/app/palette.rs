@@ -944,6 +944,7 @@ impl App {
         let mut cmd_order: Vec<usize> = Vec::new();
         let mut ai_entries: Vec<crate::core::ai_menu::InventedEntry> = Vec::new();
         let mut ai_rows: Vec<Option<usize>> = Vec::new();
+        let mut rows_meta: Vec<crate::core::palette_info::RowMeta> = Vec::new();
         let (items, hints): (Vec<String>, Vec<String>) = match mode {
             PaletteMode::Commands => {
                 // Frecency (UE-14): most-used commands first; ties keep
@@ -962,10 +963,37 @@ impl App {
                     .iter()
                     .map(|&i| COMMANDS[i].title.to_string())
                     .collect();
-                let mut hints: Vec<String> = order
+                // Hints carry the full readable description; the
+                // keybinding is structured metadata (rows_meta) so
+                // renderers can show both without truncating either.
+                let mut meta: Vec<crate::core::palette_info::RowMeta> = order
                     .iter()
-                    .map(|&i| COMMANDS[i].keys.to_string())
+                    .map(|&i| {
+                        let usage = self
+                            .command_usage
+                            .get(crate::core::registry::command_id(COMMANDS[i].cmd))
+                            .copied()
+                            .unwrap_or(0);
+                        crate::core::registry::entry(COMMANDS[i].cmd)
+                            .map(|e| crate::core::palette_info::meta_for(&e, usage))
+                            .unwrap_or_else(|| crate::core::palette_info::RowMeta {
+                                title: COMMANDS[i].title.to_string(),
+                                description: String::new(),
+                                category: "Editor".into(),
+                                domain: crate::core::palette_info::Domain::Editor,
+                                slug: crate::core::registry::command_id(COMMANDS[i].cmd)
+                                    .to_string(),
+                                keys: COMMANDS[i].keys.to_string(),
+                                usage,
+                                kind: crate::core::palette_info::RowKind::Builtin,
+                                effect: "runs in place, painted on both surfaces",
+                                risk: String::new(),
+                                contextual: false,
+                            })
+                    })
                     .collect();
+                let mut hints: Vec<String> =
+                    meta.iter().map(|m| m.description.clone()).collect();
                 for (pi, ci, title) in self.plugins.commands() {
                     order.push(COMMANDS.len() + plugin_cmds.len());
                     items.push(title);
@@ -977,6 +1005,27 @@ impl App {
                             .and_then(|c| c.keys.clone())
                             .unwrap_or_else(|| "plugin".to_string()),
                     );
+                    let plugin_name = self
+                        .plugins
+                        .plugins
+                        .get(pi)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "plugin".to_string());
+                    meta.push(crate::core::palette_info::RowMeta {
+                        title: items.last().cloned().unwrap_or_default(),
+                        description: format!(
+                            "Plugin command from {plugin_name}; runs through the plugin host with the same permission flow as built-in commands."
+                        ),
+                        category: "Plugins".into(),
+                        domain: crate::core::palette_info::Domain::Extensions,
+                        slug: String::new(),
+                        keys: hints.last().cloned().unwrap_or_default(),
+                        usage: 0,
+                        kind: crate::core::palette_info::RowKind::Plugin,
+                        effect: "runs in place, painted on both surfaces",
+                        risk: String::new(),
+                        contextual: false,
+                    });
                     plugin_cmds.push((pi, ci));
                 }
                 // UE-204: invented AI entries first, tailored to the
@@ -990,13 +1039,32 @@ impl App {
                     ai_rows = (0..ai_entries.len()).map(Some).collect();
                     ai_rows.resize(ai_entries.len() + items.len(), None);
                     let mut all_order = vec![usize::MAX; ai_entries.len()];
+                    let mut all_meta: Vec<crate::core::palette_info::RowMeta> = ai_entries
+                        .iter()
+                        .map(|e| crate::core::palette_info::RowMeta {
+                            title: e.title.clone(),
+                            description: e.description.clone(),
+                            category: e.category.to_string(),
+                            domain: crate::core::palette_info::Domain::Ai,
+                            slug: String::new(),
+                            keys: String::new(),
+                            usage: 0,
+                            kind: crate::core::palette_info::RowKind::Invented,
+                            effect: "runs via the agent permission flow",
+                            risk: e.risk.label().to_string(),
+                            contextual: true,
+                        })
+                        .collect();
                     all_items.append(&mut items);
                     all_hints.append(&mut hints);
                     all_order.append(&mut order);
+                    all_meta.append(&mut meta);
                     cmd_order = all_order;
+                    rows_meta = all_meta;
                     (all_items, all_hints)
                 } else {
                     cmd_order = order;
+                    rows_meta = meta;
                     (items, hints)
                 }
             }
@@ -1021,7 +1089,21 @@ impl App {
                         }
                     })
                     .collect();
-                let hints: Vec<String> = COMMANDS.iter().map(|c| c.keys.to_string()).collect();
+                rows_meta = COMMANDS
+                    .iter()
+                    .map(|c| {
+                        let usage = self
+                            .command_usage
+                            .get(crate::core::registry::command_id(c.cmd))
+                            .copied()
+                            .unwrap_or(0);
+                        crate::core::registry::entry(c.cmd)
+                            .map(|e| crate::core::palette_info::meta_for(&e, usage))
+                            .expect("every COMMANDS row is registered")
+                    })
+                    .collect();
+                let hints: Vec<String> =
+                    rows_meta.iter().map(|m| m.description.clone()).collect();
                 (items, hints)
             }
             PaletteMode::Bookmarks => {
@@ -1294,6 +1376,8 @@ impl App {
             cmd_order,
             ai_entries,
             ai_rows,
+            rows_meta,
+            filters: crate::core::palette_info::PaletteFilters::default(),
         });
         self.refilter();
         if mode == PaletteMode::Themes
@@ -1352,6 +1436,46 @@ impl App {
             KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
         ) {
             p.input_selected = false;
+        }
+        // Focus filters (command/keybinding palettes carry row
+        // metadata): Tab cycles domain, Ctrl+K category, Ctrl+R
+        // recent, Ctrl+B has-keybinding, Ctrl+I invented cycle,
+        // Ctrl+E effect class, Ctrl+0 clears all. Filters compose
+        // with the fuzzy query; changing one invalidates the ranked
+        // cache so refilter re-ranks the full set.
+        if !p.rows_meta.is_empty() {
+            let mut changed = true;
+            match (code, ctrl) {
+                (KeyCode::Tab, false) => p.filters.cycle_domain(),
+                (KeyCode::Char('r'), true) => p.filters.recent_only = !p.filters.recent_only,
+                (KeyCode::Char('b'), true) => p.filters.bound_only = !p.filters.bound_only,
+                (KeyCode::Char('i'), true) => p.filters.cycle_invented(),
+                (KeyCode::Char('e'), true) => p.filters.cycle_effect(),
+                (KeyCode::Char('0'), true) => p.filters.clear(),
+                (KeyCode::Char('k'), true) => {
+                    let mut cats: Vec<String> = Vec::new();
+                    for m in &p.rows_meta {
+                        if !cats.contains(&m.category) {
+                            cats.push(m.category.clone());
+                        }
+                    }
+                    cats.sort();
+                    p.filters.category = match &p.filters.category {
+                        None => cats.into_iter().next(),
+                        Some(cur) => {
+                            let pos = cats.iter().position(|c| c == cur);
+                            pos.and_then(|i| cats.into_iter().nth(i + 1))
+                        }
+                    };
+                }
+                _ => changed = false,
+            }
+            if changed {
+                p.ranked_query = None;
+                p.ranked_tail = Vec::new();
+                self.refilter();
+                return;
+            }
         }
         match code {
             KeyCode::Esc => {

@@ -119,24 +119,44 @@ pub fn render_palette(
         p.mode,
         PaletteMode::AgentSettings | PaletteMode::SubAgentSettings
     );
+    let has_meta = !p.rows_meta.is_empty();
+    let chips_on = has_meta && app.preferences.editor.palette_filter_chips;
+    let detail_on = has_meta && app.preferences.editor.palette_detail;
+    let row_h: u16 = if has_meta && app.preferences.editor.palette_density != "compact" {
+        2
+    } else {
+        1
+    };
     let footer_h = if managed {
         if ai_footer { 4 } else { 3 }
+    } else if has_meta {
+        3
     } else {
         0
     };
     // Phones: edge-to-edge sheet just under the title bar.
+    let small_mode = matches!(
+        p.mode,
+        PaletteMode::GotoLine | PaletteMode::SaveAs | PaletteMode::Input
+    );
+    let size_pref = app.preferences.editor.palette_size.as_str();
     let (w, x, top) = if compact {
         let w = screen.width.saturating_sub(2).max(10);
         (w, screen.x + 1, screen.y + 1)
-    } else {
-        // Settings/managed panels carry long label+value rows and 100+
-        // entries: give them the width and height the screen allows
-        // instead of the command palette's compact box.
+    } else if small_mode || size_pref == "compact" {
         let max_w = if managed { 120 } else { 90 };
         let w = (screen.width.saturating_sub(8))
             .clamp(30, max_w)
             .min(screen.width);
         (w, screen.x + (screen.width - w) / 2, screen.y + 2)
+    } else {
+        // Near-fullscreen (Michael, 2027-01-01: the palette was too
+        // small to read descriptions). "large" = 92% x ~86%,
+        // "fullscreen" = 98% x ~94% of the usable screen.
+        let pct = if size_pref == "fullscreen" { 98 } else { 92 };
+        let w = (screen.width as u32 * pct / 100) as u16;
+        let w = w.clamp(40, screen.width);
+        (w, screen.x + (screen.width - w) / 2, screen.y + 1)
     };
     let list_rows = match p.mode {
         PaletteMode::GotoLine | PaletteMode::SaveAs => 1,
@@ -146,14 +166,28 @@ pub fn render_palette(
                 .saturating_sub(top + 4 + reserved + footer_h)
                 .max(1),
         ),
-        _ => (p.filtered.len() as u16)
-            .clamp(1, if managed { 24 } else { 14 })
-            .min(
-                screen
-                    .height
-                    .saturating_sub(top + 4 + reserved + footer_h)
-                    .max(1),
-            ),
+        _ => {
+            let avail = screen
+                .height
+                .saturating_sub(top + 4 + reserved + footer_h)
+                .max(1);
+            if small_mode || size_pref == "compact" {
+                (p.filtered.len() as u16)
+                    .clamp(1, if managed { 24 } else { 14 })
+                    .min(avail)
+            } else {
+                // Fill ~86% (large) / ~94% (fullscreen) of the usable
+                // height, but never taller than the content needs
+                // (+1 so the count/footer still read as a frame).
+                let usable = screen.height.saturating_sub(reserved);
+                let pct = if size_pref == "fullscreen" { 94 } else { 86 };
+                let target = (usable as u32 * pct / 100) as u16;
+                let want = (p.filtered.len() as u16)
+                    .saturating_mul(row_h)
+                    .saturating_add(if chips_on { 2 } else { 0 });
+                want.clamp(row_h, target.max(row_h)).min(avail)
+            }
+        }
     };
     let h = list_rows + 4 + footer_h;
     let r = Rect::new(x, top, w, h);
@@ -277,7 +311,58 @@ pub fn render_palette(
         r.right() - 1,
     );
 
-    let list = Rect::new(r.x + 1, iy + 2, r.width.saturating_sub(2), list_rows);
+    // Filter chips row(s): every chip shows its live result count;
+    // active chips are highlighted. Keys: Tab domain, Ctrl+K
+    // category, Ctrl+R recent, Ctrl+B bound, Ctrl+I invented,
+    // Ctrl+E effect, Ctrl+0 clear.
+    let mut chips_h: u16 = 0;
+    if chips_on {
+        let chips = crate::core::palette_info::chips(&p.rows_meta, &p.filters);
+        let mut cx = r.x + 2;
+        let mut cy = iy + 2;
+        for chip in &chips {
+            let text = format!(" {} {} · {} ", chip.label, chip.count, chip.key);
+            let tw = width(&text) as u16 + 1;
+            if cx + tw > r.right().saturating_sub(2) && cx > r.x + 2 {
+                cy += 1;
+                cx = r.x + 2;
+                if cy >= iy + 4 {
+                    break;
+                }
+            }
+            let style = if chip.active {
+                bold(fgbg(pal.popup_bg, pal.accent))
+            } else {
+                fgbg(pal.popup_dim, mix(pal.popup_bg, pal.popup_fg, 0.10))
+            };
+            cx = put(buf, cx, cy, &text, style, r.right().saturating_sub(1)) + 1;
+        }
+        chips_h = (cy - (iy + 2) + 1).min(2);
+        let sep2 = "─".repeat(r.width.saturating_sub(2) as usize);
+        put(
+            buf,
+            r.x + 1,
+            iy + 2 + chips_h,
+            &sep2,
+            fgbg(pal.border, pal.popup_bg),
+            r.right() - 1,
+        );
+        chips_h += 1;
+    }
+    let body_y = iy + 2 + chips_h;
+    let body_h = list_rows.saturating_sub(chips_h).max(1);
+    // Detail pane: right ~38% when wide enough; list keeps the rest.
+    let detail_w: u16 = if detail_on && r.width >= 90 {
+        (r.width as u32 * 38 / 100) as u16
+    } else {
+        0
+    };
+    let list = Rect::new(
+        r.x + 1,
+        body_y,
+        r.width.saturating_sub(2 + detail_w),
+        body_h,
+    );
     app.layout.palette_list = list;
     match p.mode {
         PaletteMode::Input => {
@@ -337,22 +422,23 @@ pub fn render_palette(
         );
         return Some(caret);
     }
+    let visible_items = (body_h / row_h).max(1) as usize;
     if p.selected < p.scroll {
         p.scroll = p.selected;
-    } else if p.selected >= p.scroll + list_rows as usize {
-        p.scroll = p.selected + 1 - list_rows as usize;
+    } else if p.selected >= p.scroll + visible_items {
+        p.scroll = p.selected + 1 - visible_items;
     }
-    for row in 0..list_rows as usize {
+    for row in 0..visible_items {
         let i = p.scroll + row;
         let Some(item) = p.filtered.get(i) else { break };
-        let y = list.y + row as u16;
+        let y = list.y + (row as u16) * row_h;
         let selected = i == p.selected;
         let bg = if selected {
             pal.popup_selected
         } else {
             pal.popup_bg
         };
-        fill(buf, Rect::new(list.x, y, list.width, 1), bg);
+        fill(buf, Rect::new(list.x, y, list.width, row_h), bg);
         if selected {
             put(buf, list.x, y, "▌", fgbg(pal.accent, bg), list.right());
         }
@@ -383,7 +469,14 @@ pub fn render_palette(
             label.clone()
         };
         // Keyboard hints are noise on a phone and steal width from the label.
-        let hint = if managed
+        let hint = if has_meta {
+            // Keybinding badge; the description renders on the
+            // second row line (comfortable) or in the detail pane.
+            p.rows_meta
+                .get(item.index)
+                .map(|m| m.keys.clone())
+                .unwrap_or_default()
+        } else if managed
             || (compact && matches!(p.mode, PaletteMode::Commands | PaletteMode::Files))
         {
             String::new()
@@ -445,19 +538,117 @@ pub fn render_palette(
             };
             put(buf, hx, y, &format!(" {hint} "), st, list.right());
         }
+        // Comfortable rows: full description on the second line,
+        // category/domain/usage tags at the right. Nothing cramped
+        // into a third of the width any more.
+        if row_h == 2 {
+            if let Some(meta) = p.rows_meta.get(item.index) {
+                let tags = {
+                    let mut s = format!("{} · {}", meta.category, meta.domain.label());
+                    if meta.usage > 0 {
+                        s.push_str(&format!(" · used {}×", meta.usage));
+                    }
+                    if !meta.risk.is_empty() {
+                        s.push_str(&format!(" · {}", meta.risk));
+                    }
+                    s
+                };
+                let tags_w = width(&tags) + 2;
+                let desc_w = (list.width as usize).saturating_sub(tags_w + 4);
+                put(
+                    buf,
+                    list.x + 2,
+                    y + 1,
+                    &ellipsize(&meta.description, desc_w),
+                    fgbg(pal.popup_dim, bg),
+                    list.right(),
+                );
+                put(
+                    buf,
+                    list.right().saturating_sub(width(&tags) + 1),
+                    y + 1,
+                    &tags,
+                    fgbg(area_color(&meta.category, pal), bg),
+                    list.right(),
+                );
+            }
+        }
+    }
+    // Detail pane for the selected row: full wrapped description,
+    // every metadata field, related commands.
+    if detail_w > 0 {
+        let dx = list.right();
+        for row in 0..body_h {
+            put(
+                buf,
+                dx,
+                body_y + row,
+                "│",
+                fgbg(pal.border, pal.popup_bg),
+                dx + 1,
+            );
+        }
+        if let Some(meta) = p
+            .filtered
+            .get(p.selected)
+            .and_then(|item| p.rows_meta.get(item.index))
+        {
+            let detail = crate::core::palette_info::detail(meta, &p.rows_meta);
+            let dw = detail_w.saturating_sub(3) as usize;
+            let mut dy = body_y;
+            let mut put_line = |buf: &mut Buffer, text: &str, style: Style| {
+                if dy < body_y + body_h {
+                    put(buf, dx + 2, dy, text, style, r.right().saturating_sub(1));
+                    dy += 1;
+                }
+            };
+            for line in wrap_text(&detail.title, dw).into_iter().take(3) {
+                put_line(buf, &line, bold(fgbg(pal.popup_fg, pal.popup_bg)));
+            }
+            dy += 1;
+            for line in wrap_text(&detail.description, dw) {
+                put_line(buf, &line, fgbg(pal.popup_fg, pal.popup_bg));
+            }
+            dy += 1;
+            for (label, value) in &detail.lines {
+                for (i, line) in wrap_text(&format!("{label}: {value}"), dw)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let style = if i == 0 {
+                        fgbg(pal.popup_dim, pal.popup_bg)
+                    } else {
+                        fgbg(pal.popup_dim, pal.popup_bg)
+                    };
+                    put_line(buf, &line, style);
+                }
+            }
+            if !detail.related.is_empty() {
+                dy += 1;
+                put_line(buf, "Related", bold(fgbg(pal.accent, pal.popup_bg)));
+                for rel in &detail.related {
+                    put_line(
+                        buf,
+                        &ellipsize(&format!("· {rel}"), dw),
+                        fgbg(pal.popup_dim, pal.popup_bg),
+                    );
+                }
+            }
+        }
     }
     // Scrollbar: a settings list is 100+ rows in a 24-row window, so
     // position in the list must be visible, not guessed.
-    if p.filtered.len() > list_rows as usize && list_rows > 1 {
+    let visible_items = (body_h / row_h).max(1) as usize;
+    if p.filtered.len() > visible_items && body_h > 1 {
         let total = p.filtered.len();
-        let thumb_h = ((list_rows as usize * list_rows as usize) / total).max(1);
-        let thumb_y = (p.scroll * (list_rows as usize - thumb_h)) / total.max(1);
-        for row in 0..list_rows as usize {
+        let thumb_h = ((body_h as usize * visible_items) / total).max(1);
+        let thumb_y = (p.scroll * (body_h as usize - thumb_h)) / total.max(1);
+        for row in 0..body_h as usize {
             let in_thumb = row >= thumb_y && row < thumb_y + thumb_h;
             put(
                 buf,
                 list.right().saturating_sub(1),
-                list.y + row as u16,
+                body_y + row as u16,
                 if in_thumb { "█" } else { "│" },
                 fgbg(if in_thumb { pal.accent } else { pal.border }, pal.popup_bg),
                 list.right(),
@@ -506,8 +697,58 @@ pub fn render_palette(
             );
         }
     }
+    if has_meta && !managed {
+        let y = list.bottom();
+        put(
+            buf,
+            list.x + 1,
+            y,
+            &"─".repeat(r.width.saturating_sub(4) as usize),
+            fgbg(pal.border, pal.popup_bg),
+            r.right() - 1,
+        );
+        let summary = p.filters.summary();
+        let line1 = if summary.is_empty() {
+            format!(
+                "{} of {} commands · type to search",
+                p.filtered.len() + p.ranked_tail.len(),
+                p.items.len()
+            )
+        } else {
+            format!(
+                "{} · {} of {} commands",
+                summary,
+                p.filtered.len() + p.ranked_tail.len(),
+                p.items.len()
+            )
+        };
+        put(
+            buf,
+            r.x + 2,
+            y + 1,
+            &ellipsize(&line1, r.width.saturating_sub(4) as usize),
+            fgbg(pal.accent, pal.popup_bg),
+            r.right() - 1,
+        );
+        put(
+            buf,
+            r.x + 2,
+            y + 2,
+            "Tab domain · Ctrl+K category · Ctrl+R recent · Ctrl+B bound · Ctrl+I invented · Ctrl+E effect · Ctrl+0 clear · ↑↓ PgUp/PgDn · Enter run · Esc close",
+            fgbg(pal.popup_dim, pal.popup_bg),
+            r.right() - 1,
+        );
+    }
     // Count badge.
-    let count = format!(" {} ", p.filtered.len());
+    let count = if has_meta {
+        format!(
+            " {} / {} ",
+            p.filtered.len() + p.ranked_tail.len(),
+            p.items.len()
+        )
+    } else {
+        format!(" {} ", p.filtered.len())
+    };
     put(
         buf,
         r.right().saturating_sub(width(&count) + 2),
@@ -1365,17 +1606,22 @@ pub fn render_toasts(buf: &mut Buffer, area: Rect, app: &App, top: bool) {
             ToastKind::Success => ("✔", pal.success),
             ToastKind::Error => ("✖", pal.error),
         };
-        let text = ellipsize(&t.text, (area.width as usize).saturating_sub(10).min(70));
-        let w = width(&text) + 7;
-        if w > area.width || (!top && y < area.y + 4) || (top && y + 3 > area.bottom()) {
+        // Wrap instead of ellipsizing at 70 chars: toast text is
+        // information, and truncated errors help nobody.
+        let max_w = (area.width as usize).saturating_sub(10).min(90).max(20);
+        let lines: Vec<String> = wrap_text(&t.text, max_w).into_iter().take(3).collect();
+        let text_w = lines.iter().map(|l| width(l)).max().unwrap_or(0);
+        let w = text_w + 7;
+        let h = lines.len() as u16 + 2;
+        if w > area.width || (!top && y < area.y + h + 1) || (top && y + h > area.bottom()) {
             break;
         }
-        let ty = if top { y } else { y - 3 };
-        y = if top { y + 3 } else { y - 3 };
+        let ty = if top { y } else { y - h };
+        y = if top { y + h } else { y - h };
         let x = area
             .right()
             .saturating_sub(w + 1 + app.layout.minimap.width + app.layout.scrollbar.width);
-        let r = Rect::new(x, ty, w, 3);
+        let r = Rect::new(x, ty, w, h);
         panel(buf, r, mix(pal.popup_bg, color, 0.6), pal.popup_bg, None);
         put(
             buf,
@@ -1385,14 +1631,16 @@ pub fn render_toasts(buf: &mut Buffer, area: Rect, app: &App, top: bool) {
             bold(fg(color).bg(pal.popup_bg)),
             r.right(),
         );
-        put(
-            buf,
-            r.x + 4,
-            r.y + 1,
-            &text,
-            fgbg(pal.popup_fg, pal.popup_bg),
-            r.right() - 1,
-        );
+        for (i, line) in lines.iter().enumerate() {
+            put(
+                buf,
+                r.x + 4,
+                r.y + 1 + i as u16,
+                line,
+                fgbg(pal.popup_fg, pal.popup_bg),
+                r.right() - 1,
+            );
+        }
     }
 }
 
@@ -1414,18 +1662,18 @@ pub fn render_intellisense(
     let caret_y = text_area.y + (row.saturating_sub(editor.scroll_line)) as u16;
     let caret_x = text_area.x + x.saturating_sub(editor.scroll_col) as u16;
     if let Some(state) = &app.lsp.completion {
-        let rows = state.filtered.len().min(10) as u16;
+        let rows = state.filtered.len().min(14) as u16;
         if rows == 0 {
             return;
         }
-        let w = 56u16.min(area.width.saturating_sub(2));
+        let w = 84u16.min(area.width.saturating_sub(2));
         let detail_h = if state
             .filtered
             .get(state.selected)
             .and_then(|&i| state.items.get(i))
             .is_some_and(|item| !item.detail.is_empty() || !item.documentation.is_empty())
         {
-            3
+            5
         } else {
             0
         };
@@ -1437,7 +1685,17 @@ pub fn render_intellisense(
             caret_y.saturating_sub(h)
         };
         let rect = Rect::new(px, py, w, h.min(area.height));
-        panel(buf, rect, pal.accent, pal.popup_bg, Some("Completion"));
+        panel(
+            buf,
+            rect,
+            pal.accent,
+            pal.popup_bg,
+            Some(&format!(
+                "Completion · {} of {}",
+                state.filtered.len(),
+                state.items.len()
+            )),
+        );
         let start = state
             .selected
             .saturating_sub((rows as usize).saturating_sub(1));
@@ -1468,7 +1726,7 @@ pub fn render_intellisense(
                 rect.right() - 1,
             );
             if !item.detail.is_empty() {
-                let detail = ellipsize(&item.detail, 24);
+                let detail = ellipsize(&item.detail, 40);
                 let dx = rect.right().saturating_sub(width(&detail) + 2);
                 put(
                     buf,
@@ -1529,9 +1787,9 @@ pub fn render_intellisense(
         return;
     }
     if let Some(hover) = &app.lsp.hover {
-        let lines = wrap_text(&hover.text, 64);
-        let h = (lines.len().min(12) + 2) as u16;
-        let w = 68u16.min(area.width.saturating_sub(2));
+        let lines = wrap_text(&hover.text, 88);
+        let h = (lines.len().min(16) + 2) as u16;
+        let w = 92u16.min(area.width.saturating_sub(2));
         let py = if caret_y + 1 + h < area.bottom() {
             caret_y + 1
         } else {
@@ -1544,7 +1802,7 @@ pub fn render_intellisense(
             h.min(area.height),
         );
         panel(buf, rect, pal.accent, pal.popup_bg, Some("Hover"));
-        for (i, wrapped) in lines.into_iter().take(12).enumerate() {
+        for (i, wrapped) in lines.into_iter().take(16).enumerate() {
             put(
                 buf,
                 rect.x + 2,

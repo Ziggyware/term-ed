@@ -38,6 +38,13 @@ impl DesktopApp {
             }
         });
         let mut meta = view.agent.state_label.clone();
+        meta.push_str(&format!(
+            " · {} lines · MCP {}/{} · A2A {} active",
+            view.agent.lines.len(),
+            view.status.mcp_connected,
+            view.status.mcp_total,
+            view.status.a2a_active
+        ));
         if let Some(model) = &view.agent.model_label {
             meta.push_str(&format!(" · {model}"));
         }

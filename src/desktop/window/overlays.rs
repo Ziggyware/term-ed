@@ -23,9 +23,9 @@ impl DesktopApp {
                             .corner_radius(6.0)
                             .inner_margin(6.0)
                             .show(ui, |ui| {
-                                ui.set_max_width(520.0);
+                                ui.set_max_width(720.0);
                                 egui::ScrollArea::vertical()
-                                    .max_height(260.0)
+                                    .max_height(400.0)
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = 1.0;
                                         for (i, (label, detail)) in comp.items.iter().enumerate() {
@@ -87,7 +87,7 @@ impl DesktopApp {
                             .corner_radius(6.0)
                             .inner_margin(8.0)
                             .show(ui, |ui| {
-                                ui.set_max_width(560.0);
+                                ui.set_max_width(720.0);
                                 ui.label(
                                     egui::RichText::new(hover)
                                         .color(col(pal.popup_fg))
@@ -144,17 +144,30 @@ impl DesktopApp {
                 return;
             }
             let mut chosen: Option<usize> = None;
+            let mut chip_action: Option<crate::core::palette_info::ChipAction> = None;
+            // Near-fullscreen by default (Michael, 2027-01-01: the
+            // palette was too small to read descriptions).
+            let (win_w, win_h) = match palette.size.as_str() {
+                "compact" => (680.0, 480.0),
+                "fullscreen" => (screen.width() * 0.98, screen.height() * 0.94),
+                _ => (screen.width() * 0.92, screen.height() * 0.86),
+            };
+            let win_pos = Pos2::new(
+                screen.center().x - win_w / 2.0,
+                screen.center().y - win_h / 2.0,
+            );
             egui::Window::new(palette.title)
                 .order(egui::Order::Foreground)
                 .collapsible(false)
                 .resizable(true)
-                .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 60.0))
-                .default_size(Vec2::new(680.0, 480.0))
+                .fixed_pos(win_pos)
+                .fixed_size(Vec2::new(win_w, win_h))
                 .frame(egui::Frame::new().fill(col(pal.popup_bg)))
                 .show(ctx, |ui| {
+                    ui.set_min_size(Vec2::new(win_w - 16.0, win_h - 40.0));
                     // Input row with real caret position / placeholder.
                     let (display, dim) = if palette.input.is_empty() {
-                        (palette.placeholder.to_owned(), true)
+                        (format!("› {}", palette.placeholder), true)
                     } else {
                         let chars: Vec<char> = palette.input.chars().collect();
                         let cursor = palette.cursor.min(chars.len());
@@ -162,12 +175,17 @@ impl DesktopApp {
                         let after: String = chars[cursor..].iter().collect();
                         (format!("› {before}▏{after}"), false)
                     };
-                    let resp = row(ui, &pal, true, false, true, false, 30.0, |painter, rect| {
+                    let count_text = if palette.total_rows > 0 {
+                        format!("{} / {}", palette.matched_rows, palette.total_rows)
+                    } else {
+                        format!("{}", palette.items.len())
+                    };
+                    let resp = row(ui, &pal, true, false, true, false, 34.0, |painter, rect| {
                         painter.text(
-                            Pos2::new(rect.left() + 8.0, rect.center().y),
+                            Pos2::new(rect.left() + 10.0, rect.center().y),
                             Align2::LEFT_CENTER,
                             &display,
-                            FontId::proportional(15.0),
+                            FontId::proportional(16.0),
                             if dim {
                                 col(pal.sidebar_dim)
                             } else {
@@ -175,109 +193,285 @@ impl DesktopApp {
                             },
                         );
                         painter.text(
-                            Pos2::new(rect.right() - 8.0, rect.center().y),
+                            Pos2::new(rect.right() - 10.0, rect.center().y),
                             Align2::RIGHT_CENTER,
-                            format!("{}", palette.items.len()),
-                            FontId::proportional(11.0),
+                            &count_text,
+                            FontId::proportional(12.0),
                             col(pal.sidebar_dim),
                         );
                     });
                     let _ = resp;
-                    ui.separator();
-                    if palette.items.is_empty() {
-                        ui.label(
-                            egui::RichText::new("No matching results")
-                                .color(col(pal.sidebar_dim))
-                                .size(13.0),
-                        );
-                    }
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            for item in &palette.items {
-                                let label = item.label.clone();
-                                let hint = if palette.managed {
-                                    String::new()
-                                } else {
-                                    item.hint.clone()
-                                };
-                                let matches = item.match_positions.clone();
-                                let resp = row(
-                                    ui,
-                                    &pal,
-                                    item.selected,
-                                    false,
-                                    true,
-                                    palette_reveal,
-                                    24.0,
-                                    |painter, rect| {
-                                        // Label with fuzzy-match highlighting.
-                                        let font = FontId::proportional(13.0);
-                                        let mut x = rect.left() + 8.0;
-                                        let y = rect.center().y;
-                                        let mut run = String::new();
-                                        let mut run_match = false;
-                                        let flush = |painter: &egui::Painter,
-                                                     x: &mut f32,
-                                                     run: &mut String,
-                                                     matched: bool| {
-                                            if run.is_empty() {
-                                                return;
-                                            }
-                                            let galley = painter.layout_no_wrap(
-                                                run.clone(),
-                                                font.clone(),
-                                                col(pal.popup_fg),
-                                            );
-                                            painter.text(
-                                                Pos2::new(*x, y),
-                                                Align2::LEFT_CENTER,
-                                                run.as_str(),
-                                                font.clone(),
-                                                if matched {
-                                                    col(pal.accent)
-                                                } else {
-                                                    col(pal.popup_fg)
-                                                },
-                                            );
-                                            *x += galley.size().x;
-                                            run.clear();
-                                        };
-                                        for (ci, c) in label.chars().enumerate() {
-                                            let matched = matches.contains(&ci);
-                                            if matched != run_match && !run.is_empty() {
-                                                flush(painter, &mut x, &mut run, run_match);
-                                            }
-                                            run_match = matched;
-                                            run.push(c);
-                                        }
-                                        flush(painter, &mut x, &mut run, run_match);
-                                        if !hint.is_empty() {
-                                            painter.text(
-                                                Pos2::new(rect.right() - 8.0, y),
-                                                Align2::RIGHT_CENTER,
-                                                &hint,
-                                                FontId::proportional(11.5),
-                                                col(pal.sidebar_dim),
-                                            );
-                                        }
-                                    },
-                                );
-                                if resp.clicked() {
-                                    chosen = Some(item.position);
+                    // Filter chips with live counts; click or use keys
+                    // (Tab domain, Ctrl+K category, Ctrl+R recent,
+                    // Ctrl+B bound, Ctrl+I invented, Ctrl+E effect,
+                    // Ctrl+0 clear).
+                    if !palette.chips.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for c in &palette.chips {
+                                let text =
+                                    format!("{} {} · {}", c.label, c.count, c.key);
+                                if chip(ui, &pal, &text, c.active).clicked() {
+                                    chip_action = Some(c.action.clone());
                                 }
                             }
                         });
+                    }
+                    if !palette.filter_summary.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&palette.filter_summary)
+                                .color(col(pal.accent))
+                                .size(12.5),
+                        );
+                    }
+                    ui.separator();
+                    if palette.items.is_empty() {
+                        ui.label(
+                            egui::RichText::new(
+                                "No matching results — Ctrl+0 clears filters",
+                            )
+                            .color(col(pal.sidebar_dim))
+                            .size(14.0),
+                        );
+                    }
+                    let body_h = (win_h - 190.0).max(160.0);
+                    let detail_w = if palette.detail_on && palette.detail.is_some() {
+                        (win_w * 0.36).max(280.0)
+                    } else {
+                        0.0
+                    };
+                    ui.horizontal_top(|ui| {
+                        let list_w = (win_w - detail_w - 36.0).max(320.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(list_w);
+                            egui::ScrollArea::vertical()
+                                .id_salt("palette-list")
+                                .max_height(body_h)
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    for item in &palette.items {
+                                        let label = item.label.clone();
+                                        let desc = if palette.managed {
+                                            String::new()
+                                        } else {
+                                            item.description.clone()
+                                        };
+                                        let keys = item.keys.clone();
+                                        let tags = if item.category.is_empty() {
+                                            String::new()
+                                        } else {
+                                            let mut s = format!(
+                                                "{} · {}",
+                                                item.category, item.domain
+                                            );
+                                            if item.usage > 0 {
+                                                s.push_str(&format!(
+                                                    " · used {}×",
+                                                    item.usage
+                                                ));
+                                            }
+                                            s
+                                        };
+                                        let matches = item.match_positions.clone();
+                                        let comfortable =
+                                            palette.density != "compact" && !desc.is_empty();
+                                        let row_h = if comfortable { 46.0 } else { 26.0 };
+                                        let resp = row(
+                                            ui,
+                                            &pal,
+                                            item.selected,
+                                            false,
+                                            true,
+                                            palette_reveal,
+                                            row_h,
+                                            |painter, rect| {
+                                                let font = FontId::proportional(14.5);
+                                                let title_y = if comfortable {
+                                                    rect.top() + 13.0
+                                                } else {
+                                                    rect.center().y
+                                                };
+                                                let mut x = rect.left() + 10.0;
+                                                let mut run = String::new();
+                                                let mut run_match = false;
+                                                let mut flush =
+                                                    |painter: &egui::Painter,
+                                                     x: &mut f32,
+                                                     run: &mut String,
+                                                     matched: bool| {
+                                                        if run.is_empty() {
+                                                            return;
+                                                        }
+                                                        let galley = painter
+                                                            .layout_no_wrap(
+                                                                run.clone(),
+                                                                font.clone(),
+                                                                col(pal.popup_fg),
+                                                            );
+                                                        painter.text(
+                                                            Pos2::new(*x, title_y),
+                                                            Align2::LEFT_CENTER,
+                                                            run.as_str(),
+                                                            font.clone(),
+                                                            if matched {
+                                                                col(pal.accent)
+                                                            } else {
+                                                                col(pal.popup_fg)
+                                                            },
+                                                        );
+                                                        *x += galley.size().x;
+                                                        run.clear();
+                                                    };
+                                                for (ci, c) in label.chars().enumerate() {
+                                                    let matched = matches.contains(&ci);
+                                                    if matched != run_match && !run.is_empty() {
+                                                        flush(
+                                                            painter,
+                                                            &mut x,
+                                                            &mut run,
+                                                            run_match,
+                                                        );
+                                                    }
+                                                    run_match = matched;
+                                                    run.push(c);
+                                                }
+                                                flush(painter, &mut x, &mut run, run_match);
+                                                if !keys.is_empty() {
+                                                    painter.text(
+                                                        Pos2::new(rect.right() - 10.0, title_y),
+                                                        Align2::RIGHT_CENTER,
+                                                        &keys,
+                                                        FontId::proportional(12.0),
+                                                        col(pal.sidebar_dim),
+                                                    );
+                                                }
+                                                if comfortable {
+                                                    let wrap_w = if tags.is_empty() {
+                                                        (rect.width() - 20.0).max(80.0)
+                                                    } else {
+                                                        (rect.width() * 0.68).max(80.0)
+                                                    };
+                                                    let galley = painter.layout(
+                                                        desc.clone(),
+                                                        FontId::proportional(12.5),
+                                                        col(pal.sidebar_dim),
+                                                        wrap_w,
+                                                    );
+                                                    painter.galley(
+                                                        Pos2::new(
+                                                            rect.left() + 10.0,
+                                                            rect.top() + 24.0,
+                                                        ),
+                                                        galley,
+                                                        col(pal.sidebar_dim),
+                                                    );
+                                                    if !tags.is_empty() {
+                                                        painter.text(
+                                                            Pos2::new(
+                                                                rect.right() - 10.0,
+                                                                rect.top() + 36.0,
+                                                            ),
+                                                            Align2::RIGHT_CENTER,
+                                                            &tags,
+                                                            FontId::proportional(11.0),
+                                                            col(pal.sidebar_dim),
+                                                        );
+                                                    }
+                                                }
+                                            },
+                                        );
+                                        if resp.clicked() {
+                                            chosen = Some(item.position);
+                                        }
+                                    }
+                                });
+                        });
+                        if detail_w > 0.0 {
+                            if let Some(detail) = &palette.detail {
+                                ui.separator();
+                                ui.vertical(|ui| {
+                                    ui.set_width(detail_w - 12.0);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("palette-detail")
+                                        .max_height(body_h)
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(&detail.title)
+                                                    .color(col(pal.fg))
+                                                    .size(16.0)
+                                                    .strong(),
+                                            );
+                                            ui.add_space(6.0);
+                                            ui.label(
+                                                egui::RichText::new(&detail.description)
+                                                    .color(col(pal.fg))
+                                                    .size(13.5),
+                                            );
+                                            ui.add_space(10.0);
+                                            for (label, value) in &detail.lines {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{label}:"
+                                                        ))
+                                                        .color(col(pal.sidebar_dim))
+                                                        .size(12.5)
+                                                        .strong(),
+                                                    );
+                                                    ui.label(
+                                                        egui::RichText::new(value)
+                                                            .color(col(pal.fg))
+                                                            .size(12.5),
+                                                    );
+                                                });
+                                            }
+                                            if !detail.related.is_empty() {
+                                                ui.add_space(10.0);
+                                                ui.label(
+                                                    egui::RichText::new("Related")
+                                                        .color(col(pal.accent))
+                                                        .size(13.0)
+                                                        .strong(),
+                                                );
+                                                for rel in &detail.related {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "· {rel}"
+                                                        ))
+                                                        .color(col(pal.sidebar_dim))
+                                                        .size(12.5),
+                                                    );
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                        }
+                    });
+                    ui.separator();
                     if palette.managed && !palette.footer_hint.is_empty() {
-                        ui.separator();
                         ui.label(
                             egui::RichText::new(&palette.footer_hint)
                                 .color(col(pal.sidebar_dim))
-                                .size(12.0),
+                                .size(12.5),
+                        );
+                    } else if !palette.chips.is_empty() {
+                        ui.label(
+                            egui::RichText::new(
+                                "Tab domain · Ctrl+K category · Ctrl+R recent · Ctrl+B bound · Ctrl+I invented · Ctrl+E effect · Ctrl+0 clear · ↑↓ PgUp/PgDn · Enter run · Esc close",
+                            )
+                            .color(col(pal.sidebar_dim))
+                            .size(12.0),
                         );
                     }
                 });
+            if let Some(action) = chip_action {
+                if let Some(p) = &mut self.app.palette {
+                    crate::core::palette_info::apply_chip(&mut p.filters, &action);
+                    p.ranked_query = None;
+                    p.ranked_tail = Vec::new();
+                }
+                self.app.refilter();
+            }
             if let Some(position) = chosen {
                 if let Some(p) = &mut self.app.palette {
                     p.selected = position;
@@ -303,7 +497,7 @@ impl DesktopApp {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .frame(egui::Frame::new().fill(col(pal.popup_bg)))
                 .show(ctx, |ui| {
-                    ui.set_max_width(480.0);
+                    ui.set_max_width(640.0);
                     ui.label(egui::RichText::new(&dialog.message).color(col(pal.fg)));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -337,7 +531,7 @@ impl DesktopApp {
                             .corner_radius(6.0)
                             .inner_margin(8.0)
                             .show(ui, |ui| {
-                                ui.set_max_width(420.0);
+                                ui.set_max_width(560.0);
                                 ui.label(egui::RichText::new(&toast.text).color(color).size(12.0));
                             });
                         ui.add_space(4.0);

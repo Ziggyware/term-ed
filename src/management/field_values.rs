@@ -59,6 +59,10 @@ pub(super) fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::AiMenus => on(prefs.editor.ai_menus).into(),
         GlobalField::AiMenuCap => prefs.editor.ai_menu_cap.to_string(),
         GlobalField::StickyScroll => on(prefs.editor.sticky_scroll).into(),
+        GlobalField::PaletteSize => prefs.editor.palette_size.clone(),
+        GlobalField::PaletteDensity => prefs.editor.palette_density.clone(),
+        GlobalField::PaletteDetail => on(prefs.editor.palette_detail).into(),
+        GlobalField::PaletteFilterChips => on(prefs.editor.palette_filter_chips).into(),
         GlobalField::LudicrousEnabled => on(prefs.ludicrous.enabled).into(),
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled.join(", "),
         GlobalField::LudicrousGhost => on(prefs.ludicrous.ghost_completions).into(),
@@ -144,6 +148,20 @@ pub(super) fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::IntelCargoCompletion => {
             "Built-in dependency name/version/feature completion in Cargo.toml"
         }
+        GlobalField::PaletteSize => {
+            let v = input.trim().to_ascii_lowercase();
+            if !matches!(v.as_str(), "large" | "fullscreen" | "compact") {
+                bail!("Enter large, fullscreen or compact");
+            }
+            prefs.editor.palette_size = v;
+        }
+        GlobalField::PaletteDensity => {
+            let v = input.trim().to_ascii_lowercase();
+            if !matches!(v.as_str(), "comfortable" | "compact") {
+                bail!("Enter comfortable or compact");
+            }
+            prefs.editor.palette_density = v;
+        }
         GlobalField::IntelCargoTtl => {
             "crates.io sparse-index cache lifetime in hours; offline uses the local registry cache"
         }
@@ -156,6 +174,18 @@ pub(super) fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::AiMenuCap => "Most invented AI entries shown per menu, 1 to 24",
         GlobalField::StickyScroll => {
             "Pin enclosing scope lines at the top of the editor while scrolling"
+        }
+        GlobalField::PaletteSize => {
+            "Palette size: large (near-fullscreen, readable descriptions), fullscreen, or compact"
+        }
+        GlobalField::PaletteDensity => {
+            "Palette rows: comfortable (title + description) or compact (single line)"
+        }
+        GlobalField::PaletteDetail => {
+            "Show the selected command's full description, metadata and related commands beside the list"
+        }
+        GlobalField::PaletteFilterChips => {
+            "Show filter chips (domain, recent, bound, invented, effect) above the palette list"
         }
         GlobalField::LudicrousEnabled => {
             "Master switch for the twenty ludicrous AI commands (docs/ludicrous-ai.md)"

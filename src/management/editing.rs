@@ -56,6 +56,8 @@ impl App {
                 | GlobalField::RestoreSession
                 | GlobalField::AutosaveFocusLoss
                 | GlobalField::AiMenus
+                | GlobalField::PaletteDetail
+                | GlobalField::PaletteFilterChips
                 | GlobalField::StickyScroll
                 | GlobalField::LudicrousEnabled
                 | GlobalField::LudicrousGhost
@@ -139,6 +141,12 @@ impl App {
                 GlobalField::AiMenus => prefs.editor.ai_menus = !prefs.editor.ai_menus,
                 GlobalField::StickyScroll => {
                     prefs.editor.sticky_scroll = !prefs.editor.sticky_scroll
+                }
+                GlobalField::PaletteDetail => {
+                    prefs.editor.palette_detail = !prefs.editor.palette_detail
+                }
+                GlobalField::PaletteFilterChips => {
+                    prefs.editor.palette_filter_chips = !prefs.editor.palette_filter_chips
                 }
                 GlobalField::LudicrousEnabled => prefs.ludicrous.enabled = !prefs.ludicrous.enabled,
                 GlobalField::LudicrousGhost => {

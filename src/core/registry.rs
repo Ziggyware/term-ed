@@ -74,6 +74,8 @@ fn category_of(title: &str) -> &'static str {
         "Skills",
         "Image",
         "AI",
+        "MCP",
+        "Agents",
         "Source Control",
         "Macro",
         "Test",

@@ -553,6 +553,10 @@ pub(crate) enum GlobalField {
     AiMenus,
     AiMenuCap,
     StickyScroll,
+    PaletteSize,
+    PaletteDensity,
+    PaletteDetail,
+    PaletteFilterChips,
     LudicrousEnabled,
     LudicrousDisabled,
     LudicrousGhost,
@@ -776,6 +780,26 @@ pub(super) const GLOBAL_FIELDS: &[(GlobalField, &str, &str)] = &[
         GlobalField::StickyScroll,
         "Sticky scroll",
         "editor.sticky_scroll",
+    ),
+    (
+        GlobalField::PaletteSize,
+        "Command palette size",
+        "editor.palette_size",
+    ),
+    (
+        GlobalField::PaletteDensity,
+        "Command palette density",
+        "editor.palette_density",
+    ),
+    (
+        GlobalField::PaletteDetail,
+        "Palette detail pane",
+        "editor.palette_detail",
+    ),
+    (
+        GlobalField::PaletteFilterChips,
+        "Palette filter chips",
+        "editor.palette_filter_chips",
     ),
     (
         GlobalField::LudicrousEnabled,

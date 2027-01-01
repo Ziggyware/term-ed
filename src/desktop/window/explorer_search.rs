@@ -7,10 +7,24 @@ impl DesktopApp {
         let pal = self.app.theme.palette.clone();
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(view.root_name.to_uppercase())
-                    .color(col(pal.sidebar_dim))
-                    .size(11.0)
-                    .strong(),
+                egui::RichText::new(format!(
+                    "{} · {} entries{}{}",
+                    view.root_name.to_uppercase(),
+                    view.explorer.len(),
+                    if view.status.git_changed > 0 {
+                        format!(" · ±{}", view.status.git_changed)
+                    } else {
+                        String::new()
+                    },
+                    if view.status.dirty_tabs > 0 {
+                        format!(" · ●{}", view.status.dirty_tabs)
+                    } else {
+                        String::new()
+                    }
+                ))
+                .color(col(pal.sidebar_dim))
+                .size(11.0)
+                .strong(),
             )
             .on_hover_text(view.root.display().to_string());
             if chip(ui, &pal, "↻", false)
@@ -66,6 +80,8 @@ impl DesktopApp {
                 let depth = r.depth;
                 let dirty = r.dirty;
                 let archive = r.is_archive;
+                let git_status = r.git_status.clone();
+                let diag_count = r.diag_count;
                 let resp = row(
                     ui,
                     &pal,
@@ -124,6 +140,23 @@ impl DesktopApp {
                                 Pos2::new(rect.right() - 10.0, rect.center().y),
                                 3.5,
                                 col(pal.accent),
+                            );
+                        }
+                        // Git + diagnostic badges (real per-file state).
+                        let mut badge = git_status.clone();
+                        if diag_count > 0 {
+                            if !badge.is_empty() {
+                                badge.push(' ');
+                            }
+                            badge.push_str(&format!("⚠{diag_count}"));
+                        }
+                        if !badge.is_empty() {
+                            painter.text(
+                                Pos2::new(rect.right() - 20.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                &badge,
+                                FontId::proportional(11.0),
+                                col(pal.warning),
                             );
                         }
                     },
@@ -198,10 +231,19 @@ impl DesktopApp {
         let s = &view.search;
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(if s.replace {
-                    "SEARCH & REPLACE"
-                } else {
-                    "SEARCH"
+                egui::RichText::new({
+                    let files = s.rows.iter().filter(|r| r.is_file).count();
+                    let matches = s.rows.iter().filter(|r| !r.is_file).count();
+                    let base = if s.replace {
+                        "SEARCH & REPLACE"
+                    } else {
+                        "SEARCH"
+                    };
+                    if matches > 0 {
+                        format!("{base} · {matches} matches in {files} files")
+                    } else {
+                        base.to_string()
+                    }
                 })
                 .color(col(pal.sidebar_dim))
                 .size(11.0)

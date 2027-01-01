@@ -26,6 +26,11 @@ pub struct TabView {
     pub active: bool,
     pub read_only: bool,
     pub pinned: bool,
+    /// Diagnostics in this tab's file (errors, warnings).
+    pub errors: usize,
+    pub warnings: usize,
+    /// Lines in the buffer.
+    pub lines: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -46,6 +51,10 @@ pub struct ExplorerRow {
     /// from the same `icons` table the TUI explorer paints.
     pub icon: &'static str,
     pub icon_color: Color,
+    /// Git status letter for this path ("M", "A", "?", …), if changed.
+    pub git_status: String,
+    /// Diagnostics in this file (errors + warnings).
+    pub diag_count: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +73,20 @@ pub struct PaletteView {
     pub managed: bool,
     pub items: Vec<PaletteItem>,
     pub selected: usize,
+    /// Filter chips with live counts (empty when chips are off or the
+    /// mode carries no row metadata).
+    pub chips: Vec<crate::core::palette_info::FilterChip>,
+    /// Active-filter summary line ("" when no filter is active).
+    pub filter_summary: String,
+    /// Rows before filtering / after query+filters.
+    pub total_rows: usize,
+    pub matched_rows: usize,
+    /// Selected row detail for the detail pane.
+    pub detail: Option<crate::core::palette_info::RowDetail>,
+    /// Palette presentation settings, resolved for renderers.
+    pub size: String,
+    pub density: String,
+    pub detail_on: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +98,14 @@ pub struct PaletteItem {
     pub selected: bool,
     /// Char positions in `label` that matched the query.
     pub match_positions: Vec<usize>,
+    /// Full readable description (never the keybinding).
+    pub description: String,
+    pub category: String,
+    pub domain: String,
+    pub slug: String,
+    pub keys: String,
+    pub usage: u32,
+    pub kind: String,
 }
 
 /// One flattened row of the search-in-files results tree.
@@ -264,6 +295,19 @@ pub struct StatusView {
     pub theme: String,
     pub focus: &'static str,
     pub agent_state: String,
+    /// Information-density segments (real computed state only).
+    pub dirty_tabs: usize,
+    pub tab_count: usize,
+    pub git_changed: usize,
+    pub mcp_connected: usize,
+    pub mcp_total: usize,
+    pub a2a_active: usize,
+    pub contracts_open: usize,
+    pub tests_passed: usize,
+    pub tests_failed: usize,
+    pub cursor_pct: usize,
+    pub selection_lines: usize,
+    pub find_matches: usize,
 }
 
 /// One styled run inside a visible editor line (char range + color).
@@ -946,14 +990,25 @@ pub fn snapshot(app: &App) -> SessionView {
         .editors
         .iter()
         .enumerate()
-        .map(|(index, e)| TabView {
-            index,
-            title: e.doc.name(),
-            path: e.doc.path.clone(),
-            dirty: e.doc.is_dirty(),
-            active: index == app.active,
-            read_only: e.doc.is_read_only(),
-            pinned: app.is_pinned(e.doc.id),
+        .map(|(index, e)| {
+            let diags = e
+                .doc
+                .path
+                .as_deref()
+                .map(|path| app.lsp.diagnostics_for(path))
+                .unwrap_or(&[]);
+            TabView {
+                index,
+                title: e.doc.name(),
+                path: e.doc.path.clone(),
+                dirty: e.doc.is_dirty(),
+                active: index == app.active,
+                read_only: e.doc.is_read_only(),
+                pinned: app.is_pinned(e.doc.id),
+                errors: diags.iter().filter(|d| d.severity == 1).count(),
+                warnings: diags.iter().filter(|d| d.severity == 2).count(),
+                lines: e.doc.len_lines(),
+            }
         })
         .collect();
 
@@ -987,6 +1042,15 @@ pub fn snapshot(app: &App) -> SessionView {
                     == Some(e.path.as_path()),
                 icon: icon.glyph,
                 icon_color: icon.color,
+                git_status: app
+                    .scm_rows_cache
+                    .iter()
+                    .find(|(path, ..)| {
+                        app.explorer.root.join(path) == e.path
+                    })
+                    .map(|(_, status, ..)| status.clone())
+                    .unwrap_or_default(),
+                diag_count: app.lsp.diagnostics_for(&e.path).len(),
             }
         })
         .collect();
@@ -1019,14 +1083,51 @@ pub fn snapshot(app: &App) -> SessionView {
                 .filtered
                 .iter()
                 .enumerate()
-                .map(|(position, scored)| PaletteItem {
-                    position,
-                    label: p.items.get(scored.index).cloned().unwrap_or_default(),
-                    hint: p.hints.get(scored.index).cloned().unwrap_or_default(),
-                    selected: position == p.selected,
-                    match_positions: scored.positions.clone(),
+                .map(|(position, scored)| {
+                    let meta = p.rows_meta.get(scored.index);
+                    PaletteItem {
+                        position,
+                        label: p.items.get(scored.index).cloned().unwrap_or_default(),
+                        hint: p.hints.get(scored.index).cloned().unwrap_or_default(),
+                        selected: position == p.selected,
+                        match_positions: scored.positions.clone(),
+                        description: meta
+                            .map(|m| m.description.clone())
+                            .unwrap_or_else(|| {
+                                p.hints.get(scored.index).cloned().unwrap_or_default()
+                            }),
+                        category: meta.map(|m| m.category.clone()).unwrap_or_default(),
+                        domain: meta
+                            .map(|m| m.domain.label().to_string())
+                            .unwrap_or_default(),
+                        slug: meta.map(|m| m.slug.clone()).unwrap_or_default(),
+                        keys: meta.map(|m| m.keys.clone()).unwrap_or_default(),
+                        usage: meta.map(|m| m.usage).unwrap_or(0),
+                        kind: meta
+                            .map(|m| m.kind.label().to_string())
+                            .unwrap_or_default(),
+                    }
                 })
                 .collect(),
+            chips: if app.preferences.editor.palette_filter_chips
+                && p.rows_meta.len() == p.items.len()
+                && !p.rows_meta.is_empty()
+            {
+                crate::core::palette_info::chips(&p.rows_meta, &p.filters)
+            } else {
+                Vec::new()
+            },
+            filter_summary: p.filters.summary(),
+            total_rows: p.items.len(),
+            matched_rows: p.filtered.len() + p.ranked_tail.len(),
+            detail: p
+                .filtered
+                .get(p.selected)
+                .and_then(|scored| p.rows_meta.get(scored.index))
+                .map(|meta| crate::core::palette_info::detail(meta, &p.rows_meta)),
+            size: app.preferences.editor.palette_size.clone(),
+            density: app.preferences.editor.palette_density.clone(),
+            detail_on: app.preferences.editor.palette_detail,
         }
     });
 
@@ -1086,6 +1187,46 @@ pub fn snapshot(app: &App) -> SessionView {
         theme: app.theme.name.clone(),
         focus: focus_label(app.focus),
         agent_state: agent_state_label(&app.agent.state),
+        dirty_tabs: app.editors.iter().filter(|e| e.doc.is_dirty()).count(),
+        tab_count: app.editors.len(),
+        git_changed: app.scm_rows_cache.len(),
+        mcp_connected: app
+            .mcp_hub_view
+            .servers
+            .iter()
+            .filter(|s| s.status.is_connected())
+            .count(),
+        mcp_total: app.mcp_hub_view.servers.len(),
+        a2a_active: app
+            .agent_roster
+            .nodes
+            .iter()
+            .filter(|n| n.status.is_active())
+            .count(),
+        contracts_open: app
+            .agent_contracts
+            .iter()
+            .filter(|c| !c.state.is_terminal())
+            .count(),
+        tests_passed: app
+            .test_results
+            .iter()
+            .filter(|r| r.status == crate::core::test_explorer::TestStatus::Passed)
+            .count(),
+        tests_failed: app
+            .test_results
+            .iter()
+            .filter(|r| r.status == crate::core::test_explorer::TestStatus::Failed)
+            .count(),
+        cursor_pct: if line_count > 0 {
+            (cursor.0 + 1) * 100 / line_count
+        } else {
+            0
+        },
+        selection_lines: selection
+            .map(|(a, b)| b.0.saturating_sub(a.0) + 1)
+            .unwrap_or(0),
+        find_matches: app.find.matches.len(),
     };
 
     SessionView {

@@ -721,7 +721,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn refilter(&mut self) {
+    pub(crate) fn refilter(&mut self) {
         let Some(p) = &mut self.palette else { return };
         let paths = p.mode == PaletteMode::Files;
         let already_ranked = p
@@ -794,6 +794,23 @@ impl App {
                 }
             }
             p.filtered = full;
+            // Focus filters (domain/category/recent/bound/invented/
+            // effect) AND with the fuzzy query. Applied over the
+            // combined visible+tail set so filtered-out rows never
+            // crowd passing rows out of the visible 500.
+            if !p.filters.is_empty() && p.rows_meta.len() == p.items.len() {
+                let mut all = std::mem::take(&mut p.filtered);
+                all.append(&mut p.ranked_tail);
+                let filters = p.filters.clone();
+                let meta = &p.rows_meta;
+                all.retain(|s| meta.get(s.index).is_some_and(|m| filters.matches(m)));
+                if all.len() > 500 {
+                    p.ranked_tail = all.split_off(500);
+                } else {
+                    p.ranked_tail = Vec::new();
+                }
+                p.filtered = all;
+            }
             p.ranked_query = Some((p.input.clone(), paths, p.items.len()));
         }
         p.selected = 0;

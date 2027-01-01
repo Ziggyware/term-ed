@@ -15,6 +15,7 @@
 
 pub mod ai_menu;
 pub mod folding;
+pub mod palette_info;
 pub mod input;
 pub mod registry;
 pub mod session;
@@ -90,4 +91,8 @@ pub mod ai_live_mcp;
 pub mod ai_live_a2a;
 // UE round 35: live-input adapters for orchestration spines.
 pub mod ai_live_orchestration;
+// Feature-velocity: shared live-input spine for future ai_live_* modules.
+pub mod ai_live_harness;
+// UE round 36: live-input adapters for assurance/governance/stewardship spines.
+pub mod ai_live_assurance;
 pub mod edit_transactions;

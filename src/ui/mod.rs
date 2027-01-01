@@ -401,7 +401,21 @@ fn render_title(buf: &mut Buffer, area: Rect, app: &mut App) {
     }
     // Centered search box.
     let label = match app.editor() {
-        Some(e) => format!("{}  —  {}", e.doc.name(), app.explorer.root_name()),
+        Some(e) => {
+            let mut s = format!("{}  —  {}", e.doc.name(), app.explorer.root_name());
+            if let Some(b) = &app.git_branch {
+                s.push_str(&format!("  ⎇ {b}"));
+            }
+            if !app.scm_rows_cache.is_empty() {
+                s.push_str(&format!(" ±{}", app.scm_rows_cache.len()));
+            }
+            let dirty = app.editors.iter().filter(|e| e.doc.is_dirty()).count();
+            if dirty > 0 {
+                s.push_str(&format!("  ●{dirty} unsaved"));
+            }
+            s.push_str(&format!("  · {} tabs", app.editors.len()));
+            s
+        }
         None => app.explorer.root_name(),
     };
     let right_w = if area.width >= 120 { 20 } else { 10 };
@@ -622,11 +636,28 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::them
         );
     }
     let focused = app.focus == Focus::Explorer;
+    let explorer_header = format!(
+        "EXPLORER · {} entries{}{}",
+        app.explorer.entries.len(),
+        if app.scm_rows_cache.is_empty() {
+            String::new()
+        } else {
+            format!(" · ±{}", app.scm_rows_cache.len())
+        },
+        {
+            let dirty = app.editors.iter().filter(|e| e.doc.is_dirty()).count();
+            if dirty > 0 {
+                format!(" · ●{dirty}")
+            } else {
+                String::new()
+            }
+        }
+    );
     put(
         buf,
         area.x + 2,
         area.y,
-        "EXPLORER",
+        &explorer_header,
         fgbg(pal.sidebar_dim, pal.sidebar_bg),
         inner_right,
     );
@@ -794,6 +825,30 @@ fn render_sidebar(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::them
                 list.right(),
             );
         }
+        // Git status + diagnostic badges, right-aligned before the
+        // dirty dot: real per-file state from the SCM cache / LSP.
+        let git = app
+            .scm_rows_cache
+            .iter()
+            .find(|(rel, ..)| app.explorer.root.join(rel) == entry.path)
+            .map(|(_, status, ..)| status.clone());
+        let diag = app.lsp.diagnostics_for(&entry.path).len();
+        let mut badge = String::new();
+        if let Some(g) = git {
+            badge.push_str(&g);
+        }
+        if diag > 0 {
+            if !badge.is_empty() {
+                badge.push(' ');
+            }
+            badge.push_str(&format!("⚠{diag}"));
+        }
+        if !badge.is_empty() && list.width > 12 {
+            let bx = list
+                .right()
+                .saturating_sub(width(&badge) + if is_dirty { 3 } else { 1 });
+            put(buf, bx, y, &badge, fgbg(pal.warning, row_bg), list.right());
+        }
     }
     // A dedicated, draggable thumb makes the full tree reachable even when
     // mouse-wheel events are unavailable or the project has many entries.
@@ -842,11 +897,26 @@ fn render_tabs(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme::
         .editors
         .iter()
         .map(|e| {
-            let name = if app.is_pinned(e.doc.id) {
+            let mut name = if app.is_pinned(e.doc.id) {
                 format!("📌 {}", ellipsize(&e.doc.name(), 25))
             } else {
                 ellipsize(&e.doc.name(), 28)
             };
+            // Diagnostic badge: errors/warnings in this tab's file.
+            let diags = e
+                .doc
+                .path
+                .as_deref()
+                .map(|path| app.lsp.diagnostics_for(path))
+                .unwrap_or(&[]);
+            let errors = diags.iter().filter(|d| d.severity == 1).count();
+            let warnings = diags.iter().filter(|d| d.severity == 2).count();
+            if errors > 0 {
+                name.push_str(&format!(" ✖{errors}"));
+            }
+            if warnings > 0 {
+                name.push_str(&format!(" ⚠{warnings}"));
+            }
             let w = width(&name).saturating_add(7);
             (name, w)
         })
@@ -995,7 +1065,7 @@ fn render_breadcrumbs(buf: &mut Buffer, area: Rect, app: &mut App) {
     // that looks like a declaration.
     if let Some(scope) = enclosing_scope(e) {
         x = put(buf, x, area.y, " › ", sep, area.right());
-        put(
+        x = put(
             buf,
             x,
             area.y,
@@ -1003,6 +1073,36 @@ fn render_breadcrumbs(buf: &mut Buffer, area: Rect, app: &mut App) {
             fgbg(pal.sidebar_dim, pal.bg),
             area.right(),
         );
+    }
+    // Right-aligned file facts: lines, language, git status,
+    // diagnostics, dirty — computed, never decorative.
+    let diags = e
+        .doc
+        .path
+        .as_deref()
+        .map(|path| app.lsp.diagnostics_for(path))
+        .unwrap_or(&[]);
+    let errors = diags.iter().filter(|d| d.severity == 1).count();
+    let warnings = diags.iter().filter(|d| d.severity == 2).count();
+    let git = e.doc.path.as_deref().and_then(|path| {
+        app.scm_rows_cache
+            .iter()
+            .find(|(rel, ..)| app.explorer.root.join(rel) == path)
+            .map(|(_, status, ..)| status.clone())
+    });
+    let mut facts = format!("{} lines · {}", e.doc.len_lines(), e.language());
+    if let Some(g) = git {
+        facts.push_str(&format!(" · git {g}"));
+    }
+    if errors + warnings > 0 {
+        facts.push_str(&format!(" · ✖{errors} ⚠{warnings}"));
+    }
+    if e.doc.is_dirty() {
+        facts.push_str(" · ● unsaved");
+    }
+    let fx = area.right().saturating_sub(width(&facts) + 2);
+    if fx > x + 2 {
+        put(buf, fx, area.y, &facts, sep, area.right());
     }
 }
 
@@ -1213,11 +1313,16 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
             let (line, _) = e.cursor();
             let col = e.cursor_display_col() + 1;
             let sel_len = e.sel.end() - e.sel.start();
+            let pct = if e.doc.len_lines() > 0 {
+                (line + 1) * 100 / e.doc.len_lines()
+            } else {
+                0
+            };
             let pos = match (compact, sel_len) {
                 (true, 0) => format!("{}:{col}", line + 1),
                 (true, n) => format!("{}:{col} ({n})", line + 1),
-                (false, 0) => format!("Ln {}, Col {col}", line + 1),
-                (false, n) => format!("Ln {}, Col {col} ({n} selected)", line + 1),
+                (false, 0) => format!("Ln {}, Col {col} · {pct}%", line + 1),
+                (false, n) => format!("Ln {}, Col {col} · {pct}% ({n} selected)", line + 1),
             };
             segs.push(Seg::new(pos, SegTone::Position, 10).click(Command::GotoLine));
 
@@ -1285,6 +1390,88 @@ fn render_status(buf: &mut Buffer, area: Rect, app: &mut App, pal: &crate::theme
         );
     } else if !app.lsp.status.is_empty() && !compact {
         segs.push(Seg::new(app.lsp.status.clone(), SegTone::Setting, 2));
+    }
+    // Information-density segments (real computed state, priority
+    // dropped on narrow bars): git change count, tab/dirty totals,
+    // MCP health, A2A activity, test results, find matches, agent.
+    if !app.scm_rows_cache.is_empty() {
+        segs.push(Seg::new(
+            format!("± {} changed", app.scm_rows_cache.len()),
+            SegTone::File,
+            6,
+        ));
+    }
+    if app.editors.len() > 1 {
+        segs.push(Seg::new(
+            format!("▤ {} tabs · {dirty} dirty", app.editors.len()),
+            SegTone::File,
+            5,
+        ));
+    }
+    if !app.mcp_hub_view.servers.is_empty() {
+        let connected = app
+            .mcp_hub_view
+            .servers
+            .iter()
+            .filter(|s| s.status.is_connected())
+            .count();
+        segs.push(Seg::new(
+            format!("MCP {connected}/{}", app.mcp_hub_view.servers.len()),
+            SegTone::Setting,
+            5,
+        ));
+    }
+    let a2a_active = app
+        .agent_roster
+        .nodes
+        .iter()
+        .filter(|n| n.status.is_active())
+        .count();
+    let contracts_open = app
+        .agent_contracts
+        .iter()
+        .filter(|c| !c.state.is_terminal())
+        .count();
+    if a2a_active > 0 || contracts_open > 0 {
+        segs.push(Seg::new(
+            format!("A2A {a2a_active} active · {contracts_open} contracts"),
+            SegTone::Setting,
+            5,
+        ));
+    }
+    let tests_passed = app
+        .test_results
+        .iter()
+        .filter(|r| r.status == crate::core::test_explorer::TestStatus::Passed)
+        .count();
+    let tests_failed = app
+        .test_results
+        .iter()
+        .filter(|r| r.status == crate::core::test_explorer::TestStatus::Failed)
+        .count();
+    if tests_passed + tests_failed > 0 {
+        segs.push(Seg::new(
+            format!("✓ {tests_passed} ✕ {tests_failed} tests"),
+            if tests_failed > 0 {
+                SegTone::Alert
+            } else {
+                SegTone::File
+            },
+            6,
+        ));
+    }
+    if !app.find.matches.is_empty() {
+        segs.push(Seg::new(
+            format!("⌕ {} matches", app.find.matches.len()),
+            SegTone::Position,
+            6,
+        ));
+    }
+    if !app.bookmarks.is_empty() {
+        segs.push(
+            Seg::new(format!("⚑ {}", app.bookmarks.len()), SegTone::Setting, 4)
+                .click(Command::NextBookmark),
+        );
     }
     segs.push(
         Seg::new(format!("◐ {}", app.theme.name), SegTone::Setting, 2).click(Command::SelectTheme),

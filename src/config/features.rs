@@ -42,6 +42,16 @@ pub struct EditorConfig {
     pub ai_menu_cap: u16,
     /// Pin enclosing scope lines at the top of the editor while scrolling.
     pub sticky_scroll: bool,
+    /// Command-palette size: "large" (near-fullscreen, default),
+    /// "fullscreen", or "compact" (the old small box).
+    pub palette_size: String,
+    /// Palette row density: "comfortable" (title + description rows,
+    /// default) or "compact" (single-line rows).
+    pub palette_density: String,
+    /// Show the selected command's detail pane in the palette.
+    pub palette_detail: bool,
+    /// Show palette filter chips (domain/recent/bound/invented/effect).
+    pub palette_filter_chips: bool,
 }
 
 impl Default for EditorConfig {
@@ -66,6 +76,10 @@ impl Default for EditorConfig {
             ai_menus: true,
             ai_menu_cap: 8,
             sticky_scroll: true,
+            palette_size: "large".into(),
+            palette_density: "comfortable".into(),
+            palette_detail: true,
+            palette_filter_chips: true,
         }
     }
 }

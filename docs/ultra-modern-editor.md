@@ -3303,3 +3303,71 @@ warnings through `append_ledger`; semantic (LSP) call graph behind
 UE-418's lexical one; next incomplete items in numeric order
 UE-460/473/475/476/477; 19 zero-caller decipher engines
 (wire-or-delete).
+
+## Michael-directed UI density pass (2027-01-01 14:54 CST)
+
+Verbatim: "command palette is too small so i cant read the
+descriptions. add filters for the palette so i can focus on
+different aspects of commands. do a much greater job of presenting
+information in the system. think of more changes that increase
+information density." Not a numbered round; UE items not renumbered.
+
+Landed (shared core `src/core/palette_info.rs`, both surfaces):
+- Palette near-fullscreen by default: TUI 92% width / ~86% height
+  (fullscreen 98/94, compact = old box), desktop same fractions of
+  the window. Settings: `editor.palette_size`
+  (large/fullscreen/compact), `editor.palette_density`
+  (comfortable/compact), `editor.palette_detail`,
+  `editor.palette_filter_chips` — all in Settings, old configs parse.
+- Readable descriptions: every command row carries a composed,
+  honest description (action + category/domain + desktop effect
+  class + keybinding + usage count + contextual note) from the
+  registry single source; invented AI rows carry their real
+  description + risk; plugin rows name their plugin. Comfortable
+  rows are two lines (title + full description + category/domain/
+  usage tags + keybinding badge); nothing ellipsized to a third of
+  the width any more. Registry `category_of` now knows MCP/Agents
+  (they previously fell back to "Editor").
+- Selected-row detail pane (right ~38% TUI / 36% desktop): full
+  wrapped description, category, domain, slug/id, keybinding,
+  surface availability, desktop effect, kind, risk/authority,
+  usage, contextual flag, up to 6 related same-category commands.
+- Filters composing with fuzzy search, chips with live counts on
+  both surfaces (desktop chips clickable): Tab cycles domain
+  (AI/Agents/MCP/Editor/Files+Search/Source Control/Debug+Test/
+  Data+API/View+Settings/Extensions), Ctrl+K category, Ctrl+R
+  recently used, Ctrl+B has-keybinding, Ctrl+I invented/built-in/
+  plugin cycle, Ctrl+E desktop-effect class, Ctrl+0 clears all.
+  Active-filter summary + matched/total counts in header/footer.
+  Applies to Command Palette and Keyboard Shortcuts palettes.
+- Status bars (both): git changed-file count, tabs/dirty totals,
+  MCP connected/total, A2A active + open contracts, tests
+  passed/failed, find matches, bookmarks (TUI), selection lines
+  (desktop), cursor % through file. Priority-dropped on narrow TUI.
+- Breadcrumbs (both): right-aligned file facts (lines, language,
+  git status/changed count, diagnostics, unsaved).
+- Tabs (both): per-file diagnostic badges (✖n ⚠n); desktop hover
+  shows path + lines + dirty + diagnostics.
+- Explorer (both): header entry/changed/dirty counts; per-row git
+  status + diagnostic badges from the SCM cache / LSP.
+- Title bar (TUI): branch, changed count, unsaved count, tab count.
+- Search panel (desktop): header match/file counts. Agent panel
+  (desktop): transcript lines + MCP/A2A state in the meta line.
+- Completion/hover (desktop 720px wide, 400px tall; TUI 84 wide /
+  14 rows / 5-line detail, hover 92 wide / 16 lines), completion
+  title shows filtered/total. Dialogs 640px, toasts 560px desktop;
+  TUI toasts wrap to 3 lines at 90 cols instead of ellipsizing at 70.
+- Session snapshot carries all of it (`PaletteView` chips/detail/
+  counts/size/density, `StatusView` density fields, tab/explorer
+  badges) so both surfaces render the same computed state.
+- 4 unit tests in palette_info written, not run per cadence.
+
+Partials (honest): descriptions are composed from registry
+metadata, not hand-written per command (640 commands); surface
+filter is represented via the desktop-effect filter + detail-pane
+surface line rather than a separate TUI/desktop toggle (every
+command is palette-reachable on both surfaces by registry parity);
+no favorites/pinned-command state exists, so "recently used"
+(frecency usage) is the personal filter; minimap annotations and
+agent per-turn token/cost were not landed in this pass (no cheap
+live source without new plumbing) — candidates for a follow-up.
