@@ -82,3 +82,24 @@ across kono free:fast/free:auto/free:smart at concurrency 8.
   drafts + Nokey the moment sandbox credential policy allows.
   Provider keys/credits on KONO host are the unblock for true
   external parallelism.
+
+## Free provider lanes (2027-01-01 15:33 CST: "setup many free connections")
+
+Registry: `tools/multi-ai/providers.json`; `dispatch.py lanes` lists
+status, `--lanes auto` round-robins connected/no-key lanes, lane form
+`<slug>:<model>`. Direct lanes bypass KONO pool exhaustion. Connector
+docs+helpers prepared for 8 providers under
+`~/workspace/custom-connectors/custom.<slug>/` (surrogate credential,
+key capture pending). Verified free tiers Jan 2027 (many stale guides
+are wrong): NVIDIA NIM free prototype 40 RPM frontier models; Groq
+free per-model 10 RPM/100 RPD/8K TPM (rotate 3 models); Gemini free
+Flash-Lite ~500 RPD observed; OpenRouter :free 20 RPM/50 RPD;
+Cloudflare Workers AI 10k Neurons/day (needs account_id too);
+Cerebras $5/30-day trial w/ card; SiliconFlow/Fireworks $1 credits.
+No free tier anymore: Mistral, HuggingFace, SambaNova, DeepInfra,
+Together, Kimi, DeepSeek (recorded in providers.json).
+No-key probes 2027-01-01: Pollinations anonymous 402 FREE_LIMIT
+(30/day/network, exhausted), LLM7 429 quota_exceeded — opportunistic
+lanes only, 429 cooldown wired in dispatcher. Batch proof: 2 packets
+via auto lanes, 0 accepted in 3.9s (both no-key lanes exhausted);
+keyed lanes pending Michael's secure key capture.

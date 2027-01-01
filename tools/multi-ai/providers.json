@@ -1,0 +1,261 @@
+{
+ "generated": "2027-01-01",
+ "doctrine": "direct lanes bypass KONO pool exhaustion; external output untrusted, gate in dispatch.py",
+ "providers": [
+  {
+   "slug": "nvidia-nim",
+   "title": "NVIDIA NIM",
+   "api_hosts": [
+    "integrate.api.nvidia.com"
+   ],
+   "base_url": "https://integrate.api.nvidia.com/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "moonshotai/kimi-k3.1-pro",
+    "deepseek-ai/deepseek-v4.1-flash"
+   ],
+   "free_limits": "Free prototype tier, up to 40 RPM most models, no card, no published daily cap",
+   "concurrency_cap": 8,
+   "status": "needs-key",
+   "signup_url": "https://build.nvidia.com/settings/api-keys",
+   "likely_existing_account": true,
+   "notes": "Best free frontier lane; trial terms, catalog rotates",
+   "helper": "~/workspace/custom-connectors/custom.nvidia-nim/bin/chat.py",
+   "lane_example": "nvidia-nim:moonshotai/kimi-k3.1-pro"
+  },
+  {
+   "slug": "groq",
+   "title": "Groq",
+   "api_hosts": [
+    "api.groq.com"
+   ],
+   "base_url": "https://api.groq.com/openai/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b"
+   ],
+   "free_limits": "Free, no card: per model 10 RPM/100 RPD/8K TPM/200K TPD; rotate 3 models ~300 RPD",
+   "concurrency_cap": 3,
+   "status": "needs-key",
+   "signup_url": "https://console.groq.com/keys",
+   "likely_existing_account": true,
+   "notes": "8K TPM is bottleneck; very fast tokens",
+   "helper": "~/workspace/custom-connectors/custom.groq/bin/chat.py",
+   "lane_example": "groq:openai/gpt-oss-120b"
+  },
+  {
+   "slug": "gemini",
+   "title": "Google Gemini AI Studio",
+   "api_hosts": [
+    "generativelanguage.googleapis.com"
+   ],
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "gemini-helium",
+    "gemini-3.5-flash-lite"
+   ],
+   "free_limits": "Free, no card: observed Helium 5 RPM/20 RPD, Flash-Lite 15 RPM/500 RPD per project",
+   "concurrency_cap": 3,
+   "status": "needs-key",
+   "signup_url": "https://aistudio.google.com/api-keys",
+   "likely_existing_account": true,
+   "notes": "Free-tier content used to improve Google products; no proprietary code",
+   "helper": "~/workspace/custom-connectors/custom.gemini/bin/chat.py",
+   "lane_example": "gemini:gemini-helium"
+  },
+  {
+   "slug": "openrouter",
+   "title": "OpenRouter",
+   "api_hosts": [
+    "openrouter.ai"
+   ],
+   "base_url": "https://openrouter.ai/api/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "z-ai/glm-5.3:free",
+    "particle-ai/particle-1:free"
+   ],
+   "free_limits": "Free models: 20 RPM/50 RPD; 1000 RPD after >=$10 credits all-time (not required)",
+   "concurrency_cap": 4,
+   "status": "needs-key",
+   "signup_url": "https://openrouter.ai/keys",
+   "likely_existing_account": true,
+   "notes": "Pack tokens per call; free roster rotates, verify :free ids",
+   "helper": "~/workspace/custom-connectors/custom.openrouter/bin/chat.py",
+   "lane_example": "openrouter:z-ai/glm-5.3:free"
+  },
+  {
+   "slug": "cloudflare-workers-ai",
+   "title": "Cloudflare Workers AI",
+   "api_hosts": [
+    "api.cloudflare.com"
+   ],
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "@cf/google/gemma-4-26b-a4b-it",
+    "@cf/qwen/qwen2.5-coder-32b-instruct"
+   ],
+   "free_limits": "Free, no card: 10,000 Neurons/day, 300 RPM text; ~180 Gemma calls/day at 3k/1k",
+   "concurrency_cap": 6,
+   "status": "needs-key+account-id",
+   "signup_url": "https://dash.cloudflare.com/sign-up",
+   "likely_existing_account": true,
+   "notes": "Needs token AND account_id in URL (multi-value; capture flow may decline)",
+   "helper": "~/workspace/custom-connectors/custom.cloudflare-workers-ai/bin/chat.py",
+   "lane_example": "cloudflare-workers-ai:@cf/google/gemma-4-26b-a4b-it"
+  },
+  {
+   "slug": "cerebras",
+   "title": "Cerebras",
+   "api_hosts": [
+    "api.cerebras.ai"
+   ],
+   "base_url": "https://api.cerebras.ai/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "qwen-3.8-27b",
+    "gpt-oss-120b"
+   ],
+   "free_limits": "$5 trial/30 days, payment method required; Qwen 300 RPM/150K uncached TPM",
+   "concurrency_cap": 8,
+   "status": "needs-key+card-trial",
+   "signup_url": "https://cloud.cerebras.ai",
+   "likely_existing_account": true,
+   "notes": "Highest throughput while trial lasts; set max_completion_tokens",
+   "helper": "~/workspace/custom-connectors/custom.cerebras/bin/chat.py",
+   "lane_example": "cerebras:qwen-3.8-27b"
+  },
+  {
+   "slug": "siliconflow",
+   "title": "SiliconFlow",
+   "api_hosts": [
+    "api.siliconflow.com"
+   ],
+   "base_url": "https://api.siliconflow.com/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "deepseek-ai/DeepSeek-V4.1-Flash",
+    "zai-org/GLM-5.3-Flash"
+   ],
+   "free_limits": "$1 starter credit; L0 1000 RPM/40K TPM",
+   "concurrency_cap": 4,
+   "status": "needs-key",
+   "signup_url": "https://cloud.siliconflow.com/account/ak",
+   "likely_existing_account": true,
+   "notes": ".com vs .cn separate; verify balance",
+   "helper": "~/workspace/custom-connectors/custom.siliconflow/bin/chat.py",
+   "lane_example": "siliconflow:deepseek-ai/DeepSeek-V4.1-Flash"
+  },
+  {
+   "slug": "fireworks",
+   "title": "Fireworks AI",
+   "api_hosts": [
+    "api.fireworks.ai"
+   ],
+   "base_url": "https://api.fireworks.ai/inference/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "accounts/fireworks/models/glm-5p3-flash"
+   ],
+   "free_limits": "$1 starter credit, no card; 10 RPM without payment method; suspends when $1 gone",
+   "concurrency_cap": 2,
+   "status": "needs-key",
+   "signup_url": "https://app.fireworks.ai/settings/users/api-keys",
+   "likely_existing_account": true,
+   "notes": "Taste, not a tier",
+   "helper": "~/workspace/custom-connectors/custom.fireworks/bin/chat.py",
+   "lane_example": "fireworks:accounts/fireworks/models/glm-5p3-flash"
+  },
+  {
+   "slug": "pollinations",
+   "title": "Pollinations",
+   "api_hosts": [
+    "text.pollinations.ai"
+   ],
+   "base_url": "https://text.pollinations.ai/openai",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "openai-fast"
+   ],
+   "free_limits": "Anonymous: 30 replies/day per network (probed 2027-01-01: 402 FREE_LIMIT exhausted); key raises limits",
+   "concurrency_cap": 1,
+   "status": "no-key-exhausted",
+   "signup_url": "https://enter.pollinations.ai",
+   "likely_existing_account": true,
+   "notes": "Opportunistic lane; resets 00:00 UTC",
+   "helper": "~/workspace/custom-connectors/custom.pollinations/bin/chat.py",
+   "lane_example": "pollinations:openai-fast"
+  },
+  {
+   "slug": "llm7",
+   "title": "LLM7",
+   "api_hosts": [
+    "api.llm7.io"
+   ],
+   "base_url": "https://api.llm7.io/v1",
+   "auth_scheme": "api_key",
+   "placement": "bearer_header",
+   "models": [
+    "default"
+   ],
+   "free_limits": "Anonymous free allowance (probed 2027-01-01: 429 quota_exceeded, retry_after 52s)",
+   "concurrency_cap": 1,
+   "status": "no-key-exhausted",
+   "signup_url": "https://dash.llm7.io",
+   "likely_existing_account": true,
+   "notes": "Opportunistic lane; key for pay-as-you-go",
+   "helper": "~/workspace/custom-connectors/custom.llm7/bin/chat.py",
+   "lane_example": "llm7:default"
+  }
+ ],
+ "no_free_tier_2027_01": [
+  {
+   "slug": "mistral",
+   "note": "API 402 until prepaid/paid; codestral retired 2026-12-31",
+   "host": "api.mistral.ai"
+  },
+  {
+   "slug": "huggingface",
+   "note": "$0 free credits; purchase required",
+   "host": "router.huggingface.co"
+  },
+  {
+   "slug": "sambanova",
+   "note": "free tier removed 2026-12-28; 402 without payment",
+   "host": "api.sambanova.ai"
+  },
+  {
+   "slug": "deepinfra",
+   "note": "no free/trial; card required",
+   "host": "api.deepinfra.com"
+  },
+  {
+   "slug": "together",
+   "note": "no credits; $15 first purchase before key exists",
+   "host": "api.together.ai"
+  },
+  {
+   "slug": "kimi-moonshot",
+   "note": "$1 min top-up",
+   "host": "api.moonshot.ai"
+  },
+  {
+   "slug": "deepseek",
+   "note": "prepaid only",
+   "host": "api.deepseek.com"
+  }
+ ]
+}

@@ -106,11 +106,65 @@ def nokey_call(model, prompt, timeout):
     return {"content": r.stdout, "model": model, "provider": "nokey",
             "usage": None, "secs": round(time.time() - t, 2)}
 
+REGISTRY = json.loads((ROOT / "tools/multi-ai/providers.json").read_text())
+PROVIDERS = {p["slug"]: p for p in REGISTRY["providers"]}
+_COOLDOWN = {}  # lane -> epoch when 429 backoff ends (per-process)
+
+def provider_call(slug, model, prompt, timeout):
+    """Direct free-provider lane from providers.json. Keyed lanes go
+    through the connector helper (surrogate credential, never a key
+    here); no-key lanes call the OpenAI-compatible endpoint directly.
+    Direct lanes bypass KONO pool exhaustion = real parallelism."""
+    prov = PROVIDERS[slug]
+    wait = _COOLDOWN.get(slug, 0) - time.time()
+    if wait > 0:
+        raise RuntimeError(f"{slug} in 429 cooldown {wait:.0f}s")
+    t = time.time()
+    if prov["status"].startswith("no-key"):
+        payload = json.dumps({"model": model, "max_tokens": 4096,
+            "messages": [{"role": "user", "content": prompt}]}).encode()
+        req = urllib.request.Request(
+            prov["base_url"].rstrip("/") + "/chat/completions",
+            data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                d = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 429: _COOLDOWN[slug] = time.time() + 60
+            raise RuntimeError(f"{slug} HTTP {e.code}: {e.read()[:200]!r}")
+        return {"content": d["choices"][0]["message"]["content"],
+                "model": d.get("model", model), "provider": slug,
+                "usage": d.get("usage"), "secs": round(time.time() - t, 2)}
+    helper = Path(os.path.expanduser(prov["helper"]))
+    r = subprocess.run([sys.executable, str(helper), "--model", model],
+        input=prompt, capture_output=True, text=True, timeout=timeout)
+    try:
+        d = json.loads(r.stdout)
+    except Exception:
+        raise RuntimeError(f"{slug} helper failed: {(r.stderr or r.stdout)[-300:]}")
+    if d.get("http") == 429:
+        _COOLDOWN[slug] = time.time() + 60
+    if r.returncode != 0 or not d.get("content"):
+        raise RuntimeError(f"{slug} HTTP {d.get('http')}: {str(d.get('error'))[:200]}")
+    return {"content": d["content"], "model": d.get("model_returned", model),
+            "provider": slug, "usage": d.get("usage"),
+            "secs": d.get("seconds", round(time.time() - t, 2))}
+
 def lane_call(lane, prompt, timeout):
     kind, _, model = lane.partition(":")
     if kind == "kono": return kono_call(model, prompt, timeout)
     if kind == "nokey": return nokey_call(model, prompt, timeout)
+    if kind in PROVIDERS: return provider_call(kind, model, prompt, timeout)
     raise ValueError(f"lane {lane} is not dispatchable here (muse = briefs)")
+
+def auto_lanes():
+    """Round-robin lane list from registry: connected/no-key first.
+    Needs-key lanes included only once status flips to connected."""
+    lanes = []
+    for prov in REGISTRY["providers"]:
+        if prov["status"] in ("connected",) or prov["status"].startswith("no-key"):
+            lanes.append(f"{prov['slug']}:{prov['models'][0]}")
+    return lanes
 
 # ---------------------------------------------------------------- gate
 def verify(packet, content):
@@ -199,9 +253,15 @@ def main():
     p = sub.add_parser("probe")
     p.add_argument("--lanes", default="kono:free:fast,kono:free:auto,nokey:free:code")
     p = sub.add_parser("report"); p.add_argument("--results", default="results")
+    p = sub.add_parser("lanes")  # list provider registry + status
     a = ap.parse_args()
 
-    if a.cmd == "packetize":
+    if a.cmd == "lanes":
+        for prov in REGISTRY["providers"]:
+            print(f"{prov['slug']:24} {prov['status']:22} "
+                  f"cap={prov['concurrency_cap']} {prov['models'][0]}")
+        print("auto:", ",".join(auto_lanes()))
+    elif a.cmd == "packetize":
         pk = parse_incomplete(a.count)
         Path(a.out).write_text(json.dumps(
             [{**x, "brief": brief(x)} for x in pk], indent=1))
@@ -222,7 +282,7 @@ def main():
                     print(f"{futs[f]}: FAIL {str(e)[:220]}")
     elif a.cmd == "run":
         packets = json.loads(Path(a.packets).read_text())
-        lanes = a.lanes.split(",")
+        lanes = auto_lanes() if a.lanes == "auto" else a.lanes.split(",")
         outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
         t0, results = time.time(), []
         # 429 discipline: cap concurrency, stagger starts ~2s (KONO rule)
