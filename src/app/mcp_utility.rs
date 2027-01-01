@@ -1206,11 +1206,14 @@ impl App {
                     }
                 } else if !alt {
                     match c {
-                        '[' => Self::mcp_utility_set_tab(
-                            &mut state,
-                            state.tab.next().next().next().next(),
-                        ),
-                        ']' => Self::mcp_utility_set_tab(&mut state, state.tab.next()),
+                        '[' => {
+                            let tab = state.tab.next().next().next().next();
+                            Self::mcp_utility_set_tab(&mut state, tab)
+                        }
+                        ']' => {
+                            let tab = state.tab.next();
+                            Self::mcp_utility_set_tab(&mut state, tab)
+                        }
                         '/' => {
                             state.searching = true;
                             state.status_line =
