@@ -525,7 +525,7 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDecipherSpectrum
         | AiDecipherBoundaries
         | AiStallClock
-        | AiContextStaleness
+        | AiStaleContextGuard
         | AiProofBundle
         | AiEscalationRegret
         | AiAuthorityAttenuation
@@ -538,9 +538,9 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | A2aArtifactProvenance
         | AgentEditLeases
         | AgentMemoryGovernance
-        | AiCounterfactual
-        | AiSpecMining
-        | AiWarningBurndown
+        | AiCounterfactualGate
+        | AiSpecOracleIndependence
+        | AiWarningBurndownRatchet
         | AiPresetConflicts
         | AiOutline
         | AiFoldRepeats

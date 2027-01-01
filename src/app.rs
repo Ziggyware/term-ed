@@ -3709,7 +3709,7 @@ impl App {
             AiDecipherSpectrum => self.ai_decipher_spectrum_list(),
             AiDecipherBoundaries => self.ai_decipher_boundaries_list(),
             AiStallClock => self.ai_stall_clock_list(),
-            AiContextStaleness => self.ai_context_staleness_list(),
+            AiStaleContextGuard => self.ai_stale_context_guard_list(),
             AiProofBundle => self.ai_proof_bundle_list(),
             AiEscalationRegret => self.ai_escalation_regret_list(),
             AiAuthorityAttenuation => self.ai_authority_attenuation_list(),
@@ -3722,9 +3722,9 @@ impl App {
             A2aArtifactProvenance => self.a2a_artifact_provenance_list(),
             AgentEditLeases => self.agent_edit_leases_list(),
             AgentMemoryGovernance => self.agent_memory_governance_list(),
-            AiCounterfactual => self.ai_counterfactual_list(),
-            AiSpecMining => self.ai_spec_mining_list(),
-            AiWarningBurndown => self.ai_warning_burndown_list(),
+            AiCounterfactualGate => self.ai_counterfactual_gate_list(),
+            AiSpecOracleIndependence => self.ai_spec_oracle_independence_list(),
+            AiWarningBurndownRatchet => self.ai_warning_burndown_ratchet_list(),
             AiPresetConflicts => self.ai_preset_conflicts_list(),
             AiOutline => self.ai_outline_list(),
             AiFoldRepeats => self.ai_fold_repeats_list(),
@@ -7853,7 +7853,7 @@ impl App {
             crate::core::ai_sentinel::stall_clock_lines(&[]),
         );
     }
-    fn ai_context_staleness_list(&mut self) {
+    fn ai_stale_context_guard_list(&mut self) {
         self.open_ai_lines(
             "🧊 Context-Pack Staleness Invalidation (RP-02)",
             "edits invalidate claims; stale context never prompts",
@@ -7944,21 +7944,21 @@ impl App {
             crate::core::ai_sentinel::memory_governance_lines(&[]),
         );
     }
-    fn ai_counterfactual_list(&mut self) {
+    fn ai_counterfactual_gate_list(&mut self) {
         self.open_ai_lines(
             "🔮 Counterfactual Blast-Radius Simulation",
             "predicted failures shown before the change exists",
             crate::core::ai_sentinel::counterfactual_lines(&[]),
         );
     }
-    fn ai_spec_mining_list(&mut self) {
+    fn ai_spec_oracle_independence_list(&mut self) {
         self.open_ai_lines(
             "📜 Specification-Mining Oracle Independence",
             "mined spec enforced by tests that can actually fail",
             crate::core::ai_sentinel::spec_mining_lines(&[]),
         );
     }
-    fn ai_warning_burndown_list(&mut self) {
+    fn ai_warning_burndown_ratchet_list(&mut self) {
         self.open_ai_lines(
             "📉 AI-Path Warning Burn-Down Ratchet",
             "warnings in agent/MCP/A2A/settings paths only ever decrease",

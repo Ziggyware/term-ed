@@ -740,7 +740,7 @@ command_table! {
     AiDecipherSpectrum, "ai.decipher-spectrum", "AI: Decipher Rank-k Spectrum and Deflation", "";
     AiDecipherBoundaries, "ai.decipher-boundaries", "AI: Decipher Semantic Boundary Confidence", "";
     AiStallClock, "ai.stall-clock", "AI: Trajectory Stall-Clock Integrity (RP-05)", "";
-    AiContextStaleness, "ai.context-staleness", "AI: Context-Pack Staleness Invalidation (RP-02)", "";
+    AiStaleContextGuard, "ai.stale-context-guard", "AI: Context-Pack Staleness Invalidation (RP-02)", "";
     AiProofBundle, "ai.proof-bundle", "AI: PatchProof Bundle Completeness Gate (RP-03)", "";
     AiEscalationRegret, "ai.escalation-regret", "AI: Autonomy Escalation Regret Calibration (RP-01)", "";
     AiAuthorityAttenuation, "ai.authority-attenuation", "AI: Delegation Authority Attenuation (RP-06)", "";
@@ -753,9 +753,9 @@ command_table! {
     A2aArtifactProvenance, "a2a.artifact-provenance", "A2A: Artifact Provenance Chain", "";
     AgentEditLeases, "agent.edit-leases", "Agents: Multi-Agent Edit Lease Conflicts", "";
     AgentMemoryGovernance, "agent.memory-governance", "Agents: Agent Memory Write Governance", "";
-    AiCounterfactual, "ai.counterfactual", "AI: Counterfactual Blast-Radius Simulation", "";
-    AiSpecMining, "ai.spec-mining", "AI: Specification-Mining Oracle Independence", "";
-    AiWarningBurndown, "ai.warning-burndown", "AI: AI-Path Warning Burn-Down Ratchet", "";
+    AiCounterfactualGate, "ai.counterfactual-gate", "AI: Counterfactual Blast-Radius Simulation", "";
+    AiSpecOracleIndependence, "ai.spec-oracle-independence", "AI: Specification-Mining Oracle Independence", "";
+    AiWarningBurndownRatchet, "ai.warning-burndown-ratchet", "AI: AI-Path Warning Burn-Down Ratchet", "";
     AiPresetConflicts, "ai.preset-conflicts", "AI: Settings Preset Conflict Resolution", "";
     AiOutline, "ai.outline", "AI: Outline (Any File)", "";
     AiFoldRepeats, "ai.fold-repeats", "AI: Fold All Repeats", "";

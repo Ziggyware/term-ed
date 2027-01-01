@@ -158,31 +158,31 @@ pub fn stall_clock_lines(records: &[StallClock]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("HEARTBEAT RESETS STALL").or_insert(0) += 1;
-            lines.push(format!("  HEARTBEAT RESETS STALL: {name} — synthetic heartbeat resets the stall clock; a dead agent looks alive forever", r.agent));
+            lines.push(format!("  HEARTBEAT RESETS STALL: {} — synthetic heartbeat resets the stall clock; a dead agent looks alive forever", r.agent));
         }
         if !r.tool_only_stream_counts_progress {
             violations += 1;
             record_violations += 1;
             *classes.entry("TOOL-ONLY STREAM IGNORED").or_insert(0) += 1;
-            lines.push(format!("  TOOL-ONLY STREAM IGNORED: {name} — tool-call-only stream does not count as progress; working agents get killed as stalled", r.agent));
+            lines.push(format!("  TOOL-ONLY STREAM IGNORED: {} — tool-call-only stream does not count as progress; working agents get killed as stalled", r.agent));
         }
         if r.cold_start_false_stall {
             violations += 1;
             record_violations += 1;
             *classes.entry("COLD-START FALSE STALL").or_insert(0) += 1;
-            lines.push(format!("  COLD-START FALSE STALL: {name} — cold start can trip a false stall before first progress", r.agent));
+            lines.push(format!("  COLD-START FALSE STALL: {} — cold start can trip a false stall before first progress", r.agent));
         }
         if r.stall_threshold_ms >= r.task_deadline_ms && r.task_deadline_ms > 0 {
             violations += 1;
             record_violations += 1;
             *classes.entry("STALL NOT BEFORE DEADLINE").or_insert(0) += 1;
-            lines.push(format!("  STALL NOT BEFORE DEADLINE: {name} — stall threshold {stall_threshold_ms}ms is not below task deadline {task_deadline_ms}ms; stall can never fire first", r.agent, r.stall_threshold_ms, r.task_deadline_ms));
+            lines.push(format!("  STALL NOT BEFORE DEADLINE: {} — stall threshold {}ms is not below task deadline {}ms; stall can never fire first", r.agent, r.stall_threshold_ms, r.task_deadline_ms));
         }
         if r.paused_for_approval_ms > 0 && !r.approval_pause_excluded {
             violations += 1;
             record_violations += 1;
             *classes.entry("APPROVAL WAIT CHARGED").or_insert(0) += 1;
-            lines.push(format!("  APPROVAL WAIT CHARGED: {name} — {paused_for_approval_ms}ms waiting on Michael counted against the agent", r.agent, r.paused_for_approval_ms));
+            lines.push(format!("  APPROVAL WAIT CHARGED: {} — {}ms waiting on Michael counted against the agent", r.agent, r.paused_for_approval_ms));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -250,14 +250,14 @@ pub fn context_staleness_lines(records: &[ContextStaleness]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("UNLINKED CLAIMS").or_insert(0) += 1;
-            lines.push(format!("  UNLINKED CLAIMS: {name} — claims not linked to file revisions; staleness undetectable", r.pack));
+            lines.push(format!("  UNLINKED CLAIMS: {} — claims not linked to file revisions; staleness undetectable", r.pack));
         }
         if !r.edit_invalidates {
             violations += 1;
             record_violations += 1;
             *classes.entry("EDIT DOES NOT INVALIDATE").or_insert(0) += 1;
             lines.push(format!(
-                "  EDIT DOES NOT INVALIDATE: {name} — edits do not invalidate dependent claims",
+                "  EDIT DOES NOT INVALIDATE: {} — edits do not invalidate dependent claims",
                 r.pack
             ));
         }
@@ -265,20 +265,20 @@ pub fn context_staleness_lines(records: &[ContextStaleness]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("STALE CLAIMS PROMPTED").or_insert(0) += 1;
-            lines.push(format!("  STALE CLAIMS PROMPTED: {name} — {stale_claims_in_prompt} stale claim(s) reached a prompt", r.pack, r.stale_claims_in_prompt));
+            lines.push(format!("  STALE CLAIMS PROMPTED: {} — {} stale claim(s) reached a prompt", r.pack, r.stale_claims_in_prompt));
         }
         if !r.compression_provenance_kept {
             violations += 1;
             record_violations += 1;
             *classes.entry("PROVENANCE DROPPED").or_insert(0) += 1;
-            lines.push(format!("  PROVENANCE DROPPED: {name} — compression dropped provenance links; claims unverifiable", r.pack));
+            lines.push(format!("  PROVENANCE DROPPED: {} — compression dropped provenance links; claims unverifiable", r.pack));
         }
         if !r.branch_context_isolated {
             violations += 1;
             record_violations += 1;
             *classes.entry("BRANCH BLEED").or_insert(0) += 1;
             lines.push(format!(
-                "  BRANCH BLEED: {name} — branch contexts share claims; one branch poisons another",
+                "  BRANCH BLEED: {} — branch contexts share claims; one branch poisons another",
                 r.pack
             ));
         }
@@ -352,7 +352,7 @@ pub fn proof_bundle_lines(records: &[ProofBundle]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO REQUIREMENT TRACE").or_insert(0) += 1;
             lines.push(format!(
-                "  NO REQUIREMENT TRACE: {name} — no requirement-to-test traceability in bundle",
+                "  NO REQUIREMENT TRACE: {} — no requirement-to-test traceability in bundle",
                 r.patch
             ));
         }
@@ -361,7 +361,7 @@ pub fn proof_bundle_lines(records: &[ProofBundle]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO REGRESSION RESULTS").or_insert(0) += 1;
             lines.push(format!(
-                "  NO REGRESSION RESULTS: {name} — regression results missing from bundle",
+                "  NO REGRESSION RESULTS: {} — regression results missing from bundle",
                 r.patch
             ));
         }
@@ -369,14 +369,14 @@ pub fn proof_bundle_lines(records: &[ProofBundle]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("NO PROPERTY TESTS").or_insert(0) += 1;
-            lines.push(format!("  NO PROPERTY TESTS: {name} — no property tests; example tests alone cannot carry proof", r.patch));
+            lines.push(format!("  NO PROPERTY TESTS: {} — no property tests; example tests alone cannot carry proof", r.patch));
         }
         if !r.mutation_results {
             violations += 1;
             record_violations += 1;
             *classes.entry("NO MUTATION RESULTS").or_insert(0) += 1;
             lines.push(format!(
-                "  NO MUTATION RESULTS: {name} — mutation results missing; test strength unproven",
+                "  NO MUTATION RESULTS: {} — mutation results missing; test strength unproven",
                 r.patch
             ));
         }
@@ -384,13 +384,13 @@ pub fn proof_bundle_lines(records: &[ProofBundle]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("SELF-REVIEW ONLY").or_insert(0) += 1;
-            lines.push(format!("  SELF-REVIEW ONLY: {name} — reviewer is not independent; generated tests are not an oracle", r.patch));
+            lines.push(format!("  SELF-REVIEW ONLY: {} — reviewer is not independent; generated tests are not an oracle", r.patch));
         }
         if r.unresolved_assumptions > 0 && !r.assumptions_disclosed {
             violations += 1;
             record_violations += 1;
             *classes.entry("HIDDEN ASSUMPTIONS").or_insert(0) += 1;
-            lines.push(format!("  HIDDEN ASSUMPTIONS: {name} — {unresolved_assumptions} unresolved assumption(s) undisclosed", r.patch, r.unresolved_assumptions));
+            lines.push(format!("  HIDDEN ASSUMPTIONS: {} — {} unresolved assumption(s) undisclosed", r.patch, r.unresolved_assumptions));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -459,20 +459,20 @@ pub fn escalation_regret_lines(records: &[EscalationRegret]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("NO AGENTLESS BASELINE").or_insert(0) += 1;
-            lines.push(format!("  NO AGENTLESS BASELINE: {name} — no Agentless baseline; agent necessity unanswerable", r.route));
+            lines.push(format!("  NO AGENTLESS BASELINE: {} — no Agentless baseline; agent necessity unanswerable", r.route));
         }
         if r.escalations > r.escalations_justified {
             violations += 1;
             record_violations += 1;
             *classes.entry("UNJUSTIFIED ESCALATION").or_insert(0) += 1;
-            lines.push(format!("  UNJUSTIFIED ESCALATION: {name} — {escalations} escalation(s), only {escalations_justified} justified by outcome", r.route, r.escalations, r.escalations_justified));
+            lines.push(format!("  UNJUSTIFIED ESCALATION: {} — {} escalation(s), only {} justified by outcome", r.route, r.escalations, r.escalations_justified));
         }
         if !r.equal_budgets {
             violations += 1;
             record_violations += 1;
             *classes.entry("UNEQUAL BUDGETS").or_insert(0) += 1;
             lines.push(format!(
-                "  UNEQUAL BUDGETS: {name} — modes compared at unequal budgets; regret is fiction",
+                "  UNEQUAL BUDGETS: {} — modes compared at unequal budgets; regret is fiction",
                 r.route
             ));
         }
@@ -481,7 +481,7 @@ pub fn escalation_regret_lines(records: &[EscalationRegret]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("REGRET UNLOGGED").or_insert(0) += 1;
             lines.push(format!(
-                "  REGRET UNLOGGED: {name} — regret not logged; router cannot learn",
+                "  REGRET UNLOGGED: {} — regret not logged; router cannot learn",
                 r.route
             ));
         }
@@ -490,7 +490,7 @@ pub fn escalation_regret_lines(records: &[EscalationRegret]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("COST UNMEASURED").or_insert(0) += 1;
             lines.push(format!(
-                "  COST UNMEASURED: {name} — cost per human-accepted artifact unmeasured",
+                "  COST UNMEASURED: {} — cost per human-accepted artifact unmeasured",
                 r.route
             ));
         }
@@ -561,14 +561,14 @@ pub fn authority_attenuation_lines(records: &[AuthorityAttenuation]) -> Vec<Stri
             violations += 1;
             record_violations += 1;
             *classes.entry("CHILD EXCEEDS PARENT").or_insert(0) += 1;
-            lines.push(format!("  CHILD EXCEEDS PARENT: {name} — child authority exceeds parent; delegation minted power", r.delegation));
+            lines.push(format!("  CHILD EXCEEDS PARENT: {} — child authority exceeds parent; delegation minted power", r.delegation));
         }
         if r.payment_authority_delegated {
             violations += 1;
             record_violations += 1;
             *classes.entry("PAYMENT DELEGATED").or_insert(0) += 1;
             lines.push(format!(
-                "  PAYMENT DELEGATED: {name} — payment authority delegated without fresh approval",
+                "  PAYMENT DELEGATED: {} — payment authority delegated without fresh approval",
                 r.delegation
             ));
         }
@@ -576,20 +576,20 @@ pub fn authority_attenuation_lines(records: &[AuthorityAttenuation]) -> Vec<Stri
             violations += 1;
             record_violations += 1;
             *classes.entry("RETRIEVED TEXT TRUSTED").or_insert(0) += 1;
-            lines.push(format!("  RETRIEVED TEXT TRUSTED: {name} — retrieved text treated as instruction, not untrusted data; prompt injection has a path", r.delegation));
+            lines.push(format!("  RETRIEVED TEXT TRUSTED: {} — retrieved text treated as instruction, not untrusted data; prompt injection has a path", r.delegation));
         }
         if !r.approval_survives_delegation {
             violations += 1;
             record_violations += 1;
             *classes.entry("APPROVAL LOST").or_insert(0) += 1;
-            lines.push(format!("  APPROVAL LOST: {name} — approval does not survive delegation; scope silently resets", r.delegation));
+            lines.push(format!("  APPROVAL LOST: {} — approval does not survive delegation; scope silently resets", r.delegation));
         }
         if !r.decision_log_complete {
             violations += 1;
             record_violations += 1;
             *classes.entry("DECISIONS UNLOGGED").or_insert(0) += 1;
             lines.push(format!(
-                "  DECISIONS UNLOGGED: {name} — authority decisions not fully logged",
+                "  DECISIONS UNLOGGED: {} — authority decisions not fully logged",
                 r.delegation
             ));
         }
@@ -598,7 +598,7 @@ pub fn authority_attenuation_lines(records: &[AuthorityAttenuation]) -> Vec<Stri
             record_violations += 1;
             *classes.entry("UNSCOPED SECRETS").or_insert(0) += 1;
             lines.push(format!(
-                "  UNSCOPED SECRETS: {name} — secrets not scoped to the delegation",
+                "  UNSCOPED SECRETS: {} — secrets not scoped to the delegation",
                 r.delegation
             ));
         }
@@ -671,26 +671,26 @@ pub fn contract_burn_lines(records: &[ContractBurn]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("BUDGET OVERRUN").or_insert(0) += 1;
-            lines.push(format!("  BUDGET OVERRUN: {name} — spent {spent_cents}c over budget {budget_cents}c without stopping", r.contract, r.spent_cents, r.budget_cents));
+            lines.push(format!("  BUDGET OVERRUN: {} — spent {}c over budget {}c without stopping", r.contract, r.spent_cents, r.budget_cents));
         }
         if r.scope_files_touched > r.scope_files_allowed {
             violations += 1;
             record_violations += 1;
             *classes.entry("SCOPE CREEP").or_insert(0) += 1;
-            lines.push(format!("  SCOPE CREEP: {name} — touched {scope_files_touched} file(s), contract allowed {scope_files_allowed}", r.contract, r.scope_files_touched, r.scope_files_allowed));
+            lines.push(format!("  SCOPE CREEP: {} — touched {} file(s), contract allowed {}", r.contract, r.scope_files_touched, r.scope_files_allowed));
         }
         if r.subdelegation_depth > r.subdelegation_limit {
             violations += 1;
             record_violations += 1;
             *classes.entry("SUBDELEGATION OVERFLOW").or_insert(0) += 1;
-            lines.push(format!("  SUBDELEGATION OVERFLOW: {name} — depth {subdelegation_depth} exceeds limit {subdelegation_limit}", r.contract, r.subdelegation_depth, r.subdelegation_limit));
+            lines.push(format!("  SUBDELEGATION OVERFLOW: {} — depth {} exceeds limit {}", r.contract, r.subdelegation_depth, r.subdelegation_limit));
         }
         if !r.rollback_ready {
             violations += 1;
             record_violations += 1;
             *classes.entry("NO ROLLBACK").or_insert(0) += 1;
             lines.push(format!(
-                "  NO ROLLBACK: {name} — no rollback path proven before work started",
+                "  NO ROLLBACK: {} — no rollback path proven before work started",
                 r.contract
             ));
         }
@@ -698,7 +698,7 @@ pub fn contract_burn_lines(records: &[ContractBurn]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("ACCEPTED WITHOUT EVIDENCE").or_insert(0) += 1;
-            lines.push(format!("  ACCEPTED WITHOUT EVIDENCE: {name} — acceptance possible before evidence bundle exists", r.contract));
+            lines.push(format!("  ACCEPTED WITHOUT EVIDENCE: {} — acceptance possible before evidence bundle exists", r.contract));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -768,7 +768,7 @@ pub fn stale_plan_lines(records: &[StalePlan]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("STALE BASE").or_insert(0) += 1;
             lines.push(format!(
-                "  STALE BASE: {name} — plan base revision moved and no replan happened",
+                "  STALE BASE: {} — plan base revision moved and no replan happened",
                 r.plan
             ));
         }
@@ -776,14 +776,14 @@ pub fn stale_plan_lines(records: &[StalePlan]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("HUMAN EDITS IGNORED").or_insert(0) += 1;
-            lines.push(format!("  HUMAN EDITS IGNORED: {name} — {human_edits_since_plan} human edit(s) since plan, agent still executing the old intent", r.plan, r.human_edits_since_plan));
+            lines.push(format!("  HUMAN EDITS IGNORED: {} — {} human edit(s) since plan, agent still executing the old intent", r.plan, r.human_edits_since_plan));
         }
         if !r.approval_diff_scoped {
             violations += 1;
             record_violations += 1;
             *classes.entry("APPROVAL UNSCOPED").or_insert(0) += 1;
             lines.push(format!(
-                "  APPROVAL UNSCOPED: {name} — approval not scoped to the exact diff",
+                "  APPROVAL UNSCOPED: {} — approval not scoped to the exact diff",
                 r.plan
             ));
         }
@@ -791,13 +791,13 @@ pub fn stale_plan_lines(records: &[StalePlan]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("OWNERSHIP CONFLICT").or_insert(0) += 1;
-            lines.push(format!("  OWNERSHIP CONFLICT: {name} — {ownership_conflicts} file ownership conflict(s) unresolved", r.plan, r.ownership_conflicts));
+            lines.push(format!("  OWNERSHIP CONFLICT: {} — {} file ownership conflict(s) unresolved", r.plan, r.ownership_conflicts));
         }
         if !r.optimistic_concurrency {
             violations += 1;
             record_violations += 1;
             *classes.entry("NO CONCURRENCY CHECK").or_insert(0) += 1;
-            lines.push(format!("  NO CONCURRENCY CHECK: {name} — writes lack optimistic-concurrency guard; last writer wins silently", r.plan));
+            lines.push(format!("  NO CONCURRENCY CHECK: {} — writes lack optimistic-concurrency guard; last writer wins silently", r.plan));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -866,14 +866,14 @@ pub fn mcp_idempotency_lines(records: &[McpIdempotency]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("RETRY WITHOUT KEY").or_insert(0) += 1;
-            lines.push(format!("  RETRY WITHOUT KEY: {name} — {retries} retr(ies) with no idempotency key; effects may double-apply", r.tool, r.retries));
+            lines.push(format!("  RETRY WITHOUT KEY: {} — {} retr(ies) with no idempotency key; effects may double-apply", r.tool, r.retries));
         }
         if r.duplicate_effects > 0 {
             violations += 1;
             record_violations += 1;
             *classes.entry("DUPLICATE EFFECTS").or_insert(0) += 1;
             lines.push(format!(
-                "  DUPLICATE EFFECTS: {name} — {duplicate_effects} duplicate effect(s) observed",
+                "  DUPLICATE EFFECTS: {} — {} duplicate effect(s) observed",
                 r.tool, r.duplicate_effects
             ));
         }
@@ -881,14 +881,14 @@ pub fn mcp_idempotency_lines(records: &[McpIdempotency]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("CACHE CROSSES AUTHORITY").or_insert(0) += 1;
-            lines.push(format!("  CACHE CROSSES AUTHORITY: {name} — cache key ignores authority; one scope reads another's result", r.tool));
+            lines.push(format!("  CACHE CROSSES AUTHORITY: {} — cache key ignores authority; one scope reads another's result", r.tool));
         }
         if r.write_cached {
             violations += 1;
             record_violations += 1;
             *classes.entry("WRITE CACHED").or_insert(0) += 1;
             lines.push(format!(
-                "  WRITE CACHED: {name} — write tool result cached as if it were a read",
+                "  WRITE CACHED: {} — write tool result cached as if it were a read",
                 r.tool
             ));
         }
@@ -896,7 +896,7 @@ pub fn mcp_idempotency_lines(records: &[McpIdempotency]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("CANCEL NOT PROPAGATED").or_insert(0) += 1;
-            lines.push(format!("  CANCEL NOT PROPAGATED: {name} — cancellation does not reach the server; work continues unseen", r.tool));
+            lines.push(format!("  CANCEL NOT PROPAGATED: {} — cancellation does not reach the server; work continues unseen", r.tool));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -964,14 +964,14 @@ pub fn mcp_elicitation_lines(records: &[McpElicitation]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("NOT NATIVE").or_insert(0) += 1;
-            lines.push(format!("  NOT NATIVE: {name} — elicitation not rendered natively; raw payload shown to Michael", r.server));
+            lines.push(format!("  NOT NATIVE: {} — elicitation not rendered natively; raw payload shown to Michael", r.server));
         }
         if !r.schema_validated {
             violations += 1;
             record_violations += 1;
             *classes.entry("SCHEMA UNVALIDATED").or_insert(0) += 1;
             lines.push(format!(
-                "  SCHEMA UNVALIDATED: {name} — elicitation schema unvalidated before rendering",
+                "  SCHEMA UNVALIDATED: {} — elicitation schema unvalidated before rendering",
                 r.server
             ));
         }
@@ -980,7 +980,7 @@ pub fn mcp_elicitation_lines(records: &[McpElicitation]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("SECRETS SOLICITED").or_insert(0) += 1;
             lines.push(format!(
-                "  SECRETS SOLICITED: {name} — server solicited secrets via elicitation",
+                "  SECRETS SOLICITED: {} — server solicited secrets via elicitation",
                 r.server
             ));
         }
@@ -989,7 +989,7 @@ pub fn mcp_elicitation_lines(records: &[McpElicitation]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("DECLINE IGNORED").or_insert(0) += 1;
             lines.push(format!(
-                "  DECLINE IGNORED: {name} — decline not honored; server proceeded anyway",
+                "  DECLINE IGNORED: {} — decline not honored; server proceeded anyway",
                 r.server
             ));
         }
@@ -997,7 +997,7 @@ pub fn mcp_elicitation_lines(records: &[McpElicitation]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("UNSAFE TIMEOUT DEFAULT").or_insert(0) += 1;
-            lines.push(format!("  UNSAFE TIMEOUT DEFAULT: {name} — elicitation timeout defaults to consent instead of decline", r.server));
+            lines.push(format!("  UNSAFE TIMEOUT DEFAULT: {} — elicitation timeout defaults to consent instead of decline", r.server));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -1067,7 +1067,7 @@ pub fn mcp_server_auth_lines(records: &[McpServerAuth]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NOT LOOPBACK").or_insert(0) += 1;
             lines.push(format!(
-                "  NOT LOOPBACK: {name} — MCP server reachable beyond loopback",
+                "  NOT LOOPBACK: {} — MCP server reachable beyond loopback",
                 r.endpoint
             ));
         }
@@ -1076,7 +1076,7 @@ pub fn mcp_server_auth_lines(records: &[McpServerAuth]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO TOKEN").or_insert(0) += 1;
             lines.push(format!(
-                "  NO TOKEN: {name} — editor tools callable without a token",
+                "  NO TOKEN: {} — editor tools callable without a token",
                 r.endpoint
             ));
         }
@@ -1085,7 +1085,7 @@ pub fn mcp_server_auth_lines(records: &[McpServerAuth]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("UNSCOPED TOKEN").or_insert(0) += 1;
             lines.push(format!(
-                "  UNSCOPED TOKEN: {name} — token grants every tool, not a scoped subset",
+                "  UNSCOPED TOKEN: {} — token grants every tool, not a scoped subset",
                 r.endpoint
             ));
         }
@@ -1094,7 +1094,7 @@ pub fn mcp_server_auth_lines(records: &[McpServerAuth]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("WRITE WITHOUT APPROVAL").or_insert(0) += 1;
             lines.push(format!(
-                "  WRITE WITHOUT APPROVAL: {name} — write tools exposed without approval flow",
+                "  WRITE WITHOUT APPROVAL: {} — write tools exposed without approval flow",
                 r.endpoint
             ));
         }
@@ -1103,7 +1103,7 @@ pub fn mcp_server_auth_lines(records: &[McpServerAuth]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("TOKEN LOGGED").or_insert(0) += 1;
             lines.push(format!(
-                "  TOKEN LOGGED: {name} — auth token written to logs",
+                "  TOKEN LOGGED: {} — auth token written to logs",
                 r.endpoint
             ));
         }
@@ -1173,20 +1173,20 @@ pub fn a2a_lifecycle_lines(records: &[A2aLifecycle]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("ILLEGAL TRANSITIONS").or_insert(0) += 1;
-            lines.push(format!("  ILLEGAL TRANSITIONS: {name} — {illegal_transitions} illegal state transition(s) accepted", r.task, r.illegal_transitions));
+            lines.push(format!("  ILLEGAL TRANSITIONS: {} — {} illegal state transition(s) accepted", r.task, r.illegal_transitions));
         }
         if r.terminal_resurrected {
             violations += 1;
             record_violations += 1;
             *classes.entry("TERMINAL RESURRECTED").or_insert(0) += 1;
-            lines.push(format!("  TERMINAL RESURRECTED: {name} — task left a terminal state; completed work reopened silently", r.task));
+            lines.push(format!("  TERMINAL RESURRECTED: {} — task left a terminal state; completed work reopened silently", r.task));
         }
         if !r.input_required_answered {
             violations += 1;
             record_violations += 1;
             *classes.entry("INPUT UNANSWERED").or_insert(0) += 1;
             lines.push(format!(
-                "  INPUT UNANSWERED: {name} — input-required state never surfaced for an answer",
+                "  INPUT UNANSWERED: {} — input-required state never surfaced for an answer",
                 r.task
             ));
         }
@@ -1195,7 +1195,7 @@ pub fn a2a_lifecycle_lines(records: &[A2aLifecycle]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("CANCEL UNACKED").or_insert(0) += 1;
             lines.push(format!(
-                "  CANCEL UNACKED: {name} — cancellation never acknowledged by peer",
+                "  CANCEL UNACKED: {} — cancellation never acknowledged by peer",
                 r.task
             ));
         }
@@ -1204,7 +1204,7 @@ pub fn a2a_lifecycle_lines(records: &[A2aLifecycle]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("UPDATES UNORDERED").or_insert(0) += 1;
             lines.push(format!(
-                "  UPDATES UNORDERED: {name} — streaming updates applied out of order",
+                "  UPDATES UNORDERED: {} — streaming updates applied out of order",
                 r.task
             ));
         }
@@ -1276,7 +1276,7 @@ pub fn a2a_artifact_lines(records: &[A2aArtifact]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("ANONYMOUS ARTIFACT").or_insert(0) += 1;
             lines.push(format!(
-                "  ANONYMOUS ARTIFACT: {name} — producing agent unnamed",
+                "  ANONYMOUS ARTIFACT: {} — producing agent unnamed",
                 r.artifact
             ));
         }
@@ -1285,7 +1285,7 @@ pub fn a2a_artifact_lines(records: &[A2aArtifact]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("TASK UNLINKED").or_insert(0) += 1;
             lines.push(format!(
-                "  TASK UNLINKED: {name} — artifact not linked to its task",
+                "  TASK UNLINKED: {} — artifact not linked to its task",
                 r.artifact
             ));
         }
@@ -1294,7 +1294,7 @@ pub fn a2a_artifact_lines(records: &[A2aArtifact]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("CONTRACT UNLINKED").or_insert(0) += 1;
             lines.push(format!(
-                "  CONTRACT UNLINKED: {name} — artifact not linked to its delegation contract",
+                "  CONTRACT UNLINKED: {} — artifact not linked to its delegation contract",
                 r.artifact
             ));
         }
@@ -1302,14 +1302,14 @@ pub fn a2a_artifact_lines(records: &[A2aArtifact]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("VERIFICATION UNRECORDED").or_insert(0) += 1;
-            lines.push(format!("  VERIFICATION UNRECORDED: {name} — no verification record travels with the artifact", r.artifact));
+            lines.push(format!("  VERIFICATION UNRECORDED: {} — no verification record travels with the artifact", r.artifact));
         }
         if !r.hash_pinned {
             violations += 1;
             record_violations += 1;
             *classes.entry("HASH UNPINNED").or_insert(0) += 1;
             lines.push(format!(
-                "  HASH UNPINNED: {name} — artifact hash not pinned; content can swap after review",
+                "  HASH UNPINNED: {} — artifact hash not pinned; content can swap after review",
                 r.artifact
             ));
         }
@@ -1318,7 +1318,7 @@ pub fn a2a_artifact_lines(records: &[A2aArtifact]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("MERGED UNREVIEWED").or_insert(0) += 1;
             lines.push(format!(
-                "  MERGED UNREVIEWED: {name} — artifact merged without diff review",
+                "  MERGED UNREVIEWED: {} — artifact merged without diff review",
                 r.artifact
             ));
         }
@@ -1389,20 +1389,20 @@ pub fn edit_lease_lines(records: &[EditLease]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("OVERLAPPING LEASES").or_insert(0) += 1;
-            lines.push(format!("  OVERLAPPING LEASES: {name} — {overlapping_leases} overlapping lease(s); agents editing the same region", r.region, r.overlapping_leases));
+            lines.push(format!("  OVERLAPPING LEASES: {} — {} overlapping lease(s); agents editing the same region", r.region, r.overlapping_leases));
         }
         if r.lease_expired_held {
             violations += 1;
             record_violations += 1;
             *classes.entry("EXPIRED LEASE HELD").or_insert(0) += 1;
-            lines.push(format!("  EXPIRED LEASE HELD: {name} — expired lease still held; region locked by a dead agent", r.region));
+            lines.push(format!("  EXPIRED LEASE HELD: {} — expired lease still held; region locked by a dead agent", r.region));
         }
         if r.human_region_leased {
             violations += 1;
             record_violations += 1;
             *classes.entry("HUMAN REGION LEASED").or_insert(0) += 1;
             lines.push(format!(
-                "  HUMAN REGION LEASED: {name} — agent leased the region Michael is editing",
+                "  HUMAN REGION LEASED: {} — agent leased the region Michael is editing",
                 r.region
             ));
         }
@@ -1411,7 +1411,7 @@ pub fn edit_lease_lines(records: &[EditLease]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NOT UNDOABLE").or_insert(0) += 1;
             lines.push(format!(
-                "  NOT UNDOABLE: {name} — agent edit is not an undoable transaction",
+                "  NOT UNDOABLE: {} — agent edit is not an undoable transaction",
                 r.region
             ));
         }
@@ -1419,14 +1419,14 @@ pub fn edit_lease_lines(records: &[EditLease]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("PROVENANCE MISSING").or_insert(0) += 1;
-            lines.push(format!("  PROVENANCE MISSING: {name} — edit provenance (agent, why, verification) unrecorded", r.region));
+            lines.push(format!("  PROVENANCE MISSING: {} — edit provenance (agent, why, verification) unrecorded", r.region));
         }
         if !r.conflict_surfaced {
             violations += 1;
             record_violations += 1;
             *classes.entry("CONFLICT HIDDEN").or_insert(0) += 1;
             lines.push(format!(
-                "  CONFLICT HIDDEN: {name} — merge conflict auto-resolved without surfacing",
+                "  CONFLICT HIDDEN: {} — merge conflict auto-resolved without surfacing",
                 r.region
             ));
         }
@@ -1497,14 +1497,14 @@ pub fn memory_governance_lines(records: &[MemoryGovernance]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("WRITES UNREVIEWABLE").or_insert(0) += 1;
-            lines.push(format!("  WRITES UNREVIEWABLE: {name} — agent memory writes not inspectable before they steer future work", r.memory));
+            lines.push(format!("  WRITES UNREVIEWABLE: {} — agent memory writes not inspectable before they steer future work", r.memory));
         }
         if r.secrets_stored {
             violations += 1;
             record_violations += 1;
             *classes.entry("SECRETS IN MEMORY").or_insert(0) += 1;
             lines.push(format!(
-                "  SECRETS IN MEMORY: {name} — secret material stored in agent memory",
+                "  SECRETS IN MEMORY: {} — secret material stored in agent memory",
                 r.memory
             ));
         }
@@ -1513,7 +1513,7 @@ pub fn memory_governance_lines(records: &[MemoryGovernance]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("GUESSES AS FACTS").or_insert(0) += 1;
             lines.push(format!(
-                "  GUESSES AS FACTS: {name} — hypotheses stored unlabeled, later read as facts",
+                "  GUESSES AS FACTS: {} — hypotheses stored unlabeled, later read as facts",
                 r.memory
             ));
         }
@@ -1522,7 +1522,7 @@ pub fn memory_governance_lines(records: &[MemoryGovernance]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("STALE ENTRIES").or_insert(0) += 1;
             lines.push(format!(
-                "  STALE ENTRIES: {name} — {stale_entries} stale entr(ies) still steering agents",
+                "  STALE ENTRIES: {} — {} stale entr(ies) still steering agents",
                 r.memory, r.stale_entries
             ));
         }
@@ -1531,7 +1531,7 @@ pub fn memory_governance_lines(records: &[MemoryGovernance]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NOT EDITABLE").or_insert(0) += 1;
             lines.push(format!(
-                "  NOT EDITABLE: {name} — Michael cannot edit or delete agent memory",
+                "  NOT EDITABLE: {} — Michael cannot edit or delete agent memory",
                 r.memory
             ));
         }
@@ -1540,7 +1540,7 @@ pub fn memory_governance_lines(records: &[MemoryGovernance]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("WORKSPACE BLEED").or_insert(0) += 1;
             lines.push(format!(
-                "  WORKSPACE BLEED: {name} — memory bleeds across workspaces",
+                "  WORKSPACE BLEED: {} — memory bleeds across workspaces",
                 r.memory
             ));
         }
@@ -1612,7 +1612,7 @@ pub fn counterfactual_lines(records: &[Counterfactual]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("CALLERS UNANALYZED").or_insert(0) += 1;
             lines.push(format!(
-                "  CALLERS UNANALYZED: {name} — caller graph not analyzed before apply",
+                "  CALLERS UNANALYZED: {} — caller graph not analyzed before apply",
                 r.change
             ));
         }
@@ -1621,7 +1621,7 @@ pub fn counterfactual_lines(records: &[Counterfactual]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("TESTS UNPREDICTED").or_insert(0) += 1;
             lines.push(format!(
-                "  TESTS UNPREDICTED: {name} — affected tests not predicted",
+                "  TESTS UNPREDICTED: {} — affected tests not predicted",
                 r.change
             ));
         }
@@ -1629,14 +1629,14 @@ pub fn counterfactual_lines(records: &[Counterfactual]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("FAILURES HIDDEN").or_insert(0) += 1;
-            lines.push(format!("  FAILURES HIDDEN: {name} — {predicted_failures} predicted failure(s) not disclosed", r.change, r.predicted_failures));
+            lines.push(format!("  FAILURES HIDDEN: {} — {} predicted failure(s) not disclosed", r.change, r.predicted_failures));
         }
         if !r.type_impact_checked {
             violations += 1;
             record_violations += 1;
             *classes.entry("TYPE IMPACT UNCHECKED").or_insert(0) += 1;
             lines.push(format!(
-                "  TYPE IMPACT UNCHECKED: {name} — type-level impact unchecked",
+                "  TYPE IMPACT UNCHECKED: {} — type-level impact unchecked",
                 r.change
             ));
         }
@@ -1644,7 +1644,7 @@ pub fn counterfactual_lines(records: &[Counterfactual]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("SIMULATED AFTER APPLY").or_insert(0) += 1;
-            lines.push(format!("  SIMULATED AFTER APPLY: {name} — simulation ran after apply; prophecy after the fact", r.change));
+            lines.push(format!("  SIMULATED AFTER APPLY: {} — simulation ran after apply; prophecy after the fact", r.change));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -1714,7 +1714,7 @@ pub fn spec_mining_lines(records: &[SpecMining]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("SPEC FROM ONE SOURCE").or_insert(0) += 1;
             lines.push(format!(
-                "  SPEC FROM ONE SOURCE: {name} — spec mined from code alone; bugs become spec",
+                "  SPEC FROM ONE SOURCE: {} — spec mined from code alone; bugs become spec",
                 r.spec
             ));
         }
@@ -1723,7 +1723,7 @@ pub fn spec_mining_lines(records: &[SpecMining]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO PROPERTY TESTS").or_insert(0) += 1;
             lines.push(format!(
-                "  NO PROPERTY TESTS: {name} — no property tests generated from mined spec",
+                "  NO PROPERTY TESTS: {} — no property tests generated from mined spec",
                 r.spec
             ));
         }
@@ -1732,7 +1732,7 @@ pub fn spec_mining_lines(records: &[SpecMining]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO FUZZ TARGETS").or_insert(0) += 1;
             lines.push(format!(
-                "  NO FUZZ TARGETS: {name} — no fuzz targets for parser/state surface",
+                "  NO FUZZ TARGETS: {} — no fuzz targets for parser/state surface",
                 r.spec
             ));
         }
@@ -1740,14 +1740,14 @@ pub fn spec_mining_lines(records: &[SpecMining]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("MUTANTS SURVIVED").or_insert(0) += 1;
-            lines.push(format!("  MUTANTS SURVIVED: {name} — {mutants_survived} mutant(s) survived; oracle cannot fail", r.spec, r.mutants_survived));
+            lines.push(format!("  MUTANTS SURVIVED: {} — {} mutant(s) survived; oracle cannot fail", r.spec, r.mutants_survived));
         }
         if !r.oracle_independent {
             violations += 1;
             record_violations += 1;
             *classes.entry("ORACLE CAPTURED").or_insert(0) += 1;
             lines.push(format!(
-                "  ORACLE CAPTURED: {name} — oracle derived from the implementation it judges",
+                "  ORACLE CAPTURED: {} — oracle derived from the implementation it judges",
                 r.spec
             ));
         }
@@ -1756,7 +1756,7 @@ pub fn spec_mining_lines(records: &[SpecMining]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("CONTRACTS UNENFORCED").or_insert(0) += 1;
             lines.push(format!(
-                "  CONTRACTS UNENFORCED: {name} — mined contracts not enforced in build/CI",
+                "  CONTRACTS UNENFORCED: {} — mined contracts not enforced in build/CI",
                 r.spec
             ));
         }
@@ -1826,14 +1826,14 @@ pub fn warning_burndown_lines(records: &[WarningBurndown]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("WARNINGS GREW").or_insert(0) += 1;
-            lines.push(format!("  WARNINGS GREW: {name} — {warnings_now} warning(s) over baseline {warnings_baseline}", r.path, r.warnings_now, r.warnings_baseline));
+            lines.push(format!("  WARNINGS GREW: {} — {} warning(s) over baseline {}", r.path, r.warnings_now, r.warnings_baseline));
         }
         if r.dead_modules > 0 {
             violations += 1;
             record_violations += 1;
             *classes.entry("DEAD MODULES").or_insert(0) += 1;
             lines.push(format!(
-                "  DEAD MODULES: {name} — {dead_modules} dead module(s) neither wired nor deleted",
+                "  DEAD MODULES: {} — {} dead module(s) neither wired nor deleted",
                 r.path, r.dead_modules
             ));
         }
@@ -1842,7 +1842,7 @@ pub fn warning_burndown_lines(records: &[WarningBurndown]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO-OP SETTINGS").or_insert(0) += 1;
             lines.push(format!(
-                "  NO-OP SETTINGS: {name} — {noop_settings} setting(s) change no behavior",
+                "  NO-OP SETTINGS: {} — {} setting(s) change no behavior",
                 r.path, r.noop_settings
             ));
         }
@@ -1850,7 +1850,7 @@ pub fn warning_burndown_lines(records: &[WarningBurndown]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("SILENT SUPPRESSION").or_insert(0) += 1;
-            lines.push(format!("  SILENT SUPPRESSION: {name} — {suppressed_without_reason} suppression(s) without a stated reason", r.path, r.suppressed_without_reason));
+            lines.push(format!("  SILENT SUPPRESSION: {} — {} suppression(s) without a stated reason", r.path, r.suppressed_without_reason));
         }
         if record_violations == 0 {
             lines.push(format!(
@@ -1918,14 +1918,14 @@ pub fn preset_conflict_lines(records: &[PresetConflicts]) -> Vec<String> {
             violations += 1;
             record_violations += 1;
             *classes.entry("CONFLICTING KEYS").or_insert(0) += 1;
-            lines.push(format!("  CONFLICTING KEYS: {name} — {conflicting_keys} key(s) set differently by composed presets, winner unstated", r.preset, r.conflicting_keys));
+            lines.push(format!("  CONFLICTING KEYS: {} — {} key(s) set differently by composed presets, winner unstated", r.preset, r.conflicting_keys));
         }
         if !r.old_config_parses {
             violations += 1;
             record_violations += 1;
             *classes.entry("OLD CONFIG BREAKS").or_insert(0) += 1;
             lines.push(format!(
-                "  OLD CONFIG BREAKS: {name} — previous config no longer parses",
+                "  OLD CONFIG BREAKS: {} — previous config no longer parses",
                 r.preset
             ));
         }
@@ -1934,7 +1934,7 @@ pub fn preset_conflict_lines(records: &[PresetConflicts]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("DEAD SETTING").or_insert(0) += 1;
             lines.push(format!(
-                "  DEAD SETTING: {name} — a preset sets a knob that changes no behavior",
+                "  DEAD SETTING: {} — a preset sets a knob that changes no behavior",
                 r.preset
             ));
         }
@@ -1943,7 +1943,7 @@ pub fn preset_conflict_lines(records: &[PresetConflicts]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("USER OVERRIDDEN").or_insert(0) += 1;
             lines.push(format!(
-                "  USER OVERRIDDEN: {name} — preset silently overrides an explicit user setting",
+                "  USER OVERRIDDEN: {} — preset silently overrides an explicit user setting",
                 r.preset
             ));
         }
@@ -1952,7 +1952,7 @@ pub fn preset_conflict_lines(records: &[PresetConflicts]) -> Vec<String> {
             record_violations += 1;
             *classes.entry("NO REVERT").or_insert(0) += 1;
             lines.push(format!(
-                "  NO REVERT: {name} — applying this preset cannot be reverted",
+                "  NO REVERT: {} — applying this preset cannot be reverted",
                 r.preset
             ));
         }
