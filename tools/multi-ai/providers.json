@@ -171,10 +171,10 @@
    ],
    "free_limits": "$1 starter credit, no card; 10 RPM without payment method; suspends when $1 gone",
    "concurrency_cap": 2,
-   "status": "needs-key",
+   "status": "connected-account-suspended",
    "signup_url": "https://app.fireworks.ai/settings/users/api-keys",
    "likely_existing_account": true,
-   "notes": "Taste, not a tier",
+   "notes": "Key authenticated 2027-01-01; account suspended (spending limit/billing), lane dry until resolved",
    "helper": "~/workspace/custom-connectors/custom.fireworks/bin/chat.py",
    "lane_example": "fireworks:accounts/fireworks/models/glm-5p3-flash"
   },
