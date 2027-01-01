@@ -632,6 +632,27 @@ command_table! {
     AiSelfHealingGovernor, "ai.self-healing-governor", "AI: Self-Healing Build Governor", "";
     AiDeadCodeWiringAudit, "ai.dead-code-wiring-audit", "AI: Dead-Code Wiring Audit", "";
     AiSettingsMigrationValidator, "ai.settings-migration-validator", "AI: Settings Migration Validator", "";
+    // UE round 27: AI improvements only (UE-521..UE-540).
+    AiTurnOutcomeFeed, "ai.turn-outcome-feed", "AI: Turn-Outcome Feed Audit (RP-05)", "";
+    AiArchitectureEdges, "ai.architecture-edges", "AI: Architecture Edge Extraction (RP-02)", "";
+    AiDocClaims, "ai.doc-claims", "AI: Doc-Claim Extraction Audit (RP-03)", "";
+    AgentApprovalCaptureWrite, "agent.approval-capture-write", "Agents: Approval Capture Writer (RP-08)", "";
+    AiCallerExtraction, "ai.caller-extraction", "AI: Blast-Radius Caller Extraction (RP-02)", "";
+    AiMutationRunnerFeed, "ai.mutation-runner-feed", "AI: Mutation Runner Feed (RP-03)", "";
+    AiContextRefresh, "ai.context-refresh-plan", "AI: Stale-Context Refresh Planner (RP-02)", "";
+    AiAuthorityReceipts, "ai.authority-receipts", "AI: Authority Decision Receipts (RP-06)", "";
+    McpElicitationRequests, "mcp.elicitation-requests", "MCP: Elicitation Request Feed", "";
+    McpToolCacheInvalidation, "mcp.tool-cache-invalidation", "MCP: Tool-Result Cache Invalidation", "";
+    McpCapabilityDrift, "mcp.capability-drift", "MCP: Capability Drift Quarantine", "";
+    A2aTaskHeartbeats, "a2a.task-heartbeats", "A2A: Task Streaming Heartbeats", "";
+    A2aEscrowRelease, "a2a.escrow-release", "A2A: Evidence Escrow Release Gate", "";
+    AgentMemoryConflictResolution, "agent.memory-conflict-resolution", "Agents: Memory Conflict Resolution", "";
+    AgentCheckpointReplay, "agent.checkpoint-replay", "Agents: Intent Checkpoint Replay (RP-08)", "";
+    AiTestSelection, "ai.test-selection", "AI: Counterfactual Test Selection", "";
+    AiDependencyMigrationVerification, "ai.dependency-migration-verification", "AI: Dependency Migration Verification", "";
+    AiProviderFailover, "ai.provider-failover", "AI: Provider Failover Audit", "";
+    AiWarningFeedAudit, "ai.warning-feed-audit", "AI: Build Warning Feed Audit", "";
+    AiLegacySettings, "ai.legacy-settings-feed", "AI: Settings Legacy-Key Feed", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.
