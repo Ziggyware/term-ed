@@ -1,0 +1,82 @@
+//! App methods: ai warnings (split from app.rs by cohesion).
+
+use super::*;
+
+impl App {
+    fn ai_failure_warning_list(&mut self) {
+        let (_, diagnostics) = self.ai_live_signals();
+        let features = crate::core::ai_frontier::TrajectoryFeatures {
+            stale_context_items: diagnostics as u32,
+            ..Default::default()
+        };
+        self.open_ai_lines(
+            "⚠ Failure early-warning (RP-05)",
+            "trajectory science: predict, then intervene",
+            features.lines(),
+        );
+    }
+
+    fn ai_warning_budget_list(&mut self) {
+        self.open_ai_lines(
+            "⚠ Warning-budget governor",
+            "wire, delete, or fix — budget only ratchets down",
+            crate::core::ai_synthesis::warning_budget_lines(&[], 0),
+        );
+    }
+
+    fn ai_warning_feed_ingest_list(&mut self) {
+        self.open_ai_lines(
+            "📥 Warning feed ingest",
+            "compiler warnings classified into the ratcheting budget",
+            crate::core::ai_assurance::warning_feed_lines(&[], 0),
+        );
+    }
+
+    fn ai_warning_ratchet_list(&mut self) {
+        self.open_ai_lines(
+            "🪤 Build warning ratchet",
+            "warnings parsed from build output, budget only tightens",
+            crate::core::ai_governance::warning_ratchet_lines(&[], 0),
+        );
+    }
+
+    fn ai_warning_feed_audit_list(&mut self) {
+        self.open_ai_lines(
+            "⚠ Build warning feed audit",
+            "new vs known warnings, dead code routed to wiring audit",
+            crate::core::ai_custody::warning_feed_lines(&[]),
+        );
+    }
+
+    fn ai_warning_burndown_list(&mut self) {
+        self.open_ai_lines(
+            "🔥 Warning burn-down queue",
+            "owner, disposition and deadline per class",
+            crate::core::ai_verdict::warning_burndown_lines(&[]),
+        );
+    }
+
+    fn ai_burndown_feed_list(&mut self) {
+        self.open_ai_lines(
+            "🔥 Warning burn-down feed enforcement",
+            "audit feeds the queue; ratchet only turns one way",
+            crate::core::ai_closure::burndown_feed_lines(&[]),
+        );
+    }
+
+    fn ai_warning_reconciliation_list(&mut self) {
+        self.open_ai_lines(
+            "⚖ Warning Audit-to-Queue Reconciliation",
+            "audit and queue reconcile exactly, owner and deadline set",
+            crate::core::ai_continuity::warning_reconciliation_lines(&[]),
+        );
+    }
+
+    fn ai_warning_burndown_ratchet_list(&mut self) {
+        self.open_ai_lines(
+            "📉 AI-Path Warning Burn-Down Ratchet",
+            "warnings in agent/MCP/A2A/settings paths only ever decrease",
+            crate::core::ai_sentinel::warning_burndown_lines(&[]),
+        );
+    }
+}

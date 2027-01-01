@@ -1,0 +1,114 @@
+//! App methods: ai settings (split from app.rs by cohesion).
+
+use super::*;
+
+impl App {
+    fn ai_settings_audit_list(&mut self) {
+        let mut lines: Vec<String> = crate::core::ai_frontier::AI_PRESETS
+            .iter()
+            .map(|(n, d)| format!("preset {n}: {d}"))
+            .collect();
+        lines.extend(crate::core::ai_frontier::settings_audit(&[]));
+        self.open_ai_lines(
+            "🎛 AI settings preset compiler",
+            "presets over knobs; no-op settings get deleted",
+            lines,
+        );
+    }
+
+    fn ai_settings_migration_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings migration compiler",
+            "legacy knobs to presets, lossless, unmapped named",
+            crate::core::ai_orchestration::settings_migration(&Default::default()),
+        );
+    }
+
+    fn ai_settings_conflicts_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings conflict resolver",
+            "knob beats preset, legacy mapped losslessly, unmapped named",
+            crate::core::ai_synthesis::settings_conflict_lines(
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            ),
+        );
+    }
+
+    fn ai_dependency_migration_plan_list(&mut self) {
+        self.open_ai_lines(
+            "📦 Dependency migration planner",
+            "breaking usages become per-file verified steps",
+            crate::core::ai_assurance::dependency_migration_lines("", "", "", &[]),
+        );
+    }
+
+    fn ai_settings_preset_diff_list(&mut self) {
+        self.open_ai_lines(
+            "🪞 Settings preset diff",
+            "every deviation named with its effect; no-op knobs flagged",
+            crate::core::ai_assurance::settings_preset_diff_lines(
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+            ),
+        );
+    }
+
+    fn ai_settings_effective_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings effective-value explainer",
+            "preset vs effective, source named, no-op knobs flagged",
+            crate::core::ai_governance::settings_effective_lines(&[]),
+        );
+    }
+
+    fn ai_settings_migration_validator_list(&mut self) {
+        self.open_ai_lines(
+            "🧳 Settings migration validator",
+            "lossless or flagged; unknown keys preserved",
+            crate::core::ai_stewardship::settings_migration_lines(&[]),
+        );
+    }
+
+    fn ai_legacy_settings_list(&mut self) {
+        self.open_ai_lines(
+            "🧳 Settings legacy-key feed",
+            "unknown, renamed and no-op keys classified",
+            crate::core::ai_custody::legacy_key_lines(&[]),
+        );
+    }
+
+    fn ai_preset_compiler_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings preset compiler",
+            "presets compile or conflicts are named",
+            crate::core::ai_verdict::preset_compiler_lines(&[]),
+        );
+    }
+
+    fn ai_preset_registry_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings preset definition registry",
+            "described, audience named, built-ins unshadowed",
+            crate::core::ai_closure::preset_registry_lines(&[]),
+        );
+    }
+
+    fn ai_preset_exposure_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Preset UI Exposure and Apply Preview",
+            "findable in the UI, previewed before apply, revertible",
+            crate::core::ai_continuity::preset_exposure_lines(&[]),
+        );
+    }
+
+    fn ai_preset_conflicts_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings Preset Conflict Resolution",
+            "presets over knobs; conflicts named, old configs still parse",
+            crate::core::ai_sentinel::preset_conflict_lines(&[]),
+        );
+    }
+}
