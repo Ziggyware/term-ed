@@ -53,6 +53,83 @@ pub(super) fn global_value(field: GlobalField, prefs: &Preferences) -> String {
         GlobalField::IntelRustPostfix => on(prefs.intellisense.rust_postfix).into(),
         GlobalField::IntelCargoCompletion => on(prefs.intellisense.cargo_completion).into(),
         GlobalField::IntelCargoTtl => prefs.intellisense.cargo_index_ttl_hours.to_string(),
+        GlobalField::MlcPreset => prefs.intellisense.multiline.preset.clone(),
+        GlobalField::MlcEnabled => on(prefs.intellisense.multiline.enabled).into(),
+        GlobalField::MlcTui => on(prefs.intellisense.multiline.tui).into(),
+        GlobalField::MlcDesktop => on(prefs.intellisense.multiline.desktop).into(),
+        GlobalField::MlcAutoTrigger => on(prefs.intellisense.multiline.auto_trigger).into(),
+        GlobalField::MlcTriggerDelayMs => prefs.intellisense.multiline.trigger_delay_ms.to_string(),
+        GlobalField::MlcTriggerChars => prefs.intellisense.multiline.trigger_chars.clone(),
+        GlobalField::MlcMinPrefixChars => prefs.intellisense.multiline.min_prefix_chars.to_string(),
+        GlobalField::MlcSourceLocalModel => {
+            on(prefs.intellisense.multiline.source_local_model).into()
+        }
+        GlobalField::MlcSourceAiProvider => {
+            on(prefs.intellisense.multiline.source_ai_provider).into()
+        }
+        GlobalField::MlcSourceLspSnippets => {
+            on(prefs.intellisense.multiline.source_lsp_snippets).into()
+        }
+        GlobalField::MlcSourceStructure => on(prefs.intellisense.multiline.source_structure).into(),
+        GlobalField::MlcSourcePattern => on(prefs.intellisense.multiline.source_pattern).into(),
+        GlobalField::MlcWeightLocalModel => {
+            prefs.intellisense.multiline.weight_local_model.to_string()
+        }
+        GlobalField::MlcWeightAiProvider => {
+            prefs.intellisense.multiline.weight_ai_provider.to_string()
+        }
+        GlobalField::MlcWeightLspSnippets => {
+            prefs.intellisense.multiline.weight_lsp_snippets.to_string()
+        }
+        GlobalField::MlcWeightStructure => {
+            prefs.intellisense.multiline.weight_structure.to_string()
+        }
+        GlobalField::MlcWeightPattern => prefs.intellisense.multiline.weight_pattern.to_string(),
+        GlobalField::MlcMaxLines => prefs.intellisense.multiline.max_lines.to_string(),
+        GlobalField::MlcMaxChars => prefs.intellisense.multiline.max_chars.to_string(),
+        GlobalField::MlcMinConfidence => prefs.intellisense.multiline.min_confidence.to_string(),
+        GlobalField::MlcPrefixLines => prefs.intellisense.multiline.prefix_lines.to_string(),
+        GlobalField::MlcSuffixLines => prefs.intellisense.multiline.suffix_lines.to_string(),
+        GlobalField::MlcUseWorkspaceIndex => {
+            on(prefs.intellisense.multiline.use_workspace_index).into()
+        }
+        GlobalField::MlcUseDiagnostics => on(prefs.intellisense.multiline.use_diagnostics).into(),
+        GlobalField::MlcUseRecentEdits => on(prefs.intellisense.multiline.use_recent_edits).into(),
+        GlobalField::MlcTemperatureMilli => {
+            prefs.intellisense.multiline.temperature_milli.to_string()
+        }
+        GlobalField::MlcTopPMilli => prefs.intellisense.multiline.top_p_milli.to_string(),
+        GlobalField::MlcMaxTokens => prefs.intellisense.multiline.max_tokens.to_string(),
+        GlobalField::MlcModel => prefs.intellisense.multiline.model.clone(),
+        GlobalField::MlcCacheEntries => prefs.intellisense.multiline.cache_entries.to_string(),
+        GlobalField::MlcCacheTtlSecs => prefs.intellisense.multiline.cache_ttl_secs.to_string(),
+        GlobalField::MlcLatencyBudgetMs => {
+            prefs.intellisense.multiline.latency_budget_ms.to_string()
+        }
+        GlobalField::MlcDegradeSingleLine => {
+            on(prefs.intellisense.multiline.degrade_single_line).into()
+        }
+        GlobalField::MlcGhostOpacity => prefs.intellisense.multiline.ghost_opacity.to_string(),
+        GlobalField::MlcGhostItalic => on(prefs.intellisense.multiline.ghost_italic).into(),
+        GlobalField::MlcGhostColor => prefs.intellisense.multiline.ghost_color.clone(),
+        GlobalField::MlcShowConfidence => on(prefs.intellisense.multiline.show_confidence).into(),
+        GlobalField::MlcTelemetry => on(prefs.intellisense.multiline.telemetry).into(),
+        GlobalField::MlcKeyInvoke => prefs.intellisense.multiline.key_invoke.clone(),
+        GlobalField::MlcKeyAcceptAll => prefs.intellisense.multiline.key_accept_all.clone(),
+        GlobalField::MlcKeyAcceptLine => prefs.intellisense.multiline.key_accept_line.clone(),
+        GlobalField::MlcKeyAcceptBlock => prefs.intellisense.multiline.key_accept_block.clone(),
+        GlobalField::MlcKeyAcceptWord => prefs.intellisense.multiline.key_accept_word.clone(),
+        GlobalField::MlcKeyNext => prefs.intellisense.multiline.key_next.clone(),
+        GlobalField::MlcKeyPrev => prefs.intellisense.multiline.key_prev.clone(),
+        GlobalField::MlcKeyDismiss => prefs.intellisense.multiline.key_dismiss.clone(),
+        GlobalField::MlcLanguageOverrides => prefs.intellisense.multiline.language_overrides
+            .iter()
+            .map(|(lang, spec)| format!("{lang}={spec}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+        GlobalField::MlcWorkspaceOverrides => {
+            on(prefs.intellisense.multiline.workspace_overrides).into()
+        }
         GlobalField::RestoreSession => on(prefs.editor.restore_session).into(),
         GlobalField::AutosaveFocusLoss => on(prefs.editor.autosave_on_focus_loss).into(),
         GlobalField::MouseWheelLines => prefs.editor.mouse_wheel_lines.to_string(),
@@ -148,22 +225,121 @@ pub(super) fn global_hint(field: GlobalField) -> &'static str {
         GlobalField::IntelCargoCompletion => {
             "Built-in dependency name/version/feature completion in Cargo.toml"
         }
-        GlobalField::PaletteSize => {
-            let v = input.trim().to_ascii_lowercase();
-            if !matches!(v.as_str(), "large" | "fullscreen" | "compact") {
-                bail!("Enter large, fullscreen or compact");
-            }
-            prefs.editor.palette_size = v;
-        }
-        GlobalField::PaletteDensity => {
-            let v = input.trim().to_ascii_lowercase();
-            if !matches!(v.as_str(), "comfortable" | "compact") {
-                bail!("Enter comfortable or compact");
-            }
-            prefs.editor.palette_density = v;
-        }
         GlobalField::IntelCargoTtl => {
             "crates.io sparse-index cache lifetime in hours; offline uses the local registry cache"
+        }
+        GlobalField::MlcPreset => {
+            "off, conservative, balanced, aggressive, local-only or ai-max rewrites the multi-line knobs below (keys, ghost style, language overrides and model are kept); custom just labels hand-tuned knobs. Editing a knob by hand relabels the preset custom"
+        }
+        GlobalField::MlcEnabled => {
+            "Master switch for multi-line ghost completions (whole-block predictions); off stops every source"
+        }
+        GlobalField::MlcTui => "Show multi-line ghost completions in the terminal UI",
+        GlobalField::MlcDesktop => "Show multi-line ghost completions in the desktop window",
+        GlobalField::MlcAutoTrigger => {
+            "Predict automatically after a typing pause; the invoke key still works when this is off"
+        }
+        GlobalField::MlcTriggerDelayMs => {
+            "Typing pause before auto-trigger predicts, in milliseconds, 0-10000"
+        }
+        GlobalField::MlcTriggerChars => {
+            "Characters that (re)arm prediction when typed at the caret, e.g. {([:,.="
+        }
+        GlobalField::MlcMinPrefixChars => {
+            "Minimum word-prefix length before auto-trigger fires; 0 = no minimum"
+        }
+        GlobalField::MlcSourceLocalModel => "Candidate source: the on-device local model",
+        GlobalField::MlcSourceAiProvider => {
+            "Candidate source: the configured AI provider (network/API); off keeps predictions local and deterministic"
+        }
+        GlobalField::MlcSourceLspSnippets => {
+            "Candidate source: language-server snippet completions"
+        }
+        GlobalField::MlcSourceStructure => {
+            "Candidate source: deterministic candidates derived from the surrounding code structure"
+        }
+        GlobalField::MlcSourcePattern => {
+            "Candidate source: repetition patterns mined from nearby code"
+        }
+        GlobalField::MlcWeightLocalModel => {
+            "Ranking multiplier for local-model candidates, 0-400 (100 = neutral; higher ranks them first)"
+        }
+        GlobalField::MlcWeightAiProvider => {
+            "Ranking multiplier for AI-provider candidates, 0-400 (100 = neutral; higher ranks them first)"
+        }
+        GlobalField::MlcWeightLspSnippets => {
+            "Ranking multiplier for LSP-snippet candidates, 0-400 (100 = neutral; higher ranks them first)"
+        }
+        GlobalField::MlcWeightStructure => {
+            "Ranking multiplier for structure candidates, 0-400 (100 = neutral; higher ranks them first)"
+        }
+        GlobalField::MlcWeightPattern => {
+            "Ranking multiplier for pattern candidates, 0-400 (100 = neutral; higher ranks them first)"
+        }
+        GlobalField::MlcMaxLines => "Longest ghost block offered, in lines, 1-200",
+        GlobalField::MlcMaxChars => "Longest ghost block offered, in characters, 1-50000",
+        GlobalField::MlcMinConfidence => "Suppress candidates below this confidence, 0-100",
+        GlobalField::MlcPrefixLines => {
+            "Lines of code before the caret used as prediction context, 0-1000"
+        }
+        GlobalField::MlcSuffixLines => {
+            "Lines of code after the caret used as prediction context, 0-1000"
+        }
+        GlobalField::MlcUseWorkspaceIndex => {
+            "Include workspace-index context when composing predictions"
+        }
+        GlobalField::MlcUseDiagnostics => "Include current diagnostics in the prediction context",
+        GlobalField::MlcUseRecentEdits => "Include your recent edits in the prediction context",
+        GlobalField::MlcTemperatureMilli => {
+            "Model sampling temperature x1000 (200 = 0.2), 0-2000; lower is more deterministic"
+        }
+        GlobalField::MlcTopPMilli => "Model nucleus-sampling top-p x1000 (950 = 0.95), 0-1000",
+        GlobalField::MlcMaxTokens => "Token budget for one model prediction, 1-8192",
+        GlobalField::MlcModel => {
+            "Model id override for predictions; empty = the agent's configured model"
+        }
+        GlobalField::MlcCacheEntries => "Cached predictions kept, 0-10000; 0 keeps none",
+        GlobalField::MlcCacheTtlSecs => "Seconds a cached prediction stays reusable",
+        GlobalField::MlcLatencyBudgetMs => {
+            "Hard budget for a model round-trip in milliseconds, 0-60000; past it the deterministic candidates stand alone"
+        }
+        GlobalField::MlcDegradeSingleLine => {
+            "When the model misses the latency budget, degrade the ghost to a single line"
+        }
+        GlobalField::MlcGhostOpacity => "Ghost text opacity percent, 0-100",
+        GlobalField::MlcGhostItalic => "Render ghost text in italics",
+        GlobalField::MlcGhostColor => "Ghost text colour name or hex; empty = theme dim colour",
+        GlobalField::MlcShowConfidence => "Show the candidate's confidence beside the ghost text",
+        GlobalField::MlcTelemetry => "Record completion telemetry (shown, accepted, dismissed)",
+        GlobalField::MlcKeyInvoke => {
+            "Key that explicitly requests a multi-line prediction, e.g. Alt+\\; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyAcceptAll => {
+            "Key that accepts the whole ghost block, e.g. Tab; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyAcceptLine => {
+            "Key that accepts only the first ghost line, e.g. Alt+Enter; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyAcceptBlock => {
+            "Key that accepts one block of the ghost text, e.g. Ctrl+Alt+Enter; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyAcceptWord => {
+            "Key that accepts the next word of the ghost, e.g. Alt+Right; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyNext => {
+            "Key that cycles to the next candidate, e.g. Alt+]; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyPrev => {
+            "Key that cycles to the previous candidate, e.g. Alt+[; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcKeyDismiss => {
+            "Key that dismisses the ghost, e.g. Esc; empty disables the binding (the palette command still works)"
+        }
+        GlobalField::MlcLanguageOverrides => {
+            "Per-language overrides like rust=max_lines=20; markdown=off; python=preset=aggressive — keys: off, preset, max_lines, max_chars, min_confidence, trigger_delay_ms, auto_trigger"
+        }
+        GlobalField::MlcWorkspaceOverrides => {
+            "Honour a workspace .termed/completions.json overlay on top of these settings"
         }
         GlobalField::RestoreSession => {
             "Reopen the files and cursors from the last session at startup"
@@ -212,6 +388,20 @@ fn parse_tri_state(input: &str) -> Option<bool> {
         "off" => Some(false),
         _ => None,
     }
+}
+
+/// Parse a multi-line-completion number, enforcing the same range as
+/// `MultilineCompletionConfig::validate` so the UI rejects out-of-range
+/// values with a specific message instead of a generic save failure.
+fn mlc_number(input: &str, min: u64, max: u64, what: &str) -> Result<u64> {
+    let value: u64 = input
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Enter {what} from {min} to {max}"))?;
+    if !(min..=max).contains(&value) {
+        bail!("Enter {what} from {min} to {max}");
+    }
+    Ok(value)
 }
 
 pub(super) fn set_global_field(prefs: &mut Preferences, field: GlobalField, input: &str) -> Result<()> {
@@ -297,6 +487,141 @@ pub(super) fn set_global_field(prefs: &mut Preferences, field: GlobalField, inpu
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Enter a number"))?
         }
+        GlobalField::PaletteSize => {
+            let v = input.trim().to_ascii_lowercase();
+            if !matches!(v.as_str(), "large" | "fullscreen" | "compact") {
+                bail!("Enter large, fullscreen or compact");
+            }
+            prefs.editor.palette_size = v;
+        }
+        GlobalField::PaletteDensity => {
+            let v = input.trim().to_ascii_lowercase();
+            if !matches!(v.as_str(), "comfortable" | "compact") {
+                bail!("Enter comfortable or compact");
+            }
+            prefs.editor.palette_density = v;
+        }
+        GlobalField::MlcPreset => {
+            let v = input.trim().to_ascii_lowercase();
+            match v.as_str() {
+                // "custom" only relabels the hand-tuned knobs; a named
+                // preset rewrites the whole bundle (apply_preset keeps
+                // keys, ghost style, overrides and model).
+                "custom" => prefs.intellisense.multiline.preset = v,
+                "off" | "conservative" | "balanced" | "aggressive" | "local-only"
+                | "ai-max" => prefs.intellisense.multiline.apply_preset(&v),
+                _ => bail!(
+                    "Enter off, conservative, balanced, aggressive, local-only, ai-max or custom"
+                ),
+            }
+        }
+        GlobalField::MlcTriggerDelayMs => {
+            prefs.intellisense.multiline.trigger_delay_ms =
+                mlc_number(input, 0, 10000, "a trigger delay")?;
+        }
+        GlobalField::MlcTriggerChars => prefs.intellisense.multiline.trigger_chars = input.into(),
+        GlobalField::MlcMinPrefixChars => {
+            prefs.intellisense.multiline.min_prefix_chars = input
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a minimum prefix length in characters"))?;
+        }
+        GlobalField::MlcWeightLocalModel => {
+            prefs.intellisense.multiline.weight_local_model =
+                mlc_number(input, 0, 400, "a local-model weight")? as u32;
+        }
+        GlobalField::MlcWeightAiProvider => {
+            prefs.intellisense.multiline.weight_ai_provider =
+                mlc_number(input, 0, 400, "an AI-provider weight")? as u32;
+        }
+        GlobalField::MlcWeightLspSnippets => {
+            prefs.intellisense.multiline.weight_lsp_snippets =
+                mlc_number(input, 0, 400, "an LSP-snippet weight")? as u32;
+        }
+        GlobalField::MlcWeightStructure => {
+            prefs.intellisense.multiline.weight_structure =
+                mlc_number(input, 0, 400, "a structure weight")? as u32;
+        }
+        GlobalField::MlcWeightPattern => {
+            prefs.intellisense.multiline.weight_pattern =
+                mlc_number(input, 0, 400, "a pattern weight")? as u32;
+        }
+        GlobalField::MlcMaxLines => {
+            prefs.intellisense.multiline.max_lines =
+                mlc_number(input, 1, 200, "max lines")? as usize;
+        }
+        GlobalField::MlcMaxChars => {
+            prefs.intellisense.multiline.max_chars =
+                mlc_number(input, 1, 50000, "max characters")? as usize;
+        }
+        GlobalField::MlcMinConfidence => {
+            prefs.intellisense.multiline.min_confidence =
+                mlc_number(input, 0, 100, "a minimum confidence")? as u32;
+        }
+        GlobalField::MlcPrefixLines => {
+            prefs.intellisense.multiline.prefix_lines =
+                mlc_number(input, 0, 1000, "prefix context lines")? as usize;
+        }
+        GlobalField::MlcSuffixLines => {
+            prefs.intellisense.multiline.suffix_lines =
+                mlc_number(input, 0, 1000, "suffix context lines")? as usize;
+        }
+        GlobalField::MlcTemperatureMilli => {
+            prefs.intellisense.multiline.temperature_milli =
+                mlc_number(input, 0, 2000, "a temperature (x1000)")? as u32;
+        }
+        GlobalField::MlcTopPMilli => {
+            prefs.intellisense.multiline.top_p_milli =
+                mlc_number(input, 0, 1000, "a top-p (x1000)")? as u32;
+        }
+        GlobalField::MlcMaxTokens => {
+            prefs.intellisense.multiline.max_tokens =
+                mlc_number(input, 1, 8192, "max tokens")? as u32;
+        }
+        GlobalField::MlcModel => prefs.intellisense.multiline.model = input.trim().into(),
+        GlobalField::MlcCacheEntries => {
+            prefs.intellisense.multiline.cache_entries =
+                mlc_number(input, 0, 10000, "cache entries")? as usize;
+        }
+        GlobalField::MlcCacheTtlSecs => {
+            prefs.intellisense.multiline.cache_ttl_secs = input
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Enter a cache TTL in seconds"))?;
+        }
+        GlobalField::MlcLatencyBudgetMs => {
+            prefs.intellisense.multiline.latency_budget_ms =
+                mlc_number(input, 0, 60000, "a latency budget")?;
+        }
+        GlobalField::MlcGhostOpacity => {
+            prefs.intellisense.multiline.ghost_opacity =
+                mlc_number(input, 0, 100, "a ghost opacity")? as u32;
+        }
+        GlobalField::MlcGhostColor => prefs.intellisense.multiline.ghost_color = input.trim().into(),
+        GlobalField::MlcKeyInvoke => prefs.intellisense.multiline.key_invoke = input.trim().into(),
+        GlobalField::MlcKeyAcceptAll => prefs.intellisense.multiline.key_accept_all = input.trim().into(),
+        GlobalField::MlcKeyAcceptLine => prefs.intellisense.multiline.key_accept_line = input.trim().into(),
+        GlobalField::MlcKeyAcceptBlock => prefs.intellisense.multiline.key_accept_block = input.trim().into(),
+        GlobalField::MlcKeyAcceptWord => prefs.intellisense.multiline.key_accept_word = input.trim().into(),
+        GlobalField::MlcKeyNext => prefs.intellisense.multiline.key_next = input.trim().into(),
+        GlobalField::MlcKeyPrev => prefs.intellisense.multiline.key_prev = input.trim().into(),
+        GlobalField::MlcKeyDismiss => prefs.intellisense.multiline.key_dismiss = input.trim().into(),
+        GlobalField::MlcLanguageOverrides => {
+            let mut overrides = std::collections::BTreeMap::new();
+            for part in input.split(';') {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                let (lang, spec) = part.split_once('=').ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Use language=spec pairs separated by ';', e.g. rust=max_lines=20; markdown=off"
+                    )
+                })?;
+                overrides.insert(lang.trim().to_ascii_lowercase(), spec.trim().to_string());
+            }
+            prefs.intellisense.multiline.language_overrides = overrides;
+        }
         GlobalField::LudicrousDisabled => prefs.ludicrous.disabled = csv(input),
         _ => bail!("This setting is a toggle"),
     }
@@ -348,6 +673,8 @@ pub(super) fn agent_group(path: &str) -> &'static str {
 pub(super) fn global_group(path: &str) -> &'static str {
     if path.starts_with("editor.") {
         "Editor"
+    } else if path.starts_with("intellisense.multiline.") {
+        "Multi-line completions"
     } else if path.starts_with("intellisense.") {
         "IntelliSense"
     } else if path.starts_with("ludicrous.") {

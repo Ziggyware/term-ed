@@ -1053,6 +1053,8 @@ impl App {
             cmd_order: Vec::new(),
             ai_entries: Vec::new(),
             ai_rows: Vec::new(),
+            rows_meta: Vec::new(),
+            filters: crate::core::palette_info::PaletteFilters::default(),
         });
         self.lsp.list_actions = vec![crate::intellisense::ListAction::None; 256];
     }

@@ -466,7 +466,7 @@ impl DesktopApp {
                 });
             if let Some(action) = chip_action {
                 if let Some(p) = &mut self.app.palette {
-                    crate::core::palette_info::apply_chip(&mut p.filters, &action);
+                    crate::core::palette_info::apply_chip(&mut p.filters, action);
                     p.ranked_query = None;
                     p.ranked_tail = Vec::new();
                 }
