@@ -2840,3 +2840,22 @@ block rendering in the palette views. Honest partials: analysis views
 are palette-rendered text graphics (not custom egui panels yet);
 landing keyframes are a view-model, fling animation not yet driving
 real scrolling.
+
+Programmer+AI utility / QoL / adoptability reframe (Michael 2026-12-31
+20:56-20:58): headline surface is now "Where to look first"
+(ai.where-to-look), plain language, zero configuration, ordered by
+daily QoL impact: instant orientation + outline, look-here-first
+hotspots (importance x novelty), repeated-idea clusters (read once),
+agent context-pack coverage with excluded sections named, blast-radius
+preview for the current section, place anchored by meaning (relocates
+after edits), hard-scroll landing preview, refactor candidates from
+coupling pairs. Also computed: duplication clusters, redundant-span
+candidates, dependency-by-meaning coupling, test-gap/test focus inputs
+via hotspots. Adoptability: familiar gestures only, progressive
+disclosure (plain surface, deep quantities one level down in the
+analysis views), no jargon in labels, binary content pauses honestly,
+identical TUI/desktop, never blocks typing/scrolling (computed on
+command/minimap-cache, not per keystroke). Honest partials: duplicate
+collapse/teleport/signal-only reading are data-model + report, not yet
+folding/navigation gestures; place anchor relocates on demand, not yet
+persisted across sessions; hashed-embedding fallback until BGE feed.

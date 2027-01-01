@@ -3691,6 +3691,7 @@ impl App {
             AiDecipherAnomalies => self.ai_decipher_anomalies_list(),
             AiSemanticScroll => self.ai_semantic_scroll_list(),
             AiSilhouette => self.ai_silhouette_list(),
+            AiWhereToLook => self.ai_where_to_look_list(),
         }
         if matches!(
             cmd,
@@ -7836,6 +7837,15 @@ impl App {
             "👤 Silhouette streaming preview",
             "rough shape instantly, progressive sharpening",
             crate::core::ai_decipher::annotated_silhouette_lines(&text, line),
+        );
+    }
+
+    fn ai_where_to_look_list(&mut self) {
+        let (text, line, viewport) = self.decipher_buffer();
+        self.open_ai_lines(
+            "🧭 Where to look first",
+            "orientation, hotspots, duplicates, agent context — no setup",
+            crate::core::ai_decipher::qol_lines(&text, line, viewport),
         );
     }
 

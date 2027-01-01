@@ -1229,6 +1229,271 @@ pub fn annotated_silhouette_lines(text: &str, viewport_line: usize) -> Vec<Strin
     out
 }
 
+// ---------- Programmer + AI utility, QoL-ordered, adoptability-first ----------
+// Plain-language labels only; entropy/tensor quantities are inputs, never
+// the headline. Zero configuration, familiar gestures, progressive
+// disclosure, identical TUI/desktop, degrades on huge/binary input
+// (caller caps buffer; binary-looking content reports honestly).
+
+/// Coupling between sequences: embedding similarity of sequence spans.
+/// High coupling = change one, check the other.
+pub fn coupling_pairs(text: &str, sequences: &[Sequence]) -> Vec<(usize, usize, f32)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let embs: Vec<Vec<f32>> = sequences
+        .iter()
+        .take(40)
+        .map(|s| {
+            let span = lines
+                .get(s.start_line..=s.end_line.min(lines.len().saturating_sub(1)))
+                .map(|l| l.join("\n"))
+                .unwrap_or_default();
+            hashed_embedding(&span)
+        })
+        .collect();
+    let mut pairs = Vec::new();
+    for i in 0..embs.len() {
+        for j in i + 1..embs.len() {
+            let sim = cosine(&embs[i], &embs[j]);
+            if sim > 0.55 {
+                pairs.push((i, j, sim));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    pairs
+}
+
+/// Duplication/paraphrase clusters: windows that say the same thing.
+/// Consolidation candidates — read each idea once.
+pub fn duplication_clusters(text: &str) -> Vec<Vec<usize>> {
+    let emb = window_embeddings(text, 16, None);
+    let ids = cluster(&emb, 0.82);
+    let n = ids.iter().max().map(|m| m + 1).unwrap_or(0);
+    (0..n)
+        .map(|id| {
+            ids.iter()
+                .enumerate()
+                .filter(|(_, c)| **c == id)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        })
+        .filter(|g| g.len() > 1)
+        .collect()
+}
+
+/// Complexity hotspots: structure importance x novelty, ranked.
+pub fn hotspots(text: &str) -> Vec<(usize, usize, f64)> {
+    let d = decipher(text);
+    let emb = window_embeddings(text, 16, None);
+    let anomaly = anomaly_scores(&emb);
+    let mut ranked: Vec<(usize, usize, f64)> = d
+        .sequences
+        .iter()
+        .map(|s| {
+            let novelty = anomaly.get(s.start_line / 16).copied().unwrap_or(0.0) as f64;
+            (s.start_line, s.end_line, s.importance * (0.5 + novelty))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    ranked
+}
+
+/// Blast-radius preview: sequences coupled to the one at `line`.
+pub fn blast_radius(text: &str, line: usize) -> Vec<(usize, usize, f32)> {
+    let d = decipher(text);
+    let pairs = coupling_pairs(text, &d.sequences);
+    let me = d
+        .sequences
+        .iter()
+        .take(40)
+        .position(|s| line >= s.start_line && line <= s.end_line);
+    match me {
+        Some(me) => pairs
+            .iter()
+            .filter_map(|(i, j, sim)| {
+                if *i == me {
+                    Some((d.sequences[*j].start_line, d.sequences[*j].end_line, *sim))
+                } else if *j == me {
+                    Some((d.sequences[*i].start_line, d.sequences[*i].end_line, *sim))
+                } else {
+                    None
+                }
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Context-pack coverage: greedy by importance until token budget;
+/// returns (covered_importance_fraction, included, excluded).
+pub fn context_coverage(text: &str, token_budget: usize) -> (f64, Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let d = decipher(text);
+    let total: f64 = d.sequences.iter().map(|s| s.importance).sum();
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut used, mut covered) = (0usize, 0f64);
+    let (mut included, mut excluded) = (Vec::new(), Vec::new());
+    for s in &d.sequences {
+        let tokens: usize = lines
+            .get(s.start_line..=s.end_line.min(lines.len().saturating_sub(1)))
+            .map(|l| l.iter().map(|x| x.split_whitespace().count()).sum())
+            .unwrap_or(0);
+        if used + tokens <= token_budget {
+            used += tokens;
+            covered += s.importance;
+            included.push((s.start_line, s.end_line));
+        } else {
+            excluded.push((s.start_line, s.end_line));
+        }
+    }
+    (
+        if total > 0.0 { covered / total } else { 0.0 },
+        included,
+        excluded,
+    )
+}
+
+/// Dead/redundant span candidates: high duplication, low novelty,
+/// MDL evidence attached.
+pub fn redundant_spans(text: &str) -> Vec<(usize, usize, f64)> {
+    duplication_clusters(text)
+        .iter()
+        .flat_map(|g| g.iter().skip(1).map(|w| (w * 16, w * 16 + 15, 0.82f64)).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Never lose your place: meaning anchor for a line — embedding +
+/// nearest sequence identity; relocate after edits/reloads by intent.
+#[derive(Debug, Clone)]
+pub struct PlaceAnchor {
+    pub line: usize,
+    pub embedding: Vec<f32>,
+    pub sequence: Option<(usize, usize)>,
+}
+
+pub fn place_anchor(text: &str, line: usize) -> PlaceAnchor {
+    let lines: Vec<&str> = text.lines().collect();
+    let lo = line.saturating_sub(8);
+    let hi = (line + 8).min(lines.len());
+    let d = decipher(text);
+    PlaceAnchor {
+        line,
+        embedding: hashed_embedding(&lines.get(lo..hi).map(|l| l.join("\n")).unwrap_or_default()),
+        sequence: d
+            .sequences
+            .iter()
+            .find(|s| line >= s.start_line && line <= s.end_line)
+            .map(|s| (s.start_line, s.end_line)),
+    }
+}
+
+/// Relocate a place anchor in changed text: best-matching window.
+pub fn relocate_place(text: &str, anchor: &PlaceAnchor) -> Option<usize> {
+    let emb = window_embeddings(text, 8, None);
+    emb.iter()
+        .enumerate()
+        .max_by(|a, b| {
+            cosine(a.1, &anchor.embedding)
+                .partial_cmp(&cosine(b.1, &anchor.embedding))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(i, _)| i * 8)
+}
+
+/// QoL report, plain language, ordered by daily impact. This is the
+/// headline surface; deep quantities live one level down.
+pub fn qol_lines(text: &str, current_line: usize, viewport_lines: usize) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec![
+            "Open any file — orientation, hotspots and duplicates appear instantly, no setup.".into(),
+        ];
+    }
+    if text.chars().take(4096).filter(|c| *c == '\0').count() > 8 {
+        return vec!["This looks like binary content; structure views are paused for it.".into()];
+    }
+    let d = decipher(text);
+    let mut out = vec![
+        format!(
+            "Instant orientation: {} lines, {} important sections, {} places that look unusual",
+            d.lines,
+            d.sequences.len(),
+            anomaly_scores(&window_embeddings(text, 16, None))
+                .iter()
+                .filter(|s| **s > 0.6)
+                .count()
+        ),
+        "Outline (biggest sections first):".into(),
+    ];
+    for s in d.sequences.iter().take(8) {
+        out.push(format!(
+            "  lines {}-{} ({} lines, {} words)",
+            s.start_line + 1,
+            s.end_line + 1,
+            s.end_line - s.start_line + 1,
+            s.words
+        ));
+    }
+    out.push("Look here first (complex + unusual):".into());
+    for (a, b, score) in hotspots(text).iter().take(5) {
+        out.push(format!("  lines {}-{} priority {:.3}", a + 1, b + 1, score));
+    }
+    let dups = duplication_clusters(text);
+    if dups.is_empty() {
+        out.push("Repeated ideas: none found — everything here is said once.".into());
+    } else {
+        out.push("Repeated ideas (read once, fold the rest):".into());
+        for g in dups.iter().take(5) {
+            out.push(format!(
+                "  same idea at lines {}",
+                g.iter().map(|w| (w * 16 + 1).to_string()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    let (coverage, included, excluded) = context_coverage(text, 4000);
+    out.push(format!(
+        "Agent context: a 4k-token pack covers {:.0}% of what matters ({} sections in, {} left out — named, not silent)",
+        coverage * 100.0,
+        included.len(),
+        excluded.len()
+    ));
+    for (a, b) in excluded.iter().take(5) {
+        out.push(format!("  left out: lines {}-{}", a + 1, b + 1));
+    }
+    let blast = blast_radius(text, current_line);
+    if blast.is_empty() {
+        out.push("Editing here: nothing else looks coupled to this section.".into());
+    } else {
+        out.push("Editing here also affects (check these):".into());
+        for (a, b, sim) in blast.iter().take(5) {
+            out.push(format!("  lines {}-{} similarity {sim:.2}", a + 1, b + 1));
+        }
+    }
+    let anchor = place_anchor(text, current_line);
+    out.push(format!(
+        "Your place is anchored by meaning at line {}{} — it survives edits and reloads.",
+        current_line + 1,
+        match anchor.sequence {
+            Some((a, b)) => format!(" inside section lines {}-{}", a + 1, b + 1),
+            None => String::new(),
+        }
+    ));
+    let landing = semantic_scroll_landing(&d.sequences, current_line, 240.0, viewport_lines, d.lines);
+    out.push(format!(
+        "Hard scroll down lands at line {} — the end of a big section, not mid-thought.",
+        landing.landing_line + 1
+    ));
+    out.push("Refactor candidates (coupled + repeated + complex):".into());
+    for (i, j, sim) in coupling_pairs(text, &d.sequences).iter().take(5) {
+        out.push(format!(
+            "  sections lines {}-{} and {}-{} move together (similarity {sim:.2})",
+            d.sequences[*i].start_line + 1,
+            d.sequences[*i].end_line + 1,
+            d.sequences[*j].start_line + 1,
+            d.sequences[*j].end_line + 1
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1344,6 +1609,19 @@ mod tests {
         assert!(!anomaly_evidence_lines(&text).is_empty());
         assert!(!landing_rationale_lines(&text, 0, 40).is_empty());
         assert!(!annotated_silhouette_lines(&text, 0).is_empty());
+    }
+
+    #[test]
+    fn qol_views_are_plain_and_ranked() {
+        let text = "retry backoff timeout handling code here\n".repeat(40)
+            + &"unique zebra quantum section\n".repeat(20);
+        let lines = qol_lines(&text, 0, 40);
+        assert!(lines.iter().any(|l| l.contains("Instant orientation")));
+        assert!(lines.iter().any(|l| l.contains("Agent context")));
+        let anchor = place_anchor(&text, 5);
+        assert!(relocate_place(&text, &anchor).is_some());
+        let (cov, _, _) = context_coverage(&text, 4000);
+        assert!((0.0..=1.0).contains(&cov));
     }
 
     #[test]

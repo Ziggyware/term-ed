@@ -508,6 +508,7 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDecipherAnomalies
         | AiSemanticScroll
         | AiSilhouette
+        | AiWhereToLook
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

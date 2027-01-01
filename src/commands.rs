@@ -722,6 +722,7 @@ command_table! {
     AiDecipherAnomalies, "ai.decipher-anomalies", "AI: Decipher Anomaly Windows", "";
     AiSemanticScroll, "ai.semantic-scroll", "AI: Semantic Scroll Landing", "";
     AiSilhouette, "ai.silhouette", "AI: Silhouette Streaming Preview", "";
+    AiWhereToLook, "ai.where-to-look", "AI: Where To Look First", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.
