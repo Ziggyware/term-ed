@@ -320,26 +320,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_environment_scorecard_list(&mut self) {
-        let files = self.root_file_names();
-        let recipe = crate::core::ai_frontier::infer_toolchain(&files);
-        let checks = vec![
-            crate::core::ai_stewardship::EnvCheck {
-                component: format!("{} toolchain ({})", recipe.language, recipe.build),
-                category: "toolchain".into(),
-                ok: !recipe.build.is_empty(),
-                detail: "inferred from workspace root files".into(),
-            },
-            crate::core::ai_stewardship::EnvCheck {
-                component: "pinned dependencies".into(),
-                category: "deps".into(),
-                ok: !recipe.pinned.is_empty(),
-                detail: "no pinned toolchain files inferred".into(),
-            },
-        ];
+        // UE-506: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧭 Environment competence scorecard (RP-09)",
             "environment failure is never counted as agent failure",
-            crate::core::ai_stewardship::environment_scorecard_lines(&checks),
+            crate::core::ai_live_assurance::environment_scorecard_lines_live(&inputs),
         );
     }
 

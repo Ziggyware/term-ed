@@ -27,18 +27,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_warning_feed_ingest_list(&mut self) {
+        // UE-479: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📥 Warning feed ingest",
             "compiler warnings classified into the ratcheting budget",
-            crate::core::ai_assurance::warning_feed_lines(&[], 0),
+            crate::core::ai_live_assurance::warning_feed_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_warning_ratchet_list(&mut self) {
+        // UE-499: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🪤 Build warning ratchet",
             "warnings parsed from build output, budget only tightens",
-            crate::core::ai_governance::warning_ratchet_lines(&[], 0),
+            crate::core::ai_live_assurance::warning_ratchet_lines_live(&inputs),
         );
     }
 

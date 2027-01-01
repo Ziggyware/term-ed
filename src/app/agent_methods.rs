@@ -154,6 +154,16 @@ impl App {
                 value: row.value,
             })
             .collect();
+        let default_settings_rows = crate::config::AiConfig::default()
+            .rows()
+            .into_iter()
+            .map(|row| LiveSetting {
+                id: row.id.to_string(),
+                group: row.group.to_string(),
+                label: row.label,
+                value: row.value,
+            })
+            .collect();
         let memory = self.agent_memory_store().entries().to_vec();
         let transactions = self.edit_ledger_store().transactions().to_vec();
         LiveInputs {
@@ -168,6 +178,7 @@ impl App {
             transactions,
             providers,
             settings_rows,
+            default_settings_rows,
             settings_files: vec![
                 crate::config::settings_path(&root),
                 crate::config::user_settings_path(),
@@ -416,10 +427,12 @@ impl App {
     }
 
     pub(in crate::app) fn agent_reviewer_calibration_list(&mut self) {
+        // UE-473: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎯 Reviewer calibration",
             "reviewers earn tournament weight by being right",
-            crate::core::ai_assurance::reviewer_calibration_lines(&[]),
+            crate::core::ai_live_assurance::reviewer_calibration_lines_live(&inputs),
         );
     }
 
@@ -432,10 +445,12 @@ impl App {
     }
 
     pub(in crate::app) fn agent_memory_decision_store_list(&mut self) {
+        // UE-475: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📚 Memory decision store",
             "provenance and supersession; contradictions never overwritten",
-            crate::core::ai_assurance::memory_decision_store_lines(&[]),
+            crate::core::ai_live_assurance::memory_decision_store_lines_live(&inputs),
         );
     }
 
@@ -458,29 +473,22 @@ impl App {
     }
 
     pub(in crate::app) fn agent_merge_arbiter_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let conflicts: Vec<crate::core::ai_governance::MergeConflict> = changed
-            .iter()
-            .map(|f| crate::core::ai_governance::MergeConflict {
-                file: f.clone(),
-                human_lines: 0,
-                agent_lines: 0,
-                overlap: 0,
-                tests_cover: false,
-            })
-            .collect();
+        // UE-494: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚖ Dual-control merge arbiter",
             "auto-merge only where overlap is zero and tests cover",
-            crate::core::ai_governance::merge_arbiter_lines(&conflicts),
+            crate::core::ai_live_assurance::merge_arbiter_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_memory_persistence_list(&mut self) {
+        // UE-495: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💾 Memory decision persistence",
             "checksum codec; corrupt stores refused, never overwritten",
-            crate::core::ai_governance::memory_persistence_lines(&[]),
+            crate::core::ai_live_assurance::memory_persistence_lines_live(&inputs),
         );
     }
 
@@ -507,38 +515,22 @@ impl App {
     }
 
     pub(in crate::app) fn agent_worktree_lease_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let leases: Vec<crate::core::ai_stewardship::WorktreeLease> = changed
-            .iter()
-            .map(|f| crate::core::ai_stewardship::WorktreeLease {
-                agent: "human (working tree)".into(),
-                path: f.clone(),
-                region: String::new(),
-                write: true,
-                expires_min: u64::MAX,
-            })
-            .collect();
+        // UE-514: leases from dirty buffers/transactions/contracts/ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔑 Agent worktree lease planner",
             "overlapping write leases conflict; read leases share",
-            crate::core::ai_stewardship::worktree_lease_lines(&leases, 0),
+            crate::core::ai_live_assurance::worktree_lease_lines_live(&inputs, now_ms() / 60_000),
         );
     }
 
     pub(in crate::app) fn agent_memory_file_integrity_list(&mut self) {
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
-        let files = vec![crate::core::ai_stewardship::MemoryFileState {
-            path: format!("{workspace}/.termed/agent-memory.txt"),
-            exists: false,
-            size_bytes: 0,
-            checksum_ok: false,
-            parse_ok: false,
-            backup_present: false,
-        }];
+        // UE-515: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛟 Memory store file integrity",
             "checksum before load; corrupt stores quarantined, never overwritten",
-            crate::core::ai_stewardship::memory_file_integrity_lines(&files),
+            crate::core::ai_live_assurance::memory_file_integrity_lines_live(&inputs),
         );
     }
 

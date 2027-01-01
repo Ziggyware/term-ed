@@ -164,6 +164,9 @@ pub struct LiveInputs {
     pub transactions: Vec<Transaction>,
     pub providers: Vec<LiveProvider>,
     pub settings_rows: Vec<LiveSetting>,
+    /// Default AI-settings rows (AiConfig::default) — the preset
+    /// baseline round-36 settings panels diff live rows against.
+    pub default_settings_rows: Vec<LiveSetting>,
     /// Settings files to audit for legacy keys (workspace + user).
     pub settings_files: Vec<PathBuf>,
     pub root_files: Vec<String>,
@@ -1133,7 +1136,7 @@ pub fn sandbox_recipe_lines(inputs: &LiveInputs) -> Vec<String> {
 /// Grep-derived 2027-01-01 and extended by this round's wiring; a row
 /// missing here is a genuine no-op and the audit flags it for
 /// deletion instead of pretending otherwise.
-fn setting_consumer(id: &str) -> Option<&'static str> {
+pub(crate) fn setting_consumer(id: &str) -> Option<&'static str> {
     Some(match id {
         "autonomy_preset" => "preset compiler (this panel) + routing panels",
         "autonomy_mode" => "AutonomyConfig::route caps/floors the router",
@@ -2230,6 +2233,7 @@ mod tests {
             transactions: Vec::new(),
             providers: Vec::new(),
             settings_rows: Vec::new(),
+            default_settings_rows: Vec::new(),
             settings_files: Vec::new(),
             root_files: Vec::new(),
             task_output: Vec::new(),

@@ -143,18 +143,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_foundry_env_validity_list(&mut self) {
+        // UE-508: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏭 TaskFoundry environment validity (RP-04)",
             "env-invalid tasks excluded from the agent score",
-            crate::core::ai_stewardship::foundry_env_validity_lines(&[]),
+            crate::core::ai_live_assurance::foundry_env_validity_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_synthesis_verifier_list(&mut self) {
+        // UE-517: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧪 Program synthesis verifier",
             "only fully-passing candidates are presented",
-            crate::core::ai_stewardship::synthesis_verifier_lines(&[]),
+            crate::core::ai_live_assurance::synthesis_verifier_lines_live(&inputs),
         );
     }
 

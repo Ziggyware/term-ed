@@ -3371,3 +3371,57 @@ no favorites/pinned-command state exists, so "recently used"
 (frecency usage) is the personal filter; minimap annotations and
 agent per-turn token/cost were not landed in this pass (no cheap
 live source without new plumbing) — candidates for a follow-up.
+
+## Round 36 (2027-01-01) — finish incomplete assurance/governance/stewardship spines
+
+20 incomplete items completed (finish-incomplete-first; no new
+features; UE-478 swapped out — its panel already consumed real
+changed lines — for UE-517, a genuine `&[]` panel): UE-460, 473,
+475, 476, 477, 479, 480, 494, 495, 496, 497, 498, 499, 500, 506,
+508, 514, 515, 516, 517. New shared-core
+`src/core/ai_live_assurance.rs` feeds the existing engines from
+round 35's `LiveInputs` (extended with `default_settings_rows` from
+`AiConfig::default()`); handlers rewired across 7 app files (no
+command/registry changes, both surfaces via existing palette
+commands). `scm::file_history` added for per-file git history;
+`ai_live_orchestration::setting_consumer` now `pub(crate)` and
+reused instead of duplicated.
+
+- UE-460/480/500 settings conflict/preset-diff/effective panels
+  over live rows vs default preset rows; legacy keys flattened from
+  the real workspace+user settings files; deviation effect/source
+  named, no-consumer rows flagged no-op for deletion.
+- UE-473 reviewer calibration from
+  `.termed/assurance-reviewer-verdicts.jsonl` (flag vs ground truth
+  at landing); unjudged review votes counted, never scored.
+- UE-475/495/515 memory decision store, checksum persistence
+  (atomic write, `.1`-`.3` rotation, corrupt refused untouched,
+  round-trip verified), and file integrity over the real memory
+  files (stat/parse/checksum), all from the live store + decision
+  ledger with per-topic supersession chains.
+- UE-476/497/516 intent archaeology, refactor transaction, and
+  blast-radius simulator over changed/active files: per-file git
+  history, capped lexical corpus (callers/test refs/doc mentions/
+  type refs), diff signature detection, diagnostics fix-first.
+- UE-477 dependency migration over the most-used declared
+  dependency's real usage sites; target version named unknown (no
+  registry check faked). UE-496 architecture drift from extracted
+  `crate::`/`super::` module edges (core->app/config forbidden).
+  UE-498 docs drift: backticked doc identifiers vs scanned code,
+  mtime-verified days, broken/stale first.
+- UE-479/499 warning feed ingest + ratchet over task output +
+  warnings ledger against the stored round-35 budget. UE-494
+  dual-control arbiter over real diff churn split human
+  (dirty buffers) vs agent (transactions/contracts). UE-506/508
+  environment scorecard (verifiable checks only, network named
+  unprobed) + foundry env-validity over recorded outcomes and live
+  contracts. UE-514 worktree leases from dirty buffers/transactions/
+  contracts/persisted leases with contract-deadline expiry. UE-517
+  synthesis verifier over recorded example/property cases.
+
+Purge: all fake-static/zero-state inputs for these 20 panels
+removed — 11 `&[]` panels, 3 `&Default::default()` settings maps,
+zero-count intent/merge/refactor/blast rows, `u64::MAX`-expiry
+whole-file leases, a fabricated memory-integrity row, the 2-check
+inferred-only scorecard. 6 unit tests written, not run; no cargo
+test/check per cadence. Inventory 491/209/351.

@@ -58,58 +58,42 @@ impl App {
     }
 
     pub(in crate::app) fn ai_intent_archaeology_audit_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let signals: Vec<crate::core::ai_assurance::IntentSignal> = changed
-            .iter()
-            .map(|f| crate::core::ai_assurance::IntentSignal {
-                symbol: f.clone(),
-                file: f.clone(),
-                commits: 0,
-                test_refs: 0,
-                callers: 0,
-                age_days: 0,
-                doc_mentions: 0,
-            })
-            .collect();
+        // UE-476: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏺 Intent archaeology audit",
             "deletion risk from evidence; history signals feed this next",
-            crate::core::ai_assurance::intent_archaeology_lines(&signals),
+            crate::core::ai_live_assurance::intent_archaeology_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_architecture_drift_list(&mut self) {
+        // UE-496: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏛 Architecture drift oracle",
             "edges the codebase implies vs edges it actually has",
-            crate::core::ai_governance::architecture_drift_lines(&[]),
+            crate::core::ai_live_assurance::architecture_drift_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_refactor_transaction_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let steps: Vec<crate::core::ai_governance::RefactorStep> = changed
-            .iter()
-            .map(|f| crate::core::ai_governance::RefactorStep {
-                file: f.clone(),
-                symbol: String::new(),
-                action: "review".into(),
-                callers: 0,
-                tests: 0,
-            })
-            .collect();
+        // UE-497: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧬 Whole-program refactor transaction",
             "one verified transaction across files, configs and docs",
-            crate::core::ai_governance::refactor_transaction_lines(&steps),
+            crate::core::ai_live_assurance::refactor_transaction_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_docs_drift_list(&mut self) {
+        // UE-498: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📖 Living documentation drift",
             "docs that fail when they drift from behavior",
-            crate::core::ai_governance::docs_drift_lines(&[], 0),
+            crate::core::ai_live_assurance::docs_drift_lines_live(&inputs),
         );
     }
 

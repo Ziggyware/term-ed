@@ -24,42 +24,42 @@ impl App {
     }
 
     pub(in crate::app) fn ai_settings_conflicts_list(&mut self) {
+        // UE-460: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings conflict resolver",
             "knob beats preset, legacy mapped losslessly, unmapped named",
-            crate::core::ai_synthesis::settings_conflict_lines(
-                &Default::default(),
-                &Default::default(),
-                &Default::default(),
-            ),
+            crate::core::ai_live_assurance::settings_conflicts_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_dependency_migration_plan_list(&mut self) {
+        // UE-477: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📦 Dependency migration planner",
             "breaking usages become per-file verified steps",
-            crate::core::ai_assurance::dependency_migration_lines("", "", "", &[]),
+            crate::core::ai_live_assurance::dependency_migration_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_settings_preset_diff_list(&mut self) {
+        // UE-480: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🪞 Settings preset diff",
             "every deviation named with its effect; no-op knobs flagged",
-            crate::core::ai_assurance::settings_preset_diff_lines(
-                &Default::default(),
-                &Default::default(),
-                &Default::default(),
-            ),
+            crate::core::ai_live_assurance::settings_preset_diff_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_settings_effective_list(&mut self) {
+        // UE-500: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings effective-value explainer",
             "preset vs effective, source named, no-op knobs flagged",
-            crate::core::ai_governance::settings_effective_lines(&[]),
+            crate::core::ai_live_assurance::settings_effective_lines_live(&inputs),
         );
     }
 

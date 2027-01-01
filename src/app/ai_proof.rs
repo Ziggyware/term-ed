@@ -159,23 +159,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_blast_radius_simulator_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let changes: Vec<crate::core::ai_stewardship::BlastRadiusChange> = changed
-            .iter()
-            .map(|f| crate::core::ai_stewardship::BlastRadiusChange {
-                symbol: String::new(),
-                file: f.clone(),
-                callers: 0,
-                tests: 0,
-                types_affected: 0,
-                public_api: false,
-                signature_changed: false,
-            })
-            .collect();
+        // UE-516: live inputs, no zero-state panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💥 Counterfactual blast-radius simulator",
             "predicted failures listed before applying anything",
-            crate::core::ai_stewardship::blast_radius_lines(&changes),
+            crate::core::ai_live_assurance::blast_radius_simulator_lines_live(&inputs),
         );
     }
 

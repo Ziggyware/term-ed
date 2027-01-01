@@ -1222,6 +1222,29 @@ pub fn diff_text(root: &Path) -> Result<String, String> {
     Ok(text)
 }
 
+/// Per-file commit history, newest first: `(committer unix time,
+/// subject)` for up to `n` commits touching `path`
+/// (`git log -n <n> --format=%ct%x09%s -- <path>`). UE-476 intent
+/// archaeology feeds on this; an untracked/new file yields an empty
+/// vec, not an error.
+pub fn file_history(root: &Path, path: &str, n: usize) -> Result<Vec<(i64, String)>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let count = n.to_string();
+    let text = git_stdout(
+        root,
+        &["log", "-n", &count, "--format=%ct%x09%s", "--", path],
+    )?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let (ts, subject) = line.split_once('\t')?;
+            Some((ts.trim().parse::<i64>().ok()?, subject.to_string()))
+        })
+        .collect())
+}
+
 pub fn diff_stat(root: &Path, staged: bool) -> Result<String, String> {
     let mut args: Vec<&str> = vec!["diff", "--stat"];
     if staged {
