@@ -514,6 +514,14 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiArchitecture
         | AiPredictNext
         | AiWhyCluster
+        | AiTerrainMap
+        | AiWeather
+        | AiTour
+        | AiDoppelganger
+        | AiKnowledgeDebt
+        | AiDriftAlarm
+        | AiMeaningReview
+        | AiSwarm
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

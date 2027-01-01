@@ -728,6 +728,14 @@ command_table! {
     AiArchitecture, "ai.architecture", "AI: Auto-Generated Architecture", "";
     AiPredictNext, "ai.predict-next", "AI: Predictive Next Block", "";
     AiWhyCluster, "ai.why-cluster", "AI: Why Does This Exist (Timeline)", "";
+    AiTerrainMap, "ai.terrain-map", "AI: Living Document Map", "";
+    AiWeather, "ai.weather", "AI: Codebase Weather", "";
+    AiTour, "ai.tour", "AI: Codebase Tour", "";
+    AiDoppelganger, "ai.doppelganger", "AI: Doppelganger Detector", "";
+    AiKnowledgeDebt, "ai.knowledge-debt", "AI: Knowledge Debt Ledger", "";
+    AiDriftAlarm, "ai.drift-alarm", "AI: Architecture Drift Alarm", "";
+    AiMeaningReview, "ai.meaning-review", "AI: Meaning-Based Review", "";
+    AiSwarm, "ai.swarm", "AI: Swarm Territories", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

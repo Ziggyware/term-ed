@@ -2901,3 +2901,19 @@ verified by factor equivalence; 24 cross-repo concept search.
 Honest partials: architecture is palette diagram data (click-node
 egui canvas pending); ghost block is preview, accept-to-insert
 pending; timeline uses blame+log, full cluster lineage pending.
+
+Batch of 20 (Michael 2026-12-31 21:02 "add 20 at a time, no testing.
+i will test it" — verification is his on Windows): engines implemented
+in ai_decipher for living terrain map, time scrubber data, parallel
+universe overlay, intent cursor, self-writing test skeletons,
+refactor-by-demonstration plan, swarm territories, semantic VCS
+grouping, codebase weather, meaning-based review with coverage,
+self-healing refs, doppelganger detector, knowledge debt, pair ghost
+prefetch, semantic breakpoints, bug archaeology, drift alarm,
+codebase tour, intent-preserving reformat with equivalence score,
+cross-repo concept search. Palette commands: ai.terrain-map,
+ai.weather, ai.tour, ai.doppelganger, ai.knowledge-debt,
+ai.drift-alarm, ai.meaning-review, ai.swarm (+ earlier decipher
+commands). Honest partials: several engines are core computations
+awaiting dedicated UI gestures (scrubber drag, ghost overlay paint,
+swarm live view); no tests run per his order.

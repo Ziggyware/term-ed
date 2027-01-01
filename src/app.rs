@@ -3697,6 +3697,14 @@ impl App {
             AiArchitecture => self.ai_architecture_list(),
             AiPredictNext => self.ai_predict_next_list(),
             AiWhyCluster => self.ai_why_cluster_list(),
+            AiTerrainMap => self.ai_terrain_map_list(),
+            AiWeather => self.ai_weather_list(),
+            AiTour => self.ai_tour_list(),
+            AiDoppelganger => self.ai_doppelganger_list(),
+            AiKnowledgeDebt => self.ai_knowledge_debt_list(),
+            AiDriftAlarm => self.ai_drift_alarm_list(),
+            AiMeaningReview => self.ai_meaning_review_list(),
+            AiSwarm => self.ai_swarm_list(),
         }
         if matches!(
             cmd,
@@ -7903,6 +7911,39 @@ impl App {
             "structure evidence traced through git history",
             crate::core::ai_decipher::why_cluster_lines(&text, line, blame.as_deref(), &commits),
         );
+    }
+
+    fn ai_terrain_map_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🗺 Living document map", "terrain of meaning", crate::core::ai_decipher::terrain_map_lines(&text));
+    }
+    fn ai_weather_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🌦 Codebase weather", "where breakage storms form", crate::core::ai_decipher::weather_lines(&text));
+    }
+    fn ai_tour_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🧭 Codebase tour", "guided path through what matters", crate::core::ai_decipher::tour_lines(&text));
+    }
+    fn ai_doppelganger_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("👥 Doppelganger detector", "same job, different words", crate::core::ai_decipher::doppelganger_lines(&text));
+    }
+    fn ai_knowledge_debt_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("📚 Knowledge debt", "important and undocumented, priced", crate::core::ai_decipher::knowledge_debt_lines(&text));
+    }
+    fn ai_drift_alarm_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🚨 Architecture drift alarm", "unexpected coupling glows", crate::core::ai_decipher::drift_alarm_lines(&text));
+    }
+    fn ai_meaning_review_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🔍 Meaning-based review", "walk clusters, coverage proven", crate::core::ai_decipher::meaning_review_lines(&text));
+    }
+    fn ai_swarm_list(&mut self) {
+        let (text, _, _) = self.decipher_buffer();
+        self.open_ai_lines("🐝 Swarm territories", "agent attention by meaning cluster", crate::core::ai_decipher::swarm_lines(&text, 4));
     }
 
     fn mcp_authority_refresh(&mut self) {
