@@ -3602,6 +3602,27 @@ impl App {
             AiSelfHealingGovernor => self.ai_self_healing_governor_list(),
             AiDeadCodeWiringAudit => self.ai_dead_code_wiring_audit_list(),
             AiSettingsMigrationValidator => self.ai_settings_migration_validator_list(),
+            // UE round 27: AI improvements only (UE-521..UE-540).
+            AiTurnOutcomeFeed => self.ai_turn_outcome_feed_list(),
+            AiArchitectureEdges => self.ai_architecture_edges_list(),
+            AiDocClaims => self.ai_doc_claims_list(),
+            AgentApprovalCaptureWrite => self.agent_approval_capture_write_list(),
+            AiCallerExtraction => self.ai_caller_extraction_list(),
+            AiMutationRunnerFeed => self.ai_mutation_runner_feed_list(),
+            AiContextRefresh => self.ai_context_refresh_list(),
+            AiAuthorityReceipts => self.ai_authority_receipts_list(),
+            McpElicitationRequests => self.mcp_elicitation_requests_list(),
+            McpToolCacheInvalidation => self.mcp_tool_cache_invalidation_list(),
+            McpCapabilityDrift => self.mcp_capability_drift_list(),
+            A2aTaskHeartbeats => self.a2a_task_heartbeats_list(),
+            A2aEscrowRelease => self.a2a_escrow_release_list(),
+            AgentMemoryConflictResolution => self.agent_memory_conflict_resolution_list(),
+            AgentCheckpointReplay => self.agent_checkpoint_replay_list(),
+            AiTestSelection => self.ai_test_selection_list(),
+            AiDependencyMigrationVerification => self.ai_dependency_migration_verification_list(),
+            AiProviderFailover => self.ai_provider_failover_list(),
+            AiWarningFeedAudit => self.ai_warning_feed_audit_list(),
+            AiLegacySettings => self.ai_legacy_settings_list(),
         }
         if matches!(
             cmd,
@@ -7043,6 +7064,176 @@ impl App {
             "🧳 Settings migration validator",
             "lossless or flagged; unknown keys preserved",
             crate::core::ai_stewardship::settings_migration_lines(&[]),
+        );
+    }
+
+    // ---- UE round 27: AI improvements only (UE-521..UE-540) ----
+    fn ai_turn_outcome_feed_list(&mut self) {
+        self.open_ai_lines(
+            "📡 Turn-outcome feed audit (RP-05)",
+            "agent-loop outcomes ingested, gaps and stalls named",
+            crate::core::ai_custody::turn_outcome_feed_lines(&[]),
+        );
+    }
+    fn ai_architecture_edges_list(&mut self) {
+        self.open_ai_lines(
+            "🕸 Architecture edge extraction (RP-02)",
+            "coupling, cycles and forbidden directions from the index",
+            crate::core::ai_custody::architecture_edge_lines(&[]),
+        );
+    }
+    fn ai_doc_claims_list(&mut self) {
+        self.open_ai_lines(
+            "📑 Doc-claim extraction audit (RP-03)",
+            "claims linked to evidence or named unverified",
+            crate::core::ai_custody::doc_claim_lines(&[]),
+        );
+    }
+    fn ai_caller_extraction_list(&mut self) {
+        self.open_ai_lines(
+            "🎯 Blast-radius caller extraction (RP-02)",
+            "callers, tests and types ranked by risk",
+            crate::core::ai_custody::caller_extraction_lines(&[]),
+        );
+    }
+    fn ai_mutation_runner_feed_list(&mut self) {
+        self.open_ai_lines(
+            "🧬 Mutation runner feed (RP-03)",
+            "flaky mutants and unmutated changed files named",
+            crate::core::ai_custody::mutation_runner_lines(&[]),
+        );
+    }
+    fn ai_context_refresh_list(&mut self) {
+        self.open_ai_lines(
+            "♻ Stale-context refresh planner (RP-02)",
+            "refresh order by value per token, budget-bound",
+            crate::core::ai_custody::context_refresh_lines(&[]),
+        );
+    }
+    fn ai_authority_receipts_list(&mut self) {
+        self.open_ai_lines(
+            "🧾 Authority decision receipts (RP-06)",
+            "hash-chained allow/deny receipts, tamper detected",
+            crate::core::ai_custody::authority_receipt_lines(&[]),
+        );
+    }
+    fn mcp_elicitation_requests_list(&mut self) {
+        self.open_ai_lines(
+            "🙋 MCP elicitation request feed",
+            "secret fields refused, expiry and validation tracked",
+            crate::core::ai_custody::elicitation_request_lines(&[]),
+        );
+    }
+    fn mcp_tool_cache_invalidation_list(&mut self) {
+        self.open_ai_lines(
+            "🗑 MCP tool-result cache invalidation",
+            "stale-schema and non-idempotent entries invalidated",
+            crate::core::ai_custody::tool_cache_invalidation_lines(&[]),
+        );
+    }
+    fn mcp_capability_drift_list(&mut self) {
+        self.open_ai_lines(
+            "🚧 MCP capability drift quarantine",
+            "new write/execute tools quarantined pending re-approval",
+            crate::core::ai_custody::capability_drift_lines(&[]),
+        );
+    }
+    fn a2a_task_heartbeats_list(&mut self) {
+        self.open_ai_lines(
+            "💓 A2A task streaming heartbeats",
+            "silent and stalled tasks escalated by name",
+            crate::core::ai_custody::task_heartbeat_lines(&[]),
+        );
+    }
+    fn a2a_escrow_release_list(&mut self) {
+        self.open_ai_lines(
+            "🔐 A2A evidence escrow release gate",
+            "release only when every evidence gate passes",
+            crate::core::ai_custody::escrow_release_lines(&[]),
+        );
+    }
+    fn agent_memory_conflict_resolution_list(&mut self) {
+        self.open_ai_lines(
+            "⚖ Agent-memory conflict resolution",
+            "authority, evidence and recency decide; ties block reliance",
+            crate::core::ai_custody::memory_conflict_resolution_lines(&[]),
+        );
+    }
+    fn agent_checkpoint_replay_list(&mut self) {
+        self.open_ai_lines(
+            "⏮ Intent checkpoint replay (RP-08)",
+            "human/agent divergence replayed, rebase or replan",
+            crate::core::ai_custody::checkpoint_replay_lines(&[]),
+        );
+    }
+    fn ai_dependency_migration_verification_list(&mut self) {
+        self.open_ai_lines(
+            "📦 Dependency migration verification",
+            "unverified usages block; rollback pin required",
+            crate::core::ai_custody::dependency_migration_verification_lines(&[]),
+        );
+    }
+    fn ai_provider_failover_list(&mut self) {
+        self.open_ai_lines(
+            "🔀 Provider failover audit",
+            "try-all rule enforced, failover cost priced",
+            crate::core::ai_custody::provider_failover_lines(&[]),
+        );
+    }
+    fn ai_warning_feed_audit_list(&mut self) {
+        self.open_ai_lines(
+            "⚠ Build warning feed audit",
+            "new vs known warnings, dead code routed to wiring audit",
+            crate::core::ai_custody::warning_feed_lines(&[]),
+        );
+    }
+    fn ai_legacy_settings_list(&mut self) {
+        self.open_ai_lines(
+            "🧳 Settings legacy-key feed",
+            "unknown, renamed and no-op keys classified",
+            crate::core::ai_custody::legacy_key_lines(&[]),
+        );
+    }
+    fn agent_approval_capture_write_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let writes: Vec<crate::core::ai_custody::ApprovalCaptureWrite> = changed
+            .iter()
+            .map(|f| crate::core::ai_custody::ApprovalCaptureWrite {
+                patch: f.clone(),
+                hash: String::new(),
+                approver: String::new(),
+                scope_files: vec![f.clone()],
+                target_path: ".term-ed/approvals.json".into(),
+                temp_path: ".term-ed/approvals.json.tmp".into(),
+                existing_hash: String::new(),
+                overwrite_approved: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "✍ Approval capture writer (RP-08)",
+            "atomic capture plan; incomplete captures refused",
+            crate::core::ai_custody::approval_capture_write_lines(&writes),
+        );
+    }
+    fn ai_test_selection_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let selections = vec![crate::core::ai_custody::TestSelection {
+            change: "working tree".into(),
+            changed_symbols: changed.clone(),
+            selected_tests: Vec::new(),
+            covered_symbols: Vec::new(),
+            predicted_failure_tests: Vec::new(),
+            unselected_risky_tests: Vec::new(),
+            flaky_tests: Vec::new(),
+            budget_tests: 0,
+            full_suite_tests: 0,
+            selected_seconds: 0,
+            full_suite_seconds: 0,
+        }];
+        self.open_ai_lines(
+            "🎲 Counterfactual test selection",
+            "predicted failures first; uncovered symbols block",
+            crate::core::ai_custody::test_selection_lines(&selections),
         );
     }
 
