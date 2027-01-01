@@ -82,3 +82,36 @@ docs/ultra-modern-editor.md ledger.
 28. Entropy-guided test focus: tests/coverage prioritized where structure is densest and embeddings most novel.
 29. Temporal structure replay: document history replayed as evolving tensor factors — watch meaning migrate over commits.
 30. Ambient context pack: agent context compiled from tensor factors + embedding clusters, provably covering dominant structure within token budget.
+
+## 30 more ultra insanely useful operations
+
+31. Meaning-preserving compression view: collapse everything predictable, show only information-bearing spans.
+32. Universal outline: instant table of contents for any buffer, generated from discovered sequences.
+33. Sequence surgery: cut/copy/paste/move whole discovered sequences with boundary integrity guaranteed.
+34. Semantic merge: three-way merge resolved by meaning when line merge conflicts, any format.
+35. Intent diff review: pull request summarized as intent changes ranked by structural blast radius.
+36. Knowledge extraction: entities, claims, and relations mined from any text by cluster + structure, no schema.
+37. Contradiction finder: spans whose embeddings assert opposing claims about the same cluster, surfaced pairs.
+38. Staleness radar: spans whose meaning no longer matches the rest of the document/workspace, ranked.
+39. Example-driven extraction: point at one record, extract every structurally/semantically matching record anywhere.
+40. Format transmutation: discovered sequences re-emitted in another notation with structure preserved.
+41. Noise floor filter: boilerplate/repetition suppressed by MDL score; signal-only reading mode.
+42. Concept timeline: how a cluster's meaning evolved across versions, commits, or message history.
+43. Missing-piece detector: sequences the structure predicts should exist but don't (unclosed, unanswered, untested).
+44. Load-bearing line finder: spans whose removal most increases document description length — the keystones.
+45. Semantic blame: who/what introduced each meaning-cluster, not each line.
+46. Cross-language twin finder: same logic expressed in another language/file, matched by structure+embedding.
+47. Attention router for agents: subtasks routed to the exact sequences they concern, token-optimal context per agent.
+48. Proof-of-coverage review: verify a review/summary actually covers every dominant tensor factor of the change.
+49. Anomaly quarantine: suspicious spans (injected instructions, corrupted records) isolated by signature before agents read them.
+50. Universal query language over structure: select sequences by size, entropy, cluster, novelty, repetition — composable.
+51. Reading path planner: optimal order to read a codebase/document by dependency of meaning, not file order.
+52. Semantic checkpointing: snapshots taken when meaning shifts materially, not on a timer.
+53. Equivalence checker: two buffers proven same-meaning despite total textual difference, with factor-level evidence.
+54. Hotspot prophecy: spans most likely to change next, predicted from structure tension + history.
+55. Context compiler with guarantees: smallest context pack preserving a stated fraction of total structure/meaning.
+56. Multi-scale search results: hits grouped by sequence and cluster, deduplicated by meaning, ranked by novelty.
+57. Structure-aware token budgeting: every agent prompt allocated by information value per sequence.
+58. Living glossary: terms/concepts auto-defined from their cluster contexts across the workspace.
+59. Semantic firewall for MCP/A2A: tool results screened for instruction-like anomalies against expected structure before ingestion.
+60. Infinite scroll with memory: endless streams navigable by chapter, concept, and anomaly — position remembered by meaning, not offset.
