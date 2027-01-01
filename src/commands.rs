@@ -736,6 +736,12 @@ command_table! {
     AiDriftAlarm, "ai.drift-alarm", "AI: Architecture Drift Alarm", "";
     AiMeaningReview, "ai.meaning-review", "AI: Meaning-Based Review", "";
     AiSwarm, "ai.swarm", "AI: Swarm Territories", "";
+    AiOutline, "ai.outline", "AI: Outline (Any File)", "";
+    AiFoldRepeats, "ai.fold-repeats", "AI: Fold All Repeats", "";
+    AiReadingMode, "ai.reading-mode", "AI: Reading Mode (Signal Only)", "";
+    AiContextMeter, "ai.context-meter", "AI: AI Context Meter", "";
+    AiTeleport, "ai.teleport", "AI: Semantic Teleport", "";
+    AiChangePreview, "ai.change-preview", "AI: Change Preview", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

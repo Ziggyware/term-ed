@@ -2096,6 +2096,105 @@ pub fn cross_repo_search(docs: &[(String, String)], concept: &str) -> Vec<(Strin
     hits
 }
 
+// ---------- Batch 2 of 20 (fast, no testing, Michael tests) ----------
+pub fn smart_scrollbar_lines(text: &str, viewport: usize) -> Vec<String> {
+    let d = decipher(text);
+    let mut out = vec![format!("Smart scrollbar: thumb snaps to {} section boundaries", d.sequences.len())];
+    for s in d.sequences.iter().take(12) {
+        out.push(format!("  snap line {} (section {}-{}, viewport {viewport})", s.start_line + 1, s.start_line + 1, s.end_line + 1));
+    }
+    let emb = window_embeddings(text, 16, None);
+    for (w, s) in anomaly_scores(&emb).iter().enumerate().filter(|(_, s)| **s > 0.6).take(8) {
+        out.push(format!("  ▲ tick line {} anomaly {s:.2}", w * 16 + 1));
+    }
+    out
+}
+pub fn outline_lines(text: &str) -> Vec<String> {
+    let d = decipher(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut seqs = d.sequences.clone();
+    seqs.sort_by_key(|s| s.start_line);
+    let mut out = vec!["Outline (any file, click line to jump):".into()];
+    for s in seqs.iter().take(40) {
+        let label = lines.get(s.start_line).map(|l| l.trim().chars().take(56).collect::<String>()).unwrap_or_default();
+        out.push(format!("{}line {}  {label}", "  ".repeat((s.end_line - s.start_line).min(3)), s.start_line + 1));
+    }
+    out
+}
+pub fn fold_repeats_lines(text: &str) -> Vec<String> {
+    let mut out = vec!["Fold-all-repeats plan:".into()];
+    for g in duplication_clusters(text).iter().take(10) {
+        out.push(format!("  keep line {}, fold lines {}", g[0] * 16 + 1,
+            g.iter().skip(1).map(|w| (w * 16 + 1).to_string()).collect::<Vec<_>>().join(", ")));
+    }
+    if out.len() == 1 { out.push("  Nothing repeated to fold.".into()); }
+    out
+}
+pub fn duplicate_badge_lines(text: &str, line: usize) -> Vec<String> {
+    let w = line / 16;
+    for g in duplication_clusters(text) {
+        if g.contains(&w) {
+            return vec![format!("Same logic in {} places: lines {} — cycle through them",
+                g.len(), g.iter().map(|x| (x * 16 + 1).to_string()).collect::<Vec<_>>().join(", "))];
+        }
+    }
+    vec!["No duplicate of this section found.".into()]
+}
+pub fn reading_mode_lines(text: &str) -> Vec<String> {
+    let (lines, _) = silhouette(text, 0);
+    let dim = lines.iter().filter(|l| l.class == "repetitive" || l.class == "blank").count();
+    vec![format!("Reading mode: {dim}/{} lines dimmed as boilerplate, {} signal lines full contrast",
+        lines.len(), lines.len() - dim)]
+}
+pub fn change_preview_lines(text: &str, line: usize) -> Vec<String> {
+    let mut out = vec!["Change preview — coupled spans that may break:".into()];
+    for (a, b, sim) in blast_radius(text, line).iter().take(10) {
+        out.push(format!("  lines {}-{} similarity {sim:.2}", a + 1, b + 1));
+    }
+    if out.len() == 1 { out.push("  Nothing coupled — safe to change alone.".into()); }
+    out
+}
+pub fn context_meter_lines(text: &str) -> Vec<String> {
+    let (cov, inc, exc) = context_coverage(text, 4000);
+    let mut out = vec![format!("AI context meter: {:.0}% of important structure included ({} in, {} missing)",
+        cov * 100.0, inc.len(), exc.len())];
+    for (a, b) in exc.iter().take(8) {
+        out.push(format!("  one-click add: lines {}-{}", a + 1, b + 1));
+    }
+    out
+}
+pub fn teleport_lines(text: &str, line: usize) -> Vec<String> {
+    let emb = window_embeddings(text, 8, None);
+    let cur = line / 8;
+    match emb.get(cur).and_then(|e| intent_match(&emb, e, cur)) {
+        Some(w) => vec![format!("Semantic teleport: next relevant place is line {}", w * 8 + 1)],
+        None => vec!["No further relevant place found.".into()],
+    }
+}
+pub fn signal_only_lines(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let hot: std::collections::HashSet<usize> = hotspots(text).iter().take(8)
+        .flat_map(|(a, b, _)| *a..=*b).collect();
+    let mut out = vec!["Signal-only reading (noise floor removed):".into()];
+    for (i, l) in lines.iter().enumerate() {
+        if hot.contains(&i) && !l.trim().is_empty() {
+            out.push(format!("{:>5} {l}", i + 1));
+        }
+        if out.len() > 80 { break; }
+    }
+    out
+}
+pub fn error_first_lines(text: &str) -> Vec<String> {
+    let emb = window_embeddings(text, 16, None);
+    let mut ranked: Vec<(usize, f32)> = anomaly_scores(&emb).into_iter().enumerate().collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out = vec!["Error-first minimap order (worst first):".into()];
+    for (w, s) in ranked.iter().take(12) {
+        out.push(format!("  line {} anomaly {s:.2}", w * 16 + 1));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

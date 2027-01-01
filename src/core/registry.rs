@@ -522,6 +522,12 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDriftAlarm
         | AiMeaningReview
         | AiSwarm
+        | AiOutline
+        | AiFoldRepeats
+        | AiReadingMode
+        | AiContextMeter
+        | AiTeleport
+        | AiChangePreview
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

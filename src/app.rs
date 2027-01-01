@@ -3705,6 +3705,12 @@ impl App {
             AiDriftAlarm => self.ai_drift_alarm_list(),
             AiMeaningReview => self.ai_meaning_review_list(),
             AiSwarm => self.ai_swarm_list(),
+            AiOutline => self.ai_outline_list(),
+            AiFoldRepeats => self.ai_fold_repeats_list(),
+            AiReadingMode => self.ai_reading_mode_list(),
+            AiContextMeter => self.ai_context_meter_list(),
+            AiTeleport => self.ai_teleport_list(),
+            AiChangePreview => self.ai_change_preview_list(),
         }
         if matches!(
             cmd,
@@ -7944,6 +7950,31 @@ impl App {
     fn ai_swarm_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
         self.open_ai_lines("🐝 Swarm territories", "agent attention by meaning cluster", crate::core::ai_decipher::swarm_lines(&text, 4));
+    }
+
+    fn ai_outline_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("🧭 Outline", "any file, jump by section", crate::core::ai_decipher::outline_lines(&text));
+    }
+    fn ai_fold_repeats_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("📁 Fold all repeats", "read each idea once", crate::core::ai_decipher::fold_repeats_lines(&text));
+    }
+    fn ai_reading_mode_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("📖 Reading mode", "boilerplate dimmed, signal full", crate::core::ai_decipher::reading_mode_lines(&text));
+    }
+    fn ai_context_meter_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("🎛 AI context meter", "what the agent sees, what is missing", crate::core::ai_decipher::context_meter_lines(&text));
+    }
+    fn ai_teleport_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("🌀 Semantic teleport", "next relevant place", crate::core::ai_decipher::teleport_lines(&text, line));
+    }
+    fn ai_change_preview_list(&mut self) {
+        let (text, line, _) = self.decipher_buffer();
+        self.open_ai_lines("🔮 Change preview", "coupled spans that may break", crate::core::ai_decipher::change_preview_lines(&text, line));
     }
 
     fn mcp_authority_refresh(&mut self) {

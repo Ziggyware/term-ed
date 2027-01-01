@@ -2917,3 +2917,12 @@ ai.drift-alarm, ai.meaning-review, ai.swarm (+ earlier decipher
 commands). Honest partials: several engines are core computations
 awaiting dedicated UI gestures (scrubber drag, ghost overlay paint,
 swarm live view); no tests run per his order.
+
+Batch 2 of 20 (fast cadence, no testing — Michael tests): smart
+scrollbar snap/tick data, auto-outline any file, fold-all-repeats
+plan, duplicate badge, reading-mode dim accounting, change preview,
+AI context meter with add-missing list, semantic teleport,
+signal-only reading, error-first order. Commands: ai.outline,
+ai.fold-repeats, ai.reading-mode, ai.context-meter, ai.teleport,
+ai.change-preview. Partials: gesture-level wiring (scrollbar snap,
+fold execution, dimming paint) pending; engines + palette live.
