@@ -892,6 +892,24 @@ pub fn generate_ranked(ctx: &MenuContext, cap: usize, history: &PickHistory) -> 
             ),
         );
     }
+    // Multi-line completion at the caret (ghost text, accept by
+    // line/block/word; deterministic + FIM model sources).
+    if !has_selection {
+        push(
+            88,
+            ctx.entry(
+                format!("predict the next block in {file} at line {}", ctx.caret_line + 1),
+                "Multi-line ghost completion here (Alt+\\, Tab accepts)".to_string(),
+                &format!(
+                    "Predict the next block of code at {} line {} as a multi-line completion, grounded in identifiers that already exist in this workspace. Show it as ghost text for line/block/word acceptance; do not apply it directly.",
+                    ctx.rel_path,
+                    ctx.caret_line + 1
+                ),
+                "Complete",
+                Risk::ReadOnly,
+            ),
+        );
+    }
     if errors.len() > 1 {
         push(
             90,

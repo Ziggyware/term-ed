@@ -409,7 +409,20 @@ fn render_title(buf: &mut Buffer, area: Rect, app: &mut App) {
             if !app.scm_rows_cache.is_empty() {
                 s.push_str(&format!(" ±{}", app.scm_rows_cache.len()));
             }
-            let dirty = app.editors.iter().filter(|e| e.doc.is_dirty()).count();
+            if let Some(segment) = app
+        .multiline
+        .status_segment(&app.preferences.intellisense.multiline)
+    {
+        x = put(
+            buf,
+            x,
+            area.y,
+            &format!(" {segment} "),
+            fgbg(pal.accent_fg, mix(bg, pal.accent, 0.4)),
+            area.right(),
+        ) + 1;
+    }
+    let dirty = app.editors.iter().filter(|e| e.doc.is_dirty()).count();
             if dirty > 0 {
                 s.push_str(&format!("  ●{dirty} unsaved"));
             }

@@ -541,6 +541,9 @@ impl App {
             }
             return;
         }
+        if self.mlc_key(code, ctrl, shift, alt) {
+            return;
+        }
         if !ctrl && !alt && self.lsp_completion_key(code) {
             return;
         }
@@ -694,6 +697,11 @@ impl App {
             _ => None,
         };
         self.lsp_after_type(typed);
+        self.mlc_after_type(if code == KeyCode::Enter {
+            Some('\n')
+        } else {
+            typed
+        });
     }
 
     /// UE-239: enclosing scope lines pinned above the viewport (desktop

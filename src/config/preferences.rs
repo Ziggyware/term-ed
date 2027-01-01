@@ -155,6 +155,9 @@ impl Preferences {
         ) {
             bail!("IntelliSense rust_check must be clippy, check or none");
         }
+        if let Err(e) = self.intellisense.multiline.validate() {
+            bail!("{e}");
+        }
         if self.intellisense.cargo_index_ttl_hours > 24 * 365 {
             bail!("IntelliSense cargo_index_ttl_hours is too large");
         }
@@ -259,6 +262,7 @@ impl Preferences {
         for profile in &mut prefs.sub_agents {
             profile.agent.onnx.reconcile_preset();
         }
+        prefs.intellisense.multiline.reconcile_preset();
         prefs.version = 5;
         prefs.validate()?;
         Ok(prefs)
@@ -270,6 +274,7 @@ impl Preferences {
         let prefs = {
             let mut prefs = self.clone();
             canonicalize_providers(&mut prefs);
+            prefs.intellisense.multiline.reconcile_preset();
             prefs.agent.onnx.reconcile_preset();
             for profile in &mut prefs.sub_agents {
                 profile.agent.onnx.reconcile_preset();

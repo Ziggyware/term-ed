@@ -597,15 +597,27 @@ pub(super) fn set_global_field(prefs: &mut Preferences, field: GlobalField, inpu
             prefs.intellisense.multiline.ghost_opacity =
                 mlc_number(input, 0, 100, "a ghost opacity")? as u32;
         }
-        GlobalField::MlcGhostColor => prefs.intellisense.multiline.ghost_color = input.trim().into(),
+        GlobalField::MlcGhostColor => {
+            prefs.intellisense.multiline.ghost_color = input.trim().into()
+        }
         GlobalField::MlcKeyInvoke => prefs.intellisense.multiline.key_invoke = input.trim().into(),
-        GlobalField::MlcKeyAcceptAll => prefs.intellisense.multiline.key_accept_all = input.trim().into(),
-        GlobalField::MlcKeyAcceptLine => prefs.intellisense.multiline.key_accept_line = input.trim().into(),
-        GlobalField::MlcKeyAcceptBlock => prefs.intellisense.multiline.key_accept_block = input.trim().into(),
-        GlobalField::MlcKeyAcceptWord => prefs.intellisense.multiline.key_accept_word = input.trim().into(),
+        GlobalField::MlcKeyAcceptAll => {
+            prefs.intellisense.multiline.key_accept_all = input.trim().into()
+        }
+        GlobalField::MlcKeyAcceptLine => {
+            prefs.intellisense.multiline.key_accept_line = input.trim().into()
+        }
+        GlobalField::MlcKeyAcceptBlock => {
+            prefs.intellisense.multiline.key_accept_block = input.trim().into()
+        }
+        GlobalField::MlcKeyAcceptWord => {
+            prefs.intellisense.multiline.key_accept_word = input.trim().into()
+        }
         GlobalField::MlcKeyNext => prefs.intellisense.multiline.key_next = input.trim().into(),
         GlobalField::MlcKeyPrev => prefs.intellisense.multiline.key_prev = input.trim().into(),
-        GlobalField::MlcKeyDismiss => prefs.intellisense.multiline.key_dismiss = input.trim().into(),
+        GlobalField::MlcKeyDismiss => {
+            prefs.intellisense.multiline.key_dismiss = input.trim().into()
+        }
         GlobalField::MlcLanguageOverrides => {
             let mut overrides = std::collections::BTreeMap::new();
             for part in input.split(';') {

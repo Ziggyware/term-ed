@@ -291,6 +291,16 @@ command_table! {
     ToggleDiagnostics, "toggle-diagnostics", "IntelliSense: Toggle Diagnostics", "";
     ToggleCompletionSnippets, "toggle-completion-snippets", "IntelliSense: Toggle Completion Snippets", "";
     ToggleGhostCompletions, "toggle-ghost-completions", "AI: Toggle Ghost Completions", "";
+    MlcInvoke, "multiline-completion-invoke", "Completions: Invoke Multi-Line Completion", "Alt+\\";
+    MlcAcceptAll, "multiline-completion-accept-all", "Completions: Accept Multi-Line Completion (All)", "Tab (ghost visible)";
+    MlcAcceptLine, "multiline-completion-accept-line", "Completions: Accept Next Line", "Alt+Enter (ghost visible)";
+    MlcAcceptBlock, "multiline-completion-accept-block", "Completions: Accept Next Block", "Ctrl+Alt+Enter (ghost visible)";
+    MlcAcceptWord, "multiline-completion-accept-word", "Completions: Accept Next Word", "Alt+Right (ghost visible)";
+    MlcNext, "multiline-completion-next", "Completions: Next Candidate", "Alt+] (ghost visible)";
+    MlcPrev, "multiline-completion-prev", "Completions: Previous Candidate", "Alt+[ (ghost visible)";
+    MlcDismiss, "multiline-completion-dismiss", "Completions: Dismiss Ghost", "Esc (ghost visible)";
+    MlcCyclePreset, "multiline-completion-cycle-preset", "Completions: Cycle Preset (Off/Conservative/Balanced/Aggressive/Local-only/AI-max)", "";
+    MlcPanel, "multiline-completion-panel", "Completions: Panel (Telemetry, Model Tier, Viability)", "";
     SelectInsideQuotes, "select-inside-quotes", "Selection: Select Inside Quotes", "";
     // Ultra-modern round 7 UE-121..UE-140.
     ToggleIntellisense, "toggle-intellisense", "IntelliSense: Toggle IntelliSense (Master Switch)", "";

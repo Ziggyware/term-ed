@@ -811,6 +811,9 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | ToggleDiagnostics
         | ToggleCompletionSnippets
         | ToggleGhostCompletions
+        | MlcInvoke | MlcAcceptAll | MlcAcceptLine | MlcAcceptBlock
+        | MlcAcceptWord | MlcNext | MlcPrev | MlcDismiss
+        | MlcCyclePreset | MlcPanel
         | SelectInsideQuotes
         | ToggleIntellisense
         | ToggleCargoCompletion

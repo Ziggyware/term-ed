@@ -3425,3 +3425,35 @@ zero-count intent/merge/refactor/blast rows, `u64::MAX`-expiry
 whole-file leases, a fabricated memory-integrity row, the 2-check
 inferred-only scorecard. 6 unit tests written, not run; no cargo
 test/check per cadence. Inventory 491/209/351.
+
+## Advanced multi-line completions (Michael, 2027-01-01 15:03/15:06 CST)
+
+Michael-directed, viability-first: whole-block ghost completions in
+both surfaces (`src/core/multiline_completion.rs` engine,
+`src/app/multiline.rs` integration, docs/multiline-completions.md).
+Sources composed and ranked: deterministic structure/pattern/
+next-edit + LSP snippet expansion (instant), local Qwen2.5-Coder FIM
+streaming, AI provider FIM; context packed by information value
+(workspace-index retrieval, edit trajectory, diagnostics, scope,
+imports) under per-model-tier token budgets. Ranking gates on
+identifier grounding, delimiter balance, style and historical
+acceptance; below the confidence floor nothing shows and the panel
+says why + what raises viability (model tier table in the doc).
+Accept all/line/block/word, cycle, dismiss, invoke — all rebindable;
+partial accept keeps remainder ghost, full accept re-predicts, one
+undo step. TUI paints ghost rows shifting code down; desktop paints
+a ghost card with source/confidence/grounding/latency and accept
+buttons; status bar segment both. Advanced configuration: 6 presets
+(off/conservative/balanced/aggressive/local-only/ai-max) + 49 knobs
+in Settings → Multi-line completions and `intellisense.multiline`
+JSON, per-language overrides, workspace `.termed/completions.json`
+overlay, old configs parse. Offline eval `tools/completion-eval.py`
+(held-out replay, exact/overlap/grounding/latency per preset/source;
+measured 2027-01-01 VM: structure shown 100%, overlap 0.14,
+grounding 100%, 0.1 ms median; pattern shown 5%; model unavailable
+on VM — measure where the model runs). Honest partials: model
+quality/latency on Michael's Windows + 0.5B tier unjudged here;
+retrieval uses workspace-index signatures (embeddings index not
+queried per keystroke); desktop ghost is a caret-anchored card, not
+inline row insertion. Also fixed: duplicate PaletteSize/Density
+setter arms misplaced in management `global_hint`.

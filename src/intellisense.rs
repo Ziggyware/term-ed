@@ -355,7 +355,7 @@ impl App {
 
     /// Send didChange for one document if its text changed (incremental
     /// single-range diff when the server supports it, else full text).
-    fn lsp_flush_change(&mut self, path: &Path, force: bool) {
+    pub(crate) fn lsp_flush_change(&mut self, path: &Path, force: bool) {
         let Some(editor) = self
             .editors
             .iter()

@@ -14,6 +14,7 @@
 //! rendering left to write.
 
 pub mod ai_menu;
+pub mod multiline_completion;
 pub mod folding;
 pub mod palette_info;
 pub mod input;

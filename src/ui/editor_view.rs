@@ -79,6 +79,21 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         })
         .unwrap_or_default();
     let intel_cfg = app.preferences.intellisense.clone();
+    // Multi-line ghost completion (both surfaces share core state).
+    let ghost: Option<(String, u32, bool, String)> =
+        if app.preferences.intellisense.multiline.tui {
+            app.multiline.current().map(|c| {
+                let m = &app.preferences.intellisense.multiline;
+                (
+                    c.text.clone(),
+                    m.ghost_opacity,
+                    m.ghost_italic,
+                    m.ghost_color.clone(),
+                )
+            })
+        } else {
+            None
+        };
     let bookmarked: Vec<usize> = intel_path
         .as_deref()
         .map(|p| app.bookmark_lines(p))
@@ -262,8 +277,12 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     let (cur_row, cur_x) = e.visual_x(cur_line, cur_col);
     let mut caret = None;
 
+    let mut ghost_y_off: u16 = 0;
     for (row, &(line, k, seg, last)) in rows.iter().enumerate() {
-        let y = text.y + sticky_n as u16 + row as u16;
+        let y = text.y + sticky_n as u16 + row as u16 + ghost_y_off;
+        if y >= text.bottom() {
+            break;
+        }
         let is_cur = line == cur_line;
         let line_bg = if is_cur && sel.is_empty() && cursor_line_highlight {
             pal.line_highlight
@@ -583,6 +602,52 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                     });
                 }
             }
+        }
+
+        // Ghost text: first line inline at the caret, remaining lines
+        // as inserted rows that shift following code down (no overlay
+        // hiding code, no layout jump beyond the ghost itself).
+        if line == cur_line
+            && k == cur_row
+            && let Some((ghost_text, opacity, italic, color_name)) = &ghost
+        {
+            let base = if color_name.trim().is_empty() {
+                pal.popup_dim
+            } else {
+                parse_ghost_color(color_name).unwrap_or(pal.popup_dim)
+            };
+            let ghost_fg = mix(pal.bg, base, (*opacity as f32 / 100.0).clamp(0.05, 1.0));
+            let mut style = Style::default().fg(ghost_fg).bg(line_bg);
+            if *italic {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
+            let mut ghost_lines = ghost_text.lines();
+            if let Some(first) = ghost_lines.next()
+                && cur_x >= e.scroll_col
+            {
+                let x = text.x + (cur_x - e.scroll_col) as u16;
+                if x < text.right() {
+                    put(buf, x, y, first, style, text.right());
+                }
+            }
+            let mut extra = 0u16;
+            for ghost_line in ghost_lines {
+                extra += 1;
+                let gy = y + extra;
+                if gy >= text.bottom() {
+                    break;
+                }
+                fill(buf, Rect::new(area.x, gy, area.width, 1), bg);
+                put(
+                    buf,
+                    text.x.saturating_sub(e.scroll_col as u16),
+                    gy,
+                    ghost_line,
+                    style.bg(bg),
+                    text.right(),
+                );
+            }
+            ghost_y_off = extra;
         }
 
         if line == cur_line && k == cur_row && cur_x >= e.scroll_col {
@@ -1178,5 +1243,30 @@ pub fn render_pane_preview(
             Style::default().fg(pal.border),
             area.right(),
         );
+    }
+}
+
+
+fn parse_ghost_color(name: &str) -> Option<Color> {
+    let name = name.trim();
+    if let Some(hex) = name.strip_prefix('#')
+        && hex.len() == 6
+        && let Ok(v) = u32::from_str_radix(hex, 16)
+    {
+        return Some(Color::Rgb(
+            (v >> 16) as u8,
+            (v >> 8) as u8,
+            v as u8,
+        ));
+    }
+    match name.to_ascii_lowercase().as_str() {
+        "gray" | "grey" => Some(Color::Gray),
+        "darkgray" | "dark-gray" => Some(Color::DarkGray),
+        "cyan" => Some(Color::Cyan),
+        "green" => Some(Color::Green),
+        "yellow" => Some(Color::Yellow),
+        "magenta" => Some(Color::Magenta),
+        "blue" => Some(Color::Blue),
+        _ => None,
     }
 }

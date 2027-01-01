@@ -130,6 +130,7 @@ impl App {
             user_keybindings: Vec::new(),
             keybinding_errors: Vec::new(),
             workspace_index: None,
+            multiline: Default::default(),
             test_cases: Vec::new(),
             breakpoints: crate::core::debug::BreakpointStore::load(
                 &crate::config::config_dir().join("breakpoints.txt"),
@@ -286,7 +287,7 @@ impl App {
                 self.run(entry.cmd);
             }
         }
-        let lsp_changed = self.lsp_poll() || dap_changed;
+        let lsp_changed = self.lsp_poll() || dap_changed || self.mlc_poll();
         self.update_search();
         let search_changed = self.pump_search();
         let mut diagnostics_changed = false;

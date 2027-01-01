@@ -853,6 +853,16 @@ impl App {
                 self.toggle_intellisense_pref("Completion snippets", |c| &mut c.completion_snippets)
             }
             ToggleGhostCompletions => self.toggle_ghost_completions(),
+            MlcInvoke => self.mlc_trigger(true),
+            MlcAcceptAll => self.mlc_accept(crate::core::multiline_completion::Accept::All),
+            MlcAcceptLine => self.mlc_accept(crate::core::multiline_completion::Accept::Line),
+            MlcAcceptBlock => self.mlc_accept(crate::core::multiline_completion::Accept::Block),
+            MlcAcceptWord => self.mlc_accept(crate::core::multiline_completion::Accept::Word),
+            MlcNext => self.mlc_cycle(true),
+            MlcPrev => self.mlc_cycle(false),
+            MlcDismiss => self.mlc_dismiss(),
+            MlcCyclePreset => self.mlc_cycle_preset(),
+            MlcPanel => self.mlc_panel(),
             SelectInsideQuotes => self.select_inside_quotes(),
             // ---- UE round 7 (UE-121..UE-140) ----
             ToggleIntellisense => self.toggle_intellisense_pref("IntelliSense", |c| &mut c.enabled),

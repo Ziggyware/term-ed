@@ -163,8 +163,25 @@ pub struct CompletionView {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct GhostView {
+    pub text: String,
+    pub source: String,
+    pub confidence: u32,
+    pub grounding_pct: u32,
+    pub selected: usize,
+    pub total: usize,
+    pub streaming: bool,
+    pub latency_ms: u64,
+    pub opacity: u32,
+    pub italic: bool,
+    pub show_confidence: bool,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct IntelliView {
     pub completion: Option<CompletionView>,
+    /// Multi-line ghost completion snapshot for desktop painting.
+    pub ghost: Option<GhostView>,
     pub hover: Option<String>,
     pub signature: Option<String>,
     pub status: String,
@@ -1336,6 +1353,23 @@ pub fn snapshot(app: &App) -> SessionView {
                     })
                     .unwrap_or_default(),
             }),
+            ghost: if app.preferences.intellisense.multiline.desktop {
+                app.multiline.current().map(|c| GhostView {
+                    text: c.text.clone(),
+                    source: c.source.label().to_string(),
+                    confidence: c.confidence,
+                    grounding_pct: (c.grounding * 100.0) as u32,
+                    selected: app.multiline.selected,
+                    total: app.multiline.candidates.len(),
+                    streaming: app.multiline.streaming,
+                    latency_ms: app.multiline.last_latency.as_millis() as u64,
+                    opacity: app.preferences.intellisense.multiline.ghost_opacity,
+                    italic: app.preferences.intellisense.multiline.ghost_italic,
+                    show_confidence: app.preferences.intellisense.multiline.show_confidence,
+                })
+            } else {
+                None
+            },
             hover: app.lsp.hover.as_ref().map(|h| h.text.clone()),
             signature: app.lsp.signature.clone(),
             status: app.lsp.status.clone(),

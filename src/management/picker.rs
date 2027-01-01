@@ -227,6 +227,43 @@ pub(super) fn global_options(field: GlobalField) -> Option<Vec<PickerOption>> {
             opt("on", "on", "Always on"),
             opt("off", "off", "Always off"),
         ],
+        GlobalField::MlcPreset => vec![
+            opt(
+                "off",
+                "off",
+                "No multi-line ghost completions",
+            ),
+            opt(
+                "conservative",
+                "conservative",
+                "Short blocks, high confidence bar, longer pause",
+            ),
+            opt(
+                "balanced",
+                "balanced (default)",
+                "Local model plus deterministic sources, 12-line blocks",
+            ),
+            opt(
+                "aggressive",
+                "aggressive",
+                "AI provider on, 30-line blocks, short pause, lower confidence bar",
+            ),
+            opt(
+                "local-only",
+                "local-only",
+                "On-device model only; nothing leaves the machine",
+            ),
+            opt(
+                "ai-max",
+                "ai-max",
+                "AI provider weighted first, 40-line blocks, big context",
+            ),
+            opt(
+                "custom",
+                "custom",
+                "Keep the current knobs; only the label changes",
+            ),
+        ],
         _ => return None,
     })
 }

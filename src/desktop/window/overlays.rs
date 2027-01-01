@@ -96,6 +96,82 @@ impl DesktopApp {
                             });
                     });
             }
+            // Multi-line ghost completion: dim italic block under the
+            // caret with source/confidence/grounding and accept
+            // granularity buttons (same commands as the keys).
+            if let Some(ghost) = &view.intelli.ghost {
+                let mut action: Option<Command> = None;
+                egui::Area::new(egui::Id::new("multiline-ghost"))
+                    .fixed_pos(Pos2::new(
+                        self.caret_rect.left(),
+                        self.caret_rect.bottom() + 4.0,
+                    ))
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(col(pal.popup_bg))
+                            .stroke(Stroke::new(1.0_f32, col(pal.border)))
+                            .corner_radius(6.0)
+                            .inner_margin(8.0)
+                            .show(ui, |ui| {
+                                ui.set_max_width(820.0);
+                                let alpha = (ghost.opacity.clamp(5, 100) as f32) / 100.0;
+                                let fg = col(pal.popup_dim).gamma_multiply(alpha);
+                                let mut header = format!("✦ {}", ghost.source);
+                                if ghost.show_confidence {
+                                    header.push_str(&format!(
+                                        " · {}% confidence · {}% grounded",
+                                        ghost.confidence, ghost.grounding_pct
+                                    ));
+                                }
+                                if ghost.total > 1 {
+                                    header.push_str(&format!(
+                                        " · {}/{}",
+                                        ghost.selected + 1,
+                                        ghost.total
+                                    ));
+                                }
+                                if ghost.streaming {
+                                    header.push_str(" · streaming…");
+                                } else if ghost.latency_ms > 0 {
+                                    header.push_str(&format!(" · {} ms", ghost.latency_ms));
+                                }
+                                ui.label(
+                                    egui::RichText::new(header)
+                                        .color(col(pal.sidebar_dim))
+                                        .size(11.0),
+                                );
+                                egui::ScrollArea::vertical()
+                                    .max_height(360.0)
+                                    .show(ui, |ui| {
+                                        let mut text = egui::RichText::new(&ghost.text)
+                                            .color(fg)
+                                            .font(FontId::monospace(13.0));
+                                        if ghost.italic {
+                                            text = text.italics();
+                                        }
+                                        ui.label(text);
+                                    });
+                                ui.horizontal(|ui| {
+                                    for (label, cmd) in [
+                                        ("Accept (Tab)", Command::MlcAcceptAll),
+                                        ("Line", Command::MlcAcceptLine),
+                                        ("Block", Command::MlcAcceptBlock),
+                                        ("Word", Command::MlcAcceptWord),
+                                        ("Next", Command::MlcNext),
+                                        ("Dismiss", Command::MlcDismiss),
+                                    ] {
+                                        if ui.small_button(label).clicked() {
+                                            action = Some(cmd);
+                                        }
+                                    }
+                                });
+                            });
+                    });
+                if let Some(cmd) = action {
+                    self.app.run(cmd);
+                }
+            }
             if let Some(sig) = &view.intelli.signature {
                 egui::Area::new(egui::Id::new("signature"))
                     .fixed_pos(Pos2::new(

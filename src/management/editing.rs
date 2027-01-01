@@ -53,6 +53,23 @@ impl App {
                 | GlobalField::IntelRustAutoimport
                 | GlobalField::IntelRustPostfix
                 | GlobalField::IntelCargoCompletion
+                | GlobalField::MlcEnabled
+                | GlobalField::MlcTui
+                | GlobalField::MlcDesktop
+                | GlobalField::MlcAutoTrigger
+                | GlobalField::MlcSourceLocalModel
+                | GlobalField::MlcSourceAiProvider
+                | GlobalField::MlcSourceLspSnippets
+                | GlobalField::MlcSourceStructure
+                | GlobalField::MlcSourcePattern
+                | GlobalField::MlcUseWorkspaceIndex
+                | GlobalField::MlcUseDiagnostics
+                | GlobalField::MlcUseRecentEdits
+                | GlobalField::MlcDegradeSingleLine
+                | GlobalField::MlcGhostItalic
+                | GlobalField::MlcShowConfidence
+                | GlobalField::MlcTelemetry
+                | GlobalField::MlcWorkspaceOverrides
                 | GlobalField::RestoreSession
                 | GlobalField::AutosaveFocusLoss
                 | GlobalField::AiMenus
@@ -131,6 +148,70 @@ impl App {
                 }
                 GlobalField::IntelCargoCompletion => {
                     prefs.intellisense.cargo_completion = !prefs.intellisense.cargo_completion
+                }
+                GlobalField::MlcEnabled => {
+                    prefs.intellisense.multiline.enabled = !prefs.intellisense.multiline.enabled
+                }
+                GlobalField::MlcTui => {
+                    prefs.intellisense.multiline.tui = !prefs.intellisense.multiline.tui
+                }
+                GlobalField::MlcDesktop => {
+                    prefs.intellisense.multiline.desktop = !prefs.intellisense.multiline.desktop
+                }
+                GlobalField::MlcAutoTrigger => {
+                    prefs.intellisense.multiline.auto_trigger =
+                        !prefs.intellisense.multiline.auto_trigger
+                }
+                GlobalField::MlcSourceLocalModel => {
+                    prefs.intellisense.multiline.source_local_model =
+                        !prefs.intellisense.multiline.source_local_model
+                }
+                GlobalField::MlcSourceAiProvider => {
+                    prefs.intellisense.multiline.source_ai_provider =
+                        !prefs.intellisense.multiline.source_ai_provider
+                }
+                GlobalField::MlcSourceLspSnippets => {
+                    prefs.intellisense.multiline.source_lsp_snippets =
+                        !prefs.intellisense.multiline.source_lsp_snippets
+                }
+                GlobalField::MlcSourceStructure => {
+                    prefs.intellisense.multiline.source_structure =
+                        !prefs.intellisense.multiline.source_structure
+                }
+                GlobalField::MlcSourcePattern => {
+                    prefs.intellisense.multiline.source_pattern =
+                        !prefs.intellisense.multiline.source_pattern
+                }
+                GlobalField::MlcUseWorkspaceIndex => {
+                    prefs.intellisense.multiline.use_workspace_index =
+                        !prefs.intellisense.multiline.use_workspace_index
+                }
+                GlobalField::MlcUseDiagnostics => {
+                    prefs.intellisense.multiline.use_diagnostics =
+                        !prefs.intellisense.multiline.use_diagnostics
+                }
+                GlobalField::MlcUseRecentEdits => {
+                    prefs.intellisense.multiline.use_recent_edits =
+                        !prefs.intellisense.multiline.use_recent_edits
+                }
+                GlobalField::MlcDegradeSingleLine => {
+                    prefs.intellisense.multiline.degrade_single_line =
+                        !prefs.intellisense.multiline.degrade_single_line
+                }
+                GlobalField::MlcGhostItalic => {
+                    prefs.intellisense.multiline.ghost_italic =
+                        !prefs.intellisense.multiline.ghost_italic
+                }
+                GlobalField::MlcShowConfidence => {
+                    prefs.intellisense.multiline.show_confidence =
+                        !prefs.intellisense.multiline.show_confidence
+                }
+                GlobalField::MlcTelemetry => {
+                    prefs.intellisense.multiline.telemetry = !prefs.intellisense.multiline.telemetry
+                }
+                GlobalField::MlcWorkspaceOverrides => {
+                    prefs.intellisense.multiline.workspace_overrides =
+                        !prefs.intellisense.multiline.workspace_overrides
                 }
                 GlobalField::RestoreSession => {
                     prefs.editor.restore_session = !prefs.editor.restore_session

@@ -792,6 +792,8 @@ pub struct App {
     pub user_keybindings: Vec<crate::core::keybindings::KeyBinding>,
     pub keybinding_errors: Vec<String>,
     pub workspace_index: Option<crate::core::workspace_index::WorkspaceIndex>,
+    /// Advanced multi-line ghost completions (shared core state).
+    pub multiline: crate::core::multiline_completion::GhostState,
     pub test_cases: Vec<crate::core::test_explorer::TestCase>,
     pub breakpoints: crate::core::debug::BreakpointStore,
     pub split_layout: crate::core::splits::SplitLayout,
@@ -947,6 +949,7 @@ mod input_methods;
 mod lifecycle;
 mod lsp;
 mod mcp;
+mod multiline;
 mod palette;
 mod scm;
 mod search_methods;
