@@ -3644,6 +3644,27 @@ impl App {
             AiPerfProphecy => self.ai_perf_prophecy_list(),
             AiWarningBurndown => self.ai_warning_burndown_list(),
             AiPresetCompiler => self.ai_preset_compiler_list(),
+            // UE round 29: AI improvements only (UE-561..UE-580).
+            AiEmitterRegistration => self.ai_emitter_registration_list(),
+            AiExtractionExecution => self.ai_extraction_execution_list(),
+            AgentStalePlan => self.agent_stale_plan_list(),
+            AiMutationSubprocess => self.ai_mutation_subprocess_list(),
+            AiMintingIntegration => self.ai_minting_integration_list(),
+            AiRegretCalibration => self.ai_regret_calibration_list(),
+            AiSealConsumption => self.ai_seal_consumption_list(),
+            A2aDrillExecution => self.a2a_drill_execution_list(),
+            McpSnapshotHandshake => self.mcp_snapshot_handshake_list(),
+            McpSamplingCharges => self.mcp_sampling_charges_list(),
+            McpRootsProvenance => self.mcp_roots_provenance_list(),
+            A2aHeartbeatDrift => self.a2a_heartbeat_drift_list(),
+            A2aCardFetch => self.a2a_card_fetch_list(),
+            AgentReviewerDispatch => self.agent_reviewer_dispatch_list(),
+            AgentSpendFeed => self.agent_spend_feed_list(),
+            AiBlameArchaeology => self.ai_blame_archaeology_list(),
+            AiExploitSandbox => self.ai_exploit_sandbox_list(),
+            AiProfileIngestion => self.ai_profile_ingestion_list(),
+            AiBurndownFeed => self.ai_burndown_feed_list(),
+            AiPresetRegistry => self.ai_preset_registry_list(),
         }
         if matches!(
             cmd,
@@ -7397,6 +7418,177 @@ impl App {
             "🎛 Settings preset compiler",
             "presets compile or conflicts are named",
             crate::core::ai_verdict::preset_compiler_lines(&[]),
+        );
+    }
+
+    // ---- UE round 29: AI improvements only (UE-561..UE-580) ----
+    fn ai_emitter_registration_list(&mut self) {
+        self.open_ai_lines(
+            "📡 Turn-outcome emitter registration (RP-05)",
+            "register before emitting; unregistered outcomes rejected",
+            crate::core::ai_closure::emitter_registration_lines(&[]),
+        );
+    }
+    fn ai_extraction_execution_list(&mut self) {
+        self.open_ai_lines(
+            "🗂 Index extraction execution ledger (RP-02)",
+            "executed vs planned: pin, order, completeness, budget",
+            crate::core::ai_closure::extraction_execution_lines(&[]),
+        );
+    }
+    fn agent_stale_plan_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let records: Vec<crate::core::ai_closure::StalePlan> = changed
+            .iter()
+            .map(|file| crate::core::ai_closure::StalePlan {
+                plan: "working tree".into(),
+                file: file.clone(),
+                planned_diff_hash: String::new(),
+                current_diff_hash: String::new(),
+                files_changed_since_plan: changed.len() as u64,
+                symbol_moved: false,
+                approval_diff_hash: String::new(),
+                replan_done: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🗓 Stale-plan detection (RP-08)",
+            "tree drift since planning forces a replan verdict",
+            crate::core::ai_closure::stale_plan_lines(&records),
+        );
+    }
+    fn ai_mutation_subprocess_list(&mut self) {
+        self.open_ai_lines(
+            "🧬 Mutation subprocess sandbox receipt (RP-03)",
+            "escapes, timeout kills and leftovers void the receipt",
+            crate::core::ai_closure::mutation_subprocess_lines(&[]),
+        );
+    }
+    fn ai_minting_integration_list(&mut self) {
+        self.open_ai_lines(
+            "🧾 Authority minting integration audit (RP-06)",
+            "every decision minted in-gate or void",
+            crate::core::ai_closure::minting_integration_lines(&[]),
+        );
+    }
+    fn ai_regret_calibration_list(&mut self) {
+        self.open_ai_lines(
+            "🎚 Autonomy regret calibration (RP-01)",
+            "predicted vs actual mode, cost and confidence",
+            crate::core::ai_closure::regret_calibration_lines(&[]),
+        );
+    }
+    fn ai_seal_consumption_list(&mut self) {
+        self.open_ai_lines(
+            "🔏 Context seal consumption verification (RP-02)",
+            "broken seals refused, hypotheses stay labeled",
+            crate::core::ai_closure::seal_consumption_lines(&[]),
+        );
+    }
+    fn a2a_drill_execution_list(&mut self) {
+        self.open_ai_lines(
+            "💥 Delegation drill execution verdict (RP-07)",
+            "injected, detected, recovered, nothing leaked",
+            crate::core::ai_closure::drill_execution_lines(&[]),
+        );
+    }
+    fn mcp_snapshot_handshake_list(&mut self) {
+        self.open_ai_lines(
+            "📸 MCP snapshot capture in connect handshake",
+            "sealed during initialize, before tools go callable",
+            crate::core::ai_closure::snapshot_handshake_lines(&[]),
+        );
+    }
+    fn mcp_sampling_charges_list(&mut self) {
+        self.open_ai_lines(
+            "💸 MCP sampling charge reconciliation",
+            "router charges vs per-server ledger, netted honestly",
+            crate::core::ai_closure::sampling_charges_lines(&[]),
+        );
+    }
+    fn mcp_roots_provenance_list(&mut self) {
+        self.open_ai_lines(
+            "🌱 MCP roots configuration provenance",
+            "server suggestions are not user consent",
+            crate::core::ai_closure::roots_provenance_lines(&[]),
+        );
+    }
+    fn a2a_heartbeat_drift_list(&mut self) {
+        self.open_ai_lines(
+            "💓 A2A heartbeat timer drift and escalation",
+            "drift measured, missed beats must escalate",
+            crate::core::ai_closure::heartbeat_drift_lines(&[]),
+        );
+    }
+    fn a2a_card_fetch_list(&mut self) {
+        self.open_ai_lines(
+            "🪪 A2A agent-card fetch verification",
+            "endpoint, signature, key and origin verified",
+            crate::core::ai_closure::card_fetch_lines(&[]),
+        );
+    }
+    fn agent_reviewer_dispatch_list(&mut self) {
+        self.open_ai_lines(
+            "⚔ Adversarial reviewer dispatch",
+            "different model, limited context, findings block merge",
+            crate::core::ai_closure::reviewer_dispatch_lines(&[]),
+        );
+    }
+    fn agent_spend_feed_list(&mut self) {
+        self.open_ai_lines(
+            "🧮 Provider spend feed attribution",
+            "every cent attributed to an agent and task",
+            crate::core::ai_closure::spend_feed_lines(&[]),
+        );
+    }
+    fn ai_blame_archaeology_list(&mut self) {
+        let (changed, _) = self.ai_live_signals();
+        let records: Vec<crate::core::ai_closure::BlameArchaeology> = changed
+            .iter()
+            .map(|file| crate::core::ai_closure::BlameArchaeology {
+                file: file.clone(),
+                lines_total: 0,
+                lines_with_commit_evidence: 0,
+                shallow_clone: false,
+                shallow_gap_lines: 0,
+                author_committer_confusions: 0,
+                oldest_evidence_age_days: 0,
+                max_evidence_age_days: 0,
+                extraction_complete: false,
+            })
+            .collect();
+        self.open_ai_lines(
+            "🏺 Blame archaeology extraction",
+            "intent evidence from blame/history, gaps named",
+            crate::core::ai_closure::blame_archaeology_lines(&records),
+        );
+    }
+    fn ai_exploit_sandbox_list(&mut self) {
+        self.open_ai_lines(
+            "🛡 Exploit test sandbox execution",
+            "sandbox only, no egress, reproducible proof",
+            crate::core::ai_closure::exploit_sandbox_lines(&[]),
+        );
+    }
+    fn ai_profile_ingestion_list(&mut self) {
+        self.open_ai_lines(
+            "🔮 Profile ingestion and regression attribution",
+            "build/config identity, freshness, honest attribution",
+            crate::core::ai_closure::profile_ingestion_lines(&[]),
+        );
+    }
+    fn ai_burndown_feed_list(&mut self) {
+        self.open_ai_lines(
+            "🔥 Warning burn-down feed enforcement",
+            "audit feeds the queue; ratchet only turns one way",
+            crate::core::ai_closure::burndown_feed_lines(&[]),
+        );
+    }
+    fn ai_preset_registry_list(&mut self) {
+        self.open_ai_lines(
+            "🎛 Settings preset definition registry",
+            "described, audience named, built-ins unshadowed",
+            crate::core::ai_closure::preset_registry_lines(&[]),
         );
     }
 

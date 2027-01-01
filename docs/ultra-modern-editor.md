@@ -2565,3 +2565,116 @@ in A2A client; card fetch/verification; reviewer dispatch; spend feed
 from provider usage; archaeology extraction from git/blame; exploit
 test execution; profile ingestion; burn-down feed from warning audit;
 preset definitions in settings UI.
+
+## UE round 29 — 20 features (2026-12-31): AI improvements only
+
+Selection: Michael's AI-only order; closure/execution wiring closing
+round-28 backlog plus audit spines — research programs RP-01/02/03/
+05/06/07/08 (UE-561..568), MCP snapshot handshake/sampling charges/
+roots provenance (UE-569..571), A2A heartbeat drift/card fetch,
+adversarial reviewer dispatch, provider spend attribution
+(UE-572..575), blame archaeology, exploit sandbox, profile
+ingestion (UE-576..578), standing-mandate warning burn-down feed +
+settings preset registry (UE-579..580). Quotas: 9 flagship
+(UE-561, 562, 564, 566, 568, 570, 572, 574, 576), A2A/agentic
+UE-563, 568, 572, 573, 574, 575, MCP UE-569..571, research-program
+UE-561..568, standing mandate UE-579..580. Round-28 backlog closed
+as governing spines: emitter registration (UE-561), extraction
+execution (UE-562), stale-plan detection (UE-563), mutation
+subprocess (UE-564), minting integration (UE-565), regret feed
+calibration (UE-566), seal consumption (UE-567), drill execution
+(UE-568), snapshot handshake (UE-569), sampling charges (UE-570),
+roots provenance (UE-571), heartbeat drift (UE-572), card fetch
+(UE-573), reviewer dispatch (UE-574), spend feed (UE-575), blame
+archaeology (UE-576), exploit sandbox (UE-577), profile ingestion
+(UE-578), burn-down feed (UE-579), preset registry (UE-580). New
+shared-core module `core::ai_closure`; 585 commands (20 new), both
+surfaces via palette. UE-563 and UE-576 seed from live changed
+files with honestly unknown evidence fields. Tests written in-file
+(2 per feature), not run per Michael's cadence; release build after
+check-in.
+
+- UE-561 [flagship RP-05] Turn-outcome emitter registration:
+  unregistered outcomes rejected, late registration, deregistration
+  with pending outcomes and heartbeat-less emitters named.
+- UE-562 [flagship RP-02] Index extraction execution ledger:
+  revision pin mismatch, out-of-order dependency execution, partial
+  extraction presented as complete and budget overruns named.
+- UE-563 [RP-08] Stale-plan detection: files changed since plan,
+  moved symbols and approvals scoped to an old diff hash force a
+  replan-required verdict; seeded from live changed files.
+- UE-564 [flagship RP-03] Mutation subprocess sandbox receipt:
+  escape attempts, timeout kills counted as mutant kills,
+  exit-code/verdict mismatch and leftover mutated files void it.
+- UE-565 [RP-06] Authority minting integration audit: unminted
+  decisions void, mint latency after decision bounded, non-gate
+  minting named.
+- UE-566 [flagship RP-01] Autonomy regret calibration: predicted vs
+  actual mode cost per task class, calibration error, systematic
+  overbuying and confidence vs success rate scored.
+- UE-567 [RP-02] Context seal consumption verification: broken
+  seal refused, expired pack, consumer outside seal audience and
+  hypotheses consumed as facts named.
+- UE-568 [flagship RP-07] Delegation drill execution verdict:
+  fault injected but undetected, recovery over budget and drill
+  side effects leaked to real state named.
+- UE-569 [MCP] Snapshot capture in connect handshake: tools
+  callable before snapshot sealed, handshake version mismatch and
+  missing server identity named.
+- UE-570 [flagship MCP] Sampling charge reconciliation:
+  unattributed and double charges, over-ceiling net charges and
+  refund/credit netting reconciled against the ledger.
+- UE-571 [MCP] Roots configuration provenance: server-suggested vs
+  user-configured roots, provenance-less roots refused, widened
+  roots re-approve.
+- UE-572 [flagship A2A] Heartbeat timer drift and escalation:
+  drift vs schedule, missed-beat escalation must fire, peer clock
+  skew bounded, backoff must apply.
+- UE-573 [A2A] Agent-card fetch verification: endpoint mismatch,
+  signature/key mismatch, plaintext fetch and cross-origin
+  redirect break trust.
+- UE-574 [flagship agentic] Adversarial reviewer dispatch: same
+  model as author refused, reviewer context limited, dispatch
+  budget bound, undispositioned findings block merge.
+- UE-575 [agentic] Provider spend feed attribution: unattributed
+  spend, spend after task completion, currency mismatch and
+  missing usage records named.
+- UE-576 [flagship AI] Blame archaeology extraction: lines with no
+  commit evidence, shallow-clone gaps, author/committer confusion
+  and evidence age named; seeded from live changed files.
+- UE-577 [AI] Exploit test sandbox execution: network egress
+  attempted, real-workspace target refused, proof reproducibility
+  across runs required.
+- UE-578 [AI] Profile ingestion and regression attribution: stale
+  profile, different build/config and regressions attributed to
+  the wrong change named.
+- UE-579 [standing mandate] Warning burn-down feed enforcement:
+  warnings with no queue entry, ratchet regression and resolved
+  warnings still queued named.
+- UE-580 [standing mandate] Settings preset definition registry:
+  duplicate preset names, unknown settings, missing
+  description/audience and built-in shadowing refused.
+
+Partials (honest): panels show honest zero state until execution
+wiring feeds them (agent-loop emitter registry, extraction job
+runner, plan store, mutation subprocess, authority gate minting,
+router outcomes, context pack consumption, drill harness, MCP
+connect/sampling/roots config, A2A timers/card fetch, reviewer
+dispatch, provider usage feed, blame extraction, exploit runner,
+profile store, warning audit feed, preset definitions). UE-563 and
+UE-576 seed from live changed files only, with unknown evidence
+fields shown as violations rather than invented. Nothing writes,
+mints, samples, releases or applies from these panels.
+
+New backlog candidates: emitter registry in agent loop; extraction
+execution feed from workspace index; plan store with diff-hash
+pinning; mutation subprocess runner; minting inside authority gate
+call sites; regret calibration feed from AutonomyRouter outcomes;
+seal verification at pack consumption sites; drill harness runner;
+snapshot capture in MCP client initialize; sampling charges from
+provider router usage; roots provenance from MCP config loader;
+heartbeat timers in A2A client; card fetch with signature
+verification; reviewer dispatch from review gate; spend feed from
+provider usage records; blame extraction from git history; exploit
+sandbox runner; profile ingestion from bench harness; burn-down
+feed from warning audit; preset definitions in settings UI.

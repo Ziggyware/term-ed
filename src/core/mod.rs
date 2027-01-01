@@ -74,4 +74,6 @@ pub mod ai_stewardship;
 pub mod ai_custody;
 // UE round 28: AI verdict spines (UE-541..UE-560).
 pub mod ai_verdict;
+// UE round 29: AI closure spines (UE-561..UE-580).
+pub mod ai_closure;
 pub mod edit_transactions;

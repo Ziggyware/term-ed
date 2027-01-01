@@ -674,6 +674,27 @@ command_table! {
     AiPerfProphecy, "ai.perf-prophecy", "AI: Performance Prophecy Verification", "";
     AiWarningBurndown, "ai.warning-burndown", "AI: Warning Burn-Down Queue", "";
     AiPresetCompiler, "ai.preset-compiler", "AI: Settings Preset Compiler", "";
+    // UE round 29: AI improvements only (UE-561..UE-580).
+    AiEmitterRegistration, "ai.emitter-registration", "AI: Turn-Outcome Emitter Registration (RP-05)", "";
+    AiExtractionExecution, "ai.extraction-execution", "AI: Index Extraction Execution Ledger (RP-02)", "";
+    AgentStalePlan, "agent.stale-plan", "Agents: Stale-Plan Detection (RP-08)", "";
+    AiMutationSubprocess, "ai.mutation-subprocess", "AI: Mutation Subprocess Sandbox Receipt (RP-03)", "";
+    AiMintingIntegration, "ai.minting-integration", "AI: Authority Minting Integration Audit (RP-06)", "";
+    AiRegretCalibration, "ai.regret-calibration", "AI: Autonomy Regret Calibration (RP-01)", "";
+    AiSealConsumption, "ai.seal-consumption", "AI: Context Seal Consumption Verification (RP-02)", "";
+    A2aDrillExecution, "a2a.drill-execution", "A2A: Delegation Drill Execution Verdict (RP-07)", "";
+    McpSnapshotHandshake, "mcp.snapshot-handshake", "MCP: Snapshot Capture in Connect Handshake", "";
+    McpSamplingCharges, "mcp.sampling-charges", "MCP: Sampling Charge Reconciliation", "";
+    McpRootsProvenance, "mcp.roots-provenance", "MCP: Roots Configuration Provenance", "";
+    A2aHeartbeatDrift, "a2a.heartbeat-drift", "A2A: Heartbeat Timer Drift and Escalation", "";
+    A2aCardFetch, "a2a.card-fetch", "A2A: Agent-Card Fetch Verification", "";
+    AgentReviewerDispatch, "agent.reviewer-dispatch", "Agents: Adversarial Reviewer Dispatch", "";
+    AgentSpendFeed, "agent.spend-feed", "Agents: Provider Spend Feed Attribution", "";
+    AiBlameArchaeology, "ai.blame-archaeology", "AI: Blame Archaeology Extraction", "";
+    AiExploitSandbox, "ai.exploit-sandbox", "AI: Exploit Test Sandbox Execution", "";
+    AiProfileIngestion, "ai.profile-ingestion", "AI: Profile Ingestion and Regression Attribution", "";
+    AiBurndownFeed, "ai.burndown-feed", "AI: Warning Burn-Down Feed Enforcement", "";
+    AiPresetRegistry, "ai.preset-registry", "AI: Settings Preset Definition Registry", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

@@ -463,6 +463,26 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiPerfProphecy
         | AiWarningBurndown
         | AiPresetCompiler
+        | AiEmitterRegistration
+        | AiExtractionExecution
+        | AgentStalePlan
+        | AiMutationSubprocess
+        | AiMintingIntegration
+        | AiRegretCalibration
+        | AiSealConsumption
+        | A2aDrillExecution
+        | McpSnapshotHandshake
+        | McpSamplingCharges
+        | McpRootsProvenance
+        | A2aHeartbeatDrift
+        | A2aCardFetch
+        | AgentReviewerDispatch
+        | AgentSpendFeed
+        | AiBlameArchaeology
+        | AiExploitSandbox
+        | AiProfileIngestion
+        | AiBurndownFeed
+        | AiPresetRegistry
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel
