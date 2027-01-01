@@ -74,36 +74,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_provider_pareto_list(&mut self) {
-        use crate::core::ai_frontier::ProviderOption;
-        let options = vec![
-            ProviderOption {
-                name: "local ONNX".into(),
-                quality: 0.65,
-                latency_ms: 300,
-                cost_cents: 0.0,
-                private: true,
-            },
-            ProviderOption {
-                name: "cloud fast".into(),
-                quality: 0.85,
-                latency_ms: 1500,
-                cost_cents: 2.0,
-                private: false,
-            },
-            ProviderOption {
-                name: "cloud frontier".into(),
-                quality: 0.97,
-                latency_ms: 6000,
-                cost_cents: 15.0,
-                private: false,
-            },
-        ];
-        let mut lines = crate::core::ai_frontier::pareto_frontier(&options, false);
-        lines.push("quality figures are routing priors until measured per workspace".into());
+        // UE-417: configured providers, measured outcomes only.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📈 Provider Pareto routing",
             "dominated options named; privacy excludes, never downgrades",
-            lines,
+            crate::core::ai_live_orchestration::provider_pareto_lines(&inputs),
         );
     }
 

@@ -85,12 +85,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_sandbox_recipe_list(&mut self) {
-        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
-        let sandbox = crate::core::ai_frontier::sandbox_recipe("candidate-patch", &recipe);
+        // UE-419: live toolchain/worktrees, settings verification gate.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📦 Verification sandbox",
             "candidate patches prove themselves off the main tree",
-            sandbox.lines(),
+            crate::core::ai_live_orchestration::sandbox_recipe_lines(&inputs),
         );
     }
 
@@ -112,16 +112,17 @@ impl App {
     }
 
     pub(in crate::app) fn ai_blast_radius_list(&mut self) {
-        let (changed, diagnostics) = self.ai_live_signals();
+        // UE-437: real changed set, lexical callers, covering tests.
+        self.ensure_workspace_index();
+        let inputs = self.live_orchestration_inputs();
+        let index = self
+            .workspace_index
+            .as_ref()
+            .map(|ix| ix.entries.as_slice());
         self.open_ai_lines(
             "💥 Counterfactual blast radius",
             "predicted risk before apply; execution makes evidence",
-            crate::core::ai_orchestration::blast_radius_lines(
-                &changed,
-                changed.len() * 3,
-                0,
-                diagnostics,
-            ),
+            crate::core::ai_live_orchestration::blast_radius_lines_live(&inputs, index),
         );
     }
 

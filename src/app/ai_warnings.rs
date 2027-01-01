@@ -17,10 +17,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_warning_budget_list(&mut self) {
+        // UE-459: real warnings vs persisted ratcheting budget.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚠ Warning-budget governor",
             "wire, delete, or fix — budget only ratchets down",
-            crate::core::ai_synthesis::warning_budget_lines(&[], 0),
+            crate::core::ai_live_orchestration::warning_budget_lines_live(&inputs),
         );
     }
 

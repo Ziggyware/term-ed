@@ -3198,3 +3198,108 @@ outcomes/canary/heartbeats/escrow records through `append_ledger`;
 next incomplete A2A items UE-553/568/572/573/588/592/593/613/614;
 UE-393 external sub-agent self-registration; UE-400 model
 enrichment; 19 zero-caller decipher engines (wire-or-delete).
+
+## Round 35 (2027-01-01) — finish incomplete orchestration spines
+
+20 incomplete items completed (finish-incomplete-first; no new
+features, no swaps): UE-415, 416, 417, 418, 419, 420, 423, 435,
+436, 437, 438, 439, 440, 453, 454, 455, 456, 457, 458, 459. New
+shared-core `src/core/ai_live_orchestration.rs` feeds the existing
+engines from live state; handlers in `src/app/agent_methods.rs`
+(new `live_orchestration_inputs` gatherer), `ai_intent.rs`,
+`ai_settings.rs`, `ai_warnings.rs`, `ai_routing.rs`, `ai_proof.rs`,
+`ai_panels.rs`, `ai_verification.rs` rewired (no command/registry
+changes, both surfaces via existing palette commands). Small git
+helpers added to `src/core/scm.rs`: `branch_changed_files`,
+`branch_contains_head`, `worktrees`.
+
+- UE-415/423 leases from open buffers (selection region, real
+  document version as base rev), open edit transactions, executing
+  contracts, `.termed/orchestration-leases.jsonl`; stale-plan check
+  vs live buffer version; acquisition verdicts for pending
+  contracts/transactions, lease term = settings contract deadline,
+  human heartbeat window = stall timeout, expired ledger leases
+  freed without release.
+- UE-416 replay diff over the last two live agent traces (or last
+  two persisted `orchestration-traces.jsonl` traces); settings
+  trajectory thresholds applied (repeated observations, steps since
+  verification milestone, oscillation stop).
+- UE-417 Pareto frontier over configured primary/sub-agent
+  providers measured from `orchestration-provider-outcomes.jsonl`
+  (accepted rate/latency/cost); unmeasured providers named unknown
+  and kept off the frontier; privacy exclusion from settings
+  provider posture.
+- UE-418 lexical call graph over active buffer + git-changed files
+  (scan cap = settings context budget), focus from selection or
+  most load-bearing symbol; named lexical, not a type checker.
+- UE-419 sandbox recipe from live toolchain/root files, existing
+  worktree inventory, dirty-tree warning, pinned-file presence,
+  settings verification portfolio + budgets as gate steps.
+- UE-420 settings preset compiler + no-op audit over live AI
+  settings rows, each row mapped to its real consumer (grep-derived,
+  extended by this round); duplicates/no-ops flagged DELETE.
+- UE-435/453 tournament verdict + spawn plan: recorded votes from
+  `orchestration-reviews.jsonl`, quorum/confidence floor from
+  verification settings, eligible reviewers + model diversity from
+  roster and configured profiles (unknown model named, clone
+  quorums flag weaker).
+- UE-436/454 merge queue + landing sequencer over real local
+  branches (footprints via git diff vs merge base, verification
+  from recorded approvals/blockers, verified-on-head via git
+  merge-base, dirty working tree as unverified candidate, branch
+  author named unknown).
+- UE-437 counterfactual blast radius: git-changed set, lexical
+  callers of changed symbols, covering tests (index test symbols +
+  last test run), live diagnostics.
+- UE-438 heal loop from `orchestration-heal.jsonl` iterations plus
+  live diagnostics as the latest unrecorded iteration; iteration
+  cap named policy constant unless ledger carries its own.
+- UE-439 dead-code triage scans AI/agent/MCP pub fns across the
+  source tree (word-reference counts, test-only detection, planned
+  surfaces from the incomplete inventory) into wire/delete/keep.
+- UE-440 settings migration over the real workspace + user
+  settings files: legacy/unknown keys mapped losslessly, unmapped
+  named, corrupt files named untouched, secret-looking values
+  redacted.
+- UE-455 memory consolidation over the live agent-memory store +
+  `orchestration-memory-decisions.jsonl`; contradictions for human
+  ruling, nothing overwritten.
+- UE-456/458 semantic-diff risk + performance prophecy over the
+  real git diff (added lines; hunks with context and new-file line
+  numbers), untracked files named as fully added.
+- UE-457 spec mining over workspace-index signatures in changed
+  files, else fn lines from active buffer/changed files.
+- UE-459 warning-budget governor: warnings parsed from recent
+  task/build output + `orchestration-warnings.jsonl` against a
+  persisted ratchet (`.termed/orchestration-warning-budget.json`,
+  established first open, only lowered, corrupt named untouched).
+- Append writer (`append_ledger`, shared with round 34) for
+  execution paths; corrupt ledger lines counted/named, files never
+  overwritten. 7 unit tests written, not run per cadence; no cargo
+  test/check.
+
+Partials (honest): ledgers populate when execution paths append
+through the writer — panels are honest-empty (naming the path)
+until then, seeded only from live buffers/roster/contracts/trace/
+memory/settings/git where stated; UE-418/437 call graph is lexical
+(fn definitions + call sites in brace bodies), not semantic; branch
+authors are not recorded by git here and are named unknown;
+UE-439 reference counting is word-based (a same-named local counts
+as a reference, so candidates are a floor, not proof of death).
+
+Purge (Michael 2026-12-31 22:14 CST): removed every fake-static
+orchestration panel input — 9 `&[]`/empty-map zero-state panels,
+hardcoded provider priors, fabricated blast-radius callers
+(`changed.len() * 3`, 0 tests), fake intent-graph edges,
+whole-file leases with base_rev 0 / expiry `u64::MAX / 2` / now=0,
+single invented merge candidate, synthetic heal iteration, static
+sandbox slug, whole-file lines as diff hunks. No feature removed;
+no file emptied. Inventory: completed 471 / incomplete 229 /
+not-started 351.
+
+Backlog candidates discovered: execution paths appending leases/
+trace steps/provider outcomes/review votes/heal iterations/
+warnings through `append_ledger`; semantic (LSP) call graph behind
+UE-418's lexical one; next incomplete items in numeric order
+UE-460/473/475/476/477; 19 zero-caller decipher engines
+(wire-or-delete).

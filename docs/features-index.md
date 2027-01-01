@@ -2,8 +2,8 @@
 
 Generated 2026-12-31 (America/Chicago) at local HEAD 5c4bfc8 plus dirty in-progress split/ai_horizon tree (docs-only commit; code tree not stomped).
 
-- [features-completed.md](features-completed.md) — **451** entries
-- [features-incomplete.md](features-incomplete.md) — **249** entries, each with what remains
+- [features-completed.md](features-completed.md) — **471** entries
+- [features-incomplete.md](features-incomplete.md) — **229** entries, each with what remains
 - [features-not-started.md](features-not-started.md) — **351** entries
 
 ## Method
@@ -23,3 +23,6 @@ Purge 2026-12-31 (round 33): removed 1 fake-static function (ai_frontier::Capabi
 
 Update 2027-01-01 (round 34 finish-incomplete): UE-391/412/413/414/432/433/434/452/465/472/474/485/492/493/512/513/532/533/548/552 A2A delegation spines live-wired via new shared-core `src/core/ai_live_a2a.rs` (roster/contracts, configured peers, contract-deadline/depth/subdelegation/budget + stall settings consumed, persisted .termed/a2a-*.jsonl outcome/canary/checkpoint/amendment/rollback/drill/heartbeat/escrow/task-event ledgers + contract baseline establishment), moved incomplete -> completed. Counts now completed 451 / incomplete 249 / not-started 351.
 Purge 2027-01-01 (round 34): removed all fake-static A2A panel inputs — hardcoded bids (0.7/50c/5000ms/0.6), zero trust records, placeholder checkpoint, flat 5000 ms DAG estimates for every agent, sample amendment terms, zero-count attestation probes, and 13 `&[]` zero-state panels. No feature removed from inventory lists; no file emptied. Zero-caller scan of A2A-adjacent engines found only incomplete-feature engines (recommended_action, trace_diff, redact_summary, schema_snapshot_decode, parse_build_warnings) — kept for wiring, not deleted.
+
+Update 2027-01-01 (round 35 finish-incomplete): UE-415/416/417/418/419/420/423/435/436/437/438/439/440/453/454/455/456/457/458/459 orchestration spines live-wired via new shared-core `src/core/ai_live_orchestration.rs` (open buffers/selection/diagnostics, roster/contracts, trace log, agent-memory store, edit transactions, configured providers, AI settings rows/policy, git status/branches/footprints/worktrees/diff, persisted .termed/orchestration-*.jsonl leases/traces/provider-outcomes/reviews/heal/memory-decisions/warnings ledgers + warning-budget ratchet), moved incomplete -> completed. Counts now completed 471 / incomplete 229 / not-started 351.
+Purge 2027-01-01 (round 35): removed all fake-static orchestration panel inputs — 9 `&[]`/empty-map zero-state panels (trace diff, tournament, tournament spawn, landing, memory consolidation, settings audit, settings migration, dead-code triage, warning budget), hardcoded provider quality/latency/cost priors, fabricated blast-radius callers (`changed.len() * 3`, 0 tests), fake intent-graph edges (working-tree -> file), whole-file leases with base_rev 0 / expiry u64::MAX/2 / now=0, single invented working-tree merge candidate, synthetic heal iteration (files_touched=1), static sandbox slug, whole-file lines passed off as diff hunks. No feature removed from inventory lists; no file emptied. Settings consumed by these panels: verification portfolio/independent-review/min-confidence, budgets, trajectory thresholds, context budget, contract deadline, stall timeout.

@@ -4,23 +4,22 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_settings_audit_list(&mut self) {
-        let mut lines: Vec<String> = crate::core::ai_frontier::AI_PRESETS
-            .iter()
-            .map(|(n, d)| format!("preset {n}: {d}"))
-            .collect();
-        lines.extend(crate::core::ai_frontier::settings_audit(&[]));
+        // UE-420: live settings rows audited against real consumers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 AI settings preset compiler",
             "presets over knobs; no-op settings get deleted",
-            lines,
+            crate::core::ai_live_orchestration::settings_audit_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_settings_migration_list(&mut self) {
+        // UE-440: legacy/unknown keys from the real settings files.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings migration compiler",
             "legacy knobs to presets, lossless, unmapped named",
-            crate::core::ai_orchestration::settings_migration(&Default::default()),
+            crate::core::ai_live_orchestration::settings_migration_lines_live(&inputs),
         );
     }
 

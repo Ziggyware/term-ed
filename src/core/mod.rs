@@ -88,4 +88,6 @@ pub mod ai_horizon;
 pub mod ai_live_mcp;
 // UE round 34: live-input adapters for A2A delegation spines.
 pub mod ai_live_a2a;
+// UE round 35: live-input adapters for orchestration spines.
+pub mod ai_live_orchestration;
 pub mod edit_transactions;

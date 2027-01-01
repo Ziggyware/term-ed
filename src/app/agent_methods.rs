@@ -30,6 +30,164 @@ impl App {
         }
     }
 
+    /// UE round 35: live inputs shared by the orchestration panels —
+    /// buffers/selection/diagnostics, roster/contracts, trace, agent
+    /// memory, edit transactions, configured providers, AI settings.
+    pub(in crate::app) fn live_orchestration_inputs(
+        &mut self,
+    ) -> crate::core::ai_live_orchestration::LiveInputs {
+        use crate::core::ai_live_orchestration::{
+            LiveBuffer, LiveDiagnostic, LiveInputs, LiveProvider, LiveSetting, OrchestrationPolicy,
+        };
+        self.agent_roster_seed();
+        if self.agent_contracts.is_empty() {
+            let defaults = &self.preferences.agent.ai.a2a.contract;
+            self.agent_contracts.push(
+                crate::core::agent_roster::AgentContract::new(
+                    "contract-coder-1",
+                    "coder",
+                    "Implement approved changes inside workspace scope",
+                )
+                .with_budget(crate::core::agent_roster::AgentBudget::new(
+                    defaults.budget_tokens,
+                    defaults.budget_cost_cents,
+                ))
+                .with_scope_paths(vec![self.explorer.root.display().to_string()])
+                .with_verification_criteria(vec![
+                    "release build passes".into(),
+                    "no functionality removed".into(),
+                ]),
+            );
+        }
+        let root = self.explorer.root.clone();
+        let mut buffers = Vec::new();
+        let mut diagnostics = Vec::new();
+        for (i, editor) in self.editors.iter().enumerate() {
+            let path = editor
+                .doc
+                .path
+                .as_ref()
+                .map(|p| crate::search::relative(&root, p))
+                .unwrap_or_default();
+            if let Some(full) = &editor.doc.path {
+                for diag in self.lsp.diagnostics_for(full) {
+                    diagnostics.push(LiveDiagnostic {
+                        file: path.clone(),
+                        line: diag.line + 1,
+                        severity: diag.severity,
+                        message: diag.message.clone(),
+                    });
+                }
+            }
+            let (anchor_line, _) = editor.doc.pos(editor.sel.anchor);
+            let (head_line, _) = editor.doc.pos(editor.sel.head);
+            buffers.push(LiveBuffer {
+                path,
+                dirty: editor.doc.is_dirty(),
+                version: editor.doc.version,
+                lines: editor.doc.len_lines(),
+                sel_start: anchor_line.min(head_line) + 1,
+                sel_end: anchor_line.max(head_line) + 1,
+                active: i == self.active,
+                text: if i == self.active {
+                    editor.doc.rope.to_string().chars().take(200_000).collect()
+                } else {
+                    String::new()
+                },
+            });
+        }
+        let agent = &self.preferences.agent;
+        let mut providers = vec![LiveProvider {
+            name: "primary".into(),
+            provider: agent.provider.clone(),
+            model: agent.model.clone(),
+            read_only: agent.read_only,
+            private: agent.uses_local(),
+        }];
+        for sub in &self.preferences.sub_agents {
+            if sub.enabled {
+                providers.push(LiveProvider {
+                    name: sub.id.clone(),
+                    provider: sub.agent.provider.clone(),
+                    model: sub.agent.model.clone(),
+                    read_only: sub.agent.read_only,
+                    private: sub.agent.uses_local(),
+                });
+            }
+        }
+        let ai = &agent.ai;
+        let policy = OrchestrationPolicy {
+            privacy_required: agent.uses_local(),
+            autonomy_label: format!(
+                "{} / {}",
+                ai.autonomy.preset.label(),
+                ai.autonomy.mode.label()
+            ),
+            verification_label: ai.verification.preset.label().to_string(),
+            independent_review: ai.verification.independent_review,
+            min_confidence: f64::from(ai.verification.min_confidence),
+            budget_tokens: ai.budget.max_tokens,
+            budget_cost_cents: ai.budget.max_cost_cents,
+            budget_wall_secs: ai.budget.max_wall_secs,
+            trajectory_enabled: ai.trajectory.enabled,
+            max_patch_oscillations: ai.trajectory.max_patch_oscillations,
+            max_steps_since_milestone: ai.trajectory.max_steps_since_milestone,
+            max_repeated_observations: ai.trajectory.max_repeated_observations,
+            budget_ask_fraction: f64::from(ai.trajectory.budget_ask_fraction),
+            context_budget_chars: ai.context.budget_chars,
+            contract_deadline_secs: ai.a2a.contract.deadline_secs,
+            stall_secs: agent.stall_timeout_secs,
+            verify_regression: ai.verification.regression_tests,
+            verify_hidden: ai.verification.hidden_tests,
+            verify_property: ai.verification.property_tests,
+            verify_mutation: ai.verification.mutation_testing,
+            verify_static: ai.verification.static_analysis,
+            verify_security: ai.verification.security_scan,
+        };
+        let settings_rows = ai
+            .rows()
+            .into_iter()
+            .map(|row| LiveSetting {
+                id: row.id.to_string(),
+                group: row.group.to_string(),
+                label: row.label,
+                value: row.value,
+            })
+            .collect();
+        let memory = self.agent_memory_store().entries().to_vec();
+        let transactions = self.edit_ledger_store().transactions().to_vec();
+        LiveInputs {
+            root: root.clone(),
+            buffers,
+            diagnostics,
+            nodes: self.agent_roster.nodes.clone(),
+            contracts: self.agent_contracts.clone(),
+            trace: self.agent_trace.iter().cloned().collect(),
+            trace_dropped: self.agent_trace.dropped(),
+            memory,
+            transactions,
+            providers,
+            settings_rows,
+            settings_files: vec![
+                crate::config::settings_path(&root),
+                crate::config::user_settings_path(),
+            ],
+            root_files: self.root_file_names(),
+            task_output: self.task_output_lines.clone(),
+            tests_passed: self
+                .test_results
+                .iter()
+                .filter(|r| r.status == crate::core::test_explorer::TestStatus::Passed)
+                .count(),
+            tests_failed: self
+                .test_results
+                .iter()
+                .filter(|r| r.status == crate::core::test_explorer::TestStatus::Failed)
+                .count(),
+            policy,
+        }
+    }
+
     pub(in crate::app) fn agent_roster_list(&mut self) {
         self.agent_roster_seed();
         let mut rows = vec![(
@@ -155,101 +313,52 @@ impl App {
     }
 
     pub(in crate::app) fn agent_co_edit_leases_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let leases: Vec<crate::core::ai_frontier::EditLease> = changed
-            .iter()
-            .map(|p| crate::core::ai_frontier::EditLease {
-                owner: "human".into(),
-                file: p.clone(),
-                start_line: 1,
-                end_line: usize::MAX / 2,
-                base_rev: 0,
-            })
-            .collect();
-        let mut lines = crate::core::ai_frontier::lease_conflicts(&leases);
-        lines.push("agent leases join on delegation; stale plans pause-rebase-replan".into());
+        // UE-415: leases from open buffers/transactions/contracts/ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "✍ Human-agent co-edit leases (RP-08)",
             "optimistic concurrency with named conflicts",
-            lines,
+            crate::core::ai_live_orchestration::co_edit_lease_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_trace_replay_diff_list(&mut self) {
-        let lines = crate::core::ai_frontier::trace_diff(&[], &[]);
+        // UE-416: last two live/persisted traces, trajectory thresholds.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⏪ Trace replay diff",
             "first divergence named; cost and latency compared",
-            lines,
+            crate::core::ai_live_orchestration::trace_replay_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_lease_acquisition_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let held: Vec<crate::core::ai_orchestration::LeaseRequest> = changed
-            .iter()
-            .map(|p| crate::core::ai_orchestration::LeaseRequest {
-                owner: "human".into(),
-                file: p.clone(),
-                start: 1,
-                end: usize::MAX / 2,
-                write: true,
-                expires_at: u64::MAX / 2,
-            })
-            .collect();
-        let mut lines: Vec<String> = changed
-            .iter()
-            .take(12)
-            .map(|p| {
-                crate::core::ai_orchestration::lease_verdict(
-                    &held,
-                    &crate::core::ai_orchestration::LeaseRequest {
-                        owner: "agent".into(),
-                        file: p.clone(),
-                        start: 1,
-                        end: 1,
-                        write: true,
-                        expires_at: u64::MAX / 2,
-                    },
-                    0,
-                )
-            })
-            .collect();
-        if lines.is_empty() {
-            lines.push("no human-held files — delegation leases grant freely".into());
-        }
-        lines.push("leases expire without release; heartbeat renews".into());
+        // UE-423: pending delegations vs human leases actually held.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔐 Co-edit lease acquisition (RP-08)",
             "human edits outrank agent delegation, per region",
-            lines,
+            crate::core::ai_live_orchestration::lease_acquisition_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_review_tournament_list(&mut self) {
+        // UE-435: recorded votes, quorum/confidence floor from settings.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏟 Adversarial review tournament",
             "diverse reviewers, quorum, blockers outrank approvals",
-            crate::core::ai_orchestration::tournament_verdict(&[], 2),
+            crate::core::ai_live_orchestration::tournament_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_merge_queue_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let queue = if changed.is_empty() {
-            Vec::new()
-        } else {
-            vec![crate::core::ai_orchestration::MergeCandidate {
-                branch: "working-tree".into(),
-                agent: "human".into(),
-                files: changed,
-                verified: false,
-            }]
-        };
+        // UE-436: real branches + footprints, verification from votes.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🚦 Verified merge queue",
             "re-verify on new head; conflict forecast from overlap",
-            crate::core::ai_orchestration::merge_queue_lines(&queue),
+            crate::core::ai_live_orchestration::merge_queue_lines_live(&inputs),
         );
     }
 
@@ -265,26 +374,33 @@ impl App {
     }
 
     pub(in crate::app) fn agent_tournament_spawn_list(&mut self) {
+        // UE-453: spawn plan from live roster roles + configured models.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏟 Tournament reviewer spawning",
             "role + model diversity; a quorum of clones is not verification",
-            crate::core::ai_synthesis::tournament_spawn_lines(&[], 3),
+            crate::core::ai_live_orchestration::tournament_spawn_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_landing_sequence_list(&mut self) {
+        // UE-454: landing order over real branches, verified-on-head
+        // from recorded approvals + git merge-base.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛬 Merge-queue landing sequencer",
             "overlap forces re-verify on the new head before landing",
-            crate::core::ai_synthesis::landing_sequence_lines(&[]),
+            crate::core::ai_live_orchestration::landing_sequence_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_memory_conflict_audit_list(&mut self) {
+        // UE-455: live agent-memory store + recorded decisions ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧠 Agent memory consolidation",
             "conflicts surface for a human ruling, never silently overwritten",
-            crate::core::ai_synthesis::memory_consolidation_lines(&[]),
+            crate::core::ai_live_orchestration::memory_consolidation_lines_live(&inputs),
         );
     }
 
@@ -615,7 +731,9 @@ impl App {
         self.open_list(ListKind::AgentContracts, rows);
     }
 
-    pub(in crate::app) fn agent_memory_store(&mut self) -> &mut crate::core::agent_memory::MemoryStore {
+    pub(in crate::app) fn agent_memory_store(
+        &mut self,
+    ) -> &mut crate::core::agent_memory::MemoryStore {
         if self.agent_memory.is_none() {
             let path = self.explorer.root.join(".term-ed/agent-memory.json");
             let mut store = crate::core::agent_memory::MemoryStore::load(&path);

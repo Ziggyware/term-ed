@@ -104,17 +104,17 @@ impl App {
     }
 
     pub(in crate::app) fn ai_spec_mining_list(&mut self) {
-        let signatures: Vec<String> = self
-            .ai_changed_lines(12, 400)
-            .into_iter()
-            .filter(|(_, _, t)| t.trim_start().starts_with("fn ") || t.contains("pub fn "))
-            .map(|(_, _, t)| t.trim().to_string())
-            .take(40)
-            .collect();
+        // UE-457: signatures from workspace index / changed files.
+        self.ensure_workspace_index();
+        let inputs = self.live_orchestration_inputs();
+        let index = self
+            .workspace_index
+            .as_ref()
+            .map(|ix| ix.entries.as_slice());
         self.open_ai_lines(
             "⛏ Specification mining",
             "implicit invariants to property tests; hypotheses until executed",
-            crate::core::ai_synthesis::spec_mining_lines(&signatures),
+            crate::core::ai_live_orchestration::spec_mining_lines_live(&inputs, index),
         );
     }
 

@@ -226,7 +226,11 @@ impl App {
     }
 
     // ---- UE round 23: AI improvements only (UE-441..UE-460) ----
-    pub(in crate::app) fn ai_changed_lines(&self, cap_files: usize, cap_lines: usize) -> Vec<(String, usize, String)> {
+    pub(in crate::app) fn ai_changed_lines(
+        &self,
+        cap_files: usize,
+        cap_lines: usize,
+    ) -> Vec<(String, usize, String)> {
         let (changed, _) = self.ai_live_signals();
         let mut out = Vec::new();
         for path in changed.iter().take(cap_files) {
@@ -240,15 +244,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_semantic_diff_risk_list(&mut self) {
-        let hunks: Vec<(String, String)> = self
-            .ai_changed_lines(12, 200)
-            .into_iter()
-            .map(|(f, _, t)| (f, t))
-            .collect();
+        // UE-456: risk over the real git diff's added lines.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔍 Semantic-diff risk reviewer",
             "intent-classified hunks, review attention where breakage lives",
-            crate::core::ai_synthesis::semantic_diff_lines(&hunks),
+            crate::core::ai_live_orchestration::semantic_diff_lines_live(&inputs),
         );
     }
 

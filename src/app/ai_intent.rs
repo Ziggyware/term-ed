@@ -4,44 +4,32 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_intent_graph_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let graph = crate::core::ai_frontier::IntentGraph {
-            edges: changed
-                .iter()
-                .map(|p| ("working-tree".to_string(), p.clone()))
-                .collect(),
-        };
-        let focus = changed.first().cloned().unwrap_or_default();
+        // UE-418: lexical call graph over active buffer + changed files.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🕸 Symbol intent graph",
             "load-bearing code and blast radius before AI edits",
-            graph.lines(&focus),
+            crate::core::ai_live_orchestration::intent_graph_lines(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_heal_loop_planner_list(&mut self) {
-        let (_, diagnostics) = self.ai_live_signals();
-        let iters = if diagnostics > 0 {
-            vec![crate::core::ai_orchestration::HealIteration {
-                diagnosis: format!("{diagnostics} diagnostic(s) on active file"),
-                files_touched: 1,
-                green: false,
-            }]
-        } else {
-            Vec::new()
-        };
+        // UE-438: recorded heal iterations + live diagnostics.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🩹 Self-healing build loop planner",
             "diagnose, minimal fix, sandbox verify, hard stops",
-            crate::core::ai_orchestration::heal_loop_lines(&iters, 5),
+            crate::core::ai_live_orchestration::heal_loop_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_dead_code_triage_list(&mut self) {
+        // UE-439: scan AI-path pub fns for zero-caller candidates.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧹 Dead-code triage (AI paths)",
             "wire, delete, or keep-with-reason; warnings toward zero",
-            crate::core::ai_orchestration::dead_code_triage(&[]),
+            crate::core::ai_live_orchestration::dead_code_triage_lines(&inputs),
         );
     }
 
@@ -60,11 +48,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_hot_path_prophecy_list(&mut self) {
-        let changed = self.ai_changed_lines(12, 400);
+        // UE-458: prophecy over real diff hunks with line numbers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔮 Performance prophecy",
             "hot paths predicted from code shape; benchmarks decide",
-            crate::core::ai_synthesis::performance_prophecy_lines(&changed),
+            crate::core::ai_live_orchestration::performance_prophecy_lines_live(&inputs),
         );
     }
 

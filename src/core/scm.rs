@@ -999,6 +999,60 @@ pub fn branches(root: &Path) -> Result<Vec<(String, bool)>, String> {
     Ok(out)
 }
 
+/// Files `branch` changes relative to the merge base with `HEAD`
+/// (`git diff --name-only HEAD...<branch>`): the branch's own footprint,
+/// for merge-queue conflict forecasting (UE-436/454). An empty list
+/// means the branch adds nothing over the merge base.
+pub fn branch_changed_files(root: &Path, branch: &str) -> Result<Vec<String>, String> {
+    validate_branch_name(branch)?;
+    let range = format!("HEAD...{branch}");
+    let text = git_stdout(root, &["diff", "--name-only", &range])?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// Whether `HEAD` is an ancestor of `branch`
+/// (`git merge-base --is-ancestor HEAD <branch>`): true when the branch
+/// already contains the current head, so verification done on it was
+/// verification on (at least) this head (UE-454).
+pub fn branch_contains_head(root: &Path, branch: &str) -> Result<bool, String> {
+    validate_branch_name(branch)?;
+    match run_git(root, &["merge-base", "--is-ancestor", "HEAD", branch]) {
+        Ok(_) => Ok(true),
+        // Exit 1 is git's "not an ancestor" answer, not an error.
+        Err(e) if e.contains("exited with") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Linked worktrees as `(path, branch)` pairs from
+/// `git worktree list --porcelain`; branch is `None` for a detached
+/// worktree. The main worktree is first (UE-419 sandbox inventory).
+pub fn worktrees(root: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+    let text = git_stdout(root, &["worktree", "list", "--porcelain"])?;
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            out.push((path.trim().to_string(), None));
+        } else if let Some(branch) = line.strip_prefix("branch ") {
+            if let Some(last) = out.last_mut() {
+                last.1 = Some(
+                    branch
+                        .trim()
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(branch.trim())
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Switch to an existing local branch (`git switch <name>`).
 ///
 /// The name is validated first. Git refuses to switch when local changes
