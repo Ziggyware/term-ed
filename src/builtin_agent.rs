@@ -761,6 +761,96 @@ fn length_recovery_nudge(
     )
 }
 
+/// Tool-loop guard (Michael, 2026-12-31): reading many DIFFERENT files
+/// in a row is normal work and must never trip this. It trips only when
+/// the SAME file is read repeatedly in a row AND the read ranges
+/// overlap — the same data read over and over. Non-overlapping reads of
+/// the same file (different sections) reset the streak, as does reading
+/// any different file. A whole-file read overlaps every range.
+#[derive(Default)]
+struct ReadLoopGuard {
+    file: Option<String>,
+    start: u64,
+    end: u64,
+    streak: u32,
+}
+
+const READ_LOOP_LIMIT: u32 = 5;
+
+impl ReadLoopGuard {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Record one read target; returns Some(reason) when the streak of
+    /// consecutive overlapping re-reads of the same file hits the limit.
+    fn record(&mut self, file: &str, start: u64, end: u64) -> Option<String> {
+        let overlaps = self.file.as_deref() == Some(file)
+            && start <= self.end
+            && self.start <= end;
+        if overlaps {
+            self.streak += 1;
+            self.start = self.start.min(start);
+            self.end = self.end.max(end);
+        } else {
+            self.file = Some(file.to_string());
+            self.start = start;
+            self.end = end;
+            self.streak = 1;
+        }
+        if self.streak >= READ_LOOP_LIMIT {
+            let range = if self.start <= 1 && self.end == u64::MAX {
+                "the whole file".to_string()
+            } else if self.end == u64::MAX {
+                format!("lines {}-end", self.start)
+            } else {
+                format!("lines {}-{}", self.start, self.end)
+            };
+            Some(format!(
+                "the model read the same file ({file}, {range}) {} times in a row with overlapping ranges",
+                self.streak
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// Read targets of a read-only tool call: (file, start_line, end_line).
+/// Whole-file/directory reads use 1..=u64::MAX so they overlap any range
+/// of the same target. Non-file read-only tools use their exact call as
+/// the target, so only identical consecutive calls can ever streak.
+fn read_targets(name: &str, args: &Value) -> Vec<(String, u64, u64)> {
+    let start = args.get("start_line").and_then(Value::as_u64).unwrap_or(1).max(1);
+    let end = args.get("end_line").and_then(Value::as_u64).unwrap_or(u64::MAX);
+    match name {
+        "read_file" => vec![(
+            args.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
+            start,
+            end,
+        )],
+        "read_files" => args
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|path| (path.to_string(), start, end))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        "list_files" => vec![(
+            format!(
+                "dir:{}",
+                args.get("path").and_then(Value::as_str).unwrap_or(".")
+            ),
+            1,
+            u64::MAX,
+        )],
+        _ => vec![(format!("{name}:{args}"), 1, u64::MAX)],
+    }
+}
+
 /// Per-turn research wiring state: the autonomy route chosen for this
 /// task, the verifier-carrying proof bundle assembled from everything
 /// the turn actually did, and the trajectory monitor watching the tool
@@ -824,6 +914,8 @@ struct Worker {
     /// ends the turn (see the tool loop in `step`). Cleared on any
     /// non-read tool call (the workspace may have changed) and per turn.
     recent_reads: HashMap<String, (u32, String)>,
+    /// Consecutive overlapping same-file re-read streak (see ReadLoopGuard).
+    read_loop: ReadLoopGuard,
     /// Shared "Always allow" grant for command execution. The handle is
     /// shared across the delegation tree (see adopt_always_allow): a grant
     /// given to one worker is honored by workers spawned afterwards,
@@ -914,6 +1006,7 @@ impl Worker {
             used_tool_ids: HashSet::new(),
             salvage_count: 0,
             recent_reads: HashMap::new(),
+            read_loop: ReadLoopGuard::default(),
             always_allow_commands: Arc::new(AtomicBool::new(false)),
             policy,
             model_selector,
@@ -1893,6 +1986,7 @@ impl Worker {
         let mut provider_failures = 0u32;
         self.salvage_count = 0;
         self.recent_reads.clear();
+        self.read_loop.reset();
         loop {
             if self.cancel.load(Ordering::SeqCst) {
                 return "cancelled";
@@ -2781,15 +2875,19 @@ impl Worker {
                         "ai_root_cause",
                     ];
                     if READ_ONLY.contains(&name.as_str()) {
+                        // Loop guard: only consecutive overlapping
+                        // re-reads of the SAME file count. Different
+                        // files, and non-overlapping sections of the
+                        // same file, reset the streak and never trip.
+                        for (file, start, end) in read_targets(name, &args) {
+                            if let Some(reason) = self.read_loop.record(&file, start, end) {
+                                repeat_overflow = Some(reason);
+                            }
+                        }
                         let key = format!("{name}:{args}");
                         if let Some((count, cached)) = self.recent_reads.get_mut(&key) {
                             *count += 1;
                             let count = *count;
-                            if count >= 5 {
-                                repeat_overflow = Some(format!(
-                                    "the model issued the identical {name} call {count} times this turn"
-                                ));
-                            }
                             format!(
                                 "[termed] This exact {name} call already ran this turn (repeat #{count}); its result is unchanged and is repeated here. Do not call it again — use this result or take a different step.\n{cached}"
                             )
@@ -2802,6 +2900,7 @@ impl Worker {
                         // Any other tool may change the workspace; cached
                         // reads are no longer trustworthy.
                         self.recent_reads.clear();
+                        self.read_loop.reset();
                         self.run_tool(id, name, &args)
                     }
                 }
@@ -2845,7 +2944,7 @@ impl Worker {
             // with one clear notice instead of failing over and looping.
             return Err(Step::Failed(
                 format!(
-                    "Stopped a repeated-tool-call loop: {reason}, with the same result each time. This usually means the provider/router kept interrupting streams so the model never moved past the read. Check the provider connection, then re-send the task."
+                    "Stopped a repeated-read loop: {reason} — the same data read over and over. This usually means the provider/router kept interrupting streams so the model never moved past the read. Check the provider connection, then re-send the task."
                 ),
                 Some(409),
             ));
@@ -7115,5 +7214,64 @@ mod ai_tool_tests {
         );
         assert!(tests.contains("mutation_plan"), "{tests}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn read_loop_guard_ignores_different_files() {
+        let mut g = ReadLoopGuard::default();
+        for i in 0..20 {
+            assert!(g.record(&format!("src/f{i}.rs"), 1, u64::MAX).is_none());
+        }
+    }
+
+    #[test]
+    fn read_loop_guard_ignores_non_overlapping_sections() {
+        let mut g = ReadLoopGuard::default();
+        for i in 0..20u64 {
+            assert!(g.record("src/a.rs", i * 100 + 1, i * 100 + 100).is_none());
+        }
+    }
+
+    #[test]
+    fn read_loop_guard_trips_on_overlapping_rereads() {
+        let mut g = ReadLoopGuard::default();
+        for _ in 0..4 {
+            assert!(g.record("src/a.rs", 10, 50).is_none());
+        }
+        let reason = g.record("src/a.rs", 40, 90).expect("5th overlapping re-read trips");
+        assert!(reason.contains("src/a.rs"), "{reason}");
+        assert!(reason.contains("lines 10-90"), "{reason}");
+    }
+
+    #[test]
+    fn read_loop_guard_whole_file_overlaps_any_range() {
+        let mut g = ReadLoopGuard::default();
+        assert!(g.record("src/a.rs", 1, u64::MAX).is_none());
+        for _ in 0..3 {
+            assert!(g.record("src/a.rs", 500, 600).is_none());
+        }
+        assert!(g.record("src/a.rs", 900, 1000).is_some());
+    }
+
+    #[test]
+    fn read_loop_guard_different_file_resets_streak() {
+        let mut g = ReadLoopGuard::default();
+        for _ in 0..4 {
+            assert!(g.record("src/a.rs", 1, u64::MAX).is_none());
+        }
+        assert!(g.record("src/b.rs", 1, u64::MAX).is_none());
+        for _ in 0..4 {
+            assert!(g.record("src/a.rs", 1, u64::MAX).is_none());
+        }
+    }
+
+    #[test]
+    fn read_targets_extracts_paths_and_ranges() {
+        let t = read_targets("read_file", &json!({"path": "src/a.rs", "start_line": 5, "end_line": 9}));
+        assert_eq!(t, vec![("src/a.rs".to_string(), 5, 9)]);
+        let t = read_targets("read_files", &json!({"paths": ["a.rs", "b.rs"]}));
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].2, u64::MAX);
+        let t = read_targets("list_files", &json!({"path": "src"}));
+        assert_eq!(t[0].0, "dir:src");
     }
 }
