@@ -21,11 +21,13 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     let show_numbers = app.settings.line_numbers;
     let focus_editor = app.focus == Focus::Editor;
     app.update_find();
-    let find_matches: &[(usize, usize)] = if app.find.visible {
-        app.find.matches.as_slice()
+    // Owned clone: decipher paint below mutably borrows app.
+    let find_matches_owned: Vec<(usize, usize)> = if app.find.visible {
+        app.find.matches.clone()
     } else {
-        &[]
+        Vec::new()
     };
+    let find_matches: &[(usize, usize)] = &find_matches_owned;
     let find_current = app.find.current;
     let indent_guides = app.settings.indent_guides;
     let render_ws = app.settings.whitespace;

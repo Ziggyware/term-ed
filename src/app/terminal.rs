@@ -236,13 +236,19 @@ impl App {
         let mut changed = self.collab_socket_poll();
         // Extract owned snapshots inside the borrow, apply after.
         let test_update = match &mut self.test_run {
-            Some(run) if run.poll() => Some((
-                run.results().to_vec(),
-                run.framework().to_string(),
-                run.is_finished(),
-                run.exit_code(),
-                run.summary(),
-            )),
+            Some(run) => {
+                if run.poll() {
+                    Some((
+                        run.results().to_vec(),
+                        run.framework().to_string(),
+                        run.is_finished(),
+                        run.exit_code(),
+                        run.summary(),
+                    ))
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
         if let Some((results, framework, finished, exit_code, summary)) = test_update {
@@ -271,7 +277,13 @@ impl App {
             }
         }
         let task_update = match &mut self.task_channel_run {
-            Some(run) if run.poll() => Some(run.channel().panel_rows(500)),
+            Some(run) => {
+                if run.poll() {
+                    Some(run.channel().panel_rows(500))
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
         if let Some(rows) = task_update {
