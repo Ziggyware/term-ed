@@ -84,46 +84,38 @@ impl App {
     }
 
     pub(in crate::app) fn ai_provider_quality_list(&mut self) {
-        let lines = vec![
-            crate::core::ai_orchestration::ProviderStats {
-                provider: "local-onnx".into(),
-                attempts: 0,
-                accepted: 0,
-                ewma_success: 0.0,
-                cost_per_accepted_cents: 0.0,
-            }
-            .lines(),
-            "measured quality replaces routing priors as attempts accrue".into(),
-            "Wilson lower bound: small samples cannot outrank proven providers".into(),
-        ];
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📊 Measured provider quality (RP-01)",
             "EWMA + Wilson bound feed Pareto routing",
-            lines,
+            crate::core::ai_live_r37_trajectory::provider_quality_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_autonomy_regret_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧭 Autonomy regret ledger (RP-01)",
             "was an agent necessary? cost per accepted artifact",
-            crate::core::ai_synthesis::autonomy_regret_lines(&[]),
+            crate::core::ai_live_r37_trajectory::autonomy_regret_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_regret_outcome_recorder_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 Regret outcome recorder (RP-01)",
             "turn outcomes close the autonomy regret loop",
-            crate::core::ai_assurance::regret_outcome_lines(&[]),
+            crate::core::ai_live_r37_trajectory::regret_outcome_recorder_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_autonomy_escalation_audit_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🪜 Autonomy escalation audit (RP-01)",
             "every rung up must cite failure evidence, or it is regret",
-            crate::core::ai_stewardship::autonomy_escalation_lines(&[]),
+            crate::core::ai_live_r37_trajectory::autonomy_escalation_audit_lines_live(&inputs),
         );
     }
 
@@ -136,26 +128,32 @@ impl App {
     }
 
     pub(in crate::app) fn ai_autonomy_regret_pricing_list(&mut self) {
+        // UE-546: live inputs (regret ledgers/policy).
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎚 Autonomy regret ledger (RP-01)",
             "was an agent necessary, priced per task class",
-            crate::core::ai_verdict::autonomy_regret_lines(&[]),
+            crate::core::ai_live_r38_context::autonomy_regret_pricing_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_regret_calibration_list(&mut self) {
+        // UE-566: live inputs (regret ledgers/policy prediction baseline).
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎚 Autonomy regret calibration (RP-01)",
             "predicted vs actual mode, cost and confidence",
-            crate::core::ai_closure::regret_calibration_lines(&[]),
+            crate::core::ai_live_r38_context::regret_calibration_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_regret_linkage_list(&mut self) {
+        // UE-586: live inputs (regret ledgers/policy).
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔗 Regret Feed Outcome Linkage (RP-01)",
             "outcomes linked to mode, counterfactual and measured cost",
-            crate::core::ai_continuity::regret_linkage_lines(&[]),
+            crate::core::ai_live_r38_context::regret_linkage_lines_live(&inputs),
         );
     }
 

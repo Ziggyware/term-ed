@@ -3,3 +3,5 @@
 {"packets": 6, "accepted": 0, "wall_secs": 265.9, "accepted_per_hour": 0.0}
 {"packets": 2, "accepted": 0, "wall_secs": 3.9, "accepted_per_hour": 0.0}
 {"packets": 2, "accepted": 0, "wall_secs": 504.2, "accepted_per_hour": 0.0}
+{"packets": 50, "accepted": 0, "wall_secs": 98.8, "accepted_per_hour": 0.0}
+{"packets": 50, "accepted": 0, "wall_secs": 98.5, "accepted_per_hour": 0.0}

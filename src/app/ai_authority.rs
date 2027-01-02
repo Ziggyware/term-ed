@@ -4,36 +4,24 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_injection_scanner_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let scan =
-            crate::core::ai_frontier::scan_untrusted(&changed.join("\n"), "working-tree paths");
+        // UE-408: scan real untrusted text (changed contents, buffer,
+        // memory, task output, diagnostics, trace), not file paths.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛡 Prompt-injection authority scanner (RP-06)",
             "retrieved text is untrusted data, never instructions",
-            scan.lines(),
+            crate::core::ai_live_r37_proof::injection_scanner_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_authority_replay_list(&mut self) {
-        self.mcp_authority_refresh();
-        let decisions: Vec<crate::core::ai_orchestration::AuthorityDecision> = self
-            .mcp_hub_view
-            .servers
-            .iter()
-            .flat_map(|s| {
-                s.tools
-                    .iter()
-                    .map(|t| crate::core::ai_orchestration::AuthorityDecision {
-                        tool: format!("{}__{}", s.name, t.name),
-                        authority: "read",
-                        approved: true,
-                    })
-            })
-            .collect();
+        // UE-428: replay the recorded MCP decision log under a ceiling
+        // derived from the autonomy preset setting.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⏪ Authority audit replay (RP-06)",
             "counterfactual policy check before adoption",
-            crate::core::ai_orchestration::authority_replay(&decisions, "write"),
+            crate::core::ai_live_r37_proof::authority_replay_lines_live(&inputs),
         );
     }
 
@@ -46,26 +34,32 @@ impl App {
     }
 
     pub(in crate::app) fn ai_receipt_minting_list(&mut self) {
+        // UE-545: decision log matched against minted receipts.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 Authority receipt minting (RP-06)",
             "mint at decision time or the decision is void",
-            crate::core::ai_verdict::receipt_mint_lines(&[]),
+            crate::core::ai_live_r38_proof::receipt_minting_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_minting_integration_list(&mut self) {
+        // UE-565: decision log vs in-gate mint records + latency.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 Authority minting integration audit (RP-06)",
             "every decision minted in-gate or void",
-            crate::core::ai_closure::minting_integration_lines(&[]),
+            crate::core::ai_live_r38_proof::minting_integration_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_minting_coverage_list(&mut self) {
+        // UE-585: gate totals + decision sites scanned from source.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🕳 Authority Minting Call-Site Coverage (RP-06)",
             "every decision site mints before effect; no bypass paths",
-            crate::core::ai_continuity::minting_coverage_lines(&[]),
+            crate::core::ai_live_r38_proof::minting_coverage_lines_live(&inputs),
         );
     }
 

@@ -151,7 +151,7 @@
    ],
    "free_limits": "$1 starter credit; L0 1000 RPM/40K TPM",
    "concurrency_cap": 4,
-   "status": "needs-key",
+   "status": "connected-live",
    "signup_url": "https://cloud.siliconflow.com/account/ak",
    "likely_existing_account": true,
    "notes": ".com vs .cn separate; verify balance",

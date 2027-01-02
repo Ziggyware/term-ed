@@ -1149,74 +1149,137 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_snapshot_capture_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "📸 MCP capability snapshot on connect",
             "sealed baseline or read-only hold",
-            crate::core::ai_verdict::mcp_snapshot_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_snapshot_capture_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_sampling_budget_ledger_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "💸 MCP sampling budget ledger",
             "per-server budget and model policy enforced",
-            crate::core::ai_verdict::sampling_budget_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_sampling_budget_ledger_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_roots_audit_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "🌱 MCP roots exposure audit",
             "roots contained, secret paths never exposed",
-            crate::core::ai_verdict::roots_audit_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_roots_audit_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_snapshot_handshake_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "📸 MCP snapshot capture in connect handshake",
             "sealed during initialize, before tools go callable",
-            crate::core::ai_closure::snapshot_handshake_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_snapshot_handshake_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_sampling_charges_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "💸 MCP sampling charge reconciliation",
             "router charges vs per-server ledger, netted honestly",
-            crate::core::ai_closure::sampling_charges_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_sampling_charges_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_roots_provenance_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "🌱 MCP roots configuration provenance",
             "server suggestions are not user consent",
-            crate::core::ai_closure::roots_provenance_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_roots_provenance_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_snapshot_ordering_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "⏱ Snapshot Capture Ordering in Initialize",
             "snapshot seals before any tool goes callable",
-            crate::core::ai_continuity::snapshot_ordering_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_snapshot_ordering_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_sampling_source_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "🧾 Sampling Charge Source Integrity",
             "router-measured charges, never server self-reports",
-            crate::core::ai_continuity::sampling_source_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_sampling_source_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 
     pub(in crate::app) fn mcp_roots_consent_list(&mut self) {
+        self.mcp_hub_refresh();
+        let inputs = self.live_orchestration_inputs();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "🤝 Roots Loader Consent Chain",
             "config source, consent, widening and write grants agree",
-            crate::core::ai_continuity::roots_consent_lines(&[]),
+            crate::core::ai_live_r38_mcp::mcp_roots_consent_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+                &cfg,
+            ),
         );
     }
 

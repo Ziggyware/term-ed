@@ -80,18 +80,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_preset_compiler_list(&mut self) {
+        // UE-560: selected presets expanded from real config definitions.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings preset compiler",
             "presets compile or conflicts are named",
-            crate::core::ai_verdict::preset_compiler_lines(&[]),
+            crate::core::ai_live_r38_governance::preset_compiler_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_preset_registry_list(&mut self) {
+        // UE-580: built-in + user preset definitions, duplicates refused.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings preset definition registry",
             "described, audience named, built-ins unshadowed",
-            crate::core::ai_closure::preset_registry_lines(&[]),
+            crate::core::ai_live_r38_governance::preset_registry_lines_live(&inputs),
         );
     }
 

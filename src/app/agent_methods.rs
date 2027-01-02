@@ -374,13 +374,12 @@ impl App {
     }
 
     pub(in crate::app) fn agent_intent_checkpoint_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let revisions: std::collections::BTreeMap<String, u64> =
-            changed.iter().map(|f| (f.clone(), 1)).collect();
+        // UE-447: recorded checkpoint vector vs live git/buffer ground.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🤝 Dual-control intent checkpoints (RP-08)",
             "stale plans pause and replan; approval scopes to its diff",
-            crate::core::ai_synthesis::intent_checkpoint_lines(&revisions, &revisions),
+            crate::core::ai_live_r37_agent::intent_checkpoint_lines_live(&inputs),
         );
     }
 
@@ -416,13 +415,12 @@ impl App {
     }
 
     pub(in crate::app) fn agent_plan_revision_capture_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let revisions: std::collections::BTreeMap<String, u64> =
-            changed.iter().map(|f| (f.clone(), 1)).collect();
+        // UE-467: captured plan vector vs current revisions, rebase plan.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📌 Plan revision capture (RP-08)",
             "captured now; apply-time compares and rebases stale plans",
-            crate::core::ai_assurance::plan_revision_capture_lines(&revisions, &revisions),
+            crate::core::ai_live_r37_agent::plan_revision_capture_lines_live(&inputs),
         );
     }
 
@@ -455,20 +453,12 @@ impl App {
     }
 
     pub(in crate::app) fn agent_approval_scope_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let scopes: Vec<crate::core::ai_governance::ApprovalScope> = changed
-            .iter()
-            .map(|f| crate::core::ai_governance::ApprovalScope {
-                file: f.clone(),
-                approved_hash: String::new(),
-                current_hash: "working-tree".into(),
-                approved_by: String::new(),
-            })
-            .collect();
+        // UE-487: recorded captures vs live per-file SHA-256; drift voids.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "✍ Approval scope binding (RP-08)",
             "approval is bound to the exact diff; drift voids it",
-            crate::core::ai_governance::approval_scope_lines(&scopes),
+            crate::core::ai_live_r37_agent::approval_scope_lines_live(&inputs),
         );
     }
 
@@ -494,23 +484,12 @@ impl App {
 
     // ---- UE round 26: AI improvements only (UE-501..UE-520) ----
     pub(in crate::app) fn agent_approval_hash_capture_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let captures: Vec<crate::core::ai_stewardship::ApprovalHashCapture> = changed
-            .iter()
-            .map(|f| crate::core::ai_stewardship::ApprovalHashCapture {
-                patch: f.clone(),
-                hash: String::new(),
-                captured_by: String::new(),
-                captured_at_day: 0,
-                expires_day: 0,
-                scope_files: vec![f.clone()],
-                changed_files: vec![f.clone()],
-            })
-            .collect();
+        // UE-501: capture ledger audited at the real current day.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 Approval-hash capture audit (RP-08)",
             "missing, weak or expired captures void approval",
-            crate::core::ai_stewardship::approval_hash_capture_lines(&captures, 0),
+            crate::core::ai_live_r37_agent::approval_hash_capture_lines_live(&inputs),
         );
     }
 
@@ -551,123 +530,103 @@ impl App {
     }
 
     pub(in crate::app) fn agent_approval_capture_write_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let writes: Vec<crate::core::ai_custody::ApprovalCaptureWrite> = changed
-            .iter()
-            .map(|f| crate::core::ai_custody::ApprovalCaptureWrite {
-                patch: f.clone(),
-                hash: String::new(),
-                approver: String::new(),
-                scope_files: vec![f.clone()],
-                target_path: ".term-ed/approvals.json".into(),
-                temp_path: ".term-ed/approvals.json.tmp".into(),
-                existing_hash: String::new(),
-                overwrite_approved: false,
-            })
-            .collect();
+        // UE-524: atomic writer plan over real captures + real target.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "✍ Approval capture writer (RP-08)",
             "atomic capture plan; incomplete captures refused",
-            crate::core::ai_custody::approval_capture_write_lines(&writes),
+            crate::core::ai_live_r37_agent::approval_capture_write_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_capture_execution_list(&mut self) {
+        // UE-543: executes the atomic capture write for the latest
+        // recorded capture and verifies the written hash.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "✍ Approval capture execution (RP-08)",
             "step-gated atomic capture, hash-verified",
-            crate::core::ai_verdict::capture_execution_lines(&[]),
+            crate::core::ai_live_r38_agent::capture_execution_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_review_verdict_list(&mut self) {
+        // UE-554: transactions + recorded review votes, live.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚔ Adversarial review verdict gate",
             "independent reviewer or the diff is held",
-            crate::core::ai_verdict::review_verdict_lines(&[]),
+            crate::core::ai_live_r38_agent::review_verdict_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_accepted_ledger_list(&mut self) {
+        // UE-555: trace spend over transaction acceptances, live.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧮 Cost per accepted artifact",
             "true spend divided by human-accepted artifacts",
-            crate::core::ai_verdict::accepted_ledger_lines(&[]),
+            crate::core::ai_live_r38_agent::accepted_ledger_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_stale_plan_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let records: Vec<crate::core::ai_closure::StalePlan> = changed
-            .iter()
-            .map(|file| crate::core::ai_closure::StalePlan {
-                plan: "working tree".into(),
-                file: file.clone(),
-                planned_diff_hash: String::new(),
-                current_diff_hash: String::new(),
-                files_changed_since_plan: changed.len() as u64,
-                symbol_moved: false,
-                approval_diff_hash: String::new(),
-                replan_done: false,
-            })
-            .collect();
+        // UE-563: plan baseline hashes vs live tree hashes.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🗓 Stale-plan detection (RP-08)",
             "tree drift since planning forces a replan verdict",
-            crate::core::ai_closure::stale_plan_lines(&records),
+            crate::core::ai_live_r38_agent::stale_plan_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_reviewer_dispatch_list(&mut self) {
+        // UE-574: roster reviewer candidate + dispatch/review ledgers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚔ Adversarial reviewer dispatch",
             "different model, limited context, findings block merge",
-            crate::core::ai_closure::reviewer_dispatch_lines(&[]),
+            crate::core::ai_live_r38_agent::reviewer_dispatch_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_spend_feed_list(&mut self) {
+        // UE-575: trace cost attribution vs provider outcomes.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧮 Provider spend feed attribution",
             "every cent attributed to an agent and task",
-            crate::core::ai_closure::spend_feed_lines(&[]),
+            crate::core::ai_live_r38_agent::spend_feed_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_plan_pinning_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let records: Vec<crate::core::ai_continuity::PlanPinning> = changed
-            .iter()
-            .map(|file| crate::core::ai_continuity::PlanPinning {
-                plan: file.clone(),
-                pinned_hash: String::new(),
-                current_hash: String::new(),
-                pinned_at_approval: false,
-                hash_recomputed: false,
-                superseded: false,
-                approvals_carried_over: 0,
-            })
-            .collect();
+        // UE-583: recorded plan pins recomputed against the live tree.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📌 Plan Store Diff-Hash Pinning (RP-08)",
             "pin at approval, recompute live, never carry approvals over drift",
-            crate::core::ai_continuity::plan_pinning_lines(&records),
+            crate::core::ai_live_r38_agent::plan_pinning_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_review_gate_dispatch_list(&mut self) {
+        // UE-594: dispatch ledger + review votes + policy, live.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚖ Reviewer Dispatch from the Review Gate",
             "gate dispatches independent review; findings block merge",
-            crate::core::ai_continuity::review_gate_dispatch_lines(&[]),
+            crate::core::ai_live_r38_agent::review_gate_dispatch_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_spend_completeness_list(&mut self) {
+        // UE-595: outcomes/cost-ledger/trace record gaps, measured.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧮 Provider Spend Record Completeness",
             "usage, task and currency on every record, on time",
-            crate::core::ai_continuity::spend_completeness_lines(&[]),
+            crate::core::ai_live_r38_agent::spend_completeness_lines_live(&inputs),
         );
     }
 

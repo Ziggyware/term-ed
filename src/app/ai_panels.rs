@@ -203,25 +203,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_environment_list(&mut self) {
-        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
-        let mut lines = recipe.lines();
-        lines.push("failure classes: product vs dependency vs environment vs unknown".into());
+        // UE-402: live pins/probes/revision/failure classes, snapshot ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧪 Environment competence (RP-09)",
             "hermetic recipe by revision; clean reproduction before blame",
-            lines,
+            crate::core::ai_live_r37_panels::environment_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_trace_recorder_list(&mut self) {
-        let mut rec = crate::core::ai_orchestration::TraceRecorder::default();
-        for line in self.agent_trace.lines(None).into_iter().take(20) {
-            rec.record("agent", &line, 0, 0);
-        }
+        // UE-422: real typed trace events, persisted replay ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎞 Trace recorder (RP-05)",
             "typed events, secrets redacted at capture, replay-ready",
-            rec.lines(),
+            crate::core::ai_live_r37_panels::trace_recorder_lines_live(&inputs),
         );
     }
 
@@ -254,68 +251,33 @@ impl App {
     }
 
     pub(in crate::app) fn ai_toolchain_fingerprint_list(&mut self) {
-        let files = self.root_file_names();
-        let recipe = crate::core::ai_frontier::infer_toolchain(&files);
-        let lockfile = files
-            .iter()
-            .any(|f| f.ends_with(".lock") || f == "package-lock.json" || f == "pnpm-lock.yaml");
-        let mut entries = vec![crate::core::ai_assurance::ToolchainEntry {
-            component: recipe.language.clone(),
-            version: recipe.build.clone(),
-            pinned: None,
-            lockfile,
-        }];
-        for pin in &recipe.pinned {
-            entries.push(crate::core::ai_assurance::ToolchainEntry {
-                component: pin.clone(),
-                version: "pinned".into(),
-                pinned: Some("pinned".into()),
-                lockfile,
-            });
-        }
+        // UE-466: probed/parsed/hashed facts vs pinned baseline.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧬 Toolchain fingerprint (RP-09)",
             "hermeticity scored; environment failure is not product failure",
-            crate::core::ai_assurance::toolchain_fingerprint_lines(&entries, None),
+            crate::core::ai_live_r37_panels::toolchain_fingerprint_lines_live(&inputs),
         );
     }
 
     // ---- UE round 25: AI improvements only (UE-481..UE-500) ----
     pub(in crate::app) fn ai_acceptance_record_list(&mut self) {
-        let (changed, diagnostics) = self.ai_live_signals();
-        let records: Vec<crate::core::ai_governance::AcceptanceRecord> = changed
-            .iter()
-            .map(|f| crate::core::ai_governance::AcceptanceRecord {
-                patch: f.clone(),
-                author: "working-tree".into(),
-                reviewer: String::new(),
-                isolated: false,
-                evidence_independent: usize::from(diagnostics == 0),
-                evidence_self: 0,
-                tests_passed: diagnostics == 0,
-                merged_at_day: 0,
-            })
-            .collect();
+        // UE-481: capture ledger + applied transactions + merge commits.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧷 Acceptance record capture (RP-03)",
             "merge-time records: author, reviewer, isolation, evidence",
-            crate::core::ai_governance::acceptance_record_lines(&records, 0),
+            crate::core::ai_live_r37_panels::acceptance_record_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_clean_reproduction_list(&mut self) {
-        let files = self.root_file_names();
-        let recipe = crate::core::ai_frontier::infer_toolchain(&files);
-        let steps = vec![crate::core::ai_governance::ReproStep {
-            command: recipe.build.clone(),
-            expected: "clean build from pinned toolchain".into(),
-            hermetic: !recipe.pinned.is_empty(),
-        }];
-        let workspace = self.explorer.root.to_string_lossy().into_owned();
+        // UE-486: steps from real HEAD/toolchain/lockfiles, script persisted.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧪 Clean reproduction script (RP-09)",
             "environment failure separated from product failure",
-            crate::core::ai_governance::clean_reproduction_lines(&workspace, &steps),
+            crate::core::ai_live_r37_panels::clean_reproduction_lines_live(&inputs),
         );
     }
 
@@ -330,10 +292,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_profile_ingestion_list(&mut self) {
+        // UE-578 live: on-disk profile artifacts + ingestion ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔮 Profile ingestion and regression attribution",
             "build/config identity, freshness, honest attribution",
-            crate::core::ai_closure::profile_ingestion_lines(&[]),
+            crate::core::ai_live_r38_mcp::ai_profile_ingestion_lines_live(&inputs),
         );
     }
 

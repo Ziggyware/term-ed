@@ -176,17 +176,12 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_contract_injection_list(&mut self) {
-        let contract = crate::core::ai_synthesis::DelegationContract {
-            task: "delegated edit".into(),
-            budget_cents: 500,
-            idempotency_key: String::new(),
-            rollback: String::new(),
-            subdelegation_depth: 1,
-        };
+        // UE-445: injection against each live contract, settings-governed.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💥 Delegation failure injection (RP-07)",
             "duplicate, crash, cancel, budget exhaustion — before trust",
-            crate::core::ai_synthesis::failure_injection_lines(&contract),
+            crate::core::ai_live_r37_agent::contract_failure_injection_lines_live(&inputs),
         );
     }
 
@@ -255,12 +250,13 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_delegation_rollback_plan_list(&mut self) {
-        // UE-474: inverse steps from the rollback ledger.
-        let (root, _n, contracts, ..) = self.live_a2a_inputs();
+        // UE-505: recorded inverses + transaction-derived inverses +
+        // contract plan steps with no inverse named as blockers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⏪ Delegation rollback plan (RP-07)",
             "inverse steps in reverse, idempotency keys, gates per step",
-            crate::core::ai_live_a2a::rollback_lines(&root, &contracts),
+            crate::core::ai_live_r37_agent::delegation_rollback_plan_lines_live(&inputs),
         );
     }
 
@@ -309,12 +305,13 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_failure_drills_list(&mut self) {
-        // UE-548: drill results from ledger, undrilled named.
-        let (root, _n, contracts, ..) = self.live_a2a_inputs();
+        // UE-548: drill ledger + owed-fault matrix + orphan/settings
+        // cross-checks over live contracts.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💥 Delegation failure drills (RP-07)",
             "duplicate, crash, cancel, budget, expiry survived",
-            crate::core::ai_live_a2a::failure_drill_lines(&root, &contracts),
+            crate::core::ai_live_r38_governance::failure_drills_lines_live(&inputs),
         );
     }
 
@@ -329,58 +326,72 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_agent_cards_list(&mut self) {
+        // UE-553: configured peers + fetch ledger + cards on disk.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🪪 A2A agent-card freshness and trust",
             "fresh, signed, honest cards or untrusted",
-            crate::core::ai_verdict::agent_card_lines(&[]),
+            crate::core::ai_live_r38_governance::agent_cards_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_drill_execution_list(&mut self) {
+        // UE-568: execution-verdict ledger, UE-548 records cross-checked.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💥 Delegation drill execution verdict (RP-07)",
             "injected, detected, recovered, nothing leaked",
-            crate::core::ai_closure::drill_execution_lines(&[]),
+            crate::core::ai_live_r38_governance::drill_execution_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_heartbeat_drift_list(&mut self) {
+        // UE-572: measured drift ledger; unmeasured peers named unknown.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💓 A2A heartbeat timer drift and escalation",
             "drift measured, missed beats must escalate",
-            crate::core::ai_closure::heartbeat_drift_lines(&[]),
+            crate::core::ai_live_r38_governance::heartbeat_drift_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_card_fetch_list(&mut self) {
+        // UE-573: fetch ledger verdicts; unfetched peers named.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🪪 A2A agent-card fetch verification",
             "endpoint, signature, key and origin verified",
-            crate::core::ai_closure::card_fetch_lines(&[]),
+            crate::core::ai_live_r38_governance::card_fetch_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_drill_harness_list(&mut self) {
+        // UE-588: harness reports, else derived from drill ledgers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎯 Drill Harness Isolation and Scheduling (RP-07)",
             "drills on schedule, isolated, reported",
-            crate::core::ai_continuity::drill_harness_lines(&[]),
+            crate::core::ai_live_r38_governance::drill_harness_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_heartbeat_lifecycle_list(&mut self) {
+        // UE-592: heartbeat/drift ledgers; open timers named unknown.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💓 Heartbeat Timer Lifecycle",
             "timers start with the task, stop on close, never leak",
-            crate::core::ai_continuity::heartbeat_lifecycle_lines(&[]),
+            crate::core::ai_live_r38_governance::heartbeat_lifecycle_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_card_key_rotation_list(&mut self) {
+        // UE-593: full card-fetch history per peer, key rotation proof.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔑 Agent-Card Signature Key Rotation",
             "rotation distrusts the old key; revocation checked",
-            crate::core::ai_continuity::card_key_rotation_lines(&[]),
+            crate::core::ai_live_r38_governance::card_key_rotation_lines_live(&inputs),
         );
     }
 

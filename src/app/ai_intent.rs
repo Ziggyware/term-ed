@@ -34,16 +34,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_recipe_drift_list(&mut self) {
-        let recipe = crate::core::ai_frontier::infer_toolchain(&self.root_file_names());
-        let mut pinned = std::collections::BTreeMap::new();
-        pinned.insert(recipe.language.clone(), recipe.build.clone());
-        for pin in &recipe.pinned {
-            pinned.insert(pin.clone(), "pinned".to_string());
-        }
+        // UE-446: live recipe (probed tool versions + pin fingerprints)
+        // vs the established .termed baseline, not an empty map.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧪 Hermetic recipe drift (RP-09)",
             "environment failure is never scored as product failure",
-            crate::core::ai_synthesis::recipe_drift_lines(&pinned, &Default::default()),
+            crate::core::ai_live_r37_proof::recipe_drift_lines_live(&inputs),
         );
     }
 
@@ -114,41 +111,32 @@ impl App {
     }
 
     pub(in crate::app) fn ai_intent_archaeology_list(&mut self) {
+        // UE-556: blame + pinning tests + callers + issues, live.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏺 Intent archaeology evidence pack",
             "why a line exists, proven before deletion",
-            crate::core::ai_verdict::intent_archaeology_lines(&[]),
+            crate::core::ai_live_r38_agent::intent_archaeology_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_perf_prophecy_list(&mut self) {
+        // UE-558: diff predictions recorded, scored vs bench ledger.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔮 Performance prophecy verification",
             "predictions scored against measured profiles",
-            crate::core::ai_verdict::perf_prophecy_lines(&[]),
+            crate::core::ai_live_r38_agent::perf_prophecy_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_blame_archaeology_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let records: Vec<crate::core::ai_closure::BlameArchaeology> = changed
-            .iter()
-            .map(|file| crate::core::ai_closure::BlameArchaeology {
-                file: file.clone(),
-                lines_total: 0,
-                lines_with_commit_evidence: 0,
-                shallow_clone: false,
-                shallow_gap_lines: 0,
-                author_committer_confusions: 0,
-                oldest_evidence_age_days: 0,
-                max_evidence_age_days: 0,
-                extraction_complete: false,
-            })
-            .collect();
+        // UE-576: real git blame porcelain per changed/active file.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏺 Blame archaeology extraction",
             "intent evidence from blame/history, gaps named",
-            crate::core::ai_closure::blame_archaeology_lines(&records),
+            crate::core::ai_live_r38_agent::blame_archaeology_lines_live(&inputs),
         );
     }
 

@@ -97,4 +97,17 @@ pub mod ai_live_orchestration;
 pub mod ai_live_harness;
 // UE round 36: live-input adapters for assurance/governance/stewardship spines.
 pub mod ai_live_assurance;
+// UE round 37: live-input adapters for research-program spines (50 items).
+pub mod ai_live_r37_agent;
+pub mod ai_live_r37_context;
+pub mod ai_live_r37_panels;
+pub mod ai_live_r37_proof;
+pub mod ai_live_r37_trajectory;
+pub mod ai_live_r37_verification;
+// UE round 38: live-input adapters for verdict/closure spines UE-541..591 (50 items).
+pub mod ai_live_r38_agent;
+pub mod ai_live_r38_context;
+pub mod ai_live_r38_governance;
+pub mod ai_live_r38_mcp;
+pub mod ai_live_r38_proof;
 pub mod edit_transactions;

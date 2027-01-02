@@ -4,15 +4,12 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_failure_warning_list(&mut self) {
-        let (_, diagnostics) = self.ai_live_signals();
-        let features = crate::core::ai_frontier::TrajectoryFeatures {
-            stale_context_items: diagnostics as u32,
-            ..Default::default()
-        };
+        // UE-407: live inputs, no fake-static panel.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚠ Failure early-warning (RP-05)",
             "trajectory science: predict, then intervene",
-            features.lines(),
+            crate::core::ai_live_r37_verification::failure_warning_lines_live(&inputs),
         );
     }
 
@@ -55,18 +52,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_warning_burndown_list(&mut self) {
+        // UE-559: real warning classes vs first-seen baselines + queue.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔥 Warning burn-down queue",
             "owner, disposition and deadline per class",
-            crate::core::ai_verdict::warning_burndown_lines(&[]),
+            crate::core::ai_live_r38_governance::warning_burndown_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_burndown_feed_list(&mut self) {
+        // UE-579: feed counts vs baselines/ratchet per warning class.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔥 Warning burn-down feed enforcement",
             "audit feeds the queue; ratchet only turns one way",
-            crate::core::ai_closure::burndown_feed_lines(&[]),
+            crate::core::ai_live_r38_governance::burndown_feed_lines_live(&inputs),
         );
     }
 

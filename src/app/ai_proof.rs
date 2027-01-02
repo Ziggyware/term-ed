@@ -63,24 +63,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_proof_obligations_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let mut surfaces = Vec::new();
-        for path in &changed {
-            for s in crate::core::ai_frontier::proof_surfaces(path, "") {
-                if !surfaces.contains(&s) {
-                    surfaces.push(s);
-                }
-            }
-        }
-        let mut lines = crate::core::ai_frontier::proof_obligations(&surfaces);
-        if lines.is_empty() {
-            lines.push("no proof-worthy surface in changed files".into());
-        }
-        lines.push("proof-carrying patches: obligation + machine-checked evidence".into());
+        // UE-403: surfaces from real changed contents + active buffer,
+        // evidence gates from live verification policy, ledger-backed.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "∑ Proof obligations (RP-10)",
             "parsers, state machines, auth, concurrency get formal treatment",
-            lines,
+            crate::core::ai_live_r37_proof::proof_obligations_lines_live(&inputs),
         );
     }
 
@@ -95,19 +84,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_patchproof_attestation_list(&mut self) {
-        let (changed, diagnostics) = self.ai_live_signals();
-        let chain = crate::core::ai_orchestration::attest_chain(&[
-            ("files", &format!("{} changed", changed.len())),
-            ("static-analysis", &format!("{diagnostics} diagnostics")),
-            (
-                "review",
-                "independent reviewer required, self-review excluded",
-            ),
-        ]);
+        // UE-427: chain over real evidence (HEAD, diff hash, diagnostics,
+        // tests, reviews, transactions); prior recorded chain verified.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⛓ PatchProof attestation chain (RP-03)",
             "hash-chained evidence; tamper breaks the exact link",
-            crate::core::ai_orchestration::attestation_lines(&chain),
+            crate::core::ai_live_r37_proof::patchproof_attestation_lines_live(&inputs),
         );
     }
 
@@ -128,23 +111,13 @@ impl App {
 
     // ---- UE round 24: AI improvements only (UE-461..UE-480) ----
     pub(in crate::app) fn ai_false_acceptance_audit_list(&mut self) {
-        let (changed, diagnostics) = self.ai_live_signals();
-        let patches: Vec<crate::core::ai_assurance::AcceptedPatch> = changed
-            .iter()
-            .map(|f| crate::core::ai_assurance::AcceptedPatch {
-                id: f.clone(),
-                author: "working-tree".into(),
-                reviewer: String::new(),
-                reviewer_isolated: false,
-                evidence_independent: usize::from(diagnostics == 0),
-                evidence_self: 0,
-                tests_passed: diagnostics == 0,
-            })
-            .collect();
+        // UE-461: accepted-patch ledger + applied transactions + review
+        // votes; no patches synthesized from changed files.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🕵 False-acceptance audit (RP-03)",
-            "seeded from changed files; acceptance records feed this audit",
-            crate::core::ai_assurance::false_acceptance_audit_lines(&patches),
+            "real acceptances priced by independence of review and evidence",
+            crate::core::ai_live_r37_proof::false_acceptance_audit_lines_live(&inputs),
         );
     }
 
@@ -177,18 +150,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_security_adversary_list(&mut self) {
+        // UE-557: recorded findings, live suite overrides claims.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛡 Security adversary proof gate",
             "exploit test before the fix, blocked after",
-            crate::core::ai_verdict::security_adversary_lines(&[]),
+            crate::core::ai_live_r38_proof::security_adversary_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_exploit_sandbox_list(&mut self) {
+        // UE-577: recorded executions aggregated; never-run named.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛡 Exploit test sandbox execution",
             "sandbox only, no egress, reproducible proof",
-            crate::core::ai_closure::exploit_sandbox_lines(&[]),
+            crate::core::ai_live_r38_proof::exploit_sandbox_lines_live(&inputs),
         );
     }
 
