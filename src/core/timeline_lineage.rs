@@ -411,7 +411,7 @@ pub fn clusters_at_commit(touches: &[ClusterTouch], commit: &str) -> Vec<usize> 
 /// Peak commit of a concept era: the touch with the most lines
 /// changed (ties: earliest). `None` when the concept never appears.
 pub fn concept_peak<'a>(
-    commits: &[HistoryCommit],
+    commits: &'a [HistoryCommit],
     touches: &'a [ClusterTouch],
     concept: &str,
 ) -> Option<(&'a ClusterTouch, Option<&'a str>)> {

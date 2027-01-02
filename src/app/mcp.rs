@@ -1690,52 +1690,6 @@ impl App {
         }
     }
 
-    /// Prompt/authority surface (round 42): every discovered
-    /// server's prompts with required arguments beside its
-    /// persisted authority ceiling, sampling budget, OAuth token
-    /// state and enablement — one rendering both surfaces share.
-    pub(in crate::app) fn mcp_prompt_authority_list(&mut self) {
-        self.mcp_hub_refresh();
-        let cfg = self.preferences.agent.ai.mcp.clone();
-        let mut lines = Vec::new();
-        for server in &self.mcp_hub_view.servers {
-            let scfg = cfg.server(&server.name);
-            lines.push(format!(
-                "{} · {} · ceiling {} · sampling {} cents · oauth {}",
-                server.name,
-                if server.enabled { "enabled" } else { "disabled" },
-                scfg.authority_ceiling.label(),
-                cfg.sampling_budget_for(&server.name),
-                crate::mcp::http::OAuthTokenStore::status_line(&server.name),
-            ));
-            if server.prompts.is_empty() {
-                lines.push("  prompts: none advertised yet".into());
-            }
-            for prompt in &server.prompts {
-                let required = prompt.required_args();
-                lines.push(format!(
-                    "  /mcp:{}:{} — {}{}",
-                    server.name,
-                    prompt.name,
-                    prompt.description,
-                    if required.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" (requires: {})", required.join(", "))
-                    },
-                ));
-            }
-        }
-        if lines.is_empty() {
-            lines.push("no MCP servers discovered".into());
-        }
-        self.open_ai_lines(
-            "💬 MCP prompts + authority",
-            "prompt surface beside per-server authority ceiling",
-            lines,
-        );
-    }
-
     /// Round 41 TUI management rows for AI settings: the shared
     /// AiConfig row model via SpinePolicy (same rows desktop uses).
     pub(in crate::app) fn ai_settings_management_list(&mut self) {

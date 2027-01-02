@@ -1313,8 +1313,8 @@ impl App {
         plan: crate::core::ai_decipher_views_r41::PreviewApply,
     ) {
         let (text, _, _) = self.decipher_buffer();
-        match &mut self.decipher_preview {
-            Some(pending) if pending.title == plan.title => {
+        match self.decipher_preview.take() {
+            Some(mut pending) if pending.title == plan.title => {
                 pending.confirm();
                 match pending.apply(&text) {
                     Ok(new_text) => {
@@ -1331,7 +1331,6 @@ impl App {
                         ToastKind::Error,
                     ),
                 }
-                self.decipher_preview = None;
             }
             _ => {
                 self.open_ai_lines(
@@ -1463,7 +1462,7 @@ impl App {
         if let Some(c) = &report.completion {
             self.decipher_feed_agent(&format!(
                 "Structure autocomplete suggestion (confidence {:.2}, insert after line {}):\n{}",
-                c.confidence, c.insert_line + 1, c.suggestion
+                c.confidence, c.insert_line + 1, c.suggestion.as_deref().unwrap_or("(no closing pattern inferred)")
             ));
             lines.insert(0, "Executed: closing-pattern suggestion fed to agent input for review (not inserted)".into());
         }
