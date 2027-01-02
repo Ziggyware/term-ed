@@ -206,6 +206,14 @@ pub struct A2aPeerConfig {
     pub authority_ceiling: AuthorityCeiling,
     /// Advertised skills from the peer's agent card.
     pub skills: Vec<String>,
+    /// OAuth client-credentials token endpoint; empty = no OAuth.
+    #[serde(default)]
+    pub oauth_token_endpoint: String,
+    /// Env var NAMES holding OAuth client id/secret (never values).
+    #[serde(default)]
+    pub oauth_client_id_env: String,
+    #[serde(default)]
+    pub oauth_client_secret_env: String,
 }
 
 impl Default for A2aPeerConfig {
@@ -217,6 +225,9 @@ impl Default for A2aPeerConfig {
             enabled: true,
             authority_ceiling: AuthorityCeiling::Draft,
             skills: Vec::new(),
+            oauth_token_endpoint: String::new(),
+            oauth_client_id_env: String::new(),
+            oauth_client_secret_env: String::new(),
         }
     }
 }
@@ -340,6 +351,19 @@ impl A2aConfig {
             if !(peer.endpoint.starts_with("https://") || peer.endpoint.starts_with("http://")) {
                 bail!(
                     "A2A peer {} endpoint must start with http:// or https://",
+                    peer.id
+                );
+            }
+        }
+        for peer in &self.peers {
+            let parts = [
+                !peer.oauth_token_endpoint.trim().is_empty(),
+                !peer.oauth_client_id_env.trim().is_empty(),
+                !peer.oauth_client_secret_env.trim().is_empty(),
+            ];
+            if parts.iter().any(|set| *set) && !parts.iter().all(|set| *set) {
+                bail!(
+                    "A2A peer {} OAuth needs token endpoint + both credential env names, or none",
                     peer.id
                 );
             }

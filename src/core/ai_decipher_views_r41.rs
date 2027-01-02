@@ -2135,3 +2135,1146 @@ struct Token { kind: String, text: String }
         assert_eq!(gate.verdict, GateVerdict::Allow);
     }
 }
+
+// =====================================================================
+// Round 42: execution layer for the six remaining decipher groups.
+// Everything here is a state transition or a preview/confirm plan over
+// live inputs; nothing auto-applies. Surfaces render, the user
+// confirms, then `PreviewApply::apply` (stale-checked) or the named
+// git/test argv executes through existing app paths.
+// =====================================================================
+
+// ---- Shared preview/confirm apply gate (demonstration, merge, docs,
+// ---- reformat, reference repair all ride this) -----------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewState {
+    Previewed,
+    Confirmed,
+    Applied,
+    Rejected,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreviewError {
+    NotConfirmed,
+    AlreadyApplied,
+    Stale(Vec<SpanEdit>),
+}
+
+/// A previewed set of span edits. Apply is impossible before
+/// `confirm()` and stale-checked against the live buffer at apply
+/// time, so a preview can never silently land on changed text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewApply {
+    pub title: String,
+    pub edits: Vec<SpanEdit>,
+    pub state: PreviewState,
+}
+
+impl PreviewApply {
+    pub fn new(title: impl Into<String>, edits: Vec<SpanEdit>) -> Self {
+        Self {
+            title: title.into(),
+            edits,
+            state: PreviewState::Previewed,
+        }
+    }
+    pub fn confirm(&mut self) {
+        if self.state == PreviewState::Previewed {
+            self.state = PreviewState::Confirmed;
+        }
+    }
+    pub fn reject(&mut self) {
+        if self.state == PreviewState::Previewed {
+            self.state = PreviewState::Rejected;
+        }
+    }
+    pub fn apply(&mut self, text: &str) -> Result<String, PreviewError> {
+        match self.state {
+            PreviewState::Applied => Err(PreviewError::AlreadyApplied),
+            PreviewState::Confirmed => match apply_span_edits(text, &self.edits) {
+                Ok(out) => {
+                    self.state = PreviewState::Applied;
+                    Ok(out)
+                }
+                Err(stale) => Err(PreviewError::Stale(stale)),
+            },
+            _ => Err(PreviewError::NotConfirmed),
+        }
+    }
+    pub fn preview_lines(&self) -> Vec<String> {
+        let mut out = span_edit_preview_lines(&self.title, &self.edits);
+        out.push(format!(
+            "  state {:?} — confirm to apply, reject to discard; nothing applied yet",
+            self.state
+        ));
+        out
+    }
+}
+
+/// Bounded unified-style diff preview (changed lines only, with line
+/// numbers) for whole-file plans such as intent reformat.
+pub fn diff_preview_lines(before: &str, after: &str, max_rows: usize) -> Vec<String> {
+    let a: Vec<&str> = before.lines().collect();
+    let b: Vec<&str> = after.lines().collect();
+    let mut out = Vec::new();
+    for i in 0..a.len().max(b.len()) {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) if x == y => {}
+            (x, y) => {
+                if let Some(x) = x {
+                    out.push(format!("  {} - {x}", i + 1));
+                }
+                if let Some(y) = y {
+                    out.push(format!("  {} + {y}", i + 1));
+                }
+            }
+        }
+        if out.len() >= max_rows {
+            out.push("  … diff preview truncated".into());
+            break;
+        }
+    }
+    if out.is_empty() {
+        out.push("  no line changes".into());
+    }
+    out
+}
+
+// ---- 1) Self-writing tests: generate -> write -> run -> verify ------
+
+/// Write+run plan for generated tests: the full new source-file
+/// contents (tests appended in a `#[cfg(test)]` module so bare
+/// function names resolve via `use super::*`), the argv that runs
+/// exactly them through the structured test runner, and honest
+/// counts. The app writes `contents` only after user confirmation,
+/// spawns `argv` via `test_explorer::StructuredTestRun`, then feeds
+/// the summary back into `TestLoop::record_structured`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeneratedTestRunPlan {
+    pub file_path: String,
+    pub contents: String,
+    pub argv: Vec<String>,
+    pub included: Vec<String>,
+    pub skipped_skeletons: usize,
+    pub already_present: usize,
+}
+
+pub fn plan_generated_test_run(
+    tests: &[GeneratedTest],
+    source_path: &str,
+    current_source: &str,
+) -> GeneratedTestRunPlan {
+    let mut included = Vec::new();
+    let mut skipped_skeletons = 0usize;
+    let mut already_present = 0usize;
+    let mut body = String::new();
+    for t in tests {
+        if t.needs_example {
+            skipped_skeletons += 1;
+            continue;
+        }
+        if current_source.contains(&format!("fn {}(", t.name)) {
+            already_present += 1;
+            continue;
+        }
+        included.push(t.name.clone());
+        body.push_str(&t.source);
+        body.push('\n');
+    }
+    let contents = if included.is_empty() {
+        current_source.to_string()
+    } else if current_source.contains("mod generated_characterization") {
+        // Our module is appended last; insert before its closing brace.
+        match current_source.rfind('}') {
+            Some(pos) => format!(
+                "{}{}\n{}",
+                &current_source[..pos],
+                body.trim_end(),
+                &current_source[pos..]
+            ),
+            None => current_source.to_string(),
+        }
+    } else {
+        format!(
+            "{}\n#[cfg(test)]\nmod generated_characterization {{\n    use super::*;\n{}\n}}\n",
+            current_source.trim_end(),
+            body.trim_end()
+        )
+    };
+    GeneratedTestRunPlan {
+        file_path: source_path.to_string(),
+        contents,
+        argv: vec![
+            "cargo".into(),
+            "test".into(),
+            "--".into(),
+            "generated_characterization".into(),
+        ],
+        included,
+        skipped_skeletons,
+        already_present,
+    }
+}
+
+impl TestLoop {
+    /// Record a structured-runner result (parsed summary + process
+    /// exit code). Verification additionally requires exit code 0 —
+    /// a green summary from a crashed runner never verifies.
+    pub fn record_structured(&mut self, passed: usize, failed: usize, exit_code: Option<i32>) {
+        self.passed = passed;
+        self.failed = failed;
+        self.state = TestLoopState::Ran;
+        self.detail =
+            format!("structured runner: {passed} passed, {failed} failed, exit {exit_code:?}");
+        if exit_code != Some(0) {
+            self.detail
+                .push_str(" — nonzero/unknown exit, cannot verify");
+        }
+    }
+    pub fn verify_structured(&mut self, exit_code: Option<i32>) -> bool {
+        if exit_code != Some(0) {
+            self.state = TestLoopState::Rejected;
+            return false;
+        }
+        self.verify()
+    }
+}
+
+// ---- 1b) Refactor-by-demonstration from a real before/after ---------
+
+fn tokens_of(line: &str) -> Vec<String> {
+    line.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|t| t.len() >= 3)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Derive the demonstrated token change from saved vs current text:
+/// the changed line nearest `demo_line` must differ by exactly one
+/// removed and one added token. Anything murkier returns `None`
+/// (honest: no demonstration to propagate) instead of guessing.
+pub fn derive_demonstration(
+    saved: &str,
+    current: &str,
+    demo_line: usize,
+) -> Option<(String, String)> {
+    let a: Vec<&str> = saved.lines().collect();
+    let b: Vec<&str> = current.lines().collect();
+    let n = a.len().min(b.len());
+    let changed = (demo_line.min(n)..n)
+        .chain(0..demo_line.min(n))
+        .find(|&i| a[i] != b[i])?;
+    let before = tokens_of(a[changed]);
+    let after = tokens_of(b[changed]);
+    let removed: Vec<&String> = before.iter().filter(|t| !after.contains(t)).collect();
+    let added: Vec<&String> = after.iter().filter(|t| !before.contains(t)).collect();
+    match (removed.as_slice(), added.as_slice()) {
+        ([old], [new]) => Some(((*old).clone(), (*new).clone())),
+        _ => None,
+    }
+}
+
+/// Full demonstration flow: derive the token change the user just
+/// made, plan its propagation to paraphrase instances, return a
+/// preview/confirm plan. The demonstrated line itself is excluded
+/// (already changed); nothing applies without confirmation.
+pub fn demonstration_preview(saved: &str, current: &str, demo_line: usize) -> PreviewApply {
+    let Some((old, new)) = derive_demonstration(saved, current, demo_line) else {
+        return PreviewApply::new(
+            "Refactor by demonstration (no single-token change found vs saved text)",
+            Vec::new(),
+        );
+    };
+    let edits: Vec<SpanEdit> = plan_demonstration(current, demo_line, &old, &new)
+        .into_iter()
+        .filter(|e| !(e.start_line <= demo_line && demo_line <= e.end_line))
+        .collect();
+    PreviewApply::new(
+        format!("Refactor by demonstration: {old} -> {new} on paraphrase instances"),
+        edits,
+    )
+}
+
+// ---- 2) Semantic VCS: bisect git flow + drift alarm report ----------
+
+/// Next concrete git step for a concept bisect. `argv` is empty when
+/// no git action should run (dirty tree, or converged with nothing
+/// to show); `note` always explains the state for the panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BisectStep {
+    pub argv: Vec<String>,
+    pub probe: Option<String>,
+    pub note: String,
+}
+
+impl ConceptBisect {
+    pub fn next_git_step(&self, working_tree_clean: bool) -> BisectStep {
+        if let Some(culprit) = self.culprit() {
+            return BisectStep {
+                argv: vec![
+                    "git".into(),
+                    "show".into(),
+                    "--stat".into(),
+                    culprit.to_string(),
+                ],
+                probe: None,
+                note: format!(
+                    "culprit {} introduced the '{}' change — showing it; `git checkout -` returns",
+                    culprit.chars().take(12).collect::<String>(),
+                    self.concept
+                ),
+            };
+        }
+        match self.probe() {
+            Some(probe) if working_tree_clean => BisectStep {
+                argv: vec![
+                    "git".into(),
+                    "checkout".into(),
+                    "--quiet".into(),
+                    probe.to_string(),
+                ],
+                probe: Some(probe.to_string()),
+                note: format!(
+                    "checking out probe {} (detached) — mark good/bad/skip",
+                    probe.chars().take(12).collect::<String>()
+                ),
+            },
+            Some(probe) => BisectStep {
+                argv: Vec::new(),
+                probe: Some(probe.to_string()),
+                note: "working tree dirty — probe not checked out; commit/stash first".into(),
+            },
+            None => BisectStep {
+                argv: vec!["git".into(), "checkout".into(), "-".into()],
+                probe: None,
+                note: "bisect exhausted without a culprit — returning to previous checkout".into(),
+            },
+        }
+    }
+
+    /// Auto-mark the current probe from a snapshot of the file at
+    /// that commit (`git show <probe>:<path>`): concept presence at
+    /// or above `floor` means the regression concept is present
+    /// (Bad), below means absent (Good). Returns the mark applied.
+    pub fn auto_mark_from_snapshot(&mut self, snapshot: &str, floor: f32) -> Option<BisectMark> {
+        let probe = self.probe()?.to_string();
+        let presence = concept_presence(snapshot, &self.concept);
+        let mark = if presence >= floor {
+            BisectMark::Bad
+        } else {
+            BisectMark::Good
+        };
+        self.mark(&probe, mark);
+        Some(mark)
+    }
+}
+
+/// Structured drift alarm for paint/jump surfaces: counts, jump
+/// targets, and whether an intent file arms the alarm at all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriftReport {
+    pub lines: Vec<String>,
+    pub forbidden: usize,
+    pub unlisted: usize,
+    pub jump_lines: Vec<usize>,
+    pub armed: bool,
+}
+
+pub fn drift_alarm_report(
+    graph: &ArchitectureGraph,
+    intent: &ArchitectureIntent,
+    strength_floor: f32,
+) -> DriftReport {
+    let lines = drift_alarm_live(graph, intent, strength_floor);
+    let forbidden = lines.iter().filter(|l| l.contains("forbidden")).count();
+    let unlisted = lines.iter().filter(|l| l.contains("unlisted")).count();
+    let mut jump_lines = Vec::new();
+    for e in &graph.edges {
+        if e.strength < strength_floor {
+            continue;
+        }
+        let (Some(a), Some(b)) = (graph.nodes.get(e.from), graph.nodes.get(e.to)) else {
+            continue;
+        };
+        let edge = (a.concept.clone(), b.concept.clone());
+        let rev = (b.concept.clone(), a.concept.clone());
+        if intent.forbidden.contains(&edge)
+            || intent.forbidden.contains(&rev)
+            || (!intent.allowed.is_empty()
+                && !intent.allowed.contains(&edge)
+                && !intent.allowed.contains(&rev))
+        {
+            jump_lines.push(a.start_line);
+            jump_lines.push(b.start_line);
+        }
+    }
+    jump_lines.sort_unstable();
+    jump_lines.dedup();
+    DriftReport {
+        lines,
+        forbidden,
+        unlisted,
+        jump_lines,
+        armed: !intent.allowed.is_empty() || !intent.forbidden.is_empty(),
+    }
+}
+
+/// Scaffold `.termed/architecture-intent.txt` content from the
+/// measured graph (strongest couplings as `allow` lines) so the
+/// alarm can be armed in one confirmed write, then edited by hand.
+pub fn architecture_intent_scaffold(graph: &ArchitectureGraph, max_edges: usize) -> String {
+    let mut edges: Vec<&ArchEdge> = graph.edges.iter().collect();
+    edges.sort_by(|a, b| {
+        b.strength
+            .partial_cmp(&a.strength)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut out = String::from(
+        "# Architecture intent — edit, then the drift alarm enforces it.\n# allow A -> B / forbid A -> B (concept names)\n",
+    );
+    let mut seen = BTreeSet::new();
+    for e in edges.into_iter().take(max_edges) {
+        if let (Some(a), Some(b)) = (graph.nodes.get(e.from), graph.nodes.get(e.to)) {
+            let key = (a.concept.clone(), b.concept.clone());
+            if a.concept != b.concept && seen.insert(key) {
+                out.push_str(&format!("allow {} -> {}\n", a.concept, b.concept));
+            }
+        }
+    }
+    out
+}
+
+// ---- 3) Weather / tour / meaning review / merge / docs gestures -----
+
+/// Next storm cell start line after `from_line` (wrapping), for the
+/// weather jump gesture. `None` when the forecast is all clear.
+pub fn weather_jump(cells: &[WeatherCell], from_line: usize) -> Option<usize> {
+    let storms: Vec<usize> = cells
+        .iter()
+        .filter(|c| c.risk > 0.8)
+        .map(|c| c.start_line)
+        .collect();
+    storms
+        .iter()
+        .copied()
+        .find(|&l| l > from_line)
+        .or_else(|| storms.first().copied())
+}
+
+impl TourSession {
+    /// Jump directly to stop `index` (click gesture); returns its
+    /// start line for the editor jump.
+    pub fn goto(&mut self, index: usize) -> Option<usize> {
+        if index < self.stops.len() {
+            self.index = index;
+        }
+        self.current().map(|(a, _, _)| a)
+    }
+    /// Advance one stop; returns the new stop's start line.
+    pub fn advance(&mut self) -> Option<usize> {
+        self.next().map(|(a, _, _)| a)
+    }
+}
+
+/// Meaning review with jump targets: each cluster's first window
+/// line, so advancing the review moves the editor, not just a list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeaningReviewSession {
+    pub review: MeaningReview,
+    pub first_lines: Vec<(usize, usize)>, // (cluster id, first line)
+}
+
+impl MeaningReviewSession {
+    pub fn new(text: &str) -> Self {
+        let emb = dec::window_embeddings(text, 16, None);
+        let ids = dec::cluster(&emb, 0.55);
+        let mut first_lines: Vec<(usize, usize)> = Vec::new();
+        for (w, id) in ids.iter().enumerate() {
+            if !first_lines.iter().any(|(c, _)| c == id) {
+                first_lines.push((*id, w * 16));
+            }
+        }
+        Self {
+            review: MeaningReview::new(text),
+            first_lines,
+        }
+    }
+    /// Mark the next unreviewed cluster reviewed and return where to
+    /// jump to inspect the following one (or the one just marked).
+    pub fn advance(&mut self) -> Option<usize> {
+        let cluster = self.review.next_unreviewed()?;
+        self.review.mark_reviewed(cluster);
+        let target = self.review.next_unreviewed().unwrap_or(cluster);
+        self.first_lines
+            .iter()
+            .find(|(c, _)| *c == target)
+            .map(|(_, line)| *line)
+    }
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = self.review.lines();
+        for (cluster, line) in &self.first_lines {
+            out.push(format!("  cluster {cluster} starts at line {}", line + 1));
+        }
+        out
+    }
+}
+
+/// Doppelganger merge as a preview/confirm plan (never auto-applied).
+pub fn merge_preview(text: &str, cluster_index: usize) -> PreviewApply {
+    PreviewApply::new(
+        "Doppelganger merge: remove paraphrase windows, keep representative",
+        merge_proposal(text, cluster_index),
+    )
+}
+
+/// One docs-on-demand draft as an insert preview above its debt item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocsDraft {
+    pub item: KnowledgeDebtItem,
+    pub plan: PreviewApply,
+}
+
+/// Generation feed: drafts for every undocumented debt item, each a
+/// confirm-gated insert. Documented items produce no draft.
+pub fn docs_generation_feed(text: &str) -> Vec<DocsDraft> {
+    let lines: Vec<&str> = text.lines().collect();
+    knowledge_debt(text)
+        .into_iter()
+        .filter(|item| !item.documented)
+        .filter_map(|item| {
+            let first = lines.get(item.start_line)?.to_string();
+            let doc = docs_on_demand(text, &item);
+            let edit = SpanEdit {
+                start_line: item.start_line,
+                end_line: item.start_line,
+                before: first.clone(),
+                after: format!("{doc}\n{first}"),
+                similarity: 1.0,
+            };
+            Some(DocsDraft {
+                plan: PreviewApply::new(
+                    format!(
+                        "Docs on demand: {} (line {})",
+                        item.concept,
+                        item.start_line + 1
+                    ),
+                    vec![edit],
+                ),
+                item,
+            })
+        })
+        .collect()
+}
+
+// ---- 4) Self-healing refs / semantic breakpoints / reformat ---------
+
+fn replace_word_in_line(line: &str, old: &str, new: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find(old) {
+        let before_ok = pos == 0
+            || !rest[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let after = &rest[pos + old.len()..];
+        let after_ok = !after
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..pos]);
+        if before_ok && after_ok {
+            out.push_str(new);
+        } else {
+            out.push_str(old);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Reference repair in the edit path: when a definition was renamed
+/// (`old_name` in saved text, `new_name` at the meaning anchor now),
+/// plan word-boundary updates of every remaining old-name site as a
+/// preview/confirm edit set. Empty plan when names match or no
+/// stale sites remain — references already healed.
+pub fn reference_repair_preview(current: &str, old_name: &str, new_name: &str) -> PreviewApply {
+    let mut edits = Vec::new();
+    if !old_name.is_empty() && old_name != new_name {
+        for (i, line) in current.lines().enumerate() {
+            let fixed = replace_word_in_line(line, old_name, new_name);
+            if fixed != line {
+                edits.push(SpanEdit {
+                    start_line: i,
+                    end_line: i,
+                    before: line.to_string(),
+                    after: fixed,
+                    similarity: 1.0,
+                });
+            }
+        }
+    }
+    PreviewApply::new(
+        format!("Self-healing references: {old_name} -> {new_name}"),
+        edits,
+    )
+}
+
+/// Debugger hook data for one semantic breakpoint site: everything
+/// the app needs to install it in the breakpoint store / DAP
+/// `setBreakpoints` (1-based line, log message tag, condition).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemanticBreakpointHook {
+    pub line: usize, // 0-based, editor/store convention
+    pub dap_line: usize,
+    pub condition: String,
+    pub similarity: f32,
+    pub log_message: String,
+}
+
+pub fn semantic_breakpoint_hooks(
+    text: &str,
+    condition: &str,
+    floor: f32,
+    cap: usize,
+) -> Vec<SemanticBreakpointHook> {
+    let mut sites = semantic_breakpoint_sites(text, condition, floor);
+    sites.sort_by_key(|(line, _)| *line);
+    sites.dedup_by_key(|(line, _)| *line);
+    sites.truncate(cap);
+    sites
+        .into_iter()
+        .map(|(line, similarity)| SemanticBreakpointHook {
+            line,
+            dap_line: line + 1,
+            condition: condition.to_string(),
+            similarity,
+            log_message: format!("semantic: {condition} (match {similarity:.2})"),
+        })
+        .collect()
+}
+
+/// Intent reformat as a confirm-gated whole-file preview; `None`
+/// when measured equivalence is below `floor` (refuse, don't offer).
+pub fn reformat_preview(text: &str, floor: f32) -> Option<PreviewApply> {
+    let plan = plan_intent_reformat(text);
+    plan.apply_if_equivalent(floor)?;
+    if plan.changed_lines == 0 {
+        return None;
+    }
+    let last = text.lines().count().saturating_sub(1);
+    Some(PreviewApply::new(
+        format!(
+            "Intent reformat (equivalence {:.3}, {} lines change)",
+            plan.equivalence, plan.changed_lines
+        ),
+        vec![SpanEdit {
+            start_line: 0,
+            end_line: last,
+            before: text.trim_end_matches('\n').to_string(),
+            after: plan.formatted.trim_end_matches('\n').to_string(),
+            similarity: plan.equivalence,
+        }],
+    ))
+}
+
+// ---- 5) Smart scrollbar gesture / reading paint / save gate ---------
+
+/// Scrollbar gesture state shared by both surfaces: drag fractions
+/// snap to meaning ticks, hover fractions resolve to a tick tooltip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollbarGesture {
+    pub model: ScrollbarModel,
+    pub dragging: bool,
+    pub hover: Option<ScrollTick>,
+}
+
+impl ScrollbarGesture {
+    pub fn new(text: &str) -> Self {
+        Self {
+            model: build_scrollbar(text),
+            dragging: false,
+            hover: None,
+        }
+    }
+    /// Drag to track `fraction`; returns the snapped scroll-top line
+    /// clamped so a full viewport stays visible.
+    pub fn drag_to(&mut self, fraction: f32, viewport_rows: usize) -> usize {
+        self.dragging = true;
+        if self.model.line_count == 0 {
+            return 0;
+        }
+        let raw = (fraction.clamp(0.0, 1.0) * (self.model.line_count - 1) as f32).round() as usize;
+        let snapped = self.model.snap(raw, 8);
+        snapped.min(self.model.line_count.saturating_sub(viewport_rows.max(1)))
+    }
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+    }
+    /// Hover at track `fraction`: tick + tooltip text, if a tick is
+    /// near enough to name.
+    pub fn hover_at(&mut self, fraction: f32) -> Option<(ScrollTick, String)> {
+        self.hover = self.model.hover(fraction);
+        self.hover.map(|tick| {
+            (
+                tick,
+                format!(
+                    "{} at line {} (strength {:.2})",
+                    tick.kind,
+                    tick.line + 1,
+                    tick.strength
+                ),
+            )
+        })
+    }
+    /// Paint data: (track fraction, kind, strength) per tick.
+    pub fn tick_fractions(&self) -> Vec<(f32, &'static str, f32)> {
+        let denom = self.model.line_count.saturating_sub(1).max(1) as f32;
+        self.model
+            .ticks
+            .iter()
+            .map(|t| (t.line as f32 / denom, t.kind, t.strength))
+            .collect()
+    }
+}
+
+/// Reading-mode session: toggle + per-line paint alpha. Off means
+/// every alpha is 1.0, so surfaces can paint unconditionally.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadingModeState {
+    pub enabled: bool,
+    pub mode: ReadingMode,
+}
+
+impl ReadingModeState {
+    pub fn new(text: &str) -> Self {
+        Self {
+            enabled: false,
+            mode: build_reading_mode(text),
+        }
+    }
+    pub fn toggle(&mut self, text: &str) -> bool {
+        self.enabled = !self.enabled;
+        if self.enabled {
+            self.mode = build_reading_mode(text);
+        }
+        self.enabled
+    }
+    pub fn alpha(&self, line: usize) -> f32 {
+        if self.enabled {
+            self.mode.alpha(line)
+        } else {
+            1.0
+        }
+    }
+    /// Full paint row of alphas, one per line.
+    pub fn paint_alphas(&self) -> Vec<f32> {
+        (0..self.mode.line_count).map(|l| self.alpha(l)).collect()
+    }
+}
+
+/// Lines changed between saved and current text (the edited set the
+/// pre-save gate needs), index-aligned like the app's save path.
+pub fn edited_lines_between(saved: &str, current: &str) -> BTreeSet<usize> {
+    current
+        .lines()
+        .zip(saved.lines())
+        .enumerate()
+        .filter(|(_, (now, was))| now != was)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveGateDecision {
+    Save,
+    SaveWithWarning,
+    HoldForReview,
+}
+
+/// Pre-save coupled-span gate decision: Block holds the save until
+/// the user explicitly acknowledges the coupled spans; Warn saves
+/// with the warning shown. Never traps: acknowledgement always saves.
+pub fn save_gate_decision(gate: &ChangeGate, acknowledged: bool) -> SaveGateDecision {
+    match gate.verdict {
+        GateVerdict::Allow => SaveGateDecision::Save,
+        GateVerdict::Warn => SaveGateDecision::SaveWithWarning,
+        GateVerdict::Block if acknowledged => SaveGateDecision::SaveWithWarning,
+        GateVerdict::Block => SaveGateDecision::HoldForReview,
+    }
+}
+
+// ---- 6) Focus tunnel immersive rendering data ------------------------
+
+/// One painted row of the focus tunnel: opacity + recede (desktop
+/// scale/blur hint, 0 = foreground) + coupled-span glow + cluster
+/// membership. TUI maps opacity to dim levels via `dim_level`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusRow {
+    pub line: usize,
+    pub opacity: f32,
+    pub recede: f32,
+    pub glow: bool,
+    pub in_cluster: bool,
+}
+
+impl FocusRow {
+    /// TUI dim level: 0 full contrast .. 3 faintest.
+    pub fn dim_level(&self) -> u8 {
+        if self.opacity >= 0.85 {
+            0
+        } else if self.opacity >= 0.6 {
+            1
+        } else if self.opacity >= 0.35 {
+            2
+        } else {
+            3
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusTunnelFrame {
+    pub rows: Vec<FocusRow>,
+    pub focus_line: usize,
+    pub cluster: usize,
+}
+
+impl FocusTunnelFrame {
+    pub fn alpha(&self, line: usize) -> f32 {
+        self.rows.get(line).map(|r| r.opacity).unwrap_or(1.0)
+    }
+    pub fn lines(&self) -> Vec<String> {
+        let kept = self.rows.iter().filter(|r| r.in_cluster).count();
+        let glowing = self.rows.iter().filter(|r| r.glow).count();
+        vec![format!(
+            "Focus tunnel: cluster {} around line {}, {kept}/{} lines full contrast, {glowing} coupled lines glowing, rest receding",
+            self.cluster,
+            self.focus_line + 1,
+            self.rows.len()
+        )]
+    }
+}
+
+/// Build the immersive frame from live buffer structure: window
+/// embeddings + clustering decide what stays, cosine distance to the
+/// focus window decides how far the rest recedes, blast-radius spans
+/// glow. `strength` 0..=1 scales recession (settings toggle value).
+pub fn build_focus_tunnel_frame(text: &str, focus_line: usize, strength: f32) -> FocusTunnelFrame {
+    let line_count = text.lines().count();
+    let emb = dec::window_embeddings(text, 16, None);
+    let ids = dec::cluster(&emb, 0.55);
+    let focus_window = (focus_line / 16).min(emb.len().saturating_sub(1));
+    let cluster = ids.get(focus_window).copied().unwrap_or(0);
+    let glow_lines: BTreeSet<usize> = dec::blast_radius(text, focus_line)
+        .into_iter()
+        .flat_map(|(a, b, _)| a..=b)
+        .collect();
+    let strength = strength.clamp(0.0, 1.0);
+    let rows = (0..line_count)
+        .map(|line| {
+            let window = (line / 16).min(emb.len().saturating_sub(1));
+            let in_cluster = ids.get(window).copied() == Some(cluster);
+            let distance = match (emb.get(window), emb.get(focus_window)) {
+                (Some(a), Some(b)) => (1.0 - dec::cosine(a, b)).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            let recede = if in_cluster {
+                0.0
+            } else {
+                (strength * distance).clamp(0.0, 1.0)
+            };
+            FocusRow {
+                line,
+                opacity: (1.0 - 0.85 * recede).clamp(0.12, 1.0),
+                recede,
+                glow: glow_lines.contains(&line),
+                in_cluster,
+            }
+        })
+        .collect();
+    FocusTunnelFrame {
+        rows,
+        focus_line,
+        cluster,
+    }
+}
+
+/// Focus-tunnel session state both surfaces share: toggle, strength,
+/// cached frame rebuilt only when focus moves to another window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusTunnelState {
+    pub enabled: bool,
+    pub strength: f32,
+    pub frame: Option<FocusTunnelFrame>,
+}
+
+impl Default for FocusTunnelState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            strength: 0.8,
+            frame: None,
+        }
+    }
+}
+
+impl FocusTunnelState {
+    pub fn toggle(&mut self, text: &str, focus_line: usize) -> bool {
+        self.enabled = !self.enabled;
+        self.frame = self
+            .enabled
+            .then(|| build_focus_tunnel_frame(text, focus_line, self.strength));
+        self.enabled
+    }
+    /// Rebuild when the cursor crosses into a new meaning window;
+    /// returns true when the frame changed (repaint).
+    pub fn follow_cursor(&mut self, text: &str, focus_line: usize) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let stale = self
+            .frame
+            .as_ref()
+            .is_none_or(|f| f.focus_line / 16 != focus_line / 16);
+        if stale {
+            self.frame = Some(build_focus_tunnel_frame(text, focus_line, self.strength));
+        }
+        stale
+    }
+    pub fn alpha(&self, line: usize) -> f32 {
+        match &self.frame {
+            Some(frame) if self.enabled => frame.alpha(line),
+            _ => 1.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_r42_execution {
+    use super::*;
+
+    const SAMPLE: &str = "\
+fn parse_config(path: &str) -> Config { read_config_file(path) }
+fn load_config(path: &str) -> Config { read_config_file(path) }
+fn save_config(cfg: &Config) { write_config_file(cfg) }
+struct Config { name: String, value: String }
+fn parse_token(input: &str) -> Token { scan_token(input) }
+fn load_token(input: &str) -> Token { scan_token(input) }
+fn save_token(tok: &Token) { write_token(tok) }
+struct Token { kind: String, text: String }
+";
+
+    #[test]
+    fn preview_apply_requires_confirm_and_rejects_stale() {
+        let mut plan = PreviewApply::new(
+            "demo",
+            vec![SpanEdit {
+                start_line: 0,
+                end_line: 0,
+                before: "old".into(),
+                after: "new".into(),
+                similarity: 1.0,
+            }],
+        );
+        assert_eq!(plan.apply("old\n"), Err(PreviewError::NotConfirmed));
+        plan.confirm();
+        assert!(matches!(
+            plan.apply("changed\n"),
+            Err(PreviewError::Stale(_))
+        ));
+        assert_eq!(plan.apply("old\n").unwrap(), "new\n");
+        assert_eq!(plan.apply("new\n"), Err(PreviewError::AlreadyApplied));
+    }
+
+    #[test]
+    fn generated_test_run_plan_writes_module_and_argv() {
+        let text = "/// add(2, 3) == 5\npub fn add(a: i32, b: i32) -> i32 { a + b }\npub fn mul(a: i32, b: i32) -> i32 { a * b }\n";
+        let tests = generate_property_tests(text);
+        let plan = plan_generated_test_run(&tests, "src/math.rs", text);
+        assert_eq!(plan.included, vec!["add_characterization"]);
+        assert_eq!(plan.skipped_skeletons, 1);
+        assert!(plan.contents.contains("mod generated_characterization"));
+        assert!(plan.contents.contains("use super::*;"));
+        assert_eq!(plan.argv[3], "generated_characterization");
+        // Second run: already present, nothing duplicated.
+        let again = plan_generated_test_run(&tests, "src/math.rs", &plan.contents);
+        assert!(again.included.is_empty());
+        assert_eq!(again.already_present, 1);
+        let mut loop_ = TestLoop::new(tests);
+        loop_.mark_written();
+        loop_.record_structured(1, 0, Some(101));
+        assert!(!loop_.verify_structured(Some(101)));
+        loop_.record_structured(1, 0, Some(0));
+        assert!(loop_.verify_structured(Some(0)));
+    }
+
+    #[test]
+    fn demonstration_derives_real_token_change() {
+        let saved = "let value = read_config_file(path);\nlet other = read_config_file(path);\n";
+        let current = "let value = load_config_file(path);\nlet other = read_config_file(path);\n";
+        assert_eq!(
+            derive_demonstration(saved, current, 0),
+            Some(("read_config_file".into(), "load_config_file".into()))
+        );
+        assert_eq!(derive_demonstration(saved, saved, 0), None);
+        let mut plan = demonstration_preview(saved, current, 0);
+        assert!(plan.preview_lines()[0].contains("read_config_file -> load_config_file"));
+        plan.confirm();
+        // Whatever paraphrase spans were planned, apply is stale-safe.
+        let _ = plan.apply(current);
+    }
+
+    #[test]
+    fn bisect_git_steps_and_auto_mark() {
+        let mut bisect = ConceptBisect::new(
+            "config",
+            vec!["a".into(), "b".into(), "c".into(), "d".into(), "e".into()],
+        );
+        bisect.mark("a", BisectMark::Good);
+        bisect.mark("e", BisectMark::Bad);
+        let step = bisect.next_git_step(true);
+        assert_eq!(step.argv, vec!["git", "checkout", "--quiet", "c"]);
+        assert!(bisect.next_git_step(false).argv.is_empty());
+        let mark = bisect.auto_mark_from_snapshot(SAMPLE, 0.01);
+        assert!(mark.is_some());
+        bisect.mark("b", BisectMark::Good);
+        if bisect.culprit().is_some() {
+            assert_eq!(bisect.next_git_step(true).argv[1], "show");
+        }
+    }
+
+    #[test]
+    fn drift_report_and_intent_scaffold() {
+        let graph = build_architecture_graph(SAMPLE);
+        let intent = parse_architecture_intent("forbid config -> token\n");
+        let report = drift_alarm_report(&graph, &intent, 0.0);
+        assert!(report.armed);
+        assert!(report.forbidden + report.unlisted <= report.lines.len());
+        let scaffold = architecture_intent_scaffold(&graph, 8);
+        assert!(scaffold.contains("Architecture intent"));
+        if scaffold.contains("allow ") {
+            assert!(!parse_architecture_intent(&scaffold).allowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn weather_tour_review_merge_docs_gestures() {
+        let cells = weather_forecast(SAMPLE);
+        if let Some(line) = weather_jump(&cells, 0) {
+            assert!(cells.iter().any(|c| c.start_line == line && c.risk > 0.8));
+        }
+        assert_eq!(weather_jump(&[], 0), None);
+        let mut tour = TourSession::new(SAMPLE);
+        if !tour.stops.is_empty() {
+            assert_eq!(tour.goto(0), Some(tour.stops[0].0));
+            assert!(tour.advance().is_some());
+        }
+        let mut session = MeaningReviewSession::new(SAMPLE);
+        if session.review.next_unreviewed().is_some() {
+            assert!(session.advance().is_some());
+            assert_eq!(session.review.reviewed.len(), 1);
+        }
+        let mut merge = merge_preview(SAMPLE, 0);
+        assert_eq!(merge.apply(SAMPLE), Err(PreviewError::NotConfirmed));
+        merge.reject();
+        assert_eq!(merge.apply(SAMPLE), Err(PreviewError::NotConfirmed));
+        for draft in docs_generation_feed(SAMPLE) {
+            assert!(!draft.item.documented);
+            assert!(draft.plan.edits[0].after.contains("DRAFT"));
+        }
+    }
+
+    #[test]
+    fn healing_breakpoint_hooks_and_reformat_preview() {
+        let current = "fn load() { read_config_file(p) }\nlet read_config_file_extra = 1;\n";
+        let mut plan = reference_repair_preview(current, "read_config_file", "load_config_file");
+        assert_eq!(plan.edits.len(), 1, "word-boundary only");
+        plan.confirm();
+        assert!(plan.apply(current).unwrap().contains("load_config_file(p)"));
+        assert!(
+            reference_repair_preview(current, "same", "same")
+                .edits
+                .is_empty()
+        );
+        let hooks = semantic_breakpoint_hooks(SAMPLE, "config parsing", 0.0, 4);
+        assert!(hooks.len() <= 4);
+        for hook in &hooks {
+            assert_eq!(hook.dap_line, hook.line + 1);
+            assert!(hook.log_message.starts_with("semantic: "));
+        }
+        assert!(reformat_preview("a  \n\n\n\nb\n", 0.5).is_some());
+        assert!(reformat_preview("a\nb\n", 0.5).is_none());
+        assert!(
+            diff_preview_lines("a\nb\n", "a\nc\n", 10)
+                .iter()
+                .any(|l| l.contains("+ c"))
+        );
+    }
+
+    #[test]
+    fn scrollbar_gesture_reading_paint_and_save_gate() {
+        let mut gesture = ScrollbarGesture::new(SAMPLE);
+        let top = gesture.drag_to(1.0, 4);
+        assert!(top <= SAMPLE.lines().count().saturating_sub(4));
+        assert!(gesture.dragging);
+        gesture.end_drag();
+        let _ = gesture.hover_at(0.0);
+        for (fraction, _, _) in gesture.tick_fractions() {
+            assert!((0.0..=1.0).contains(&fraction));
+        }
+        let mut reading = ReadingModeState::new("signal line here\n\n\n");
+        assert_eq!(reading.alpha(1), 1.0, "off paints full contrast");
+        assert!(reading.toggle("signal line here\n\n\n"));
+        assert_eq!(reading.alpha(1), 0.35);
+        assert_eq!(reading.paint_alphas().len(), 3);
+        assert_eq!(
+            edited_lines_between("a\nb\n", "a\nc\n"),
+            BTreeSet::from([1])
+        );
+        let gate = ChangeGate {
+            verdict: GateVerdict::Block,
+            coupled: Vec::new(),
+            reason: "coupled".into(),
+        };
+        assert_eq!(
+            save_gate_decision(&gate, false),
+            SaveGateDecision::HoldForReview
+        );
+        assert_eq!(
+            save_gate_decision(&gate, true),
+            SaveGateDecision::SaveWithWarning
+        );
+    }
+
+    #[test]
+    fn focus_tunnel_frame_recedes_non_cluster() {
+        let text = (0..64)
+            .map(|i| {
+                if i % 32 < 16 {
+                    format!("config parser reads configuration file entry {i}")
+                } else {
+                    format!("token scanner lexes token stream symbol {i}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let frame = build_focus_tunnel_frame(&text, 0, 0.9);
+        assert_eq!(frame.rows.len(), 64);
+        assert!(frame.rows[0].in_cluster);
+        assert_eq!(frame.rows[0].opacity, 1.0);
+        assert!(frame.rows.iter().any(|r| r.recede > 0.0 && r.opacity < 1.0));
+        assert!(frame.rows.iter().all(|r| (0.12..=1.0).contains(&r.opacity)));
+        assert_eq!(frame.rows[0].dim_level(), 0);
+        let mut state = FocusTunnelState::default();
+        assert_eq!(state.alpha(0), 1.0);
+        assert!(state.toggle(&text, 0));
+        assert!(!state.follow_cursor(&text, 4), "same window, no rebuild");
+        assert!(state.follow_cursor(&text, 40), "new window rebuilds");
+        assert!(!state.toggle(&text, 0));
+        assert_eq!(state.alpha(40), 1.0);
+    }
+}

@@ -881,6 +881,7 @@ fn client_capabilities(config: &IntellisenseConfig) -> Value {
             "references": {},
             "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
             "rename": { "prepareSupport": true },
+            "foldingRange": { "dynamicRegistration": false, "lineFoldingOnly": true },
             "codeAction": {
                 "codeActionLiteralSupport": {
                     "codeActionKind": { "valueSet": ["", "quickfix", "refactor", "source"] }
@@ -1125,6 +1126,20 @@ impl LspClient {
     /// `LspEvent::Response` with `tag` (parse it with
     /// `parse_prepare_rename`). `character` is in `self.encoding()`
     /// units. Returns the request id for cancellation.
+    pub fn supports_folding_range(&self) -> bool {
+        self.supports("foldingRangeProvider")
+    }
+
+    /// Async `textDocument/foldingRange` (UE-238); response arrives
+    /// as `LspEvent::Response` with `tag`.
+    pub fn request_folding_ranges(&self, tag: &str, uri: &str) -> i64 {
+        self.request_async(
+            tag,
+            "textDocument/foldingRange",
+            json!({ "textDocument": { "uri": uri } }),
+        )
+    }
+
     pub fn request_prepare_rename(&self, tag: &str, uri: &str, line: u32, character: u32) -> i64 {
         self.request_async(
             tag,

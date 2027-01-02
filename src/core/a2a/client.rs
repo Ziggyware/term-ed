@@ -390,6 +390,117 @@ impl A2aClient {
             }
         }
     }
+    /// Register a push webhook for a task
+    /// (`tasks/pushNotificationConfig/set`). The token, if any, is
+    /// sent to the peer only; it is never logged or rendered.
+    pub fn set_push_config(
+        &mut self,
+        task_id: &str,
+        config: &PushNotificationConfig,
+    ) -> Result<(), A2aError> {
+        let mut cfg = json!({ "url": config.url });
+        if let Some(token) = &config.token {
+            cfg["token"] = json!(token);
+        }
+        self.rpc(
+            "tasks/pushNotificationConfig/set",
+            json!({ "taskId": task_id, "pushNotificationConfig": cfg }),
+        )?;
+        Ok(())
+    }
+    /// Read back the registered push URL for a task
+    /// (`tasks/pushNotificationConfig/get`); peers must not echo
+    /// the token, and this client never asks for it.
+    pub fn get_push_config(&mut self, task_id: &str) -> Result<Option<String>, A2aError> {
+        let result = self.rpc(
+            "tasks/pushNotificationConfig/get",
+            json!({ "taskId": task_id }),
+        )?;
+        Ok(result
+            .pointer("/pushNotificationConfig/url")
+            .and_then(Value::as_str)
+            .map(str::to_string))
+    }
+    /// OAuth 2.0 client-credentials execution core (round 42):
+    /// exchange env-named client credentials at the peer's token
+    /// endpoint and install the bearer. Gated states are named,
+    /// never faked: no token endpoint configured, credential env
+    /// vars unset, or a non-200 token response each refuse with
+    /// the exact gate. Secret values never leave this call.
+    pub fn oauth_client_credentials(
+        &mut self,
+        token_endpoint: &str,
+        client_id_env: &str,
+        client_secret_env: &str,
+        scope: Option<&str>,
+    ) -> Result<String, A2aError> {
+        if token_endpoint.trim().is_empty() {
+            return Err(A2aError::AuthRequired(
+                "oauth gated: no token endpoint configured for this peer".into(),
+            ));
+        }
+        let client_id = std::env::var(client_id_env).map_err(|_| {
+            A2aError::AuthRequired(format!(
+                "oauth gated: credential env var {client_id_env} is not set"
+            ))
+        })?;
+        let client_secret = std::env::var(client_secret_env).map_err(|_| {
+            A2aError::AuthRequired(format!(
+                "oauth gated: credential env var {client_secret_env} is not set"
+            ))
+        })?;
+        let mut form = format!(
+            "grant_type=client_credentials&client_id={}&client_secret={}",
+            url_encode(&client_id),
+            url_encode(&client_secret),
+        );
+        if let Some(scope) = scope.filter(|s| !s.trim().is_empty()) {
+            form.push_str(&format!("&scope={}", url_encode(scope)));
+        }
+        let (status, body) = self.transport.request(
+            "POST",
+            token_endpoint,
+            &[(
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            )],
+            &form,
+        )?;
+        if status != 200 {
+            // Error bodies can echo request fields; status only.
+            return Err(A2aError::AuthRequired(format!(
+                "oauth token endpoint returned HTTP {status}"
+            )));
+        }
+        let value: Value = serde_json::from_str(&body).map_err(|e| {
+            A2aError::Protocol(format!("oauth token response is not JSON: {e}"))
+        })?;
+        let token = value
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                A2aError::Protocol("oauth token response has no access_token".into())
+            })?
+            .to_string();
+        let token_type = value
+            .get("token_type")
+            .and_then(Value::as_str)
+            .unwrap_or("Bearer")
+            .to_string();
+        self.auth_header = Some((
+            "Authorization".into(),
+            format!("{token_type} {token}"),
+        ));
+        Ok(format!(
+            "oauth bearer installed (type {token_type}, expires_in {})",
+            value
+                .get("expires_in")
+                .and_then(Value::as_u64)
+                .map(|s| format!("{s}s"))
+                .unwrap_or_else(|| "unstated".into())
+        ))
+    }
     /// Cancel one task (`tasks/cancel`). Already-terminal tasks
     /// report their state instead of erroring (idempotent cancel).
     pub fn cancel_task(&mut self, task_id: &str, now_unix: i64) -> Result<A2aTask, A2aError> {
@@ -575,4 +686,87 @@ mod tests {
         ));
         assert_eq!(calls.borrow().len(), 3);
     }
+
+    #[test]
+    fn client_push_config_and_oauth_gates() {
+        let (transport, calls) = FakeTransport::new(vec![
+            (
+                200,
+                json!({ "jsonrpc": "2.0", "id": 1,
+                        "result": { "taskId": "task-1", "registered": true } })
+                .to_string(),
+            ),
+            (
+                200,
+                json!({ "jsonrpc": "2.0", "id": 2,
+                        "result": { "taskId": "task-1",
+                            "pushNotificationConfig": { "url": "https://me.example/hook" } } })
+                .to_string(),
+            ),
+            (
+                200,
+                json!({ "access_token": "tok", "token_type": "Bearer",
+                        "expires_in": 3600 })
+                .to_string(),
+            ),
+        ]);
+        let mut client =
+            A2aClient::with_transport("https://peer.example/a2a", Box::new(transport));
+        client
+            .set_push_config(
+                "task-1",
+                &PushNotificationConfig {
+                    url: "https://me.example/hook".into(),
+                    token: Some("hook-secret".into()),
+                },
+            )
+            .expect("set push");
+        assert_eq!(
+            client.get_push_config("task-1").expect("get push").as_deref(),
+            Some("https://me.example/hook")
+        );
+        // Gated: no endpoint, then unset credential env vars.
+        assert!(matches!(
+            client.oauth_client_credentials("", "X_ID", "X_SECRET", None),
+            Err(A2aError::AuthRequired(_))
+        ));
+        assert!(matches!(
+            client.oauth_client_credentials(
+                "https://peer.example/token",
+                "TERM_ED_A2A_TEST_UNSET_ID",
+                "TERM_ED_A2A_TEST_UNSET_SECRET",
+                None
+            ),
+            Err(A2aError::AuthRequired(_))
+        ));
+        // Executed: env-named credentials exchange for a bearer.
+        std::env::set_var("TERM_ED_A2A_TEST_ID", "cid");
+        std::env::set_var("TERM_ED_A2A_TEST_SECRET", "csecret");
+        let state = client
+            .oauth_client_credentials(
+                "https://peer.example/token",
+                "TERM_ED_A2A_TEST_ID",
+                "TERM_ED_A2A_TEST_SECRET",
+                Some("a2a:delegate"),
+            )
+            .expect("oauth exchange");
+        assert!(state.contains("bearer installed"));
+        assert!(!state.contains("tok"));
+        assert_eq!(calls.borrow().len(), 3);
+        assert!(calls.borrow()[2].2.contains("grant_type=client_credentials"));
+    }
+}
+
+/// Minimal form-urlencoding for OAuth client credentials.
+fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }

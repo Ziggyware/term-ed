@@ -860,6 +860,40 @@ pub fn singular_spectrum(text: &str, ranks: usize) -> Vec<f32> {
     spectrum
 }
 
+/// Round 42: rank-k factor windows — deflate the position×symbol
+/// unfolding rank by rank and report, per rank, sigma plus the
+/// position windows carrying the most factor mass. This is the
+/// decipher analysis path's view of *where* each latent structure
+/// lives (window = 16 lines), complementing the r40 CP/Tucker/TT
+/// profile in `ai_decipher_r41::tensor_profile_lines`.
+pub fn tensor_factor_windows(text: &str, ranks: usize) -> Vec<(f32, Vec<(usize, f32)>)> {
+    let tensor = build_tensor(text);
+    let mut rows = tensor.unfold_position_symbol();
+    let mut out = Vec::new();
+    for _ in 0..ranks.clamp(1, 16) {
+        let (u, v, sigma) = power_iteration_rank1(&rows, tensor.dims[1], 24);
+        if sigma < 1e-6 {
+            break;
+        }
+        let mut windows: Vec<(usize, f32)> = u
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (i * 16, x.abs()))
+            .filter(|(_, mass)| *mass > 1e-4)
+            .collect();
+        windows.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        windows.truncate(5);
+        out.push((sigma, windows));
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (s, w) in row.iter_mut() {
+                *w -= sigma * u[i] * v.get(*s).copied().unwrap_or(0.0);
+            }
+            row.retain(|(_, w)| w.abs() > 1e-6);
+        }
+    }
+    out
+}
+
 /// Per-window entropy curve + change-point confidence (|Δentropy|).
 pub fn entropy_curve(text: &str, window_lines: usize) -> Vec<(usize, f64, f64)> {
     let lines: Vec<&str> = text.lines().collect();
@@ -1025,6 +1059,18 @@ pub fn analysis_lines(text: &str) -> Vec<String> {
             "Spectrum shape {} | rank-1 energy share {:.1}% (intrinsic structure dimensionality)",
             sparkline(&spectrum.iter().map(|s| *s as f64).collect::<Vec<_>>()),
             100.0 * spectrum[0] * spectrum[0] / energy.max(1e-9)
+        ));
+    }
+    for (rank, (sigma, windows)) in tensor_factor_windows(text, 6).iter().enumerate() {
+        out.push(format!(
+            "Tensor factor {} sigma {:.2} mass at lines {}",
+            rank + 1,
+            sigma,
+            windows
+                .iter()
+                .map(|(line, mass)| format!("{}({:.2})", line + 1, mass))
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
     }
     let curve = entropy_curve(text, 16);

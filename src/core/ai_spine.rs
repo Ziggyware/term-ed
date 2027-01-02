@@ -2237,6 +2237,29 @@ impl<'a> SpinePolicy<'a> {
             .trajectory
             .action(monitor, self.budget_fraction(tokens, cost_cents, wall_secs))
     }
+    /// Effective per-turn wall cap: the tighter of the caller's
+    /// task timeout and `budget.max_wall_secs` (0 = uncapped).
+    pub fn wall_cap_secs(&self, task_timeout_secs: u64) -> u64 {
+        match self.config.budget.max_wall_secs {
+            0 => task_timeout_secs,
+            cap => task_timeout_secs.min(cap),
+        }
+    }
+    /// Per-server sampling token cap from `budget.max_tokens`
+    /// (0 = uncapped, rendered as the 1M transport ceiling).
+    pub fn sampling_token_cap(&self) -> u64 {
+        if self.config.budget.max_tokens > 0 {
+            self.config.budget.max_tokens
+        } else {
+            1_000_000
+        }
+    }
+    /// Excerpt size for one evidence snippet: a fixed fraction of
+    /// the context budget, floored so small budgets still show
+    /// something and capped so one snippet cannot eat the pack.
+    pub fn excerpt_chars(&self, divisor: usize) -> usize {
+        (self.config.context.budget_chars / divisor.max(1)).clamp(500, 12_000)
+    }
     /// Management rows for TUI/desktop: the shared AiConfig row model,
     /// so both surfaces render identical settings state.
     pub fn management_rows(&self) -> Vec<crate::config::AiSettingRow> {
@@ -2309,6 +2332,15 @@ mod spine_policy_tests {
             super::super::research::AutonomyLevel::Agentless
         );
         assert!(!policy.management_rows().is_empty());
+        // Wall/token caps + excerpt sizing follow config (round 42).
+        assert_eq!(policy.wall_cap_secs(86_400), cfg.budget.max_wall_secs.min(86_400));
+        assert_eq!(policy.sampling_token_cap(), cfg.budget.max_tokens);
+        assert_eq!(policy.excerpt_chars(4), 500); // 1234/4 floored
+        let mut open = AiConfig::default();
+        open.budget.max_wall_secs = 0;
+        open.budget.max_tokens = 0;
+        assert_eq!(SpinePolicy::new(&open).wall_cap_secs(600), 600);
+        assert_eq!(SpinePolicy::new(&open).sampling_token_cap(), 1_000_000);
         // Trajectory disabled in config => always Continue.
         cfg.trajectory.enabled = false;
         let monitor = super::super::research::TrajectoryMonitor::default();

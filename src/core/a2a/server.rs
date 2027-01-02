@@ -65,6 +65,110 @@ impl TaskHandler for EchoHandler {
         }
     }
 }
+/// One delegated task handed to the registered agent executor.
+/// `max_tokens` is the contract cap (0 = uncapped); the executor
+/// must not run tools on a peer's behalf — it answers with text.
+#[derive(Debug, Clone)]
+pub struct AgentTask {
+    pub task_id: String,
+    pub context_id: String,
+    pub text: String,
+    pub max_tokens: u64,
+    pub deadline_unix: Option<i64>,
+}
+/// What the agent executor returns: answer text + metered usage.
+#[derive(Debug, Clone)]
+pub struct AgentAnswer {
+    pub text: String,
+    pub usage: Usage,
+}
+pub type AgentExecutor =
+    std::sync::Arc<dyn Fn(&AgentTask) -> Result<AgentAnswer, String> + Send + Sync>;
+
+fn agent_executor_slot(
+) -> &'static std::sync::Mutex<Option<AgentExecutor>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<AgentExecutor>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+/// Register (or replace) the process-wide agent executor the A2A
+/// listener routes delegated tasks to. builtin_agent installs its
+/// configured provider here; `None` clears it (tasks then fail
+/// honestly as auth-required, never echo).
+pub fn register_agent_executor(executor: Option<AgentExecutor>) {
+    if let Ok(mut slot) = agent_executor_slot().lock() {
+        *slot = executor;
+    }
+}
+pub fn agent_executor_registered() -> bool {
+    agent_executor_slot()
+        .lock()
+        .map(|slot| slot.is_some())
+        .unwrap_or(false)
+}
+
+/// Handler routing delegated tasks to the registered agent
+/// executor (round 42; replaces the echo smoke peer in the app).
+/// No executor, an expired contract deadline, or an empty request
+/// each produce a named honest state — never a fabricated answer.
+#[derive(Debug, Default)]
+pub struct AgentRoutedHandler;
+impl TaskHandler for AgentRoutedHandler {
+    fn handle(&mut self, request: &ServerTaskRequest, now_unix: i64) -> ServerOutcome {
+        let text = request.message.text_content();
+        if text.trim().is_empty() {
+            return ServerOutcome::InputRequired {
+                message: "delegated task carried no text".into(),
+                usage: Usage::default(),
+            };
+        }
+        let contract = request.contract.as_ref();
+        if let Some(deadline) = contract.and_then(|c| c.deadline_unix)
+            && now_unix > deadline
+        {
+            return ServerOutcome::Failed {
+                reason: "delegation contract deadline already passed".into(),
+                usage: Usage::default(),
+            };
+        }
+        let executor = agent_executor_slot()
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        let Some(executor) = executor else {
+            return ServerOutcome::AuthRequired {
+                message: "agent executor not registered: start the built-in                           agent (provider configured) before delegating"
+                    .into(),
+            };
+        };
+        let task = AgentTask {
+            task_id: request.task_id.clone(),
+            context_id: request.context_id.clone(),
+            text,
+            max_tokens: contract.map(|c| c.max_tokens).unwrap_or(0),
+            deadline_unix: contract.and_then(|c| c.deadline_unix),
+        };
+        match executor(&task) {
+            Ok(answer) => ServerOutcome::Completed {
+                artifacts: vec![Artifact::text(
+                    make_id("artifact", &request.task_id, 0),
+                    "agent-answer",
+                    answer.text,
+                )],
+                message: Some(
+                    "answered by term-ed built-in agent provider (no tools run)"
+                        .into(),
+                ),
+                usage: answer.usage,
+            },
+            Err(e) => ServerOutcome::Failed {
+                reason: format!("agent executor: {e}"),
+                usage: Usage::default(),
+            },
+        }
+    }
+}
+
 /// A2A server state: card, tasks, idempotency index, parent/child
 /// links. Mount via [`A2aServer::handle_http`] on any transport;
 /// no socket listener lives here (honest partial, by design).
@@ -421,6 +525,32 @@ impl A2aServer {
     pub fn push_config_count(&self) -> usize {
         self.push_configs.len()
     }
+    /// Live task rows for surfaces beyond the settings panel:
+    /// id, state, artifacts, usage, push registration. Newest last.
+    pub fn task_lines(&self) -> Vec<String> {
+        let mut tasks: Vec<&A2aTask> = self.tasks.values().collect();
+        tasks.sort_by_key(|t| t.updated_unix);
+        if tasks.is_empty() {
+            return vec!["no delegated tasks served yet".into()];
+        }
+        tasks
+            .iter()
+            .map(|t| {
+                format!(
+                    "{} · {} · {} artifact(s) · {} tokens · push {}",
+                    t.id,
+                    t.state.wire(),
+                    t.artifacts.len(),
+                    t.usage.tokens,
+                    if self.push_configs.contains_key(&t.id) {
+                        "registered"
+                    } else {
+                        "none"
+                    }
+                )
+            })
+            .collect()
+    }
     fn handle_push_config_set(&mut self, id: Value, params: &Value) -> Value {
         let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
             return rpc_error(id, ERR_INVALID_PARAMS, "params.taskId is required");
@@ -769,4 +899,43 @@ mod tests {
         assert_eq!(set["error"]["code"], json!(ERR_TASK_NOT_FOUND));
     }
 
+
+    #[test]
+    fn agent_routed_handler_gates_then_answers() {
+        // One sequential test: the executor slot is process-wide.
+        register_agent_executor(None);
+        let mut handler = AgentRoutedHandler;
+        let request = ServerTaskRequest {
+            task_id: "t1".into(),
+            context_id: "c1".into(),
+            message: A2aMessage::text("m1", MessageRole::User, "do the thing"),
+            contract: None,
+        };
+        assert!(matches!(
+            handler.handle(&request, 1_000),
+            ServerOutcome::AuthRequired { .. }
+        ));
+        let empty = ServerTaskRequest {
+            message: A2aMessage::text("m2", MessageRole::User, "  "),
+            ..request.clone()
+        };
+        assert!(matches!(
+            handler.handle(&empty, 1_000),
+            ServerOutcome::InputRequired { .. }
+        ));
+        register_agent_executor(Some(std::sync::Arc::new(|task: &AgentTask| {
+            Ok(AgentAnswer {
+                text: format!("answered: {}", task.text),
+                usage: Usage { tokens: 7, cost_cents: 0, tool_calls: 0 },
+            })
+        })));
+        match handler.handle(&request, 1_000) {
+            ServerOutcome::Completed { artifacts, usage, .. } => {
+                assert_eq!(usage.tokens, 7);
+                assert_eq!(artifacts.len(), 1);
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+        register_agent_executor(None);
+    }
 }

@@ -254,21 +254,37 @@ impl FoldState {
     /// the user just left); moving up lands on the hiding header.
     /// `dir == 0` is [`snap_to_visible`](Self::snap_to_visible).
     /// `total` bounds the down-landing to the last line.
-    pub fn snap_dir(&self, line: usize, ranges: &[(usize, usize)], dir: isize, total: usize) -> usize {
-        if total == 0 { return 0; }
+    pub fn snap_dir(
+        &self,
+        line: usize,
+        ranges: &[(usize, usize)],
+        dir: isize,
+        total: usize,
+    ) -> usize {
+        if total == 0 {
+            return 0;
+        }
         let line = line.min(total - 1);
-        let Some(header) = self.hiding_header(line, ranges) else { return line };
+        let Some(header) = self.hiding_header(line, ranges) else {
+            return line;
+        };
         if dir > 0 {
             // First line after every folded region hiding `line`;
             // nested/overlapping regions can extend past the outer end.
             let mut end = line;
             for &(h, e) in ranges {
-                if self.folded.contains(&h) && h < line && line <= e { end = end.max(e); }
+                if self.folded.contains(&h) && h < line && line <= e {
+                    end = end.max(e);
+                }
             }
             // That landing may itself be hidden by a later fold: recurse
             // is bounded because `end + 1 > line` strictly increases.
             let next = (end + 1).min(total - 1);
-            if next == line || !self.is_hidden(next, ranges) { next } else { self.snap_dir(next, ranges, dir, total) }
+            if next == line || !self.is_hidden(next, ranges) {
+                next
+            } else {
+                self.snap_dir(next, ranges, dir, total)
+            }
         } else {
             let _ = header;
             header
@@ -279,14 +295,26 @@ impl FoldState {
     /// before `line`, skipping folded regions whole; `None` at the
     /// document edge. Line-by-line cursor movement uses this so the
     /// caret can never step into a hidden line.
-    pub fn next_visible(&self, line: usize, ranges: &[(usize, usize)], dir: isize, total: usize) -> Option<usize> {
-        if total == 0 || dir == 0 { return None; }
+    pub fn next_visible(
+        &self,
+        line: usize,
+        ranges: &[(usize, usize)],
+        dir: isize,
+        total: usize,
+    ) -> Option<usize> {
+        if total == 0 || dir == 0 {
+            return None;
+        }
         if dir > 0 {
             let mut next = line.checked_add(1)?;
             while next < total && self.is_hidden(next, ranges) {
                 next = self.snap_dir(next, ranges, 1, total);
-                if next <= line { return None; }
-                if !self.is_hidden(next, ranges) { break; }
+                if next <= line {
+                    return None;
+                }
+                if !self.is_hidden(next, ranges) {
+                    break;
+                }
                 next += 1;
             }
             (next < total).then_some(next)
@@ -294,11 +322,34 @@ impl FoldState {
             let mut prev = line.checked_sub(1)?;
             while self.is_hidden(prev, ranges) {
                 prev = self.snap_to_visible(prev, ranges);
-                if prev >= line { return None; }
+                if prev >= line {
+                    return None;
+                }
                 break;
             }
             Some(prev)
         }
+    }
+
+    /// UE-238: unfold every folded region hiding `line`, returning
+    /// the headers unfolded (outermost first). This is the reveal
+    /// counterpart to [`snap_to_visible`](Self::snap_to_visible):
+    /// surfaces snap a go-to/search landing to the header by
+    /// default, and call this when the user explicitly asks to see
+    /// the target (e.g. toggling the fold the caret snapped to).
+    /// A visible line unfolds nothing.
+    pub fn unfold_hiding(&mut self, line: usize, ranges: &[(usize, usize)]) -> Vec<usize> {
+        let mut headers: Vec<usize> = ranges
+            .iter()
+            .filter(|&&(header, end)| header < line && line <= end && self.folded.contains(&header))
+            .map(|&(header, _)| header)
+            .collect();
+        headers.sort_unstable();
+        headers.dedup();
+        for header in &headers {
+            self.folded.remove(header);
+        }
+        headers
     }
 
     /// UE-278: gutter chevron for `line`: `Some('▸')` folded header,
@@ -316,6 +367,72 @@ impl FoldState {
             '▾'
         })
     }
+}
+
+/// UE-238: parse an LSP `textDocument/foldingRange` result into
+/// this module's `(header, last_hidden)` ranges. Per the LSP spec
+/// `endLine` is the last line of the folded range, so folding
+/// hides `startLine + 1 ..= endLine` — the same shape
+/// [`fold_ranges`] returns, letting both sources share
+/// [`FoldState`] unchanged. `null`, non-array, malformed entries,
+/// empty ranges (`endLine <= startLine`), and ranges past the end
+/// of a `total`-line document are dropped/clamped, never trusted;
+/// `kind` (`comment`/`imports`/`region`) is accepted and ignored
+/// for now — every kind folds the same way. Sorted, deduped,
+/// same-header ranges merged to the widest end.
+pub fn parse_lsp_folding_ranges(value: &serde_json::Value, total: usize) -> Vec<(usize, usize)> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    if total == 0 {
+        return Vec::new();
+    }
+    let mut ranges: Vec<(usize, usize)> = items
+        .iter()
+        .filter_map(|item| {
+            let start = item.get("startLine")?.as_u64()? as usize;
+            let end = item.get("endLine")?.as_u64()? as usize;
+            let end = end.min(total - 1);
+            (start < total && end > start).then_some((start, end))
+        })
+        .collect();
+    ranges.sort_unstable();
+    ranges.dedup();
+    // Same header from overlapping server ranges: keep the widest.
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (header, end) in ranges {
+        match merged.last_mut() {
+            Some((h, e)) if *h == header => *e = (*e).max(end),
+            _ => merged.push((header, end)),
+        }
+    }
+    merged
+}
+
+/// UE-238: union of indent-based and LSP folding ranges — the
+/// effective range set when a language server is connected. LSP
+/// ranges add the regions indentation cannot see (imports,
+/// comments, `#region`, brace blocks at one indent level); indent
+/// ranges keep folding where the server is silent. Same-header
+/// collisions keep the widest end so neither source shrinks the
+/// other's region. Sorted by header, exact duplicates removed.
+pub fn merge_fold_ranges(indent: &[(usize, usize)], lsp: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut all: Vec<(usize, usize)> = indent
+        .iter()
+        .chain(lsp.iter())
+        .copied()
+        .filter(|&(header, end)| end > header)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+    for (header, end) in all {
+        match merged.last_mut() {
+            Some((h, e)) if *h == header => *e = (*e).max(end),
+            _ => merged.push((header, end)),
+        }
+    }
+    merged
 }
 
 #[cfg(test)]
@@ -551,5 +668,51 @@ mod tests {
         state.fold(0);
         assert_eq!(state.next_visible(0, &ranges, 1, NESTED.len()), Some(6));
         assert_eq!(state.snap_dir(3, &ranges, 1, NESTED.len()), 6);
+    }
+
+    #[test]
+    fn lsp_folding_ranges_parse_clamp_and_merge() {
+        let value = serde_json::json!([
+            {"startLine": 0, "startCharacter": 10, "endLine": 5, "endCharacter": 1},
+            {"startLine": 1, "endLine": 3, "kind": "region"},
+            {"startLine": 1, "endLine": 2},
+            {"startLine": 8, "endLine": 99, "kind": "imports"},
+            {"startLine": 4, "endLine": 4},
+            {"startLine": "x", "endLine": 9},
+            {"endLine": 9},
+            null
+        ]);
+        // Widest end wins per header; end clamped to last line (9).
+        assert_eq!(
+            parse_lsp_folding_ranges(&value, 10),
+            vec![(0, 5), (1, 3), (8, 9)]
+        );
+        assert_eq!(
+            parse_lsp_folding_ranges(&serde_json::Value::Null, 10),
+            vec![]
+        );
+        assert_eq!(parse_lsp_folding_ranges(&value, 0), vec![]);
+
+        // Union with indent ranges: LSP-only region survives, the
+        // shared header keeps the widest end from either source.
+        let merged = merge_fold_ranges(&[(0, 5), (1, 3)], &[(0, 6), (8, 9)]);
+        assert_eq!(merged, vec![(0, 6), (1, 3), (8, 9)]);
+        // The merged set drives FoldState exactly like indent ranges.
+        let mut state = FoldState::default();
+        state.fold(8);
+        assert_eq!(state.snap_to_visible(9, &merged), 8);
+    }
+
+    #[test]
+    fn unfold_hiding_reveals_nested_target_only() {
+        let ranges = fold_ranges(NESTED); // (0,5), (1,3)
+        let mut state = FoldState::default();
+        state.fold_all(&ranges);
+        assert_eq!(state.unfold_hiding(2, &ranges), vec![0, 1]);
+        assert!(state.is_empty());
+        // Visible line: nothing unfolds.
+        state.fold(1);
+        assert_eq!(state.unfold_hiding(5, &ranges), Vec::<usize>::new());
+        assert!(state.is_folded(1));
     }
 }

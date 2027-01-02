@@ -266,6 +266,32 @@ impl Protocol {
     }
 }
 
+/// UE-232: composite `image` over the transparency checkerboard
+/// in place — the same pattern definition the desktop paints in
+/// pixels and the TUI block protocols paint in cells
+/// (`image_view::checkerboard_light`, 16 payload-pixel squares).
+/// Fully opaque pixels are untouched; alpha pixels blend over
+/// light/dark neutral grey and become opaque, so a native
+/// Kitty/iTerm2 placement shows transparency as transparency on
+/// any terminal background.
+pub fn composite_checkerboard(image: &mut RgbaImage) {
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let a = u32::from(pixel[3]);
+        if a == 255 {
+            continue;
+        }
+        let grey = if crate::image_view::checkerboard_light(i64::from(x), i64::from(y), 16) {
+            204u32
+        } else {
+            153u32
+        };
+        for c in &mut pixel.0[..3] {
+            *c = ((u32::from(*c) * a + grey * (255 - a) + 127) / 255) as u8;
+        }
+        pixel[3] = 255;
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Frame {
     pub key: String,
@@ -343,8 +369,16 @@ impl GraphicsState {
             frame.image.height()
         );
         if self.encoded.as_ref().is_none_or(|(k, _)| *k != key) {
+            // UE-232: native placements composite over the terminal
+            // background, so raw alpha would read as "terminal
+            // colour", not transparency. Bake the shared
+            // checkerboard under alpha into the payload (opaque
+            // frames — decipher canvas included — pass through
+            // pixel-identical).
+            let mut composited = frame.image.clone();
+            composite_checkerboard(&mut composited);
             let mut png = std::io::Cursor::new(Vec::new());
-            image::DynamicImage::ImageRgba8(frame.image.clone())
+            image::DynamicImage::ImageRgba8(composited)
                 .write_to(&mut png, image::ImageFormat::Png)
                 .map_err(io::Error::other)?;
             self.encoded = Some((key, png.into_inner()));
@@ -418,7 +452,11 @@ use crate::core::ai_decipher_views_r41::AnalysisCanvas;
 
 fn put_px(img: &mut RgbaImage, x: i64, y: i64, color: (u8, u8, u8)) {
     if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
-        img.put_pixel(x as u32, y as u32, image::Rgba([color.0, color.1, color.2, 255]));
+        img.put_pixel(
+            x as u32,
+            y as u32,
+            image::Rgba([color.0, color.1, color.2, 255]),
+        );
     }
 }
 
@@ -452,8 +490,8 @@ pub fn render_analysis_canvas(canvas: &AnalysisCanvas, width: u32, height: u32) 
     let terrain_top = h / 2;
     if !canvas.terrain.is_empty() {
         for x in 0..w {
-            let idx = (x as usize * canvas.terrain.len() / width as usize)
-                .min(canvas.terrain.len() - 1);
+            let idx =
+                (x as usize * canvas.terrain.len() / width as usize).min(canvas.terrain.len() - 1);
             let cell = canvas.terrain[idx];
             let bar = ((h - terrain_top) as f32 * cell.height) as i64;
             for y in (h - bar.max(1))..h {
@@ -604,6 +642,29 @@ mod tests {
         state.present(&mut out).unwrap();
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains("width=40;height=12"), "{text:.80}");
+    }
+
+    #[test]
+    fn checkerboard_composites_under_alpha_only() {
+        let mut img = RgbaImage::from_fn(32, 16, |x, _| {
+            if x < 16 {
+                image::Rgba([255, 0, 0, 0]) // fully transparent
+            } else {
+                image::Rgba([10, 20, 30, 255]) // opaque
+            }
+        });
+        composite_checkerboard(&mut img);
+        // Transparent over light square: pure light grey, opaque.
+        assert_eq!(img.get_pixel(0, 0).0, [204, 204, 204, 255]);
+        // Next square (x=16 is the opaque half; y row 0, x 0..16
+        // is one light square) — opaque pixels pass through.
+        assert_eq!(img.get_pixel(31, 0).0, [10, 20, 30, 255]);
+        // Half alpha blends halfway to the square beneath.
+        let mut img = RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 128]));
+        composite_checkerboard(&mut img);
+        let v = img.get_pixel(0, 0).0;
+        assert_eq!(v[3], 255);
+        assert!((100..=105).contains(&v[0]), "{v:?}");
     }
 
     #[test]

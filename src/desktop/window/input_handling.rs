@@ -86,7 +86,13 @@ impl DesktopApp {
                 i.modifiers,
             )
         });
-        if hover.is_some_and(|p| self.editor_rect.contains(p)) {
+        // UE-232 round 42: wheel over an image preview belongs to
+        // the image zoom gesture in paint, not editor scroll/zoom.
+        let image_preview = self
+            .app
+            .editor()
+            .is_some_and(|e| matches!(e.doc.preview.as_ref(), Some(crate::document::Preview::Image(_))));
+        if !image_preview && hover.is_some_and(|p| self.editor_rect.contains(p)) {
             if scroll.y != 0.0 && mods_now.ctrl {
                 if scroll.y > 0.0 {
                     self.app.run(Command::ZoomIn);

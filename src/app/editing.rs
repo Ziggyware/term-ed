@@ -89,6 +89,26 @@ impl App {
         }
     }
 
+
+    /// UE-238 round 42: indent fold ranges merged with LSP
+    /// foldingRange results for the active file (widest end wins).
+    pub(in crate::app) fn merged_fold_ranges(
+        &self,
+        lines: &[String],
+    ) -> Vec<(usize, usize)> {
+        let indent = crate::core::folding::fold_ranges(lines);
+        match self
+            .editor()
+            .and_then(|e| e.doc.path.as_ref())
+            .and_then(|p| self.lsp.folding.get(p))
+        {
+            Some(lsp) if !lsp.is_empty() => {
+                crate::core::folding::merge_fold_ranges(&indent, lsp)
+            }
+            _ => indent,
+        }
+    }
+
     pub(in crate::app) fn fold_state_mut(&mut self) -> Option<&mut crate::core::folding::FoldState> {
         let path = self.editor()?.doc.path.clone()?;
         if !self.folds.iter().any(|(p, _)| *p == path) {
@@ -108,7 +128,7 @@ impl App {
             return;
         }
         let caret = self.editor().map(|e| e.cursor().0).unwrap_or(0);
-        let ranges = crate::core::folding::fold_ranges(&lines);
+        let ranges = self.merged_fold_ranges(&lines);
         let header = ranges
             .iter()
             .filter(|(h, end)| *h <= caret && caret <= *end)
@@ -126,7 +146,7 @@ impl App {
 
     pub(in crate::app) fn set_all_folds(&mut self, fold: bool) {
         let lines = self.doc_lines();
-        let ranges = crate::core::folding::fold_ranges(&lines);
+        let ranges = self.merged_fold_ranges(&lines);
         if let Some(state) = self.fold_state_mut() {
             if fold {
                 state.fold_all(&ranges);
@@ -156,7 +176,7 @@ impl App {
             return None;
         }
         let lines = self.doc_lines();
-        Some((state.clone(), crate::core::folding::fold_ranges(&lines)))
+        Some((state.clone(), self.merged_fold_ranges(&lines)))
     }
 
     /// Lines hidden by folding in the active editor (UE-238), for both
@@ -172,7 +192,7 @@ impl App {
             return Default::default();
         }
         let lines = self.doc_lines();
-        let ranges = crate::core::folding::fold_ranges(&lines);
+        let ranges = self.merged_fold_ranges(&lines);
         state.hidden_lines(&ranges)
     }
 
@@ -190,7 +210,7 @@ impl App {
             return Default::default();
         }
         let lines = self.doc_lines();
-        let ranges = crate::core::folding::fold_ranges(&lines);
+        let ranges = self.merged_fold_ranges(&lines);
         let foldable: std::collections::BTreeSet<usize> = ranges.iter().map(|r| r.0).collect();
         let folded = match e.doc.path.as_ref() {
             Some(path) => self

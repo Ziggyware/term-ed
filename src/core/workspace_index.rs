@@ -1719,3 +1719,163 @@ mod tests_r41_cross_repo {
             .any(|l| l.contains("no repos indexed")));
     }
 }
+
+// ---------------------------------------------------------------------
+// Round 42: cross-repo index execution — root config parsing, bounded
+// repo file discovery, and build-from-roots so cross-repo search
+// indexes real sibling repos, not only the open workspace.
+// ---------------------------------------------------------------------
+
+/// Parse `.termed/cross-repos.txt`: one repo per line, either
+/// `label = /path/to/repo` or a bare path (label = directory name).
+/// Blank lines and `#` comments are ignored.
+pub fn parse_cross_repo_roots(text: &str) -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (label, path) = match line.split_once('=') {
+            Some((label, path)) => (label.trim().to_string(), path.trim()),
+            None => {
+                let name = std::path::Path::new(line)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| line.to_string());
+                (name, line)
+            }
+        };
+        if !label.is_empty() && !path.is_empty() {
+            out.push((label, std::path::PathBuf::from(path)));
+        }
+    }
+    out
+}
+
+const CROSS_REPO_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".termed",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+];
+
+/// Discover indexable files under a repo root (root-relative, `/`
+/// separated, sorted), skipping VCS/build/vendor directories and
+/// capping at `cap` files. Unreadable directories are skipped, never
+/// fatal — a missing sibling repo yields an empty list.
+pub fn discover_repo_files(root: &std::path::Path, cap: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if out.len() >= cap {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<std::path::PathBuf> =
+            entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for path in paths {
+            if out.len() >= cap {
+                break;
+            }
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if path.is_dir() {
+                if !CROSS_REPO_SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                    stack.push(path);
+                }
+            } else if path.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.truncate(cap);
+    out
+}
+
+impl CrossRepoIndex {
+    /// Build the full cross-repo index from configured roots:
+    /// discover each repo's files (bounded) and index declarations.
+    /// Repos that do not exist index as empty and are still listed,
+    /// so the summary honestly shows what was searched.
+    pub fn build_from_roots(roots: &[(String, std::path::PathBuf)]) -> Self {
+        let triples: Vec<(String, std::path::PathBuf, Vec<String>)> = roots
+            .iter()
+            .map(|(label, root)| {
+                (
+                    label.clone(),
+                    root.clone(),
+                    discover_repo_files(root, MAX_FILES),
+                )
+            })
+            .collect();
+        Self::build(&triples)
+    }
+
+    /// Repo labels in index order (for panel headers / jump targets).
+    pub fn repo_labels(&self) -> Vec<&str> {
+        self.repos.iter().map(|(label, _)| label.as_str()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests_r42_cross_repo_roots {
+    use super::*;
+
+    #[test]
+    fn parse_roots_labelled_bare_and_comments() {
+        let roots = parse_cross_repo_roots(
+            "# sibling repos\nkono = /home/m/kono\n/home/m/term-ed\n\n  \nbad =\n",
+        );
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].0, "kono");
+        assert_eq!(roots[1].0, "term-ed");
+        assert!(parse_cross_repo_roots("").is_empty());
+    }
+
+    #[test]
+    fn discover_and_build_from_real_roots() {
+        let base =
+            std::env::temp_dir().join(format!("termed-cross-repo-r42-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("alpha/src")).unwrap();
+        std::fs::create_dir_all(base.join("alpha/target")).unwrap();
+        std::fs::create_dir_all(base.join("beta")).unwrap();
+        std::fs::write(
+            base.join("alpha/src/retry.rs"),
+            "pub fn retry_backoff(attempt: u32) -> u64 { attempt as u64 }\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("alpha/target/junk.rs"), "pub fn junk() {}\n").unwrap();
+        std::fs::write(
+            base.join("beta/net.rs"),
+            "pub fn sleep_between_attempts(retry: u32) {}\n",
+        )
+        .unwrap();
+        let files = discover_repo_files(&base.join("alpha"), 100);
+        assert_eq!(files, vec!["src/retry.rs"]);
+        assert!(discover_repo_files(&base.join("missing"), 100).is_empty());
+        let index = CrossRepoIndex::build_from_roots(&[
+            ("alpha".into(), base.join("alpha")),
+            ("beta".into(), base.join("beta")),
+            ("gone".into(), base.join("missing")),
+        ]);
+        assert_eq!(index.repo_labels(), vec!["alpha", "beta", "gone"]);
+        let hits = index.concept_search("retry_backoff", 10);
+        assert_eq!(hits[0].repo, "alpha");
+        assert_eq!(hits[0].entry.name, "retry_backoff");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

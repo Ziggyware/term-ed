@@ -176,10 +176,7 @@ pub fn build_lineage(commits: &[HistoryCommit], touches: &[ClusterTouch]) -> Lin
                     kind: LineageEdgeKind::Continuation,
                     at_commit: commit.hash.clone(),
                 });
-            } else if let Some((from, _)) = parent_clusters
-                .iter()
-                .find(|(_, c)| *c == concept)
-            {
+            } else if let Some((from, _)) = parent_clusters.iter().find(|(_, c)| *c == concept) {
                 // New cluster of a known concept beside its parent kin.
                 let kind = if commit.parents.len() > 1
                     && parent_clusters
@@ -270,7 +267,11 @@ pub fn lineage_lines(graph: &LineageGraph, cluster: usize) -> Vec<String> {
         short(l.born_in.as_deref()),
         l.commits.len(),
         l.total_lines_changed,
-        if l.alive_at_tip { "alive at tip" } else { "quiet since last touch" },
+        if l.alive_at_tip {
+            "alive at tip"
+        } else {
+            "quiet since last touch"
+        },
     )];
     for e in graph
         .edges
@@ -293,9 +294,7 @@ pub fn lineage_lines(graph: &LineageGraph, cluster: usize) -> Vec<String> {
 /// every era with birth/peak/last-touch evidence from real touches.
 pub fn concept_timeline_lines(eras: &[ConceptEra]) -> Vec<String> {
     if eras.is_empty() {
-        return vec![
-            "Concept timeline: no history touches supplied — unknown, not absent.".into(),
-        ];
+        return vec!["Concept timeline: no history touches supplied — unknown, not absent.".into()];
     }
     let mut out = vec![format!("Concept timeline: {} concept era(s)", eras.len())];
     for era in eras {
@@ -323,9 +322,7 @@ pub fn full_timeline_lines(
     cursor_cluster: usize,
 ) -> Vec<String> {
     if commits.is_empty() {
-        return vec![
-            "Ask the timeline: no commit history available for this file.".into(),
-        ];
+        return vec!["Ask the timeline: no commit history available for this file.".into()];
     }
     let graph = build_lineage(commits, touches);
     let mut out = vec![format!(
@@ -334,12 +331,148 @@ pub fn full_timeline_lines(
         graph.clusters.len()
     )];
     out.extend(lineage_lines(&graph, cursor_cluster));
+    out.extend(lineage_chain_lines(&graph, cursor_cluster));
+    for era in concept_timeline(commits, touches) {
+        if let Some((peak, subject)) = concept_peak(commits, touches, &era.concept) {
+            out.push(format!(
+                "  '{}' peak: {} line(s) in {} ('{}')",
+                era.concept,
+                peak.lines_changed,
+                short(Some(&peak.commit)),
+                subject.unwrap_or_default()
+            ));
+        }
+    }
     for cluster in &graph.clusters {
         if cluster.cluster != cursor_cluster {
             out.extend(lineage_lines(&graph, cluster.cluster));
         }
     }
     out.extend(concept_timeline_lines(&concept_timeline(commits, touches)));
+    out
+}
+
+/// Round 42: full ancestor chain of a cluster — walk split/merge
+/// edges backward from `cluster` to its roots, oldest kin first.
+/// Continuation edges are self-loops and never extend the chain.
+/// Cycle-safe (visited set), so malformed touch data cannot loop.
+pub fn cluster_ancestors(graph: &LineageGraph, cluster: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut visited: HashSet<usize> = HashSet::from([cluster]);
+    let mut frontier = vec![cluster];
+    while let Some(current) = frontier.pop() {
+        for edge in graph.edges.iter().filter(|e| {
+            e.to_cluster == current
+                && e.from_cluster != current
+                && e.kind != LineageEdgeKind::Continuation
+        }) {
+            if visited.insert(edge.from_cluster) {
+                chain.push(edge.from_cluster);
+                frontier.push(edge.from_cluster);
+            }
+        }
+    }
+    chain.reverse();
+    chain
+}
+
+/// Descendants: clusters that split/merged out of `cluster`.
+pub fn cluster_descendants(graph: &LineageGraph, cluster: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut visited: HashSet<usize> = HashSet::from([cluster]);
+    let mut frontier = vec![cluster];
+    while let Some(current) = frontier.pop() {
+        for edge in graph.edges.iter().filter(|e| {
+            e.from_cluster == current
+                && e.to_cluster != current
+                && e.kind != LineageEdgeKind::Continuation
+        }) {
+            if visited.insert(edge.to_cluster) {
+                out.push(edge.to_cluster);
+                frontier.push(edge.to_cluster);
+            }
+        }
+    }
+    out
+}
+
+/// Clusters touched at one commit (the scrubber's "what lived here").
+pub fn clusters_at_commit(touches: &[ClusterTouch], commit: &str) -> Vec<usize> {
+    let mut out: Vec<usize> = touches
+        .iter()
+        .filter(|t| t.commit == commit)
+        .map(|t| t.cluster)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Peak commit of a concept era: the touch with the most lines
+/// changed (ties: earliest). `None` when the concept never appears.
+pub fn concept_peak<'a>(
+    commits: &[HistoryCommit],
+    touches: &'a [ClusterTouch],
+    concept: &str,
+) -> Option<(&'a ClusterTouch, Option<&'a str>)> {
+    let ts: HashMap<&str, i64> = commits
+        .iter()
+        .map(|c| (c.hash.as_str(), c.timestamp))
+        .collect();
+    let subject: HashMap<&str, &str> = commits
+        .iter()
+        .map(|c| (c.hash.as_str(), c.subject.as_str()))
+        .collect();
+    touches
+        .iter()
+        .filter(|t| t.concept == concept && ts.contains_key(t.commit.as_str()))
+        .max_by(|a, b| {
+            a.lines_changed
+                .cmp(&b.lines_changed)
+                .then_with(|| ts[b.commit.as_str()].cmp(&ts[a.commit.as_str()]))
+        })
+        .map(|t| (t, subject.get(t.commit.as_str()).copied()))
+}
+
+/// Ancestor/descendant lineage lines for one cluster (full chain,
+/// with each kin cluster's concept and birth commit).
+pub fn lineage_chain_lines(graph: &LineageGraph, cluster: usize) -> Vec<String> {
+    let describe = |id: usize| -> String {
+        match graph.clusters.iter().find(|c| c.cluster == id) {
+            Some(l) => format!(
+                "cluster {id} ({}) born {}",
+                l.concept,
+                short(l.born_in.as_deref())
+            ),
+            None => format!("cluster {id}"),
+        }
+    };
+    let ancestors = cluster_ancestors(graph, cluster);
+    let descendants = cluster_descendants(graph, cluster);
+    let mut out = Vec::new();
+    if ancestors.is_empty() {
+        out.push(format!(
+            "  lineage: {} is a root (no split/merge ancestors in supplied history)",
+            describe(cluster)
+        ));
+    } else {
+        let chain: Vec<String> = ancestors
+            .iter()
+            .map(|id| describe(*id))
+            .chain(std::iter::once(describe(cluster)))
+            .collect();
+        out.push(format!("  lineage chain: {}", chain.join(" -> ")));
+    }
+    if !descendants.is_empty() {
+        out.push(format!(
+            "  descendants: {}",
+            descendants
+                .iter()
+                .map(|id| describe(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     out
 }
 
@@ -386,9 +519,12 @@ mod tests {
         let c2 = g.clusters.iter().find(|c| c.cluster == 2).unwrap();
         assert!(c2.alive_at_tip && c2.total_lines_changed == 35);
         assert!(g.edges.iter().any(|e| e.kind == LineageEdgeKind::SplitFrom
-            && e.from_cluster == 1 && e.to_cluster == 2));
-        assert!(g.edges.iter().any(|e| e.kind == LineageEdgeKind::Continuation
-            && e.from_cluster == 1));
+            && e.from_cluster == 1
+            && e.to_cluster == 2));
+        assert!(g
+            .edges
+            .iter()
+            .any(|e| e.kind == LineageEdgeKind::Continuation && e.from_cluster == 1));
         assert!(lineage_lines(&g, 2)[0].contains("alive at tip"));
         assert!(lineage_lines(&g, 42)[0].contains("unknown"));
     }
@@ -402,6 +538,23 @@ mod tests {
         assert_eq!(eras[0].introduced_by, "add auth");
         assert_eq!(eras[0].clusters, vec![1, 2]);
         assert_eq!(eras[1].concept, "billing");
+    }
+
+    #[test]
+    fn ancestor_chain_peak_and_clusters_at_commit() {
+        let (commits, touches) = fixture();
+        let g = build_lineage(&commits, &touches);
+        assert_eq!(cluster_ancestors(&g, 2), vec![1]);
+        assert_eq!(cluster_descendants(&g, 1), vec![2]);
+        assert!(cluster_ancestors(&g, 3).is_empty());
+        assert_eq!(clusters_at_commit(&touches, "bbb"), vec![1, 2]);
+        let (peak, subject) = concept_peak(&commits, &touches, "auth").unwrap();
+        assert_eq!(peak.commit, "aaa");
+        assert_eq!(subject, Some("add auth"));
+        assert!(concept_peak(&commits, &touches, "nope").is_none());
+        let chain = lineage_chain_lines(&g, 2).join("\n");
+        assert!(chain.contains("lineage chain"), "{chain}");
+        assert!(chain.contains("cluster 1 (auth)"), "{chain}");
     }
 
     #[test]

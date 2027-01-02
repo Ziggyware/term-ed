@@ -87,6 +87,9 @@ enum Pending {
     Semantic {
         path: PathBuf,
     },
+    Folding {
+        path: PathBuf,
+    },
     ResolveCompletion {
         index: usize,
     },
@@ -106,6 +109,7 @@ pub struct IntelliSense {
     pub diagnostics: HashMap<PathBuf, Vec<Diagnostic>>,
     pub inlay: HashMap<PathBuf, Vec<(usize, usize, String)>>,
     pub semantic: HashMap<PathBuf, Vec<SemanticToken>>,
+    pub folding: HashMap<PathBuf, Vec<(usize, usize)>>,
     open_docs: HashMap<PathBuf, OpenDoc>,
     pub completion: Option<CompletionState>,
     pub hover: Option<HoverState>,
@@ -132,6 +136,7 @@ impl Default for IntelliSense {
             diagnostics: HashMap::new(),
             inlay: HashMap::new(),
             semantic: HashMap::new(),
+            folding: HashMap::new(),
             open_docs: HashMap::new(),
             completion: None,
             hover: None,
@@ -437,6 +442,16 @@ impl App {
                               "end": {"line": lines, "character": 0}}
                 }),
             );
+        }
+        if client.supports_folding_range() {
+            let tag = self.lsp.next_tag("folding");
+            self.lsp.pending.insert(
+                tag.clone(),
+                Pending::Folding {
+                    path: path.to_path_buf(),
+                },
+            );
+            client.request_folding_ranges(&tag, &uri);
         }
         if config.semantic_tokens && client.supports("semanticTokensProvider") {
             let tag = self.lsp.next_tag("semantic");
@@ -1661,6 +1676,19 @@ impl App {
                         })
                         .collect();
                     self.lsp.inlay.insert(path, hints);
+                }
+            }
+            Pending::Folding { path } => {
+                if let Ok(value) = result {
+                    let total = self
+                        .editors
+                        .iter()
+                        .find(|e| e.doc.path.as_deref() == Some(path.as_path()))
+                        .map(|e| e.doc.len_lines())
+                        .unwrap_or(0);
+                    let ranges =
+                        crate::core::folding::parse_lsp_folding_ranges(&value, total);
+                    self.lsp.folding.insert(path, ranges);
                 }
             }
             Pending::Semantic { path } => {

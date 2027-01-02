@@ -816,6 +816,17 @@ command_table! {
     AiDecipherCycleDuplicate, "ai.decipher-cycle-duplicate", "AI: Decipher Cycle Duplicate Occurrence", "";
     AiDecipherSettings, "ai.decipher-settings", "AI: Decipher Settings", "";
     AiDecipherCanvas, "ai.decipher-canvas", "AI: Decipher Analysis Canvas", "";
+    AiDecipherOp16Density, "ai.decipher-op16-adaptive-density", "AI: Decipher Adaptive Density", "";
+    AiDecipherOp17Zoom, "ai.decipher-op17-cross-scale-zoom", "AI: Decipher Cross-Scale Zoom", "";
+    AiDecipherOp18Provenance, "ai.decipher-op18-provenance", "AI: Decipher Provenance by Structure", "";
+    AiDecipherOp19Attention, "ai.decipher-op19-attention-heatmap", "AI: Decipher Attention Heatmap", "";
+    AiDecipherOp20Autocomplete, "ai.decipher-op20-structure-autocomplete", "AI: Decipher Structure Autocomplete", "";
+    AiDecipherOp21ConceptGraph, "ai.decipher-op21-concept-graph", "AI: Decipher Concept Graph", "";
+    AiDecipherOp22ChangeImpact, "ai.decipher-op22-change-impact", "AI: Decipher Change-Impact by Meaning", "";
+    AiDecipherOp23Segmentation, "ai.decipher-op23-segmentation", "AI: Decipher Log/Story Segmentation", "";
+    AiDecipherOp24Redundancy, "ai.decipher-op24-redundancy-meter", "AI: Decipher Redundancy Meter", "";
+    AiDecipherOp25Refactor, "ai.decipher-op25-structure-refactor", "AI: Decipher Structure Refactor Preview", "";
+    AiDecipherOp26Alignment, "ai.decipher-op26-alignment", "AI: Decipher Multi-Document Alignment", "";
     AiPredictAccept, "ai.predict-accept", "AI: Accept Predicted Next Block", "";
     AiTimeScrubber, "ai.time-scrubber", "AI: Time Scrubber (History)", "";
     AiParallelUniverse, "ai.parallel-universe", "AI: Parallel Universe (Branch Ghost)", "";
@@ -839,6 +850,7 @@ command_table! {
     AiSettingsManagement, "ai.settings-management", "AI: Settings Management", "";
     A2aListenerToggle, "a2a.listener-toggle", "A2A: Listener Toggle", "";
     A2aListenerStatus, "a2a.listener-status", "A2A: Listener Status", "";
+    A2aTasks, "a2a.tasks", "A2A: Delegated Tasks", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

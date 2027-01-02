@@ -2,9 +2,9 @@
 
 Generated 2026-12-31 (America/Chicago) at local HEAD 5c4bfc8 plus dirty in-progress split/ai_horizon tree (docs-only commit; code tree not stomped).
 
-- [features-completed.md](features-completed.md) — **673** entries
-- [features-incomplete.md](features-incomplete.md) — **39** entries, each with what remains
-- [features-not-started.md](features-not-started.md) — **336** entries
+- [features-completed.md](features-completed.md) — **690** entries
+- [features-incomplete.md](features-incomplete.md) — **33** entries, each with what remains
+- [features-not-started.md](features-not-started.md) — **325** entries
 
 ## Method
 Evidence: docs/ultra-modern-editor.md ledger (UE-01..UE-620, all 620 parsed, none missing), docs/universal-structure-decipher.md (60 operations), src/commands.rs / src/core/registry.rs command inventory, code/tree state at audit (ai_horizon present, no command rows; split refactor dirty).
@@ -43,3 +43,8 @@ Round 40 detail (2027-01-02): 50 incomplete items worked across 7 parallel packe
 
 Update (round 41 finish-incomplete): UE-205/223/228/231/271/278/288/336/340 live-wired round 41 (menu enrichment streaming, wrap scroll-follow, structured/streaming tests, collab socket, task channel panel, TUI fold painting), moved incomplete -> completed via scripts/ledger.py. Counts now completed 673 / incomplete 39 / not-started 336.
 Round 41 detail (2027-01-02): 50 items worked (35 incomplete + decipher ops 1-15) across 7 parallel packets + integration; external lanes dispatch timed out at 400s, 0 accepted, Muse builders carried. 9 UE completed/moved (UE-205/223/228 menu enrichment streaming, UE-231 wrap scroll-follow, UE-271/288 structured streaming tests, UE-278 TUI fold painting, UE-336 collab socket presence+threads, UE-340 task channel panel) + semantic scroll landing and silhouette streaming wired both surfaces (removed from incomplete). Decipher ops 1-15 core+panels live, moved not-started -> incomplete with execution partials named. Remaining partials: UE-232 image pan/zoom gestures, UE-238 go-to/search fold snap + LSP ranges, UE-275/284/331 TUI pane-preview spans, MCP OAuth/prompt surface + A2A echo handler (agent routing pending), decipher canvas/ghost/scrollbar egui paint, swarm live view, self-writing test run wiring. Counts now completed 673 / incomplete 39 / not-started 336.
+
+Update (round 42 finish-incomplete): UE-232/238/275/284/331 live-wired round 42 (image gestures/checkerboard, fold snap+LSP foldingRange merged, inactive-pane spans both surfaces), moved incomplete -> completed via scripts/ledger.py. Counts now completed 678 / incomplete 34 / not-started 336.
+
+Round 42 detail (2027-01-02): 50 items worked (39 incomplete + decipher ops 16-26) across 6 parallel packets + coordinator integration; external lanes dispatch timed out at 400s, 0/50 accepted, Muse builders carried. Completed/moved: UE-232/238/275/284/331 + decipher ops 1,2,4,5,6,7,10,11,12,13,14,15 (execution surfaces: jumps, structure/duplicate folds painted both surfaces, selection, cross-file open, prompt-feed, drift persist, sequence undo, bookmarks). Ops 3/8/9 execute but paint consumption pending (gutter pins, minimap paint/click, prefetch cache read). Ops 16-26 core+panel+payload live, moved not-started -> incomplete. Decipher groups: tensor rank-k/TT/streaming in analysis path, BGE feed + settings adjust, canvas draw-list, badge gesture, anchor persist/restore, architecture live coupling, predictive ghost session, timeline lineage, terrain/scrubber/branch-ghost sessions, live swarm view wired, PreviewApply confirm gate (demonstration handler now derives real change), generated-test run plan + structured verify gate, concept bisect git steps, drift alarm, tour/review sessions, reference repair, semantic breakpoint hooks, reformat gate, cross-repo index, scrollbar gesture, reading-mode/focus-tunnel frames — surface paint/gesture binding remains for several. MCP: GET-SSE drained per turn, surface lines, prompt/authority panel; A2A: agent-routed handler replaces echo (no tools for peers, contract token cap), tasks panel, push config + OAuth client-credentials core (gated states named); AI settings: SpinePolicy wall/sampling/excerpt caps consumed, 24/24 management rows audited, fake probe + hardcoded constants purged. Counts now completed 690 / incomplete 33 / not-started 325.
+

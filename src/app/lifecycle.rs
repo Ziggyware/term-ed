@@ -194,6 +194,7 @@ impl App {
             index_building: false,
             tests_discovering: false,
             agent_roster: crate::core::agent_roster::Roster::default(),
+            decipher_preview: None,
             agent_contracts: Vec::new(),
             agent_trace: crate::core::agent_trace::TraceLog::default(),
             mcp_hub_view: crate::core::mcp_hub::Hub::default(),

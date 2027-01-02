@@ -32,7 +32,8 @@ use super::ai_decipher_r40::{
     DecipherSettings, DuplicateFoldPlan, SilhouetteScheduler,
 };
 use super::ai_live_harness;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Embedding window (lines) shared by the ops that rank windows.
@@ -235,9 +236,7 @@ pub fn structure_folds(text: &str) -> FoldReport {
         &[("folds", folds.len()), ("buffer lines", d.lines)],
     )];
     if folds.is_empty() {
-        out.push(
-            "No sequence spans 3+ lines yet; folding appears when structure does.".into(),
-        );
+        out.push("No sequence spans 3+ lines yet; folding appears when structure does.".into());
     }
     for f in folds.iter().take(40) {
         out.push(format!(
@@ -628,18 +627,23 @@ pub fn boundary_selection(text: &str, sel_start: usize, sel_end: usize) -> Bound
         .max_by_key(|s| s.end_line - s.start_line)
         .map(|s| (s.start_line, s.end_line));
     let mut out = vec![
-        ai_live_harness::panel_header(
-            "Boundary-snapped selection",
-            &[("scales", ladder.len())],
-        ),
+        ai_live_harness::panel_header("Boundary-snapped selection", &[("scales", ladder.len())]),
         format!("Selection L{}-{} ({} lines).", lo + 1, hi + 1, hi - lo + 1),
     ];
     match expand_to {
-        Some((a, b)) => out.push(format!("Expand → L{}-{} (next sequence boundary).", a + 1, b + 1)),
+        Some((a, b)) => out.push(format!(
+            "Expand → L{}-{} (next sequence boundary).",
+            a + 1,
+            b + 1
+        )),
         None => out.push("Expand → already at the outermost discovered sequence.".into()),
     }
     match contract_to {
-        Some((a, b)) => out.push(format!("Contract → L{}-{} (largest inner sequence).", a + 1, b + 1)),
+        Some((a, b)) => out.push(format!(
+            "Contract → L{}-{} (largest inner sequence).",
+            a + 1,
+            b + 1
+        )),
         None => out.push("Contract → no inner sequence contains the selection center.".into()),
     }
     for (a, b, kind) in &ladder {
@@ -648,7 +652,11 @@ pub fn boundary_selection(text: &str, sel_start: usize, sel_end: usize) -> Bound
             a + 1,
             b + 1,
             b - a + 1,
-            if *a == lo && *b == hi { " ← current" } else { "" }
+            if *a == lo && *b == hi {
+                " ← current"
+            } else {
+                ""
+            }
         ));
     }
     BoundarySelection {
@@ -673,18 +681,32 @@ pub struct CrossFileReport {
     pub lines: Vec<String>,
 }
 
-pub fn cross_file_links(
+pub fn cross_file_links(docs: &[(String, String)], settings: &DecipherSettings) -> CrossFileReport {
+    cross_file_links_with_feed(docs, settings, None)
+}
+
+/// Cross-file links with a caller-supplied embedding feed (BGE when
+/// the app settings ask for model embeddings; hashed otherwise,
+/// labeled in the report either way).
+pub fn cross_file_links_with_feed(
     docs: &[(String, String)],
     settings: &DecipherSettings,
+    feed: Option<&dyn super::ai_decipher_r40::EmbeddingFeed>,
 ) -> CrossFileReport {
-    let (matches, _source, label) = cross_file_sequence_matches(docs, settings, None);
+    let (matches, _source, label) = cross_file_sequence_matches(docs, settings, feed);
     let targets: Vec<JumpTarget> = matches
         .iter()
         .map(|m| JumpTarget {
             path: Some(m.file_b.clone()),
             line: m.line_b,
             score: m.similarity,
-            label: format!("{}:{} ~ {}:{}", m.file_a, m.line_a + 1, m.file_b, m.line_b + 1),
+            label: format!(
+                "{}:{} ~ {}:{}",
+                m.file_a,
+                m.line_a + 1,
+                m.file_b,
+                m.line_b + 1
+            ),
         })
         .collect();
     let mut pair_counts: HashMap<(&str, &str), usize> = HashMap::new();
@@ -824,7 +846,11 @@ pub fn intent_minimap(text: &str, row_count: usize, viewport_line: usize) -> Min
             row.color.1,
             row.color.2,
             row.class,
-            if row.anomaly_spike { " ⚠ anomaly" } else { "" }
+            if row.anomaly_spike {
+                " ⚠ anomaly"
+            } else {
+                ""
+            }
         ));
     }
     MinimapReport { rows, lines: out }
@@ -889,8 +915,7 @@ pub fn predictive_prefetch(
     let emb = window_embeddings(text, OP_WINDOW, None);
     let seed_line = recent_lines.last().copied().unwrap_or(current_line);
     if let Some(intent) = emb.get(seed_line / OP_WINDOW) {
-        if let Some(w) = super::ai_decipher::intent_match(&emb, intent, current_line / OP_WINDOW)
-        {
+        if let Some(w) = super::ai_decipher::intent_match(&emb, intent, current_line / OP_WINDOW) {
             push_range(
                 w * OP_WINDOW,
                 (w * OP_WINDOW + OP_WINDOW - 1).min(total.saturating_sub(1)),
@@ -1076,8 +1101,12 @@ pub fn semantic_diff(old: &str, new: &str) -> SemanticDiffReport {
         out.push(format!(
             "  {:?} old {} -> new {} sim {:.2}  {}",
             c.kind,
-            c.old_line.map(|l| format!("L{}", l + 1)).unwrap_or_else(|| "—".into()),
-            c.new_line.map(|l| format!("L{}", l + 1)).unwrap_or_else(|| "—".into()),
+            c.old_line
+                .map(|l| format!("L{}", l + 1))
+                .unwrap_or_else(|| "—".into()),
+            c.new_line
+                .map(|l| format!("L{}", l + 1))
+                .unwrap_or_else(|| "—".into()),
             c.similarity,
             c.preview
         ));
@@ -1250,10 +1279,7 @@ pub fn drift_report(baseline: &str, current: &str, threshold: f32) -> DriftRepor
         .iter()
         .enumerate()
         .map(|(w, e)| {
-            let d = base_emb
-                .get(w)
-                .map(|b| 1.0 - cosine(b, e))
-                .unwrap_or(1.0);
+            let d = base_emb.get(w).map(|b| 1.0 - cosine(b, e)).unwrap_or(1.0);
             (w * OP_WINDOW, d)
         })
         .filter(|(_, d)| *d > threshold)
@@ -1481,19 +1507,18 @@ pub fn list_meaning_bookmarks(root: &Path) -> (Vec<MeaningBookmark>, usize, bool
                 path: v.get("path")?.as_str()?.to_string(),
                 line: v.get("line")?.as_u64()? as usize,
                 embedding,
-                sequence: v
-                    .get("sequence")
-                    .and_then(|s| s.as_array())
-                    .and_then(|a| {
-                        Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()? as usize))
-                    }),
+                sequence: v.get("sequence").and_then(|s| s.as_array()).and_then(|a| {
+                    Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()? as usize))
+                }),
                 saved_unix: v.get("saved_unix").and_then(|x| x.as_u64()).unwrap_or(0),
             })
         })();
         match parsed {
             Some(b) => {
                 // Latest entry per (name, path) wins.
-                if let Some(slot) = out.iter_mut().find(|o| o.name == b.name && o.path == b.path)
+                if let Some(slot) = out
+                    .iter_mut()
+                    .find(|o| o.name == b.name && o.path == b.path)
                 {
                     *slot = b;
                 } else {
@@ -1541,7 +1566,10 @@ pub fn meaning_bookmark_lines(root: &Path, path: &str, text: &str) -> Vec<String
     let relocated = relocate_bookmarks(&bookmarks, path, text);
     let mut out = vec![ai_live_harness::panel_header(
         "Meaning-based bookmarks",
-        &[("bookmarks", bookmarks.len()), ("in this file", relocated.len())],
+        &[
+            ("bookmarks", bookmarks.len()),
+            ("in this file", relocated.len()),
+        ],
     )];
     if !present {
         out.extend(ai_live_harness::empty_state(
@@ -1777,6 +1805,594 @@ pub fn structural_search(text: &str, query: &StructuralQuery) -> StructuralSearc
     StructuralSearchReport { hits, lines: out }
 }
 
+// =====================================================================
+// Round 42: EXECUTION surface for operations 1-15. The reports above
+// compute; this section holds the live state surfaces paint/act from
+// (structure folds, anomaly gutter pins, minimap rows, prefetch
+// cache) and the pure next-stop / derive / persist helpers the app
+// handlers execute. State keys on (buffer key, document version):
+// a stale version never hides, pins, or serves cached lines for
+// edited text. Nothing here edits a buffer: app handlers jump,
+// select, open, persist, or feed the agent prompt; the one buffer
+// mutation (sequence undo) is user-invoked and goes through the
+// editor's own undo stack in the app layer.
+// =====================================================================
+
+#[derive(Default)]
+struct ExecState {
+    structure_folds: Option<(String, u64, Vec<StructureFold>, Vec<bool>)>,
+    structure_active: bool,
+    anomaly_pins: Option<(String, u64, Vec<AnomalyPin>)>,
+    minimap_rows: Option<(String, u64, Vec<MinimapRow>)>,
+    prefetch: Vec<PrefetchEntry>,
+    prefetch_hits: usize,
+    prefetch_misses: usize,
+}
+
+thread_local! {
+    static EXEC: RefCell<ExecState> = RefCell::new(ExecState::default());
+}
+
+fn with_exec<R>(f: impl FnOnce(&mut ExecState) -> R) -> R {
+    EXEC.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+// ---- Op 2 execution: structure folds actually fold ----
+
+/// Toggle structure-fold execution for this buffer version. Turning
+/// on discovers folds from the live text and collapses them all;
+/// turning off clears execution (report/panel still available).
+/// Returns (active, hidden lines, fold count).
+pub fn toggle_structure_folds(key: &str, version: u64, text: &str) -> (bool, usize, usize) {
+    if with_exec(|s| s.structure_active) {
+        with_exec(|s| s.structure_active = false);
+        return (false, 0, 0);
+    }
+    let report = structure_folds(text);
+    let collapsed = vec![true; report.folds.len()];
+    let count = report.folds.len();
+    let hidden = structure_hidden_count(&report.folds, &collapsed);
+    with_exec(|s| {
+        s.structure_folds = Some((key.to_string(), version, report.folds, collapsed));
+        s.structure_active = true;
+    });
+    (true, hidden, count)
+}
+
+fn structure_hidden_count(folds: &[StructureFold], collapsed: &[bool]) -> usize {
+    let mut hidden: HashSet<usize> = HashSet::new();
+    for (fold, on) in folds.iter().zip(collapsed) {
+        if *on {
+            for line in fold.start_line..=fold.end_line {
+                hidden.insert(line);
+            }
+        }
+    }
+    // A header inside another collapsed fold is hidden too, but a
+    // fold's own header stays visible unless an outer fold hides it;
+    // the set above already excludes each fold's own header.
+    hidden.len()
+}
+
+pub fn structure_folds_active() -> bool {
+    with_exec(|s| s.structure_active)
+}
+
+/// Lines hidden by collapsed structure folds for this buffer
+/// version (empty when off or stale). Paint paths union this with
+/// indent-fold and duplicate-fold hidden sets.
+pub fn structure_hidden_lines(key: &str, version: u64) -> HashSet<usize> {
+    with_exec(|s| {
+        let mut hidden = HashSet::new();
+        if !s.structure_active {
+            return hidden;
+        }
+        if let Some((k, v, folds, collapsed)) = &s.structure_folds {
+            if k == key && *v == version {
+                for (fold, on) in folds.iter().zip(collapsed) {
+                    if *on {
+                        for line in fold.start_line..=fold.end_line {
+                            hidden.insert(line);
+                        }
+                    }
+                }
+            }
+        }
+        hidden
+    })
+}
+
+/// Badge text when `line` heads a collapsed structure fold.
+pub fn structure_fold_badge(key: &str, version: u64, line: usize) -> Option<String> {
+    with_exec(|s| {
+        if !s.structure_active {
+            return None;
+        }
+        let (k, v, folds, collapsed) = s.structure_folds.as_ref()?;
+        if k != key || *v != version {
+            return None;
+        }
+        let (idx, fold) = folds
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.header_line == line)?;
+        if collapsed.get(idx).copied().unwrap_or(false) {
+            Some(format!(
+                "▸ {} sequence L{}-{} — {} lines folded (activate to expand)",
+                fold.kind,
+                fold.header_line + 1,
+                fold.end_line + 1,
+                fold.end_line + 1 - fold.start_line
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+/// Expand-in-place: expand the collapsed structure fold headed at
+/// `line` (or the innermost collapsed fold containing it). Returns
+/// the expanded fold's header line.
+pub fn expand_structure_fold_at(key: &str, version: u64, line: usize) -> Option<usize> {
+    with_exec(|s| {
+        if !s.structure_active {
+            return None;
+        }
+        let (k, v, folds, collapsed) = s.structure_folds.as_mut()?;
+        if k != key || *v != version {
+            return None;
+        }
+        let idx = folds
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| {
+                collapsed.get(*i).copied().unwrap_or(false)
+                    && f.header_line <= line
+                    && line <= f.end_line
+            })
+            .max_by_key(|(_, f)| f.header_line)
+            .map(|(i, _)| i)?;
+        collapsed[idx] = false;
+        Some(folds[idx].header_line)
+    })
+}
+
+/// Collapsed structure-fold headers for this version (the app also
+/// mirrors these into the indent FoldState so existing paint folds
+/// every header that is also an indent region today).
+pub fn structure_collapsed_headers(key: &str, version: u64) -> Vec<usize> {
+    with_exec(|s| {
+        if !s.structure_active {
+            return Vec::new();
+        }
+        match &s.structure_folds {
+            Some((k, v, folds, collapsed)) if k == key && *v == version => folds
+                .iter()
+                .zip(collapsed)
+                .filter(|(_, on)| **on)
+                .map(|(f, _)| f.header_line)
+                .collect(),
+            _ => Vec::new(),
+        }
+    })
+}
+
+// ---- Op 3 execution: anomaly pins pinned + jump ----
+
+/// Compute anomaly pins from the live text and pin them for this
+/// buffer version (gutter data + jump cycling read the same pins).
+pub fn pin_anomalies(key: &str, version: u64, text: &str, limit: usize) -> AnomalyReport {
+    let report = anomaly_pins(text, limit);
+    with_exec(|s| {
+        s.anomaly_pins = Some((key.to_string(), version, report.pins.clone()));
+    });
+    report
+}
+
+/// Gutter pins for this version: (line, score) for every pinned
+/// window start, ascending. Paint marks these lines before the
+/// reader scrolls to them.
+pub fn anomaly_gutter_pins(key: &str, version: u64) -> Vec<(usize, f32)> {
+    with_exec(|s| match &s.anomaly_pins {
+        Some((k, v, pins)) if k == key && *v == version => {
+            let mut out: Vec<(usize, f32)> = pins.iter().map(|p| (p.start_line, p.score)).collect();
+            out.sort_by_key(|(line, _)| *line);
+            out
+        }
+        _ => Vec::new(),
+    })
+}
+
+/// Next pinned anomaly strictly after `after_line`, wrapping.
+pub fn next_anomaly_pin(key: &str, version: u64, after_line: usize) -> Option<AnomalyPin> {
+    with_exec(|s| {
+        let (k, v, pins) = s.anomaly_pins.as_ref()?;
+        if k != key || *v != version || pins.is_empty() {
+            return None;
+        }
+        let mut sorted: Vec<&AnomalyPin> = pins.iter().collect();
+        sorted.sort_by_key(|p| p.start_line);
+        sorted
+            .iter()
+            .find(|p| p.start_line > after_line)
+            .or_else(|| sorted.first())
+            .map(|p| (*p).clone())
+    })
+}
+
+// ---- Op 5 execution: terrain navigation stops ----
+
+/// Next terrain stop after the cursor: the next segment that is a
+/// peak (elevation > 0.75) or a valley floor (< 0.3), wrapping;
+/// falls back to the densest segment when the document is flat.
+pub fn terrain_next_stop(report: &TerrainReport, cursor_line: usize) -> Option<TerrainSegment> {
+    if report.segments.is_empty() {
+        return None;
+    }
+    let stops: Vec<&TerrainSegment> = report
+        .segments
+        .iter()
+        .filter(|s| s.elevation > 0.75 || s.elevation < 0.3)
+        .collect();
+    let pool: Vec<&TerrainSegment> = if stops.is_empty() {
+        report.segments.iter().collect()
+    } else {
+        stops
+    };
+    pool.iter()
+        .find(|s| s.start_line > cursor_line)
+        .or_else(|| pool.first())
+        .map(|s| (*s).clone())
+}
+
+// ---- Op 7 execution: which cross-file target opens ----
+
+/// The match to open: prefer a link out of the current file (open
+/// the other side), else the strongest link overall. The returned
+/// target's path is the file to open/activate.
+pub fn cross_file_open_target(report: &CrossFileReport, current_path: &str) -> Option<JumpTarget> {
+    if let Some(m) = report.matches.iter().find(|m| m.file_a == current_path) {
+        return Some(JumpTarget {
+            path: Some(m.file_b.clone()),
+            line: m.line_b,
+            score: m.similarity,
+            label: format!(
+                "{}:{} ~ {}:{}",
+                m.file_a,
+                m.line_a + 1,
+                m.file_b,
+                m.line_b + 1
+            ),
+        });
+    }
+    if let Some(m) = report.matches.iter().find(|m| m.file_b == current_path) {
+        return Some(JumpTarget {
+            path: Some(m.file_a.clone()),
+            line: m.line_a,
+            score: m.similarity,
+            label: format!(
+                "{}:{} ~ {}:{}",
+                m.file_a,
+                m.line_a + 1,
+                m.file_b,
+                m.line_b + 1
+            ),
+        });
+    }
+    report.targets.first().cloned()
+}
+
+// ---- Op 8 execution: minimap click-by-meaning ----
+
+/// Store minimap rows for this buffer version so click handlers and
+/// paint read the same meaning map the command computed.
+pub fn store_minimap(key: &str, version: u64, report: &MinimapReport) {
+    with_exec(|s| {
+        s.minimap_rows = Some((key.to_string(), version, report.rows.clone()));
+    });
+}
+
+pub fn minimap_rows_cached(key: &str, version: u64) -> Vec<MinimapRow> {
+    with_exec(|s| match &s.minimap_rows {
+        Some((k, v, rows)) if k == key && *v == version => rows.clone(),
+        _ => Vec::new(),
+    })
+}
+
+/// Click handler core: a click on minimap row `row` (0-based from
+/// the top) lands on that row's first line — the meaning at that
+/// height, not a proportional scroll offset.
+pub fn minimap_click(rows: &[MinimapRow], row: usize) -> Option<usize> {
+    rows.get(row).map(|r| r.start_line)
+}
+
+/// Click-by-meaning: first row dominated by concept `cluster`.
+pub fn minimap_click_cluster(rows: &[MinimapRow], cluster: usize) -> Option<usize> {
+    rows.iter()
+        .find(|r| r.cluster == cluster)
+        .map(|r| r.start_line)
+}
+
+/// Next meaning stop after the cursor: the next anomaly-spike row,
+/// else the next row whose dominant cluster changes, wrapping.
+pub fn minimap_next_stop(rows: &[MinimapRow], cursor_line: usize) -> Option<MinimapRow> {
+    if rows.is_empty() {
+        return None;
+    }
+    if let Some(row) = rows
+        .iter()
+        .find(|r| r.anomaly_spike && r.start_line > cursor_line)
+        .or_else(|| rows.iter().find(|r| r.anomaly_spike))
+    {
+        return Some(row.clone());
+    }
+    let current = rows
+        .iter()
+        .find(|r| cursor_line >= r.start_line && cursor_line <= r.end_line)
+        .map(|r| r.cluster);
+    rows.iter()
+        .find(|r| r.start_line > cursor_line && Some(r.cluster) != current)
+        .or_else(|| rows.first())
+        .cloned()
+}
+
+// ---- Op 9 execution: predictive prefetch warms a real cache ----
+
+/// One warmed prefetch range: the window embedding and silhouette
+/// rows a landing paint needs, computed before the reader arrives.
+#[derive(Debug, Clone)]
+pub struct PrefetchEntry {
+    pub key: String,
+    pub version: u64,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub why: String,
+    pub embedding: Vec<f32>,
+    /// (line, length, indent, class, cluster) silhouette rows.
+    pub silhouette: Vec<(usize, usize, usize, &'static str, usize)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrefetchWarm {
+    pub entries: usize,
+    pub lines: usize,
+    pub bytes: usize,
+}
+
+/// Warm the prefetch cache for every range in `report`: compute the
+/// range embedding + silhouette rows now, keyed by buffer version,
+/// replacing stale entries for this key. Returns what was warmed.
+pub fn warm_prefetch_cache(
+    key: &str,
+    version: u64,
+    text: &str,
+    report: &PrefetchReport,
+) -> PrefetchWarm {
+    let lines: Vec<&str> = text.lines().collect();
+    let (sil, _order) = silhouette(text, report.landing.landing_line);
+    let mut entries: Vec<PrefetchEntry> = Vec::new();
+    for (start, end, why) in &report.ranges {
+        let end = (*end).min(lines.len().saturating_sub(1));
+        if *start > end || lines.is_empty() {
+            continue;
+        }
+        let chunk = lines[*start..=end].join("\n");
+        entries.push(PrefetchEntry {
+            key: key.to_string(),
+            version,
+            start_line: *start,
+            end_line: end,
+            why: (*why).to_string(),
+            embedding: hashed_embedding(&chunk),
+            silhouette: sil
+                .iter()
+                .filter(|l| l.line >= *start && l.line <= end)
+                .map(|l| (l.line, l.length, l.indent, l.class, l.cluster))
+                .collect(),
+        });
+    }
+    let warm = PrefetchWarm {
+        entries: entries.len(),
+        lines: entries.iter().map(|e| e.end_line + 1 - e.start_line).sum(),
+        bytes: entries
+            .iter()
+            .map(|e| e.embedding.len() * 4 + e.silhouette.len() * 40)
+            .sum(),
+    };
+    with_exec(|s| {
+        s.prefetch.retain(|e| e.key != key);
+        s.prefetch.extend(entries);
+    });
+    warm
+}
+
+/// Cache lookup for a landing line; records hit/miss so the panel
+/// can prove warming paid off. Stale versions always miss.
+pub fn cached_prefetch(key: &str, version: u64, line: usize) -> Option<PrefetchEntry> {
+    with_exec(|s| {
+        let hit = s
+            .prefetch
+            .iter()
+            .find(|e| {
+                e.key == key && e.version == version && e.start_line <= line && line <= e.end_line
+            })
+            .cloned();
+        if hit.is_some() {
+            s.prefetch_hits += 1;
+        } else {
+            s.prefetch_misses += 1;
+        }
+        hit
+    })
+}
+
+/// (entries, hits, misses) for the prefetch cache.
+pub fn prefetch_cache_stats() -> (usize, usize, usize) {
+    with_exec(|s| (s.prefetch.len(), s.prefetch_hits, s.prefetch_misses))
+}
+
+// ---- Op 10 execution: next meaning change ----
+
+/// Next semantic change with a new-buffer line after the cursor,
+/// wrapping; removed-only changes have no landing and are skipped.
+pub fn semantic_diff_next_change(
+    report: &SemanticDiffReport,
+    cursor_line: usize,
+) -> Option<SemanticChange> {
+    let landable: Vec<&SemanticChange> = report
+        .changes
+        .iter()
+        .filter(|c| c.new_line.is_some())
+        .collect();
+    landable
+        .iter()
+        .find(|c| c.new_line.is_some_and(|l| l > cursor_line))
+        .or_else(|| landable.first())
+        .map(|c| (*c).clone())
+}
+
+// ---- Op 11 execution: summary as an agent prompt feed ----
+
+/// The compression summary as a prompt-ready block (extractive
+/// dominant lines with provenance). The app appends this to the
+/// agent input; nothing is sent and no edit is proposed.
+pub fn compression_prompt_block(report: &CompressionSummary, text: &str, path: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut block = format!(
+        "Compression-guided summary of {path} (rank {}, {:.0}% energy, {:.1}% of lines; extractive dominant lines):\n",
+        report.rank,
+        report.captured_energy * 100.0,
+        report.compression_ratio * 100.0
+    );
+    for (line, weight) in &report.picks {
+        block.push_str(&format!(
+            "- {path}:{} [factor weight {weight:.2}] {}\n",
+            line + 1,
+            preview(line_at(&lines, *line))
+        ));
+    }
+    block
+}
+
+// ---- Op 12 execution: drift persisted, hottest window named ----
+
+pub const DRIFT_STORE_FILE: &str = "decipher-drift.jsonl";
+
+/// Append one drift observation to `.termed/decipher-drift.jsonl`
+/// so while-typing drift has a durable record, not just a panel.
+pub fn persist_drift(root: &Path, path: &str, report: &DriftReport) -> Result<(), String> {
+    let store = ai_live_harness::store_path(root, DRIFT_STORE_FILE);
+    ai_live_harness::append_jsonl(
+        &store,
+        &serde_json::json!({
+            "path": path,
+            "drift": report.drift,
+            "flagged": report.flagged,
+            "hot_windows": report
+                .hot_windows
+                .iter()
+                .map(|(line, d)| serde_json::json!({"line": line, "drift": d}))
+                .collect::<Vec<_>>(),
+            "saved_unix": ai_live_harness::now_unix(),
+        }),
+    )
+}
+
+// ---- Op 13 execution: edit events derived from saved vs buffer ----
+
+/// Derive edit events from the saved baseline vs the live buffer:
+/// common prefix/suffix are trimmed, the changed middle is split
+/// into contiguous changed blocks (lines present in one side only
+/// at the same offset, blank-line separated blocks stay separate).
+/// Each event's `before` is the saved slice, `after` the buffer
+/// slice at the same start, so `apply_sequence_undo` inverts it.
+/// Honest limit: alignment is offset-based, not a full diff; a
+/// moved block reads as one replace of the whole middle.
+pub fn derive_edit_events(saved: &str, current: &str) -> Vec<EditEvent> {
+    let old: Vec<&str> = saved.lines().collect();
+    let new: Vec<&str> = current.lines().collect();
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old.len() - prefix
+        && suffix < new.len() - prefix
+        && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_mid = &old[prefix..old.len() - suffix];
+    let new_mid = &new[prefix..new.len() - suffix];
+    if old_mid.is_empty() && new_mid.is_empty() {
+        return Vec::new();
+    }
+    // Split the middle into blocks at offsets where both sides are
+    // blank (a sequence boundary both versions agree on).
+    let mut events = Vec::new();
+    let span = old_mid.len().max(new_mid.len());
+    let mut block_start = 0usize;
+    let mut push_block = |events: &mut Vec<EditEvent>, start: usize, end: usize| {
+        if start >= end {
+            return;
+        }
+        events.push(EditEvent {
+            start_line: prefix + start,
+            before: old_mid[start..end.min(old_mid.len())]
+                .iter()
+                .map(|l| (*l).to_string())
+                .collect(),
+            after: new_mid[start..end.min(new_mid.len())]
+                .iter()
+                .map(|l| (*l).to_string())
+                .collect(),
+        });
+    };
+    for i in 0..span {
+        let old_blank = old_mid.get(i).is_none_or(|l| l.trim().is_empty());
+        let new_blank = new_mid.get(i).is_none_or(|l| l.trim().is_empty());
+        if old_blank && new_blank && i > block_start {
+            push_block(&mut events, block_start, i);
+            block_start = i + 1;
+        }
+    }
+    push_block(&mut events, block_start, span);
+    events
+}
+
+// ---- Op 14 execution: next relocated bookmark ----
+
+/// Next relocated bookmark after the cursor, wrapping, so repeated
+/// invocation walks every meaning bookmark in the file.
+pub fn next_bookmark(
+    relocated: &[RelocatedBookmark],
+    cursor_line: usize,
+) -> Option<RelocatedBookmark> {
+    let mut sorted: Vec<&RelocatedBookmark> = relocated.iter().collect();
+    sorted.sort_by_key(|r| r.line);
+    sorted
+        .iter()
+        .find(|r| r.line > cursor_line)
+        .or_else(|| sorted.first())
+        .map(|r| (*r).clone())
+}
+
+// ---- Op 15 execution: next structural hit ----
+
+/// Next structural-search hit starting after the cursor, wrapping.
+pub fn structural_next_hit(
+    report: &StructuralSearchReport,
+    cursor_line: usize,
+) -> Option<StructuralHit> {
+    let mut sorted: Vec<&StructuralHit> = report.hits.iter().collect();
+    sorted.sort_by_key(|h| h.start_line);
+    sorted
+        .iter()
+        .find(|h| h.start_line > cursor_line)
+        .or_else(|| sorted.first())
+        .map(|h| (*h).clone())
+}
+
 #[cfg(test)]
 mod round41_tests {
     use super::*;
@@ -1806,9 +2422,18 @@ mod round41_tests {
     fn op1_teleport_ranks_same_meaning_across_docs() {
         let docs = vec![
             // One window only, so the best target must cross files.
-            ("a.txt".into(), "retry backoff jitter timeout handler\n".repeat(8)),
-            ("b.txt".into(), "zebra xylophone quasar nebula fjord\n".repeat(16)),
-            ("c.txt".into(), "retry backoff jitter timeout handler\n".repeat(16)),
+            (
+                "a.txt".into(),
+                "retry backoff jitter timeout handler\n".repeat(8),
+            ),
+            (
+                "b.txt".into(),
+                "zebra xylophone quasar nebula fjord\n".repeat(16),
+            ),
+            (
+                "c.txt".into(),
+                "retry backoff jitter timeout handler\n".repeat(16),
+            ),
         ];
         let report = semantic_teleport(&docs, 0, 0, 5);
         assert_eq!(report.targets[0].path.as_deref(), Some("c.txt"));
@@ -1867,7 +2492,10 @@ mod round41_tests {
         let docs = vec![
             ("a.conf".into(), block.clone()),
             ("b.rs".into(), block),
-            ("c.md".into(), "zebra xylophone quasar nebula fjord glyph\n".repeat(16)),
+            (
+                "c.md".into(),
+                "zebra xylophone quasar nebula fjord glyph\n".repeat(16),
+            ),
         ];
         let report = cross_file_links(&docs, &DecipherSettings::default());
         assert!(!report.matches.is_empty(), "{}", report.lines.join("\n"));
@@ -1879,7 +2507,10 @@ mod round41_tests {
         let report = intent_minimap(&sample(), 12, 0);
         assert_eq!(report.rows.len(), 12);
         assert!(report.rows.iter().any(|r| r.anomaly_spike));
-        assert!(report.rows.windows(2).all(|w| w[1].start_line > w[0].start_line));
+        assert!(report
+            .rows
+            .windows(2)
+            .all(|w| w[1].start_line > w[0].start_line));
     }
 
     #[test]
@@ -1887,10 +2518,9 @@ mod round41_tests {
         let text = sample();
         let report = predictive_prefetch(&text, 0, 240.0, 20, &[0]);
         assert!(!report.ranges.is_empty());
-        assert!(report
-            .ranges
-            .iter()
-            .any(|(a, b, _)| *a <= report.landing.landing_line && report.landing.landing_line <= *b));
+        assert!(report.ranges.iter().any(
+            |(a, b, _)| *a <= report.landing.landing_line && report.landing.landing_line <= *b
+        ));
     }
 
     #[test]
@@ -1899,7 +2529,10 @@ mod round41_tests {
         let b = "retry backoff jitter timeout handler\n".repeat(8);
         let moved = semantic_diff(&format!("{a}{b}"), &format!("{b}{a}"));
         assert!(moved.meaning_preserved > 0.9, "{}", moved.lines.join("\n"));
-        let added = semantic_diff(&a, &format!("{a}{}", "zebra xylophone quasar nebula\n".repeat(8)));
+        let added = semantic_diff(
+            &a,
+            &format!("{a}{}", "zebra xylophone quasar nebula\n".repeat(8)),
+        );
         assert!(added.changes.iter().any(|c| c.kind == WindowDelta::Added));
     }
 
@@ -1984,9 +2617,8 @@ mod round41_tests {
 
     #[test]
     fn op15_structural_search_parses_and_finds_shape() {
-        let q = parse_structural_query(
-            "a long sequence containing three short repeats and an anomaly",
-        );
+        let q =
+            parse_structural_query("a long sequence containing three short repeats and an anomaly");
         assert_eq!(q.min_span, Some(40));
         assert_eq!(q.min_repeats, Some(3));
         assert!(q.require_anomaly);
@@ -2012,5 +2644,118 @@ mod round41_tests {
         assert!(structural_search("", &StructuralQuery::default())
             .hits
             .is_empty());
+    }
+    #[test]
+    fn r42_structure_folds_hide_expand_and_go_stale() {
+        let text = sample();
+        let (active, hidden, folds) = toggle_structure_folds("r42-fold", 1, &text);
+        assert!(active && folds > 0 && hidden > 0);
+        assert!(!structure_hidden_lines("r42-fold", 1).is_empty());
+        assert!(
+            structure_hidden_lines("r42-fold", 2).is_empty(),
+            "stale version hides nothing"
+        );
+        let header = structure_collapsed_headers("r42-fold", 1)[0];
+        assert!(structure_fold_badge("r42-fold", 1, header).is_some());
+        let before = structure_hidden_lines("r42-fold", 1).len();
+        assert_eq!(
+            expand_structure_fold_at("r42-fold", 1, header),
+            Some(header)
+        );
+        assert!(structure_hidden_lines("r42-fold", 1).len() < before);
+        let (active, _, _) = toggle_structure_folds("r42-fold", 1, &text);
+        assert!(!active);
+        assert!(structure_hidden_lines("r42-fold", 1).is_empty());
+    }
+
+    #[test]
+    fn r42_anomaly_pins_pin_and_cycle() {
+        let text = sample();
+        let report = pin_anomalies("r42-anom", 3, &text, 4);
+        assert!(!report.pins.is_empty());
+        assert_eq!(anomaly_gutter_pins("r42-anom", 3).len(), report.pins.len());
+        assert!(anomaly_gutter_pins("r42-anom", 4).is_empty());
+        let first = next_anomaly_pin("r42-anom", 3, 0).unwrap();
+        let wrapped = next_anomaly_pin("r42-anom", 3, usize::MAX - 1).unwrap();
+        assert!(wrapped.start_line <= first.start_line || report.pins.len() == 1);
+    }
+
+    #[test]
+    fn r42_terrain_minimap_and_click_stops() {
+        let text = sample();
+        let terrain = reading_terrain(&text, 16);
+        assert!(terrain_next_stop(&terrain, 0).is_some());
+        let minimap = intent_minimap(&text, 12, 0);
+        store_minimap("r42-mini", 5, &minimap);
+        let rows = minimap_rows_cached("r42-mini", 5);
+        assert_eq!(rows.len(), 12);
+        assert_eq!(minimap_click(&rows, 2), Some(rows[2].start_line));
+        assert_eq!(minimap_click(&rows, 99), None);
+        let cluster = rows[3].cluster;
+        assert!(minimap_click_cluster(&rows, cluster).is_some());
+        assert!(minimap_next_stop(&rows, 0).is_some());
+    }
+
+    #[test]
+    fn r42_prefetch_warms_and_serves_cache() {
+        let text = sample();
+        let report = predictive_prefetch(&text, 0, 240.0, 20, &[0]);
+        let warm = warm_prefetch_cache("r42-prefetch", 7, &text, &report);
+        assert!(warm.entries > 0 && warm.lines > 0 && warm.bytes > 0);
+        let hit = cached_prefetch("r42-prefetch", 7, report.landing.landing_line);
+        assert!(hit.is_some(), "landing line served from warmed cache");
+        assert!(cached_prefetch("r42-prefetch", 8, report.landing.landing_line).is_none());
+        let (entries, hits, misses) = prefetch_cache_stats();
+        assert!(entries >= warm.entries && hits >= 1 && misses >= 1);
+    }
+
+    #[test]
+    fn r42_diff_drift_bookmark_structural_next_and_cross_target() {
+        let text = sample();
+        let changed = format!("{text}zebra xylophone quasar nebula fjord\n");
+        let diff = semantic_diff(&text, &changed);
+        assert!(semantic_diff_next_change(&diff, 0).is_some() || diff.changes.is_empty());
+        let drift = drift_report(&text, &changed, 0.25);
+        let root =
+            std::env::temp_dir().join(format!("termed-r42-drift-{}", ai_live_harness::now_unix()));
+        persist_drift(&root, "a.txt", &drift).unwrap();
+        assert!(ai_live_harness::store_path(&root, DRIFT_STORE_FILE).exists());
+        let _ = std::fs::remove_dir_all(root);
+        let summary = compression_summary(&text, 0.8, 4);
+        let block = compression_prompt_block(&summary, &text, "a.txt");
+        assert!(block.contains("a.txt:") && block.contains("extractive"));
+        let query = parse_structural_query("long repeated anomalous sequences");
+        let search = structural_search(&text, &query);
+        assert!(structural_next_hit(&search, 0).is_some());
+        let docs = vec![
+            (
+                "a.conf".to_string(),
+                "config retry backoff jitter timeout\n".repeat(16),
+            ),
+            (
+                "b.rs".to_string(),
+                "config retry backoff jitter timeout\n".repeat(16),
+            ),
+        ];
+        let links = cross_file_links(&docs, &DecipherSettings::default());
+        let target = cross_file_open_target(&links, "a.conf").unwrap();
+        assert_eq!(target.path.as_deref(), Some("b.rs"));
+    }
+
+    #[test]
+    fn r42_derive_edit_events_inverts_to_saved() {
+        let saved = "head\nalpha one\nalpha two\n\nbeta one\nfoot\n";
+        let current = "head\nalpha ONE edited\nalpha two\n\nbeta one edited\nfoot\n";
+        let events = derive_edit_events(saved, current);
+        assert_eq!(events.len(), 2, "{events:?}");
+        let units = sequence_undo_units(current, &events);
+        assert!(!units.units.is_empty());
+        // Undo every unit (reverse order) returns the saved text.
+        let mut text = current.to_string();
+        for unit in units.units.iter().rev() {
+            text = apply_sequence_undo(&text, &events, unit);
+        }
+        assert_eq!(text, saved);
+        assert!(derive_edit_events(saved, saved).is_empty());
     }
 }

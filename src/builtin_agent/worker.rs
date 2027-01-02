@@ -119,7 +119,11 @@ impl Worker {
     /// until the turn deadline). Outside a turn (no deadline recorded)
     /// the plain task timeout applies.
     pub(super) fn remaining_budget(&self) -> Duration {
-        let task = Duration::from_secs(self.options.task_timeout_secs.max(1));
+        // AI settings consumption: budget.max_wall_secs tightens the
+        // per-turn task timeout (never widens it).
+        let capped = crate::core::ai_spine::SpinePolicy::new(&self.options.ai)
+            .wall_cap_secs(self.options.task_timeout_secs);
+        let task = Duration::from_secs(capped.max(1));
         match self.turn_deadline {
             Some(deadline) => task.min(deadline.saturating_duration_since(Instant::now())),
             None => task,
@@ -546,7 +550,14 @@ impl Worker {
             &mut self.mcp_host,
         );
         if !hub.clients.is_empty() || !hub.errors.is_empty() {
-            self.notice(&format!("MCP servers:\n{}", hub.summary()), false);
+            self.notice(
+                &format!(
+                    "MCP servers:\n{}\n{}",
+                    hub.summary(),
+                    hub.surface_lines().join("\n")
+                ),
+                false,
+            );
         }
         self.mcp = Some(hub);
         self.tools_schema_cache = None;
@@ -568,11 +579,9 @@ impl Worker {
             .filter_map(|(name, cfg)| cfg.sampling_budget_cents.map(|b| (name.clone(), b)))
             .collect();
         self.mcp_host.cents_per_1k_tokens = mcp_cfg.sampling_cents_per_1k_tokens;
-        self.mcp_host.ledger.per_server_token_cap = if self.options.ai.budget.max_tokens > 0 {
-            self.options.ai.budget.max_tokens
-        } else {
-            1_000_000
-        };
+        self.mcp_host.ledger.per_server_token_cap =
+            crate::core::ai_spine::SpinePolicy::new(&self.options.ai)
+                .sampling_token_cap();
         let options = self.options.clone();
         let model = self.model.clone();
         let always_allow = self.always_allow_commands.clone();
@@ -653,6 +662,110 @@ impl Worker {
                 !require_approval || always_allow.load(Ordering::SeqCst)
             }),
         );
+        self.register_a2a_agent_executor();
+    }
+
+    /// Route A2A delegated tasks to this worker's configured
+    /// provider (round 42; the listener previously echoed). The
+    /// executor answers with one completion and runs NO tools on a
+    /// peer's behalf; contract token cap bounds max_tokens, usage
+    /// is metered from the provider response. Re-registered on
+    /// every config install so provider/model changes take effect.
+    pub(super) fn register_a2a_agent_executor(&self) {
+        let options = self.options.clone();
+        let model = self.model.clone();
+        crate::core::a2a::register_agent_executor(Some(std::sync::Arc::new(
+            move |task: &crate::core::a2a::AgentTask| {
+                let endpoint = crate::provider::endpoint(&options);
+                if model.is_empty() {
+                    return Err("no model configured for the built-in agent".into());
+                }
+                let max_tokens = if task.max_tokens > 0 {
+                    task.max_tokens.min(8192)
+                } else {
+                    2048
+                };
+                let body = json!({
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are term-ed's built-in agent answering a delegated A2A task. Answer directly; you cannot run tools for this task."},
+                        {"role": "user", "content": task.text},
+                    ],
+                    "max_tokens": max_tokens,
+                    "stream": false,
+                });
+                let mut req = ureq::Agent::config_builder()
+                    .http_status_as_error(false)
+                    .timeout_global(Some(Duration::from_secs(120)))
+                    .build()
+                    .new_agent()
+                    .post(format!("{endpoint}/chat/completions"))
+                    .header("Content-Type", "application/json");
+                if let Ok(Some(key)) =
+                    crate::provider::authorization(&options, &endpoint)
+                {
+                    req = req.header(
+                        "Authorization",
+                        format!("Bearer {}", key.expose()),
+                    );
+                }
+                let resp = req
+                    .send(body.to_string())
+                    .map_err(|e| format!("provider: {e}"))?;
+                let status = resp.status().as_u16();
+                let mut text = String::new();
+                let _ = resp
+                    .into_body()
+                    .into_reader()
+                    .take(2 * 1024 * 1024)
+                    .read_to_string(&mut text);
+                if status != 200 {
+                    return Err(format!("provider: HTTP {status}"));
+                }
+                let value: Value = serde_json::from_str(&text)
+                    .map_err(|e| format!("provider: bad JSON ({e})"))?;
+                let content = value
+                    .pointer("/choices/0/message/content")
+                    .and_then(Value::as_str)
+                    .ok_or("provider: no completion content")?
+                    .to_string();
+                Ok(crate::core::a2a::AgentAnswer {
+                    text: content,
+                    usage: crate::core::a2a::Usage {
+                        tokens: value
+                            .pointer("/usage/total_tokens")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        cost_cents: 0,
+                        tool_calls: 0,
+                    },
+                })
+            },
+        )));
+    }
+
+    /// Drain standalone GET SSE streams on every connected MCP
+    /// client (server notifications recorded, server-initiated
+    /// requests answered through the ProviderHost). Called from
+    /// the tool-schema path each turn; notifications surface once.
+    pub(super) fn poll_mcp_sse(&mut self) {
+        let Some(hub) = &mut self.mcp else { return };
+        // Split borrow: hub clients need the host mutably.
+        let mut host = std::mem::take(&mut self.mcp_host);
+        let handled = hub.poll_all_sse(&mut host);
+        let mut notes = Vec::new();
+        for client in &mut hub.clients {
+            for note in client.drain_notifications() {
+                notes.push(format!("{}: {}", client.config.name, note.method));
+            }
+        }
+        self.mcp_host = host;
+        if handled > 0 && !notes.is_empty() {
+            self.notice(
+                &format!("MCP notifications:\n{}", notes.join("\n")),
+                false,
+            );
+        }
     }
 
     /// Install the sampling provider + approver into the MCP host.
@@ -667,6 +780,7 @@ impl Worker {
 
     pub(super) fn cached_tools_schema(&mut self) -> Arc<Vec<Value>> {
         self.ensure_mcp();
+        self.poll_mcp_sse();
         let key = self.tools_schema_key();
         if let Some((cached_key, schema)) = &self.tools_schema_cache
             && cached_key == &key

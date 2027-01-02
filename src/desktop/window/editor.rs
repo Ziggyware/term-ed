@@ -358,14 +358,21 @@ impl DesktopApp {
 
     /// UE-232/233: paint an image/archive preview instead of editor
     /// text. Returns true when a preview owned the surface.
-    fn paint_preview(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette, line_h: f32) -> bool {
+    fn paint_preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        pal: &Palette,
+        line_h: f32,
+        resp: &egui::Response,
+    ) -> bool {
         let kind = match self.app.editor().and_then(|e| e.doc.preview.as_ref()) {
             Some(crate::document::Preview::Image(_)) => 1,
             Some(crate::document::Preview::Archive(_)) => 2,
             _ => return false,
         };
         if kind == 1 {
-            self.paint_image_preview(ui, rect, pal);
+            self.paint_image_preview(ui, rect, pal, resp);
         } else {
             self.paint_archive_preview(ui, rect, pal, line_h);
         }
@@ -373,9 +380,102 @@ impl DesktopApp {
     }
 
     /// UE-232: actual image, fit-to-rect (aspect preserved, centred),
-    /// honouring the view's zoom/pan/actual-size state. The texture is
-    /// cached by (path, width, height) and downscaled to a 2048 cap.
-    fn paint_image_preview(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette) {
+    /// honouring the view's zoom/pan/actual-size state, with mouse
+    /// gestures: drag pans (image follows the pointer), wheel/pinch
+    /// zooms anchored at the pointer, double-click toggles
+    /// fit <-> actual size. The texture is cached by
+    /// (path, width, height) and downscaled to a 2048 cap.
+    fn paint_image_preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        pal: &Palette,
+        resp: &egui::Response,
+    ) {
+        // UE-232 gestures, applied to the live view before painting
+        // so this frame already shows the result. Wheel deltas are
+        // accumulated in egui temp data (no DesktopApp field): one
+        // half-octave step per 40 points of scroll, anchored at the
+        // pointer so the image point under it stays put.
+        {
+            let caption_h = 30.0;
+            let avail = Rect::from_min_max(
+                rect.min + Vec2::new(16.0, 16.0),
+                Pos2::new(rect.right() - 16.0, rect.bottom() - caption_h),
+            );
+            let (scroll_y, zoom_delta, hover) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.zoom_delta(),
+                    i.pointer.hover_pos(),
+                )
+            });
+            let hover = hover.filter(|p| rect.contains(*p));
+            if hover.is_some() {
+                ui.ctx().set_cursor_icon(if resp.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
+            let wheel_id = egui::Id::new("ue232-image-wheel");
+            let mut accum: f32 = ui.ctx().data(|d| d.get_temp(wheel_id).unwrap_or(0.0));
+            if hover.is_some() {
+                accum += scroll_y;
+            } else {
+                accum = 0.0;
+            }
+            let mut steps = (accum / 40.0).trunc() as i8;
+            if zoom_delta > 1.0 {
+                steps += 1;
+            } else if zoom_delta < 1.0 {
+                steps -= 1;
+            }
+            accum -= f32::from(steps) * 40.0;
+            ui.ctx().data_mut(|d| d.insert_temp(wheel_id, accum));
+            let drag = if resp.dragged() {
+                resp.drag_delta()
+            } else {
+                Vec2::ZERO
+            };
+            if (drag != Vec2::ZERO || steps != 0 || resp.double_clicked())
+                && let Some(editor) = self.app.editors.get_mut(self.app.active)
+                && let Some(crate::document::Preview::Image(view)) = editor.doc.preview.as_mut()
+            {
+                if resp.double_clicked() {
+                    if view.actual_pixels || view.zoom != 0 {
+                        view.fit();
+                    } else {
+                        view.actual_size();
+                    }
+                }
+                if drag != Vec2::ZERO {
+                    view.drag_pan(drag.x.round() as i32, drag.y.round() as i32);
+                }
+                if steps != 0 {
+                    let anchor = hover.map(|p| p - avail.center()).unwrap_or(Vec2::ZERO);
+                    view.zoom_anchored(
+                        steps.clamp(-4, 4),
+                        anchor.x.round() as i32,
+                        anchor.y.round() as i32,
+                    );
+                }
+                let (iw, ih) = view.dimensions();
+                let fit = (avail.width() / iw.max(1) as f32).min(avail.height() / ih.max(1) as f32);
+                let scale = if view.actual_pixels {
+                    1.0
+                } else {
+                    fit * 2f32.powf(f32::from(view.zoom) / 2.0)
+                };
+                view.clamp_centre_pan(
+                    avail.width() as i32,
+                    avail.height() as i32,
+                    (iw as f32 * scale) as i32,
+                    (ih as f32 * scale) as i32,
+                    48,
+                );
+            }
+        }
         // Phase 1 (borrowed): metadata + a downscaled copy on cache miss.
         let mut fresh: Option<egui::ColorImage> = None;
         let meta = {
@@ -454,7 +554,7 @@ impl DesktopApp {
             let img_rect = Rect::from_center_size(centre, size);
             painter.rect_filled(img_rect, 0.0, col(pal.sidebar_bg));
             // UE-232 checkerboard under transparency.
-            for (cx, cy, size, light) in crate::image_view::checkerboard_cells(
+            for (cx, cy, cw, ch, light) in crate::image_view::checkerboard_cells(
                 img_rect.left() as i64,
                 img_rect.top() as i64,
                 img_rect.width() as i64,
@@ -464,7 +564,7 @@ impl DesktopApp {
                 painter.rect_filled(
                     Rect::from_min_size(
                         Pos2::new(cx as f32, cy as f32),
-                        Vec2::new(size as f32, size as f32),
+                        Vec2::new(cw as f32, ch as f32),
                     ),
                     0.0,
                     if light {
@@ -490,7 +590,9 @@ impl DesktopApp {
             painter.text(
                 Pos2::new(rect.center().x, rect.bottom() - caption_h / 2.0),
                 Align2::CENTER_CENTER,
-                format!("{name} · {w}×{h} · {format} · {pct}% · +/− zoom · 0 fit · 1 actual size"),
+                format!(
+                    "{name} · {w}×{h} · {format} · {pct}% · drag pan · wheel zoom · double-click fit/actual · +/− zoom · 0 fit · 1 actual size"
+                ),
                 FontId::proportional(12.5),
                 col(pal.sidebar_dim),
             );
@@ -864,9 +966,44 @@ impl DesktopApp {
             }
         }
         // UE-232/233: image/archive previews paint instead of text.
-        if self.paint_preview(ui, rect, &pal, line_h) {
+        if self.paint_preview(ui, rect, &pal, line_h, &resp) {
             self.caret_rect = Rect::NOTHING;
             return;
+        }
+        // UE-238 go-to/search fold snap: a jump (go-to-line, search
+        // hit, definition, anchor restore) must never leave the
+        // caret on a fold-hidden line — it snaps to the hiding
+        // header, visible and one toggle from the target. Runs
+        // every frame on the live fold state, so every jump path
+        // is covered without each call site remembering to snap;
+        // the fold itself stays folded. `view` is this frame's
+        // snapshot, so on a snap we also pin last_cursor/scroll to
+        // the header instead of letting cursor-follow chase the
+        // hidden line.
+        {
+            let snap = self.app.editor().and_then(|e| {
+                let path = e.doc.path.as_ref()?;
+                let (_, state) = self.app.folds.iter().find(|(p, _)| p == path)?;
+                if state.is_empty() {
+                    return None;
+                }
+                let lines: Vec<String> =
+                    (0..e.doc.len_lines()).map(|l| e.doc.line_str(l)).collect();
+                let ranges = crate::core::folding::fold_ranges(&lines);
+                let (line, col) = e.cursor();
+                let snapped = state.snap_to_visible(line, &ranges);
+                (snapped != line).then_some((snapped, col))
+            });
+            if let Some((snapped, col)) = snap {
+                if let Some(e) = self.app.editor_mut() {
+                    e.move_to(snapped, col, false);
+                }
+                self.last_cursor = view.cursor;
+                if snapped < self.scroll_top || snapped >= self.scroll_top + rows {
+                    self.scroll_top = snapped.saturating_sub(rows / 3);
+                    self.scroll_seg = 0;
+                }
+            }
         }
         // UE-231: soft wrap paints visual rows; horizontal scroll is
         // meaningless while wrapping, so it is ignored (not cleared).
@@ -887,45 +1024,37 @@ impl DesktopApp {
                 // UE-231 segment-aware follow: row counts collected
                 // first (bounded window around scroll/cursor), then
                 // the shared session helper picks (top, seg).
-                let width_cols =
-                    (((rect.width() - 90.0) / char_w) as usize).max(4);
+                let width_cols = (((rect.width() - 90.0) / char_w) as usize).max(4);
                 let tab_w = self.app.editor().map(|e| e.doc.tab_width).unwrap_or(4);
                 let lo = self.scroll_top.min(view.cursor.0);
                 let hi = self.scroll_top.max(view.cursor.0);
-                let counts: std::collections::HashMap<usize, usize> =
-                    if hi - lo <= body_rows * 4 + 64 {
-                        match self.app.editor() {
-                            Some(e) => (lo..=hi)
-                                .map(|l| {
-                                    (
-                                        l,
-                                        crate::editor::wrap_line(
-                                            &e.doc.line_str(l),
-                                            width_cols,
-                                            tab_w,
-                                        )
+                let counts: std::collections::HashMap<usize, usize> = if hi - lo
+                    <= body_rows * 4 + 64
+                {
+                    match self.app.editor() {
+                        Some(e) => (lo..=hi)
+                            .map(|l| {
+                                (
+                                    l,
+                                    crate::editor::wrap_line(&e.doc.line_str(l), width_cols, tab_w)
                                         .len()
                                         .max(1),
-                                    )
-                                })
-                                .collect(),
-                            None => Default::default(),
-                        }
-                    } else {
-                        Default::default()
-                    };
+                                )
+                            })
+                            .collect(),
+                        None => Default::default(),
+                    }
+                } else {
+                    Default::default()
+                };
                 let cursor_seg = self
                     .app
                     .editor()
                     .map(|e| {
-                        crate::editor::wrap_line(
-                            &e.doc.line_str(view.cursor.0),
-                            width_cols,
-                            tab_w,
-                        )
-                        .iter()
-                        .rposition(|s| s.start <= view.cursor.1)
-                        .unwrap_or(0)
+                        crate::editor::wrap_line(&e.doc.line_str(view.cursor.0), width_cols, tab_w)
+                            .iter()
+                            .rposition(|s| s.start <= view.cursor.1)
+                            .unwrap_or(0)
                     })
                     .unwrap_or(0);
                 if counts.is_empty() {
@@ -1006,11 +1135,19 @@ impl DesktopApp {
         // hide nothing (core gate), so edits are never swallowed.
         let dup_hidden =
             crate::core::ai_decipher_r41::duplicate_hidden_lines(&decipher_key, decipher_version);
-        let lines =
-            session::visible_lines(&mut self.app, self.scroll_top, body_rows + dup_hidden.len());
+        // Round 42: structure folds (op 2) hide in paint too.
+        let structure_hidden = crate::core::ai_decipher_ops_r41::structure_hidden_lines(
+            &decipher_key,
+            decipher_version,
+        );
+        let lines = session::visible_lines(
+            &mut self.app,
+            self.scroll_top,
+            body_rows + dup_hidden.len() + structure_hidden.len(),
+        );
         let lines: Vec<_> = lines
             .into_iter()
-            .filter(|l| !dup_hidden.contains(&l.number))
+            .filter(|l| !dup_hidden.contains(&l.number) && !structure_hidden.contains(&l.number))
             .collect();
         // Focus tunnel (round 41): per-line opacity, cached in core
         // per (file, version, cursor window); text cloned only on
@@ -1656,8 +1793,13 @@ impl DesktopApp {
             if let Some(editor) = self.app.editor() {
                 let version = editor.doc.version;
                 if self.decipher_mm.as_ref().map(|(v, _)| *v) != Some(version) {
-                    let text: String =
-                        editor.doc.rope.to_string().chars().take(2_000_000).collect();
+                    let text: String = editor
+                        .doc
+                        .rope
+                        .to_string()
+                        .chars()
+                        .take(2_000_000)
+                        .collect();
                     let (sil, _) = crate::core::ai_decipher::silhouette(&text, 0);
                     let emb = crate::core::ai_decipher::window_embeddings(&text, 16, None);
                     let scores = crate::core::ai_decipher::anomaly_scores(&emb);
@@ -1756,8 +1898,7 @@ impl DesktopApp {
                 && pos.x <= sb_x + 9.0
             {
                 let frac = ((pos.y - rect.top()) / track_h).clamp(0.0, 1.0);
-                let target =
-                    (frac * view.line_count.saturating_sub(1) as f32) as usize;
+                let target = (frac * view.line_count.saturating_sub(1) as f32) as usize;
                 // Smart-scrollbar snap, computed on drag only.
                 let text: String = self
                     .app
@@ -1765,8 +1906,7 @@ impl DesktopApp {
                     .map(|e| e.doc.rope.to_string().chars().take(500_000).collect())
                     .unwrap_or_default();
                 self.scroll_top =
-                    crate::core::ai_decipher_views_r41::build_scrollbar(&text)
-                        .snap(target, 8);
+                    crate::core::ai_decipher_views_r41::build_scrollbar(&text).snap(target, 8);
                 self.scroll_seg = 0;
                 return;
             }

@@ -218,7 +218,13 @@ impl Worker {
         );
         pack.add_section(
             "Trace",
-            trace.chars().take(6000).collect::<String>(),
+            trace
+                .chars()
+                .take(
+                    crate::core::ai_spine::SpinePolicy::new(&self.options.ai)
+                        .excerpt_chars(4),
+                )
+                .collect::<String>(),
             "caller-supplied stack trace",
         );
         for frame in frames.iter().take(16) {
@@ -686,7 +692,7 @@ impl Worker {
             "analysis": analysis,
             "complete": complete,
             "verification": verification,
-            "resolved_preview": reconstructed.as_ref().map(|c| c.chars().take(4000).collect::<String>()),
+            "resolved_preview": reconstructed.as_ref().map(|c| c.chars().take(crate::core::ai_spine::SpinePolicy::new(&self.options.ai).excerpt_chars(6)).collect::<String>()),
             "applied": false,
         });
         if a.get("apply").and_then(Value::as_bool).unwrap_or(false) {

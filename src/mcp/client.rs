@@ -1069,6 +1069,45 @@ impl McpHub {
         self.clients.iter_mut().map(|c| c.poll_sse(host)).sum()
     }
 
+    /// Prompt/authority surface lines from the LIVE hub (round
+    /// 42): per-client SSE/OAuth state plus every prompt (with
+    /// required arguments) and resource actually advertised.
+    pub fn surface_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for client in &self.clients {
+            lines.push(format!(
+                "{} · GET SSE {} · {}",
+                client.config.name, client.sse_state, client.oauth_state
+            ));
+        }
+        for (server, prompt) in self.all_prompts() {
+            let required: Vec<&str> = prompt
+                .arguments
+                .iter()
+                .filter(|(_, _, req)| *req)
+                .map(|(name, _, _)| name.as_str())
+                .collect();
+            lines.push(format!(
+                "  prompt /mcp:{server}:{} — {}{}",
+                prompt.name,
+                prompt.description,
+                if required.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (requires: {})", required.join(", "))
+                }
+            ));
+        }
+        for (server, resource) in self.all_resources() {
+            lines.push(format!(
+                "  resource @{server}:{} ({})",
+                resource.uri, resource.mime_type
+            ));
+        }
+        lines.extend(self.errors.iter().cloned());
+        lines
+    }
+
     pub fn summary(&self) -> String {
         if self.clients.is_empty() && self.errors.is_empty() {
             return "no MCP servers discovered".into();

@@ -875,6 +875,7 @@ pub struct App {
     pub tests_discovering: bool,
     /// UE-354: A2A roster + delegation graph.
     pub agent_roster: crate::core::agent_roster::Roster,
+    pub decipher_preview: Option<crate::core::ai_decipher_views_r41::PreviewApply>,
     /// UE-355: agent contracts under Overwatch enforcement.
     pub agent_contracts: Vec<crate::core::agent_roster::AgentContract>,
     /// UE-360: agent observability trace.

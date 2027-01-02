@@ -1429,3 +1429,125 @@ mod tests_r41_structured_run {
         assert!(run.output_lines().iter().any(|l| l.contains("a::one")));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Round 42: generated-test run wiring — argv for exactly the generated
+// characterization module and honest outcome evaluation for the
+// self-writing-test loop (generate -> write -> run -> verify).
+// ---------------------------------------------------------------------------
+
+/// Argv running only generated characterization tests (cargo filter
+/// matches the module name the generator appends).
+pub fn generated_tests_argv() -> Vec<String> {
+    vec![
+        "cargo".into(),
+        "test".into(),
+        "--".into(),
+        "generated_characterization".into(),
+    ]
+}
+
+/// Outcome of a generated-test run, evaluated for the verify gate:
+/// verified only when the runner exited 0, nothing failed, and at
+/// least the runnable generated tests actually passed (skeletons and
+/// empty runs can never verify).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeneratedRunOutcome {
+    pub passed: usize,
+    pub failed: usize,
+    pub exit_code: Option<i32>,
+    pub runnable: usize,
+    pub verified: bool,
+    pub detail: String,
+}
+
+pub fn evaluate_generated_run(
+    summary: &TestRunSummary,
+    exit_code: Option<i32>,
+    runnable: usize,
+) -> GeneratedRunOutcome {
+    let verified =
+        exit_code == Some(0) && summary.failed == 0 && runnable > 0 && summary.passed >= runnable;
+    let detail = if verified {
+        format!(
+            "{} generated test(s) passed, runner exit 0 — verified",
+            summary.passed
+        )
+    } else if runnable == 0 {
+        "no runnable generated tests (skeletons only) — cannot verify".into()
+    } else if exit_code != Some(0) {
+        format!("runner exit {exit_code:?} — cannot verify")
+    } else {
+        format!(
+            "{} passed / {} failed for {runnable} runnable — not verified",
+            summary.passed, summary.failed
+        )
+    };
+    GeneratedRunOutcome {
+        passed: summary.passed,
+        failed: summary.failed,
+        exit_code,
+        runnable,
+        verified,
+        detail,
+    }
+}
+
+/// Generated characterization cases among discovered tests (name or
+/// path carries the generator's marker), for the test explorer panel.
+pub fn generated_cases(cases: &[TestCase]) -> Vec<&TestCase> {
+    cases
+        .iter()
+        .filter(|c| {
+            c.name.contains("characterization") || c.path.contains("generated_characterization")
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests_r42_generated_run {
+    use super::*;
+
+    #[test]
+    fn generated_argv_and_outcome_gate() {
+        assert_eq!(generated_tests_argv()[3], "generated_characterization");
+        let green = TestRunSummary {
+            passed: 2,
+            failed: 0,
+            ignored: 0,
+            failures: Vec::new(),
+        };
+        assert!(evaluate_generated_run(&green, Some(0), 2).verified);
+        assert!(!evaluate_generated_run(&green, Some(101), 2).verified);
+        assert!(!evaluate_generated_run(&green, Some(0), 0).verified);
+        assert!(!evaluate_generated_run(&green, Some(0), 3).verified);
+        let red = TestRunSummary {
+            passed: 1,
+            failed: 1,
+            ignored: 0,
+            failures: Vec::new(),
+        };
+        let outcome = evaluate_generated_run(&red, Some(0), 2);
+        assert!(!outcome.verified);
+        assert!(outcome.detail.contains("not verified"));
+    }
+
+    #[test]
+    fn generated_cases_filter() {
+        let cases = vec![
+            TestCase {
+                name: "add_characterization".into(),
+                path: "src/math.rs".into(),
+                line: 10,
+                framework: "cargo".into(),
+            },
+            TestCase {
+                name: "hand_written".into(),
+                path: "src/math.rs".into(),
+                line: 20,
+                framework: "cargo".into(),
+            },
+        ];
+        assert_eq!(generated_cases(&cases).len(), 1);
+    }
+}

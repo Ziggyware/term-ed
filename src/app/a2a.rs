@@ -434,9 +434,11 @@ impl App {
             &format!("http://127.0.0.1:{}/a2a", cfg.listener_port),
             version,
         );
+        // Round 42: delegated tasks route to the built-in agent
+        // executor (registered by builtin_agent), never echo.
         let mut server = crate::core::a2a::A2aServer::new(
             card,
-            Box::new(crate::core::a2a::EchoHandler),
+            Box::new(crate::core::a2a::AgentRoutedHandler),
         );
         server.push_enabled = cfg.push_notifications;
         match crate::core::a2a::A2aListener::bind(server, cfg.listener_port) {
@@ -450,7 +452,14 @@ impl App {
                     "loopback only; card at /.well-known/agent-card.json",
                     vec![
                         format!("listening at {endpoint}"),
-                        "handler: echo smoke peer (agent execution not wired)".into(),
+                        format!(
+                            "handler: agent-routed (executor {})",
+                            if crate::core::a2a::agent_executor_registered() {
+                                "registered"
+                            } else {
+                                "NOT registered — tasks answer auth-required until the built-in agent starts"
+                            }
+                        ),
                         format!(
                             "push notifications: {}",
                             if cfg.push_notifications { "on" } else { "off" }
@@ -503,7 +512,36 @@ impl App {
             ),
         }
         drop(slot);
+        lines.push(format!(
+            "agent executor: {}",
+            if crate::core::a2a::agent_executor_registered() {
+                "registered (built-in agent provider)"
+            } else {
+                "not registered"
+            }
+        ));
         self.open_ai_lines("⇄ A2A listener status", "beyond the settings panel", lines);
+    }
+
+    /// Live delegated-task rows from the running listener (UI
+    /// beyond the settings panel): state, artifacts, usage, push.
+    pub(in crate::app) fn a2a_tasks_list(&mut self) {
+        let slot = a2a_listener_slot().lock().unwrap();
+        let lines = match slot.as_ref() {
+            Some(listener) => match listener.server.lock() {
+                Ok(srv) => srv.task_lines(),
+                Err(_) => vec!["listener state unavailable (lock poisoned)".into()],
+            },
+            None => vec![
+                "listener not running — enable listener_enabled or toggle it".into(),
+            ],
+        };
+        drop(slot);
+        self.open_ai_lines(
+            "⇄ A2A delegated tasks",
+            "live listener task state",
+            lines,
+        );
     }
 }
 

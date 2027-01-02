@@ -4,17 +4,6 @@ Generated 2026-12-31. Sources: decipher spec 60 operations, ledger backlog candi
 
 Total not-started entries: **351**.
 
-- **Decipher operation 16: Adaptive density rendering** — source: docs/universal-structure-decipher.md. Adaptive density rendering: repetitive regions render compressed, unique regions full size, live as you scroll.
-- **Decipher operation 17: Cross-scale zoom** — source: docs/universal-structure-decipher.md. Cross-scale zoom: zoom out from characters to sequences to sections to whole-document tensor factors, continuous.
-- **Decipher operation 18: Provenance by structure** — source: docs/universal-structure-decipher.md. Provenance by structure: pasted/generated content detected by statistical signature mismatch with surrounding sequences.
-- **Decipher operation 19: Attention heatmap from structure** — source: docs/universal-structure-decipher.md. Attention heatmap from structure: predicted reading difficulty per span from entropy + embedding novelty; hard parts pre-highlighted.
-- **Decipher operation 20: Semantic autocomplete of structure** — source: docs/universal-structure-decipher.md. Semantic autocomplete of structure: completing a sequence suggests its mathematically expected closing pattern for any format.
-- **Decipher operation 21: Whole-workspace concept graph** — source: docs/universal-structure-decipher.md. Whole-workspace concept graph: files as nodes in embedding/structure space; navigate by concept adjacency, not folders.
-- **Decipher operation 22: Change-impact by meaning** — source: docs/universal-structure-decipher.md. Change-impact by meaning: editing a sequence highlights every semantically coupled sequence workspace-wide before you save.
-- **Decipher operation 23: Log/story segmentation** — source: docs/universal-structure-decipher.md. Log/story segmentation: any stream auto-chaptered at semantic change-points with generated chapter titles.
-- **Decipher operation 24: Redundancy meter** — source: docs/universal-structure-decipher.md. Redundancy meter: live measure of how much of the buffer is predictable from the rest; dead weight visualized.
-- **Decipher operation 25: Structure-preserving refactor for unknown formats** — source: docs/universal-structure-decipher.md. Structure-preserving refactor for unknown formats: rename/reorder discovered sequences safely without a parser.
-- **Decipher operation 26: Multi-document alignment** — source: docs/universal-structure-decipher.md. Multi-document alignment: two versions/translations aligned sequence-by-sequence by embedding + structure, side by side.
 - **Decipher operation 27: Query-by-example scrolling** — source: docs/universal-structure-decipher.md. Query-by-example scrolling: point at a span, fling lands only on spans similar in structure and meaning.
 - **Decipher operation 28: Entropy-guided test focus** — source: docs/universal-structure-decipher.md. Entropy-guided test focus: tests/coverage prioritized where structure is densest and embeddings most novel.
 - **Decipher operation 29: Temporal structure replay** — source: docs/universal-structure-decipher.md. Temporal structure replay: document history replayed as evolving tensor factors — watch meaning migrate over commits.

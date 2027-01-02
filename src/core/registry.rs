@@ -591,6 +591,17 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDecipherCycleDuplicate
         | AiDecipherSettings
         | AiDecipherCanvas
+        | AiDecipherOp16Density
+        | AiDecipherOp17Zoom
+        | AiDecipherOp18Provenance
+        | AiDecipherOp19Attention
+        | AiDecipherOp20Autocomplete
+        | AiDecipherOp21ConceptGraph
+        | AiDecipherOp22ChangeImpact
+        | AiDecipherOp23Segmentation
+        | AiDecipherOp24Redundancy
+        | AiDecipherOp25Refactor
+        | AiDecipherOp26Alignment
         | AiPredictAccept
         | AiTimeScrubber
         | AiParallelUniverse
@@ -614,6 +625,7 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiSettingsManagement
         | A2aListenerToggle
         | A2aListenerStatus
+        | A2aTasks
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

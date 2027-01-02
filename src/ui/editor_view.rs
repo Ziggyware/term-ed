@@ -82,20 +82,19 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
         .unwrap_or_default();
     let intel_cfg = app.preferences.intellisense.clone();
     // Multi-line ghost completion (both surfaces share core state).
-    let ghost: Option<(String, u32, bool, String)> =
-        if app.preferences.intellisense.multiline.tui {
-            app.multiline.current().map(|c| {
-                let m = &app.preferences.intellisense.multiline;
-                (
-                    c.text.clone(),
-                    m.ghost_opacity,
-                    m.ghost_italic,
-                    m.ghost_color.clone(),
-                )
-            })
-        } else {
-            None
-        };
+    let ghost: Option<(String, u32, bool, String)> = if app.preferences.intellisense.multiline.tui {
+        app.multiline.current().map(|c| {
+            let m = &app.preferences.intellisense.multiline;
+            (
+                c.text.clone(),
+                m.ghost_opacity,
+                m.ghost_italic,
+                m.ghost_color.clone(),
+            )
+        })
+    } else {
+        None
+    };
     let bookmarked: Vec<usize> = intel_path
         .as_deref()
         .map(|p| app.bookmark_lines(p))
@@ -211,6 +210,9 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     // nothing), focus-tunnel opacities (cached), silhouette frame.
     let dup_hidden =
         crate::core::ai_decipher_r41::duplicate_hidden_lines(&decipher_key, decipher_version);
+    // Round 42: structure folds (op 2) hide in paint too.
+    let structure_hidden =
+        crate::core::ai_decipher_ops_r41::structure_hidden_lines(&decipher_key, decipher_version);
     let focus_opacity: Option<Vec<f32>> = match crate::core::ai_decipher_r41::focus_opacities_cached(
         &decipher_key,
         decipher_version,
@@ -256,6 +258,38 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     } else {
         std::collections::HashMap::new()
     };
+    // UE-238 go-to/search fold snap (TUI parity with desktop): a
+    // jump landing inside a folded region snaps the caret to the
+    // hiding header instead of painting an invisible cursor on a
+    // hidden line. Checked against the live fold state every
+    // frame, so go-to-line, search, definition and anchor-restore
+    // jumps are all covered; the fold stays folded.
+    if !fold_hidden.is_empty()
+        && let Some(ed) = app.editor()
+        && fold_hidden.contains(&ed.cursor().0)
+    {
+        let snap = app.editor().and_then(|ed| {
+            let path = ed.doc.path.as_ref()?;
+            let (_, state) = app.folds.iter().find(|(p, _)| p == path)?;
+            let lines: Vec<String> = (0..ed.doc.len_lines())
+                .map(|l| ed.doc.line_str(l))
+                .collect();
+            let ranges = crate::core::folding::fold_ranges(&lines);
+            let (line, col) = ed.cursor();
+            let snapped = state.snap_to_visible(line, &ranges);
+            (snapped != line).then_some((snapped, col))
+        });
+        if let Some((snapped, col)) = snap
+            && let Some(ed) = app.editor_mut()
+        {
+            ed.move_to(snapped, col, false);
+            let h = area.height as usize;
+            if snapped < ed.scroll_line || snapped >= ed.scroll_line + h.max(1) {
+                ed.scroll_line = snapped.saturating_sub(h / 3);
+                ed.scroll_seg = 0;
+            }
+        }
+    }
     let e = app.editors.get_mut(app.active)?;
 
     // ---------------------------------------------------------------- layout
@@ -386,9 +420,13 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     }
     let body_h = h.saturating_sub(sticky_n);
     let rows: Vec<_> = e
-        .visual_rows(body_h + fold_hidden.len() + dup_hidden.len())
+        .visual_rows(body_h + fold_hidden.len() + dup_hidden.len() + structure_hidden.len())
         .into_iter()
-        .filter(|r| !fold_hidden.contains(&r.0) && !dup_hidden.contains(&r.0))
+        .filter(|r| {
+            !fold_hidden.contains(&r.0)
+                && !dup_hidden.contains(&r.0)
+                && !structure_hidden.contains(&r.0)
+        })
         .take(body_h)
         .collect();
     // One scratch buffer for the current line's text, refilled only when
@@ -1333,14 +1371,19 @@ fn render_scrollbar(
     mark(buf, row_of(cl), "━", pal.fg);
 }
 
-/// UE-283: paint an inactive split pane — header with the file name and
-/// group id, gutter numbers, and the editor's visible lines (syntax
-/// spans from its highlight cache when available, plain otherwise).
+/// UE-283/275/284/331: paint an inactive split pane — header with
+/// the file name and group id, gutter numbers, cursor-line
+/// highlight, and the editor's visible lines with syntax spans.
+/// Spans are COMPUTED for the pane's visible window here
+/// (`ensure_view`, deadline-bounded, cached in the editor's own
+/// highlight cache), not merely reused when the pane happened to
+/// be highlighted while active — an inactive pane that was never
+/// focused paints styled, matching the desktop's primed panes.
 /// The active pane keeps the full editor_view::render treatment.
 pub fn render_pane_preview(
     buf: &mut Buffer,
     area: Rect,
-    app: &App,
+    app: &mut App,
     pal: &Palette,
     group: usize,
     editor_idx: usize,
@@ -1349,6 +1392,27 @@ pub fn render_pane_preview(
         return;
     }
     fill(buf, area, pal.bg);
+    // UE-275/284/331: highlight the inactive pane's visible window
+    // before painting (split field borrows: editors vs theme).
+    {
+        let body_h = area.height.saturating_sub(1) as usize;
+        let (editors, theme) = (&mut app.editors, &app.theme);
+        if let Some(e) = editors.get_mut(editor_idx) {
+            let total = e.doc.len_lines();
+            if total > 0 && body_h > 0 {
+                let top = e.scroll_line.min(total - 1);
+                let bottom = (top + body_h - 1).min(total - 1);
+                e.hl.ensure_view(
+                    &e.doc.rope,
+                    top,
+                    bottom,
+                    &theme.syntax,
+                    pal.bg,
+                    std::time::Instant::now() + std::time::Duration::from_millis(8),
+                );
+            }
+        }
+    }
     let Some(e) = app.editors.get(editor_idx) else {
         put(
             buf,
@@ -1382,32 +1446,77 @@ pub fn render_pane_preview(
     let gutter_w = (digits + 2) as u16;
     let body_h = area.height.saturating_sub(1) as usize;
     let top = e.scroll_line.min(total.saturating_sub(1));
+    let cursor_line = e.cursor().0;
     for row in 0..body_h {
         let line = top + row;
         if line >= total {
             break;
         }
         let y = area.y + 1 + row as u16;
+        let line_bg = if line == cursor_line {
+            pal.line_highlight
+        } else {
+            pal.bg
+        };
+        if line == cursor_line {
+            fill(buf, Rect::new(area.x, y, area.width, 1), line_bg);
+        }
         let num = format!("{:>w$}", line + 1, w = digits);
         put(
             buf,
             area.x + 1,
             y,
             &num,
-            Style::default().fg(pal.gutter_fg).bg(pal.bg),
+            Style::default().fg(pal.gutter_fg).bg(line_bg),
             area.x + gutter_w,
         );
+        // Paint char by char so computed syntax spans (char ranges
+        // in the raw line) land exactly, tabs expanded to stops.
         let text = e.doc.line_str(line);
         let text = text.trim_end_matches(['\n', '\r']);
-        let expanded = text.replace('\t', "    ");
-        put(
-            buf,
-            area.x + gutter_w,
-            y,
-            &expanded,
-            Style::default().fg(pal.fg).bg(pal.bg),
-            area.right(),
-        );
+        let spans = e.hl.line(line).map(|l| l.spans.as_slice()).unwrap_or(&[]);
+        let mut span_i = 0usize;
+        let mut x = area.x + gutter_w;
+        let mut dcol = 0usize;
+        for (col, ch) in text.chars().enumerate() {
+            if x >= area.right() {
+                break;
+            }
+            while span_i < spans.len() && spans[span_i].end <= col {
+                span_i += 1;
+            }
+            let mut style = Style::default().fg(pal.fg).bg(line_bg);
+            if let Some(s) = spans.get(span_i).filter(|s| s.start <= col) {
+                style = style.fg(s.fg);
+                if s.bold {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                if s.italic {
+                    style = style.add_modifier(Modifier::ITALIC);
+                }
+                if s.underline {
+                    style = style.add_modifier(Modifier::UNDERLINED);
+                }
+            }
+            if ch == '\t' {
+                let n = 4 - (dcol % 4);
+                for _ in 0..n {
+                    if x >= area.right() {
+                        break;
+                    }
+                    x = put_char(buf, x, y, ' ', style, area.right());
+                    dcol += 1;
+                }
+            } else {
+                x = put_char(buf, x, y, ch, style, area.right());
+                dcol += char_width(ch, dcol, 4).max(1);
+                // Wide glyphs occupy a second cell; put_char's
+                // returned x already accounts for it via set_stringn.
+                if x > area.x + gutter_w + dcol as u16 {
+                    dcol = (x - area.x - gutter_w) as usize;
+                }
+            }
+        }
     }
     // Border so panes read as separate editors.
     for x in area.x..area.right() {
@@ -1422,18 +1531,13 @@ pub fn render_pane_preview(
     }
 }
 
-
 fn parse_ghost_color(name: &str) -> Option<Color> {
     let name = name.trim();
     if let Some(hex) = name.strip_prefix('#')
         && hex.len() == 6
         && let Ok(v) = u32::from_str_radix(hex, 16)
     {
-        return Some(Color::Rgb(
-            (v >> 16) as u8,
-            (v >> 8) as u8,
-            v as u8,
-        ));
+        return Some(Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
     }
     match name.to_ascii_lowercase().as_str() {
         "gray" | "grey" => Some(Color::Gray),
