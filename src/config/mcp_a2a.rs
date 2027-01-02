@@ -91,6 +91,10 @@ pub struct McpConfig {
     pub sampling_allowed_models: Vec<String>,
     /// MCP call trace entries retained in the panel log.
     pub trace_log_capacity: usize,
+    /// Sampling cost estimate rate (cents per 1k tokens) so cent
+    /// budgets bind on paid providers; 0 = free/local provider.
+    #[serde(default)]
+    pub sampling_cents_per_1k_tokens: u64,
 }
 
 impl Default for McpConfig {
@@ -101,6 +105,7 @@ impl Default for McpConfig {
             sampling_require_approval: true,
             sampling_allowed_models: Vec::new(),
             trace_log_capacity: 200,
+            sampling_cents_per_1k_tokens: 0,
         }
     }
 }
@@ -250,11 +255,37 @@ impl Default for ContractDefaults {
 /// stamps contracts via [`A2aConfig::new_contract`]; deadline and
 /// subdelegation enforcement live with the host (AgentContract has
 /// no deadline field yet — coordinator note).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct A2aConfig {
     pub peers: Vec<A2aPeerConfig>,
     pub contract: ContractDefaults,
+    /// Mount the loopback A2A socket listener at app start
+    /// (127.0.0.1 only; start/stop also from the A2A panel).
+    #[serde(default)]
+    pub listener_enabled: bool,
+    /// Listener port; 0 = ephemeral (endpoint shown in the panel).
+    #[serde(default)]
+    pub listener_port: u16,
+    /// Deliver task updates to peer-registered push webhooks.
+    #[serde(default = "default_true")]
+    pub push_notifications: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for A2aConfig {
+    fn default() -> Self {
+        Self {
+            peers: Vec::new(),
+            contract: ContractDefaults::default(),
+            listener_enabled: false,
+            listener_port: 0,
+            push_notifications: true,
+        }
+    }
 }
 
 impl A2aConfig {
@@ -368,4 +399,19 @@ mod tests {
         });
         assert!(a2a.validate().is_err());
     }
+    #[test]
+    fn a2a_listener_settings_default_off_and_cycle() {
+        let mut ai = AiConfig::default();
+        assert!(!ai.a2a.listener_enabled);
+        assert!(ai.a2a.push_notifications);
+        assert!(ai.rows().iter().any(|r| r.id == "a2a_listener"));
+        assert!(ai.cycle("a2a_listener"));
+        assert!(ai.a2a.listener_enabled);
+        assert!(ai.cycle("a2a_push"));
+        assert!(!ai.a2a.push_notifications);
+        // Old settings JSON without the new fields still parses.
+        let back: A2aConfig = serde_json::from_str("{}").unwrap();
+        assert!(back.push_notifications);
+    }
+
 }

@@ -325,7 +325,7 @@ fn gate_server(state: &UtilityState, server: &str) -> Result<(), String> {
 
 /// Build the snapshot response from the live clients, plus a `failed`
 /// row for every requested entry that did not connect.
-fn snapshot_resp(hub: &McpHub, entries: &[Value]) -> UtilityResp {
+fn snapshot_resp(hub: &McpHub, entries: &[Value], host: &ProviderHost) -> UtilityResp {
     let mut servers: Vec<ServerInfo> = Vec::new();
     let mut tools: Vec<ToolInfo> = Vec::new();
     let mut resources: Vec<ResourceInfo> = Vec::new();
@@ -416,7 +416,12 @@ fn snapshot_resp(hub: &McpHub, entries: &[Value]) -> UtilityResp {
         resources,
         prompts,
         errors: hub.errors.clone(),
-        decisions: hub.authority_decisions().to_vec(),
+        decisions: {
+            let mut decisions = hub.authority_decisions().to_vec();
+            decisions.extend(hub.prompt_authority_surface_lines());
+            decisions.extend(host.surface_lines());
+            decisions
+        },
     }
 }
 
@@ -442,7 +447,7 @@ fn utility_thread(rx: Receiver<UtilityReq>, tx: Sender<UtilityResp>) {
                     .unwrap_or_default();
                 host.policy = policy;
                 let connected = McpHub::connect_discovered(&entries, &root, &mut host);
-                let resp = snapshot_resp(&connected, &entries);
+                let resp = snapshot_resp(&connected, &entries, &host);
                 hub = Some(connected);
                 Some(resp)
             }

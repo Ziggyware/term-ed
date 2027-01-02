@@ -100,6 +100,10 @@ pub struct DesktopApp {
     /// (length, indent, statistical class, cluster, anomaly, boundary
     /// confidence). Every painted element encodes a computed quantity.
     decipher_mm: Option<(u64, Vec<(usize, usize, &'static str, usize, f32, f64)>)>,
+    /// UE-275/284/331: inactive split-pane span cache; primed
+    /// before each snapshot so inactive panes paint styled spans
+    /// (see session::prime_inactive_pane_spans).
+    pane_spans: crate::core::splits::PaneSpanCache<session::SpanView>,
 }
 
 pub fn run(app: App) -> anyhow::Result<()> {
@@ -137,6 +141,7 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 image_tex: None,
                 visuals_key: None,
                 decipher_mm: None,
+                pane_spans: Default::default(),
             }))
         }),
     )
@@ -339,6 +344,9 @@ impl eframe::App for DesktopApp {
         }
         // Explorer PageUp/PageDown page size + reveal target geometry.
         self.app.layout.sidebar_list.height = 24;
+        // UE-275/284/331: highlight inactive panes (cache-gated)
+        // before the &App snapshot reads their spans.
+        session::prime_inactive_pane_spans(&mut self.app, &mut self.pane_spans);
         let view = session::snapshot(&self.app);
         // UE-332: re-derive egui Visuals when the palette changes
         // (theme switch), keyed so steady frames skip it.

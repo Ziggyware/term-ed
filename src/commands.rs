@@ -795,6 +795,50 @@ command_table! {
     AiDependencyOmniscienceHorizon, "ai.dependency-omniscience-horizon", "AI: Dependency Omniscience", "";
     AiDeadCodeAudit, "ai.dead-code-audit", "AI: Dead-Code and Suppression Audit", "";
     AiSettingsSurfaceAudit, "ai.settings-surface-audit", "AI: Settings Surface Audit", "";
+    // UE round 41 integration.
+    AiDecipherTeleport, "ai.decipher-teleport", "AI: Decipher Semantic Teleport (Ops)", "";
+    AiDecipherFoldAny, "ai.decipher-fold-any", "AI: Decipher Structure Folds (Any Data)", "";
+    AiDecipherAnomalyPins, "ai.decipher-anomaly-pins", "AI: Decipher Anomaly Pins", "";
+    AiDecipherDuplicateCollapse, "ai.decipher-duplicate-collapse", "AI: Decipher Duplicate Collapse", "";
+    AiDecipherReadingTerrain, "ai.decipher-reading-terrain", "AI: Decipher Reading Terrain", "";
+    AiDecipherBoundarySelection, "ai.decipher-boundary-selection", "AI: Decipher Boundary-Snapped Selection", "";
+    AiDecipherIntentMinimap, "ai.decipher-intent-minimap", "AI: Decipher Intent Minimap", "";
+    AiDecipherPrefetch, "ai.decipher-prefetch", "AI: Decipher Predictive Prefetch", "";
+    AiDecipherSemanticDiff, "ai.decipher-semantic-diff", "AI: Decipher Semantic Diff vs Saved", "";
+    AiDecipherCompressionSummary, "ai.decipher-compression-summary", "AI: Decipher Compression Summary", "";
+    AiDecipherDrift, "ai.decipher-drift", "AI: Decipher Drift vs Saved", "";
+    AiDecipherSequenceUndo, "ai.decipher-sequence-undo", "AI: Decipher Sequence Undo Units", "";
+    AiDecipherMeaningBookmarks, "ai.decipher-meaning-bookmarks", "AI: Decipher Meaning Bookmarks", "";
+    AiDecipherStructuralSearch, "ai.decipher-structural-search", "AI: Decipher Structural Search", "";
+    AiDecipherCrossFile, "ai.decipher-cross-file", "AI: Decipher Cross-File Sequence Matches", "";
+    AiDecipherFocusTunnel, "ai.decipher-focus-tunnel", "AI: Decipher Focus Tunnel Toggle", "";
+    AiDecipherPlaceAnchor, "ai.decipher-place-anchor", "AI: Decipher Save Place Anchor", "";
+    AiDecipherCycleDuplicate, "ai.decipher-cycle-duplicate", "AI: Decipher Cycle Duplicate Occurrence", "";
+    AiDecipherSettings, "ai.decipher-settings", "AI: Decipher Settings", "";
+    AiDecipherCanvas, "ai.decipher-canvas", "AI: Decipher Analysis Canvas", "";
+    AiPredictAccept, "ai.predict-accept", "AI: Accept Predicted Next Block", "";
+    AiTimeScrubber, "ai.time-scrubber", "AI: Time Scrubber (History)", "";
+    AiParallelUniverse, "ai.parallel-universe", "AI: Parallel Universe (Branch Ghost)", "";
+    AiSelfWritingTests, "ai.self-writing-tests", "AI: Self-Writing Property Tests", "";
+    AiDemonstrationApply, "ai.demonstration-apply", "AI: Refactor by Demonstration Preview", "";
+    AiSemanticBisect, "ai.semantic-bisect", "AI: Semantic Bisect Start", "";
+    AiBisectGood, "ai.bisect-good", "AI: Semantic Bisect Mark Good", "";
+    AiBisectBad, "ai.bisect-bad", "AI: Semantic Bisect Mark Bad", "";
+    AiBisectSkip, "ai.bisect-skip", "AI: Semantic Bisect Skip", "";
+    AiDoppelgangerMerge, "ai.doppelganger-merge", "AI: Doppelganger Merge Preview", "";
+    AiHealingRefs, "ai.healing-refs", "AI: Self-Healing References", "";
+    AiSemanticBreakpoints, "ai.semantic-breakpoints", "AI: Semantic Breakpoints Install", "";
+    AiIntentReformat, "ai.intent-reformat", "AI: Intent-Preserving Reformat Preview", "";
+    AiCrossRepoSearch, "ai.cross-repo-search", "AI: Cross-Repo Concept Search", "";
+    AiSmartScrollbar, "ai.smart-scrollbar", "AI: Smart Scrollbar", "";
+    CollabSocketHost, "collab.socket-host", "Collaboration: Host Socket Session", "";
+    CollabSocketJoin, "collab.socket-join", "Collaboration: Join Socket Session...", "";
+    CollabSocketStop, "collab.socket-stop", "Collaboration: Stop Socket Session", "";
+    McpPromptAuthority, "mcp.prompt-authority", "MCP: Prompt Authority", "";
+    McpOauthFlow, "mcp.oauth-flow", "MCP: OAuth Flow", "";
+    AiSettingsManagement, "ai.settings-management", "AI: Settings Management", "";
+    A2aListenerToggle, "a2a.listener-toggle", "A2A: Listener Toggle", "";
+    A2aListenerStatus, "a2a.listener-status", "A2A: Listener Status", "";
 }
 
 /// Number of declaration-table rows with the given `contextual` flag.

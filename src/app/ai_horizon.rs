@@ -24,10 +24,15 @@ impl App {
     // UE-621: sparse tensor contraction profile, live buffer.
     pub(in crate::app) fn ai_decipher_tensor_list(&mut self) {
         let (text, _, _) = self.decipher_buffer();
+        let source = self
+            .editor()
+            .and_then(|e| e.doc.path.clone())
+            .map(|path| crate::search::relative(&self.explorer.root, &path))
+            .unwrap_or_else(|| "untitled buffer".to_string());
         self.open_ai_lines(
             "🧮 Decipher Sparse Tensor Profile",
             "position x symbol x scale; contraction scales with nonzeros, never densified",
-            crate::core::ai_horizon::decipher_tensor_lines(&text),
+            crate::core::ai_decipher_r41::tensor_profile_lines(&text, &source),
         );
     }
 

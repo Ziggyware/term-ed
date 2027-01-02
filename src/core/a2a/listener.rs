@@ -52,6 +52,14 @@ impl A2aListener {
         })
     }
 
+    /// Point the served agent card at the real bound endpoint
+    /// (ephemeral port known only after bind).
+    pub fn refresh_card_endpoint(&self, version: &str) {
+        if let Ok(mut srv) = self.server.lock() {
+            srv.set_card(term_ed_agent_card(&self.endpoint(), version));
+        }
+    }
+
     pub fn endpoint(&self) -> String {
         format!("http://{}/a2a", self.addr)
     }
@@ -116,30 +124,56 @@ fn serve_one(mut stream: TcpStream, server: &Arc<Mutex<A2aServer>>) {
                     .map(|m| m == "message/stream")
             })
             .unwrap_or(false);
-    let (status, content_type, payload) = {
-        let Ok(mut srv) = server.lock() else { return };
-        if is_stream {
+    if is_stream {
+        // Incremental: headers first, then each event flushed as
+        // framed — the client reducer sees progress live.
+        let (events, resp) = {
+            let Ok(mut srv) = server.lock() else { return };
             let (_, resp) = srv.handle_http(&method, &path, &body, now_unix());
             let task_id = resp
                 .pointer("/result/id")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let events = srv.stream_events_for(&task_id);
-            if events.is_empty() {
-                (200, "application/json", resp.to_string())
-            } else {
-                (200, "text/event-stream", A2aServer::render_sse(&events))
+            (srv.stream_events_for(&task_id), resp)
+        };
+        if !events.is_empty() {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Cache-Control: no-cache\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.flush();
+            for event in &events {
+                let frame = A2aServer::render_sse(std::slice::from_ref(event));
+                if stream.write_all(frame.as_bytes()).is_err() {
+                    return;
+                }
+                let _ = stream.flush();
             }
-        } else {
-            let (status, resp) = srv.handle_http(&method, &path, &body, now_unix());
-            (status, "application/json", resp.to_string())
+            return;
         }
+        // No events (e.g. handler error): answer the JSON-RPC result
+        // already computed — never run the handler twice.
+        let payload = resp.to_string();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        let _ = stream.flush();
+        return;
+    }
+    let (status, payload) = {
+        let Ok(mut srv) = server.lock() else { return };
+        let (status, resp) = srv.handle_http(&method, &path, &body, now_unix());
+        (status, resp.to_string())
     };
     let reason = if status == 200 { "OK" } else { "Not Found" };
     let _ = write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n\
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
     );
@@ -190,4 +224,25 @@ mod tests {
         assert!(resp.contains("data:") && resp.contains("hello peer"), "{resp}");
         listener.shutdown();
     }
+    #[test]
+    fn incremental_client_streams_from_listener() {
+        let card = term_ed_agent_card("http://127.0.0.1/a2a", "0.0.0-test");
+        let listener =
+            A2aListener::bind(A2aServer::new(card, Box::new(EchoHandler)), 0).unwrap();
+        listener.refresh_card_endpoint("0.0.0-test");
+        let mut client = A2aClient::new_http(listener.endpoint());
+        let mut events = 0usize;
+        let task = client
+            .submit_streaming_incremental(
+                A2aMessage::text("m1", MessageRole::User, "stream me"),
+                None,
+                1_000,
+                &mut |_| events += 1,
+            )
+            .unwrap();
+        assert!(events >= 2, "events={events}");
+        assert!(task.is_terminal());
+        listener.shutdown();
+    }
+
 }

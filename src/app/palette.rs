@@ -795,6 +795,9 @@ impl App {
         // Remember the subject so the palette title can name it.
         self.management.context_title = context;
         self.focus = Focus::Palette;
+        // UE-205/228: heuristic rows are already rendered; stream model
+        // enrichment into this open menu in the background.
+        self.start_menu_enrichment(crate::core::ai_menu::MenuOrigin::Editor);
     }
 
     /// UE-218: a palette of only the invented entries for this context.
@@ -836,11 +839,17 @@ impl App {
             ..Palette::default()
         });
         self.focus = Focus::Palette;
+        // UE-223/228: same live enrichment for origin menus (git,
+        // terminal, problems, agent) — merged under cap/dedupe.
+        self.start_menu_enrichment(origin);
     }
 
     /// UE-207: settings toggle for invented AI menus, persisted.
     pub(in crate::app) fn toggle_ai_menus(&mut self) {
         self.preferences.editor.ai_menus = !self.preferences.editor.ai_menus;
+        if !self.preferences.editor.ai_menus {
+            self.close_menu_enrichment();
+        }
         let on = self.preferences.editor.ai_menus;
         let prefs = self.preferences.clone();
         match self.save_preferences(prefs) {
@@ -992,8 +1001,7 @@ impl App {
                             })
                     })
                     .collect();
-                let mut hints: Vec<String> =
-                    meta.iter().map(|m| m.description.clone()).collect();
+                let mut hints: Vec<String> = meta.iter().map(|m| m.description.clone()).collect();
                 for (pi, ci, title) in self.plugins.commands() {
                     order.push(COMMANDS.len() + plugin_cmds.len());
                     items.push(title);
@@ -1102,8 +1110,7 @@ impl App {
                             .expect("every COMMANDS row is registered")
                     })
                     .collect();
-                let hints: Vec<String> =
-                    rows_meta.iter().map(|m| m.description.clone()).collect();
+                let hints: Vec<String> = rows_meta.iter().map(|m| m.description.clone()).collect();
                 (items, hints)
             }
             PaletteMode::Bookmarks => {
@@ -1400,9 +1407,26 @@ impl App {
                 p.selected = i;
             }
         }
+        // UE-228: palettes carrying invented rows enrich live; every
+        // other mode leaves any previous round to its generation guard.
+        match mode {
+            PaletteMode::Commands => {
+                self.start_menu_enrichment(crate::core::ai_menu::MenuOrigin::Palette)
+            }
+            PaletteMode::AiMenu => {
+                self.start_menu_enrichment(crate::core::ai_menu::MenuOrigin::Editor)
+            }
+            _ => {}
+        }
     }
 
     pub(in crate::app) fn palette_key(&mut self, code: KeyCode, ctrl: bool) {
+        // UE-228: merge any streamed enrichment before handling the key
+        // (the tick hook merges without a keypress; this is the fallback).
+        self.poll_menu_enrichment();
+        if code == KeyCode::Esc {
+            self.close_menu_enrichment();
+        }
         if self
             .palette
             .as_ref()
@@ -1560,6 +1584,8 @@ impl App {
     }
 
     pub(in crate::app) fn palette_accept(&mut self) {
+        // UE-228: the menu is closing; late enrichment chunks drop.
+        self.close_menu_enrichment();
         let Some(p) = self.palette.take() else { return };
         let chosen = p.filtered.get(p.selected).map(|s| p.items[s.index].clone());
         match p.mode {

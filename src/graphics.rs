@@ -407,6 +407,156 @@ impl GraphicsState {
     }
 }
 
+// ---------------------------------------------------------------------
+// Round 41: decipher deep-analysis canvas rasterization. The desktop
+// egui canvas paints the same model with vector shapes; the TUI gets
+// this raster through Kitty/iTerm2 native placement or quadrant
+// density cells — one measured model, both surfaces.
+// ---------------------------------------------------------------------
+
+use crate::core::ai_decipher_views_r41::AnalysisCanvas;
+
+fn put_px(img: &mut RgbaImage, x: i64, y: i64, color: (u8, u8, u8)) {
+    if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
+        img.put_pixel(x as u32, y as u32, image::Rgba([color.0, color.1, color.2, 255]));
+    }
+}
+
+fn draw_line(img: &mut RgbaImage, x0: i64, y0: i64, x1: i64, y1: i64, color: (u8, u8, u8)) {
+    let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        put_px(
+            img,
+            x0 + ((x1 - x0) as f64 * t).round() as i64,
+            y0 + ((y1 - y0) as f64 * t).round() as i64,
+            color,
+        );
+    }
+}
+
+/// Rasterize the analysis canvas: terrain silhouette (bottom half,
+/// cluster colors, anomaly caps), series polylines (top half), and
+/// architecture nodes/edges (right overlay in unit space). Pure
+/// function of the measured model — no invented data.
+pub fn render_analysis_canvas(canvas: &AnalysisCanvas, width: u32, height: u32) -> RgbaImage {
+    let width = width.clamp(16, 4096);
+    let height = height.clamp(16, 4096);
+    let mut img = RgbaImage::from_pixel(width, height, image::Rgba([16, 18, 24, 255]));
+    if canvas.is_empty() {
+        return img;
+    }
+    let w = width as i64;
+    let h = height as i64;
+    // Terrain: one column per bucket of silhouette lines.
+    let terrain_top = h / 2;
+    if !canvas.terrain.is_empty() {
+        for x in 0..w {
+            let idx = (x as usize * canvas.terrain.len() / width as usize)
+                .min(canvas.terrain.len() - 1);
+            let cell = canvas.terrain[idx];
+            let bar = ((h - terrain_top) as f32 * cell.height) as i64;
+            for y in (h - bar.max(1))..h {
+                put_px(&mut img, x, y, cell.color);
+            }
+            if cell.anomaly > 0.6 {
+                put_px(&mut img, x, terrain_top, (255, 70, 60));
+                put_px(&mut img, x, terrain_top + 1, (255, 70, 60));
+            }
+        }
+    }
+    // Series polylines in the top half.
+    for series in &canvas.series {
+        if series.points.len() < 2 {
+            continue;
+        }
+        let n = series.points.len();
+        for i in 1..n {
+            let x0 = (i - 1) as i64 * (w - 1) / (n - 1) as i64;
+            let x1 = i as i64 * (w - 1) / (n - 1) as i64;
+            let y0 = terrain_top - 2 - (series.points[i - 1] * (terrain_top - 4) as f32) as i64;
+            let y1 = terrain_top - 2 - (series.points[i] * (terrain_top - 4) as f32) as i64;
+            draw_line(&mut img, x0, y0, x1, y1, series.color);
+        }
+    }
+    // Architecture overlay: edges then node discs, unit space.
+    let px = |v: f32, span: i64| (v.clamp(0.0, 1.0) * (span - 1) as f32) as i64;
+    for edge in &canvas.edges {
+        if let (Some(a), Some(b)) = (canvas.nodes.get(edge.from), canvas.nodes.get(edge.to)) {
+            let shade = (60.0 + 160.0 * edge.strength.clamp(0.0, 1.0)) as u8;
+            draw_line(
+                &mut img,
+                px(a.x, w),
+                px(a.y, h),
+                px(b.x, w),
+                px(b.y, h),
+                (shade, shade, 255),
+            );
+        }
+    }
+    for node in &canvas.nodes {
+        let cx = px(node.x, w);
+        let cy = px(node.y, h);
+        let r = (node.radius * w.min(h) as f32).clamp(2.0, 40.0) as i64;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy <= r * r {
+                    put_px(&mut img, cx + dx, cy + dy, (240, 220, 160));
+                }
+            }
+        }
+    }
+    img
+}
+
+/// Quadrant density cells for terminals without native graphics:
+/// sample the raster at 2x2 subpixels per cell.
+pub fn density_cells(
+    canvas: &AnalysisCanvas,
+    cols: usize,
+    rows: usize,
+) -> Vec<Vec<(char, [u8; 3], [u8; 3])>> {
+    let cols = cols.clamp(1, 400);
+    let rows = rows.clamp(1, 200);
+    let img = render_analysis_canvas(canvas, (cols * 2) as u32, (rows * 2) as u32);
+    (0..rows)
+        .map(|row| {
+            (0..cols)
+                .map(|col| {
+                    let sample = |dx: u32, dy: u32| {
+                        let p = img.get_pixel(col as u32 * 2 + dx, row as u32 * 2 + dy);
+                        [p[0], p[1], p[2]]
+                    };
+                    quadrant_cell([sample(0, 0), sample(1, 0), sample(0, 1), sample(1, 1)])
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Native-graphics frame for the canvas at a cell placement, sized
+/// through the existing DPI sampler.
+pub fn analysis_canvas_frame(
+    canvas: &AnalysisCanvas,
+    area: Rect,
+    protocol: Protocol,
+    cell: (u16, u16),
+    dpi_scale: f32,
+) -> Frame {
+    let (gw, gh) = native_sample_size(area.width, area.height, cell, dpi_scale);
+    Frame {
+        key: format!(
+            "decipher-canvas:{}:{}:{}",
+            canvas.line_count,
+            canvas.nodes.len(),
+            canvas.edges.len()
+        ),
+        area,
+        image: render_analysis_canvas(canvas, gw, gh),
+        protocol,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,5 +668,33 @@ mod tests {
         // Three bright quadrants average into the foreground.
         let (ch, fg, bg) = quadrant_cell([[90, 90, 90], [90, 90, 90], [90, 90, 90], [0, 0, 0]]);
         assert_eq!((ch, fg, bg), ('▛', [90, 90, 90], [0, 0, 0]));
+    }
+
+    #[test]
+    fn analysis_canvas_rasterizes_and_densifies() {
+        let text = (0..32)
+            .map(|i| format!("fn handler_{i}(req: Request) -> Response {{ process(req) }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let canvas = crate::core::ai_decipher_views_r41::build_analysis_canvas(&text);
+        let img = render_analysis_canvas(&canvas, 96, 48);
+        assert_eq!((img.width(), img.height()), (96, 48));
+        // Terrain paints below the midline: not just background.
+        let painted = img
+            .enumerate_pixels()
+            .filter(|(_, y, p)| *y >= 24 && p[0] != 16)
+            .count();
+        assert!(painted > 0);
+        let cells = density_cells(&canvas, 24, 6);
+        assert_eq!(cells.len(), 6);
+        assert!(cells.iter().all(|row| row.len() == 24));
+        let frame = analysis_canvas_frame(
+            &canvas,
+            Rect::new(0, 0, 40, 12),
+            Protocol::Kitty,
+            DEFAULT_CELL_PIXELS,
+            2.0,
+        );
+        assert!(frame.key.starts_with("decipher-canvas:32:"));
     }
 }

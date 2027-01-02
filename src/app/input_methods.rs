@@ -588,6 +588,12 @@ impl App {
         } else {
             Default::default()
         };
+        // UE round 41: fold context for PageUp/PageDown landing snap.
+        let fold_snap = if matches!(code, KeyCode::PageUp | KeyCode::PageDown) {
+            self.fold_snap_context()
+        } else {
+            None
+        };
         let Some(e) = self.editors.get_mut(self.active) else {
             return;
         };
@@ -683,8 +689,22 @@ impl App {
             KeyCode::End if ctrl => e.doc_end(shift),
             KeyCode::Home => e.home(shift),
             KeyCode::End => e.end(shift),
-            KeyCode::PageUp => e.page(false, shift),
-            KeyCode::PageDown => e.page(true, shift),
+            KeyCode::PageUp | KeyCode::PageDown => {
+                let down = code == KeyCode::PageDown;
+                e.page(down, shift);
+                if let Some((state, ranges)) = &fold_snap {
+                    let (line, col) = e.cursor();
+                    let snapped = state.snap_dir(
+                        line,
+                        ranges,
+                        if down { 1 } else { -1 },
+                        e.doc.len_lines(),
+                    );
+                    if snapped != line {
+                        e.move_to(snapped, col, shift);
+                    }
+                }
+            }
             KeyCode::Backspace if ctrl || alt => e.delete_word(false),
             KeyCode::Delete if ctrl => e.delete_word(true),
             KeyCode::Backspace => e.backspace(),

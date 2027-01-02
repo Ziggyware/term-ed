@@ -5,10 +5,10 @@
 //! before the response. Server requests received inline are answered by a
 //! follow-up POST, per spec.
 //!
-//! Honest limits: no standalone GET SSE stream is held open (servers that
-//! only push notifications that way are seen on the next POST response),
-//! and OAuth discovery/refresh is not implemented — bearer tokens come
-//! from the named environment variables in the server config.
+//! Standalone GET SSE opens after handshake (`open_get_sse`); OAuth
+//! discovery/PKCE flow/refresh executes below (`discover_oauth`,
+//! `OAuthFlow`), tokens in `OAuthTokenStore` (0600, private path),
+//! never in workspace settings or logs.
 
 use std::io::Read;
 use std::time::Duration;
@@ -118,6 +118,17 @@ impl HttpTransport {
         Ok((status, session, content_type, text))
     }
 
+    /// POST one raw JSON-RPC message (reply to a server-initiated
+    /// request received on the GET SSE stream).
+    pub fn post_json(&mut self, body: &Value) -> Result<(), String> {
+        let (status, _, _, text) = self.post(body)?;
+        if (200..300).contains(&status) {
+            Ok(())
+        } else {
+            Err(format!("reply POST rejected: HTTP {status} {}", snippet(&text)))
+        }
+    }
+
     /// Send a notification (no response expected; 202/200/204 all fine).
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
         let (status, _, _, text) = self.post(&json!({
@@ -158,7 +169,7 @@ impl HttpTransport {
         if status == 401 || status == 403 {
             return Err(format!(
                 "{method}: HTTP {status} — server requires authorization \
-                 (OAuth flow not implemented; provide a token env var)"
+                 (run the MCP OAuth flow for this server, or provide a token env var)"
             ));
         }
         if !(200..300).contains(&status) {
@@ -389,8 +400,14 @@ impl HttpTransport {
         &self,
         resume_from: Option<&str>,
     ) -> Result<std::sync::mpsc::Receiver<Value>, String> {
-        let mut req = self
-            .agent
+        // Dedicated agent: the POST agent's global timeout would kill
+        // a healthy long-lived stream; only connect is bounded.
+        let sse_agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        let mut req = sse_agent
             .get(&self.url)
             .header("Accept", "text/event-stream");
         if let Some(session) = &self.session_id {
@@ -698,5 +715,495 @@ mod oauth_sse_tests {
         assert!(!tokens.summary().contains("SECRETVAL"));
         let body = token_request_body("refresh_token", "cid", "https://res", "r t", None, None);
         assert!(body.contains("refresh_token=r%20t"));
+    }
+}
+
+// ---------- Round 41: OAuth execution (discovery, flow, store) ----------
+
+/// Everything one OAuth run needs, discovered from the server.
+#[derive(Clone, Debug)]
+pub struct OAuthDiscovery {
+    pub resource: String,
+    pub authorization: AuthorizationServerMetadata,
+    pub scope: Option<String>,
+}
+
+fn oauth_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .build()
+        .new_agent()
+}
+
+fn get_json(url: &str) -> Result<Value, String> {
+    let resp = oauth_agent()
+        .get(url)
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| format!("GET {url}: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut text = String::new();
+    let _ = resp
+        .into_body()
+        .into_reader()
+        .take(1024 * 1024)
+        .read_to_string(&mut text);
+    if !(200..300).contains(&status) {
+        return Err(format!("GET {url}: HTTP {status}"));
+    }
+    serde_json::from_str(&text).map_err(|e| format!("GET {url}: not JSON ({e})"))
+}
+
+/// `scheme://authority` of a URL, for well-known discovery.
+pub fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split('/').next()?;
+    (!authority.is_empty()).then(|| format!("{scheme}://{authority}"))
+}
+
+/// RFC 9728 → RFC 8414 discovery. `challenge` (from a 401
+/// WWW-Authenticate) names the protected-resource metadata directly;
+/// otherwise the well-known path on the server origin is tried.
+pub fn discover_oauth(
+    server_url: &str,
+    challenge: Option<&OAuthChallenge>,
+) -> Result<OAuthDiscovery, String> {
+    let metadata_url = match challenge.and_then(|c| c.resource_metadata.clone()) {
+        Some(url) => url,
+        None => {
+            let origin = origin_of(server_url)
+                .ok_or_else(|| format!("cannot parse origin of {server_url}"))?;
+            format!("{origin}/.well-known/oauth-protected-resource")
+        }
+    };
+    let protected = ProtectedResourceMetadata::from_json(&get_json(&metadata_url)?)
+        .ok_or_else(|| format!("{metadata_url}: malformed protected-resource metadata"))?;
+    let issuer = protected
+        .authorization_servers
+        .first()
+        .ok_or("protected-resource metadata lists no authorization server")?
+        .trim_end_matches('/')
+        .to_string();
+    let as_url = format!("{issuer}/.well-known/oauth-authorization-server");
+    let authorization = AuthorizationServerMetadata::from_json(&get_json(&as_url)?)
+        .ok_or_else(|| format!("{as_url}: malformed authorization-server metadata"))?;
+    if !authorization.supports_pkce_s256() {
+        return Err(format!(
+            "authorization server {issuer} does not advertise PKCE S256; refusing"
+        ));
+    }
+    Ok(OAuthDiscovery {
+        resource: protected.resource,
+        scope: challenge
+            .and_then(|c| c.scope.clone())
+            .or_else(|| {
+                (!protected.scopes_supported.is_empty())
+                    .then(|| protected.scopes_supported.join(" "))
+            }),
+        authorization,
+    })
+}
+
+/// Dynamic client registration (RFC 7591) when the AS offers it;
+/// otherwise the caller supplies a pre-registered client id.
+pub fn register_client(
+    discovery: &OAuthDiscovery,
+    redirect_uri: &str,
+) -> Result<String, String> {
+    let Some(endpoint) = &discovery.authorization.registration_endpoint else {
+        return Err(
+            "authorization server offers no dynamic registration; \
+             a pre-registered client id is required"
+                .into(),
+        );
+    };
+    let body = json!({
+        "client_name": "term-ed",
+        "redirect_uris": [redirect_uri],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    });
+    let resp = oauth_agent()
+        .post(endpoint)
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .map_err(|e| format!("client registration: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut text = String::new();
+    let _ = resp
+        .into_body()
+        .into_reader()
+        .take(1024 * 1024)
+        .read_to_string(&mut text);
+    if !(200..300).contains(&status) {
+        return Err(format!("client registration: HTTP {status}"));
+    }
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("client_id").and_then(Value::as_str).map(str::to_string))
+        .ok_or_else(|| "client registration: no client_id in response".into())
+}
+
+fn post_token_form(
+    discovery: &OAuthDiscovery,
+    body: String,
+) -> Result<OAuthTokenSet, String> {
+    let resp = oauth_agent()
+        .post(&discovery.authorization.token_endpoint)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .send(body)
+        .map_err(|e| format!("token endpoint: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut text = String::new();
+    let _ = resp
+        .into_body()
+        .into_reader()
+        .take(1024 * 1024)
+        .read_to_string(&mut text);
+    if !(200..300).contains(&status) {
+        // Error body may echo request fields; surface only the OAuth
+        // error code, never token material.
+        let code = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "unknown".into());
+        return Err(format!("token endpoint: HTTP {status} ({code})"));
+    }
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("token endpoint: not JSON ({e})"))?;
+    OAuthTokenSet::from_token_response(&value, now_unix())
+        .ok_or_else(|| "token endpoint: no access_token in response".into())
+}
+
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Refresh an expiring token set; the old refresh token is kept when
+/// the AS does not rotate it.
+pub fn refresh_tokens(
+    discovery: &OAuthDiscovery,
+    client_id: &str,
+    tokens: &OAuthTokenSet,
+) -> Result<OAuthTokenSet, String> {
+    let refresh = tokens
+        .refresh_token
+        .as_deref()
+        .ok_or("no refresh token stored; run the OAuth flow again")?;
+    let mut next = post_token_form(
+        discovery,
+        token_request_body(
+            "refresh_token",
+            client_id,
+            &discovery.resource,
+            refresh,
+            None,
+            None,
+        ),
+    )?;
+    if next.refresh_token.is_none() {
+        next.refresh_token = tokens.refresh_token.clone();
+    }
+    Ok(next)
+}
+
+/// Stored OAuth state for one server: tokens + the metadata needed
+/// to refresh without rediscovery. Persisted by [`OAuthTokenStore`].
+#[derive(Clone, Debug)]
+pub struct StoredOAuth {
+    pub tokens: OAuthTokenSet,
+    pub client_id: String,
+    pub resource: String,
+    pub token_endpoint: String,
+    pub authorization_endpoint: String,
+}
+
+impl StoredOAuth {
+    pub fn discovery(&self) -> OAuthDiscovery {
+        OAuthDiscovery {
+            resource: self.resource.clone(),
+            scope: self.tokens.scope.clone(),
+            authorization: AuthorizationServerMetadata {
+                issuer: String::new(),
+                authorization_endpoint: self.authorization_endpoint.clone(),
+                token_endpoint: self.token_endpoint.clone(),
+                registration_endpoint: None,
+                code_challenge_methods_supported: vec!["S256".into()],
+            },
+        }
+    }
+    fn to_json(&self) -> Value {
+        json!({
+            "tokens": self.tokens.to_json(),
+            "client_id": self.client_id,
+            "resource": self.resource,
+            "token_endpoint": self.token_endpoint,
+            "authorization_endpoint": self.authorization_endpoint,
+        })
+    }
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            tokens: OAuthTokenSet::from_json(v.get("tokens")?)?,
+            client_id: v.get("client_id")?.as_str()?.to_string(),
+            resource: v.get("resource")?.as_str()?.to_string(),
+            token_endpoint: v.get("token_endpoint")?.as_str()?.to_string(),
+            authorization_endpoint: v
+                .get("authorization_endpoint")?
+                .as_str()?
+                .to_string(),
+        })
+    }
+}
+
+/// Token persistence beside the other credentials: config dir (never
+/// the workspace), `.credentials-` filename prefix so the private-
+/// path guard covers it, 0600 on unix, atomic replace.
+pub struct OAuthTokenStore;
+
+impl OAuthTokenStore {
+    pub fn path_for(server: &str) -> std::path::PathBuf {
+        let clean: String = server
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        crate::config::config_dir().join(format!(".credentials-mcp-oauth-{clean}.json"))
+    }
+    pub fn load(server: &str) -> Option<StoredOAuth> {
+        let text = std::fs::read_to_string(Self::path_for(server)).ok()?;
+        StoredOAuth::from_json(&serde_json::from_str(&text).ok()?)
+    }
+    pub fn save(server: &str, stored: &StoredOAuth) -> Result<(), String> {
+        let path = Self::path_for(server);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("oauth store: {e}"))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, stored.to_json().to_string())
+            .map_err(|e| format!("oauth store: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &path).map_err(|e| format!("oauth store: {e}"))
+    }
+    pub fn remove(server: &str) {
+        let _ = std::fs::remove_file(Self::path_for(server));
+    }
+    /// Value-free status line for panels.
+    pub fn status_line(server: &str) -> String {
+        match Self::load(server) {
+            Some(stored) => format!(
+                "{server}: {} (client {})",
+                stored.tokens.summary(),
+                stored.client_id
+            ),
+            None => format!("{server}: no OAuth token stored"),
+        }
+    }
+}
+
+/// One pending browser leg: authorize URL to show/open plus the
+/// loopback listener that will capture the redirect code.
+pub struct OAuthFlow {
+    pub authorize_url: String,
+    pub redirect_uri: String,
+    listener: std::net::TcpListener,
+    state: String,
+    code_verifier: String,
+    client_id: String,
+    discovery: OAuthDiscovery,
+}
+
+impl OAuthFlow {
+    /// Discover, register (or use `client_id`), bind the loopback
+    /// callback, and build the authorize URL. The caller opens the
+    /// URL; [`Self::wait_and_exchange`] blocks for the redirect.
+    pub fn begin(
+        server_url: &str,
+        challenge: Option<&OAuthChallenge>,
+        client_id: Option<&str>,
+    ) -> Result<Self, String> {
+        let discovery = discover_oauth(server_url, challenge)?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|e| format!("oauth callback bind: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("oauth callback: {e}"))?
+            .port();
+        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+        let client_id = match client_id {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ => register_client(&discovery, &redirect_uri)?,
+        };
+        let code_verifier = crate::mcp::server::generate_token()
+            + &crate::mcp::server::generate_token();
+        let state = crate::mcp::server::generate_token();
+        let authorize_url = authorize_url(
+            &discovery.authorization,
+            &client_id,
+            &redirect_uri,
+            &discovery.resource,
+            discovery.scope.as_deref(),
+            &state,
+            &code_verifier,
+        );
+        Ok(Self {
+            authorize_url,
+            redirect_uri,
+            listener,
+            state,
+            code_verifier,
+            client_id,
+            discovery,
+        })
+    }
+
+    /// Wait (bounded) for the browser redirect, verify `state`,
+    /// exchange the code, and return the stored state to persist.
+    pub fn wait_and_exchange(self, timeout: Duration) -> Result<StoredOAuth, String> {
+        use std::io::{BufRead, Write};
+        self.listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("oauth callback: {e}"))?;
+        let deadline = std::time::Instant::now() + timeout;
+        let mut stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(
+                            "oauth flow timed out waiting for the browser redirect"
+                                .into(),
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(format!("oauth callback accept: {e}")),
+            }
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut reader = std::io::BufReader::new(
+            stream
+                .try_clone()
+                .map_err(|e| format!("oauth callback: {e}"))?,
+        );
+        let mut request_line = String::new();
+        reader
+            .read_line(&mut request_line)
+            .map_err(|e| format!("oauth callback read: {e}"))?;
+        let query = request_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|path| path.split_once('?').map(|(_, q)| q.to_string()))
+            .unwrap_or_default();
+        let param = |name: &str| -> Option<String> {
+            query.split('&').find_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                (k == name).then(|| pct_decode(v))
+            })
+        };
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n\
+             term-ed: authorization received, you can close this tab."
+        );
+        if let Some(error) = param("error") {
+            return Err(format!("authorization server returned error: {error}"));
+        }
+        if param("state").as_deref() != Some(self.state.as_str()) {
+            return Err("oauth state mismatch; refusing the code".into());
+        }
+        let code = param("code").ok_or("oauth redirect carried no code")?;
+        let tokens = post_token_form(
+            &self.discovery,
+            token_request_body(
+                "authorization_code",
+                &self.client_id,
+                &self.discovery.resource,
+                &code,
+                Some(&self.redirect_uri),
+                Some(&self.code_verifier),
+            ),
+        )?;
+        Ok(StoredOAuth {
+            tokens,
+            client_id: self.client_id,
+            resource: self.discovery.resource.clone(),
+            token_endpoint: self.discovery.authorization.token_endpoint.clone(),
+            authorization_endpoint: self
+                .discovery
+                .authorization
+                .authorization_endpoint
+                .clone(),
+        })
+    }
+}
+
+fn pct_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod oauth_execution_tests {
+    use super::*;
+
+    #[test]
+    fn origin_and_store_path_are_private_and_value_free() {
+        assert_eq!(
+            origin_of("https://mcp.example.com:8443/mcp?x=1").as_deref(),
+            Some("https://mcp.example.com:8443")
+        );
+        assert_eq!(origin_of("not a url"), None);
+        let path = OAuthTokenStore::path_for("my server/../etc");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(".credentials-mcp-oauth-"), "{name}");
+        assert!(!name.contains('/'));
+        assert!(crate::credentials::is_private_path(&path));
+        // Stored JSON round-trips; summary never carries the token.
+        let stored = StoredOAuth {
+            tokens: OAuthTokenSet {
+                access_token: "SECRETVAL".into(),
+                refresh_token: Some("r".into()),
+                expires_at_unix: Some(9_999_999_999),
+                scope: Some("mcp:read".into()),
+            },
+            client_id: "cid".into(),
+            resource: "https://mcp.example.com".into(),
+            token_endpoint: "https://as.example/token".into(),
+            authorization_endpoint: "https://as.example/authorize".into(),
+        };
+        let back = StoredOAuth::from_json(&stored.to_json()).unwrap();
+        assert_eq!(back.client_id, "cid");
+        assert!(!back.tokens.summary().contains("SECRETVAL"));
+        assert_eq!(pct_decode("a%20b+c%3D"), "a b c=");
     }
 }

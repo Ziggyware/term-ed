@@ -41,7 +41,7 @@ pub enum ServerOutcome {
 /// The work itself, supplied by the surface (builtin agent, a
 /// scripted peer in tests, ...). The protocol core owns lifecycle,
 /// dedupe, contract enforcement and cancellation around it.
-pub trait TaskHandler {
+pub trait TaskHandler: Send {
     fn handle(&mut self, request: &ServerTaskRequest, now_unix: i64) -> ServerOutcome;
 }
 /// Handler that echoes the request text as one artifact; useful as
@@ -75,6 +75,13 @@ pub struct A2aServer {
     pub(super) task_by_idempotency: HashMap<String, String>,
     pub(super) children: HashMap<String, Vec<String>>,
     pub(super) counter: u64,
+    /// Peer-registered push webhooks per task id.
+    pub(super) push_configs: HashMap<String, PushNotificationConfig>,
+    /// Whether push delivery is enabled (settings); default on.
+    pub push_enabled: bool,
+    /// Last push delivery outcomes (value-free), newest last.
+    /// Shared with delivery threads so outcomes are really recorded.
+    pub push_log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 impl A2aServer {
     pub fn new(card: AgentCard, handler: Box<dyn TaskHandler>) -> Self {
@@ -85,6 +92,9 @@ impl A2aServer {
             task_by_idempotency: HashMap::new(),
             children: HashMap::new(),
             counter: 0,
+            push_configs: HashMap::new(),
+            push_enabled: true,
+            push_log: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
     pub fn card(&self) -> &AgentCard {
@@ -140,6 +150,12 @@ impl A2aServer {
                 // final task as a single result; SSE framing is the
                 // transport's job (see stream_events_for).
                 self.handle_message_send(id, &params, now_unix)
+            }
+            "tasks/pushNotificationConfig/set" => {
+                self.handle_push_config_set(id, &params)
+            }
+            "tasks/pushNotificationConfig/get" => {
+                self.handle_push_config_get(id, &params)
             }
             "tasks/get" => self.handle_tasks_get(id, &params),
             "tasks/cancel" => self.handle_tasks_cancel(id, &params, now_unix),
@@ -243,10 +259,17 @@ impl A2aServer {
             message,
             contract: contract.clone(),
         };
+        if let Some(cfg) = params
+            .pointer("/configuration/pushNotificationConfig")
+            .and_then(PushNotificationConfig::from_json)
+        {
+            self.push_configs.insert(task_id.clone(), cfg);
+        }
         let outcome = self.handler.handle(&request, now_unix);
         self.apply_outcome(&mut task, outcome, contract.as_ref(), now_unix);
         let rendered = task.to_json();
-        self.tasks.insert(task_id, task);
+        self.tasks.insert(task_id.clone(), task);
+        self.deliver_push(&task_id);
         rpc_result(id, rendered)
     }
     pub(super) fn apply_outcome(
@@ -380,11 +403,96 @@ impl A2aServer {
                 }
             }
         }
+        self.deliver_push(&task_id);
         match self.tasks.get(&task_id) {
             Some(task) => rpc_result(id, task.to_json()),
             None => rpc_error(id, ERR_TASK_NOT_FOUND, &format!("task {task_id} not found")),
         }
     }
+    pub fn set_card(&mut self, card: AgentCard) {
+        self.card = card;
+    }
+    pub fn push_log_lines(&self) -> Vec<String> {
+        self.push_log
+            .lock()
+            .map(|entries| entries.clone())
+            .unwrap_or_default()
+    }
+    pub fn push_config_count(&self) -> usize {
+        self.push_configs.len()
+    }
+    fn handle_push_config_set(&mut self, id: Value, params: &Value) -> Value {
+        let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
+            return rpc_error(id, ERR_INVALID_PARAMS, "params.taskId is required");
+        };
+        if !self.tasks.contains_key(task_id) {
+            return rpc_error(id, ERR_TASK_NOT_FOUND, &format!("task {task_id} not found"));
+        }
+        let Some(cfg) = params
+            .get("pushNotificationConfig")
+            .and_then(PushNotificationConfig::from_json)
+        else {
+            return rpc_error(
+                id,
+                ERR_INVALID_PARAMS,
+                "params.pushNotificationConfig.url is required",
+            );
+        };
+        self.push_configs.insert(task_id.to_string(), cfg);
+        rpc_result(id, json!({ "taskId": task_id, "registered": true }))
+    }
+    fn handle_push_config_get(&self, id: Value, params: &Value) -> Value {
+        let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
+            return rpc_error(id, ERR_INVALID_PARAMS, "params.taskId is required");
+        };
+        match self.push_configs.get(task_id) {
+            // URL only; the bearer token is never rendered back.
+            Some(cfg) => rpc_result(
+                id,
+                json!({ "taskId": task_id, "pushNotificationConfig": { "url": cfg.url } }),
+            ),
+            None => rpc_error(
+                id,
+                ERR_TASK_NOT_FOUND,
+                &format!("no push config for task {task_id}"),
+            ),
+        }
+    }
+    /// Deliver the task's final status event to its registered
+    /// webhook (real HTTP via the transport seam, on a thread so a
+    /// slow peer never blocks the listener). Outcomes logged.
+    pub fn deliver_push(&mut self, task_id: &str) {
+        if !self.push_enabled {
+            return;
+        }
+        let (Some(cfg), Some(task)) = (
+            self.push_configs.get(task_id).cloned(),
+            self.tasks.get(task_id),
+        ) else {
+            return;
+        };
+        let event = StreamEvent::StatusUpdate {
+            task_id: task.id.clone(),
+            state: task.state,
+            message: task.status_message.clone(),
+            final_: task.is_terminal(),
+        };
+        let log = self.push_log.clone();
+        let log_id = task_id.to_string();
+        std::thread::spawn(move || {
+            let outcome = match cfg.deliver(&HttpTransport, &event) {
+                Ok(()) => format!("push delivered for task {log_id}"),
+                Err(e) => format!("push failed for task {log_id}: {e}"),
+            };
+            if let Ok(mut entries) = log.lock() {
+                entries.push(outcome);
+                if entries.len() > 64 {
+                    entries.drain(..32);
+                }
+            }
+        });
+    }
+
     /// SSE event sequence for a task, for a streaming transport to
     /// frame as `data: {...}\n\n` lines.
     pub fn stream_events_for(&self, task_id: &str) -> Vec<StreamEvent> {
@@ -616,4 +724,49 @@ mod tests {
             TaskHealth::Terminal
         );
     }
+    #[test]
+    fn push_config_set_get_and_param_registration() {
+        let card = term_ed_agent_card("https://me.example/a2a", "0.1.0");
+        let mut server = A2aServer::new(card, Box::new(EchoHandler));
+        server.push_enabled = false; // registration only; no webhook call
+        let message = A2aMessage::text("m1", MessageRole::User, "hi");
+        let resp = server.handle_jsonrpc(
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "message/send",
+                "params": {
+                    "message": message.to_json(),
+                    "configuration": { "pushNotificationConfig": {
+                        "url": "https://peer.example/hook", "token": "sekret"
+                    }}
+                }
+            }),
+            1_000,
+        );
+        let task_id = resp["result"]["id"].as_str().unwrap().to_string();
+        assert_eq!(server.push_config_count(), 1);
+        let got = server.handle_jsonrpc(
+            &json!({
+                "jsonrpc": "2.0", "id": 2,
+                "method": "tasks/pushNotificationConfig/get",
+                "params": { "taskId": task_id }
+            }),
+            1_000,
+        );
+        assert_eq!(
+            got["result"]["pushNotificationConfig"]["url"],
+            json!("https://peer.example/hook")
+        );
+        assert!(!got.to_string().contains("sekret"));
+        let set = server.handle_jsonrpc(
+            &json!({
+                "jsonrpc": "2.0", "id": 3,
+                "method": "tasks/pushNotificationConfig/set",
+                "params": { "taskId": "missing",
+                    "pushNotificationConfig": { "url": "https://x.example/h" } }
+            }),
+            1_000,
+        );
+        assert_eq!(set["error"]["code"], json!(ERR_TASK_NOT_FOUND));
+    }
+
 }

@@ -115,6 +115,9 @@ impl App {
     /// UE-340: watch mode — rerun a task when its files change.
     pub(in crate::app) fn task_watch_toggle(&mut self) {
         if self.task_watcher.take().is_some() {
+            if let Some(run) = &mut self.task_channel_run {
+                run.kill();
+            }
             self.toast("Task watch mode off", ToastKind::Info);
             return;
         }
@@ -143,23 +146,234 @@ impl App {
             format!("Watching for changes — task '{label}' reruns on save (toggle to stop)"),
             ToastKind::Success,
         );
-        self.run_task_label(&label);
+        // UE-340: watch runs feed the output channel directly and
+        // open its painted panel (both surfaces share the list).
+        self.run_task_channel(&label);
+        self.task_output_list();
+    }
+
+    /// UE-340: run `label` (with dependencies) as a spawned process
+    /// streaming into the task output channel — no terminal shell,
+    /// no scrollback scrape. Replaces/kills any previous channel run.
+    pub(in crate::app) fn run_task_channel(&mut self, label: &str) {
+        let root = self.explorer.root.clone();
+        match crate::core::tasks::resolve_order(&self.task_cache, label) {
+            Ok(order) => {
+                let line = order
+                    .iter()
+                    .map(|t| crate::core::tasks::shell_line(t, &root))
+                    .collect::<Vec<_>>()
+                    .join(" && ");
+                let matcher = order
+                    .last()
+                    .map(|t| t.problem_matcher.clone())
+                    .unwrap_or_default();
+                if let Some(run) = &mut self.task_channel_run {
+                    run.kill();
+                }
+                match crate::core::tasks::TaskChannelRun::spawn_shell(
+                    label, &matcher, &line, &root,
+                ) {
+                    Ok(run) => {
+                        self.last_task_matcher = matcher;
+                        self.task_channel_run = Some(run);
+                        self.sync_task_channel_lines();
+                    }
+                    Err(e) => self.toast(e, ToastKind::Error),
+                }
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    fn sync_task_channel_lines(&mut self) {
+        if let Some(run) = &self.task_channel_run {
+            self.task_output_lines = run
+                .channel()
+                .lines()
+                .iter()
+                .map(|l| l.to_string())
+                .collect();
+        }
+    }
+
+    /// Live-refresh an open list panel in place (selection kept,
+    /// skipped while the user is filtering) — streaming test/task
+    /// rows repaint without reopening the palette.
+    pub(in crate::app) fn refresh_open_list(
+        &mut self,
+        kind: ListKind,
+        rows: Vec<(String, String, String)>,
+    ) {
+        if self.list_kind != kind {
+            return;
+        }
+        self.list_rows = rows;
+        if let Some(palette) = &mut self.palette
+            && palette.mode == PaletteMode::List
+            && palette.input.is_empty()
+        {
+            palette.items = self.list_rows.iter().map(|r| r.0.clone()).collect();
+            palette.hints = self.list_rows.iter().map(|r| r.1.clone()).collect();
+            palette.filtered = (0..palette.items.len())
+                .map(|index| crate::fuzzy::Scored {
+                    index,
+                    score: 0,
+                    positions: Vec::new(),
+                })
+                .collect();
+            if palette.selected >= palette.items.len() {
+                palette.selected = palette.items.len().saturating_sub(1);
+            }
+        }
+    }
+
+    /// UE-271/288/336/340: tick poll for every live stream — the
+    /// structured test run, the task channel run, and the collab
+    /// socket session. Called from `poll_task_watcher`, which the
+    /// lifecycle tick already drives every frame.
+    pub(in crate::app) fn poll_live_runs(&mut self) -> bool {
+        let mut changed = self.collab_socket_poll();
+        // Extract owned snapshots inside the borrow, apply after.
+        let test_update = match &mut self.test_run {
+            Some(run) if run.poll() => Some((
+                run.results().to_vec(),
+                run.framework().to_string(),
+                run.is_finished(),
+                run.exit_code(),
+                run.summary(),
+            )),
+            _ => None,
+        };
+        if let Some((results, framework, finished, exit_code, summary)) = test_update {
+            changed = true;
+            self.test_results = results;
+            self.test_framework = framework;
+            let rows =
+                crate::core::test_explorer::status_rows(&self.test_results, !finished);
+            self.refresh_open_list(ListKind::TestStatus, rows);
+            if finished {
+                self.toast(
+                    format!(
+                        "Tests finished (exit {}): {}",
+                        exit_code
+                            .flatten()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "?".into()),
+                        summary.summary()
+                    ),
+                    if summary.failed > 0 {
+                        ToastKind::Error
+                    } else {
+                        ToastKind::Success
+                    },
+                );
+            }
+        }
+        let task_update = match &mut self.task_channel_run {
+            Some(run) if run.poll() => Some(run.channel().panel_rows(500)),
+            _ => None,
+        };
+        if let Some(rows) = task_update {
+            changed = true;
+            self.sync_task_channel_lines();
+            self.refresh_open_list(ListKind::TaskOutput, rows);
+        }
+        changed
+    }
+
+    /// UE-271: structured test run — argv spawned directly, results
+    /// stream into the status list live (no terminal, no scrape).
+    pub(in crate::app) fn test_run_structured_live(&mut self) {
+        let framework = self.workspace_framework();
+        let argv = crate::core::test_explorer::structured_argv(framework);
+        self.spawn_structured_test(framework, &argv);
+    }
+
+    /// UE-288: rerun only the last structured run's failures, also
+    /// streamed live.
+    pub(in crate::app) fn test_rerun_failed_live(&mut self) {
+        let (framework, argv) = match &self.test_run {
+            Some(run) => (run.framework().to_string(), run.rerun_failed_argv()),
+            None => (
+                self.test_framework.clone(),
+                crate::core::test_explorer::rerun_failed_argv(
+                    &self.test_framework,
+                    &self.test_results,
+                ),
+            ),
+        };
+        if argv.is_empty() {
+            self.toast("No failed tests to rerun", ToastKind::Info);
+            return;
+        }
+        self.spawn_structured_test(&framework, &argv);
+    }
+
+    fn spawn_structured_test(&mut self, framework: &str, argv: &[String]) {
+        if self.workspace_restricted() {
+            self.toast(
+                "Workspace is restricted — trust it before running tests",
+                ToastKind::Error,
+            );
+            return;
+        }
+        if let Some(run) = &mut self.test_run {
+            run.kill();
+        }
+        let root = self.explorer.root.clone();
+        match crate::core::test_explorer::StructuredTestRun::spawn(framework, argv, &root) {
+            Ok(run) => {
+                self.test_framework = framework.to_string();
+                self.test_results = Vec::new();
+                self.test_run = Some(run);
+                self.toast(
+                    format!("Tests running ({}) — results stream in live", argv.join(" ")),
+                    ToastKind::Info,
+                );
+                self.test_status_list_live();
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
+        }
+    }
+
+    /// UE-288: live status list from the structured run (falls back
+    /// to the last run's stored results; never scrapes scrollback).
+    pub(in crate::app) fn test_status_list_live(&mut self) {
+        let running = self
+            .test_run
+            .as_ref()
+            .is_some_and(|run| !run.is_finished());
+        if self.test_run.is_none() && self.test_results.is_empty() {
+            self.toast(
+                "No structured test results yet — run tests first",
+                ToastKind::Info,
+            );
+            return;
+        }
+        let rows =
+            crate::core::test_explorer::status_rows(&self.test_results, running);
+        self.open_list(ListKind::TestStatus, rows);
     }
 
     pub(in crate::app) fn poll_task_watcher(&mut self) -> bool {
+        // Live streams first (test run, task channel, collab socket):
+        // this is the tick hook lifecycle already calls every frame.
+        let live_changed = self.poll_live_runs();
         let Some((label, watcher)) = &mut self.task_watcher else {
-            return false;
+            return live_changed;
         };
         let changed = watcher.poll();
         if changed.is_empty() {
-            return false;
+            return live_changed;
         }
         let label = label.clone();
         self.toast(
             format!("{} file(s) changed — rerunning '{label}'", changed.len()),
             ToastKind::Info,
         );
-        self.run_task_label(&label);
+        // UE-340: rerun feeds the output channel, not the terminal.
+        self.run_task_channel(&label);
         true
     }
 
@@ -174,7 +388,15 @@ impl App {
     }
 
     pub(in crate::app) fn task_output_list(&mut self) {
-        // Refresh from the terminal tail so the channel shows real
+        // UE-340: a live channel run paints its panel model (status,
+        // problems, tail) — identical rows on TUI list and desktop.
+        if let Some(run) = &self.task_channel_run {
+            let rows = run.channel().panel_rows(500);
+            self.sync_task_channel_lines();
+            self.open_list(ListKind::TaskOutput, rows);
+            return;
+        }
+        // Legacy path (terminal task runs): refresh from the tail so
         // task output, not just launch lines (UE-347).
         if let Some(term) = self.terminals.last() {
             let tail: Vec<String> = term.lines.iter().rev().take(200).cloned().collect();

@@ -775,7 +775,7 @@ pub fn stale_plan_lines_live(inputs: &LiveInputs) -> Vec<String> {
                 Some(base) if !base.base_head.is_empty() => format!(
                     "{} (HEAD {})",
                     base.base_head.chars().take(12).collect::<String>(),
-                    if base_current(base) {
+                    if base_current(Some(base)) {
                         "current"
                     } else {
                         "moved"

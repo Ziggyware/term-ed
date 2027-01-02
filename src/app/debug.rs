@@ -556,4 +556,65 @@ impl App {
         }
         self.open_list(ListKind::Info, rows);
     }
+
+    // ---- Round 41: semantic breakpoints -> real debugger breakpoints ----
+
+    /// Install breakpoints at every line whose meaning matches
+    /// `condition` (decipher embedding above the floor). They are
+    /// ordinary entries in the breakpoint store — persisted, shown in
+    /// the gutter/panel, and sent to the DAP adapter on launch —
+    /// tagged with a `semantic:` log message so they can be cleared
+    /// as a group without touching hand-set breakpoints.
+    pub(in crate::app) fn semantic_breakpoints_install(&mut self, condition: &str) {
+        let Some(rel) = self.rel_current_file() else {
+            self.toast("Open a saved file first", ToastKind::Info);
+            return;
+        };
+        let (text, _, _) = self.decipher_buffer();
+        let sites =
+            crate::core::ai_decipher_views_r41::semantic_breakpoint_sites(&text, condition, 0.3);
+        if sites.is_empty() {
+            self.toast(
+                format!("No lines match meaning '{condition}' strongly enough"),
+                ToastKind::Info,
+            );
+            return;
+        }
+        let mut installed = 0usize;
+        for (line, sim) in &sites {
+            if self.breakpoints.get(&rel, *line).is_none() {
+                self.breakpoints.toggle(&rel, *line);
+                installed += 1;
+            }
+            self.breakpoints.set_log_message(
+                &rel,
+                *line,
+                Some(format!("semantic: {condition} (match {sim:.2})")),
+            );
+        }
+        self.save_breakpoints();
+        self.toast(
+            format!(
+                "Semantic breakpoints: {installed} new, {} total site(s) for '{condition}' in {rel}",
+                sites.len()
+            ),
+            ToastKind::Success,
+        );
+    }
+
+    /// Remove only semantic-tagged breakpoints; hand-set ones stay.
+    pub(in crate::app) fn semantic_breakpoints_clear(&mut self) {
+        let before = self.breakpoints.breakpoints.len();
+        self.breakpoints.breakpoints.retain(|b| {
+            !b.log_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("semantic:"))
+        });
+        let removed = before - self.breakpoints.breakpoints.len();
+        self.save_breakpoints();
+        self.toast(
+            format!("Removed {removed} semantic breakpoint(s)"),
+            ToastKind::Info,
+        );
+    }
 }

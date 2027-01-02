@@ -2,9 +2,9 @@
 
 Generated 2026-12-31 (America/Chicago) at local HEAD 5c4bfc8 plus dirty in-progress split/ai_horizon tree (docs-only commit; code tree not stomped).
 
-- [features-completed.md](features-completed.md) — **664** entries
-- [features-incomplete.md](features-incomplete.md) — **35** entries, each with what remains
-- [features-not-started.md](features-not-started.md) — **351** entries
+- [features-completed.md](features-completed.md) — **673** entries
+- [features-incomplete.md](features-incomplete.md) — **39** entries, each with what remains
+- [features-not-started.md](features-not-started.md) — **336** entries
 
 ## Method
 Evidence: docs/ultra-modern-editor.md ledger (UE-01..UE-620, all 620 parsed, none missing), docs/universal-structure-decipher.md (60 operations), src/commands.rs / src/core/registry.rs command inventory, code/tree state at audit (ai_horizon present, no command rows; split refactor dirty).
@@ -40,3 +40,6 @@ Update (round 39 finish-incomplete): UE-220/354/362/363/366/381/383/393/400/478/
 Update (round 40 finish-incomplete): UE-027/270/274/281/290/293/294/312/313/314/315/316/317/318/333/334/335/339/342/348/608/609 live-wired/completed in round 40 (see index update), moved incomplete -> completed via scripts/ledger.py. Counts now completed 663 / incomplete 37 / not-started 351.
 
 Round 40 detail (2027-01-02): 50 incomplete items worked across 7 parallel packets + external lanes (dispatch run produced 0 accepted drafts, no ledger append; Muse builders carried). 23 honestly completed and moved above (22 UE + file-split verified, decipher split into ai_decipher_r40.rs to stay under 3,000 lines); UE-252 purged (banned copy-as class: transform catalog row + dead app duplicate deleted). Remaining 27 worked items stay incomplete with core depth landed and surface hooks named: UE-205/223/228 enrichment streaming core (app model-stream hook), UE-231 wrap scroll-follow + UE-232 image pan/zoom/checkerboard + UE-238/278 fold snap/chevrons + UE-275/284/331 inactive-pane span cache (desktop paint hooks), UE-271/288 streaming test parser (terminal feed hook), UE-336 collab socket transport + UE-340 task panel model (UI paint/command hooks), and 12 decipher/protocol cores (sparse tensor CP/Tucker/TT/streaming, cross-file matching/settings/embedding feed, scroll animation, silhouette scheduler, duplicate folds, persisted place anchors, focus tunnel, predictive ghost gestures, timeline lineage, MCP GET-SSE/OAuth/ProviderHost, A2A socket listener/streaming/push, AI settings SpinePolicy) awaiting surface/app wiring. Counts now completed 664 / incomplete 35 / not-started 351.
+
+Update (round 41 finish-incomplete): UE-205/223/228/231/271/278/288/336/340 live-wired round 41 (menu enrichment streaming, wrap scroll-follow, structured/streaming tests, collab socket, task channel panel, TUI fold painting), moved incomplete -> completed via scripts/ledger.py. Counts now completed 673 / incomplete 39 / not-started 336.
+Round 41 detail (2027-01-02): 50 items worked (35 incomplete + decipher ops 1-15) across 7 parallel packets + integration; external lanes dispatch timed out at 400s, 0 accepted, Muse builders carried. 9 UE completed/moved (UE-205/223/228 menu enrichment streaming, UE-231 wrap scroll-follow, UE-271/288 structured streaming tests, UE-278 TUI fold painting, UE-336 collab socket presence+threads, UE-340 task channel panel) + semantic scroll landing and silhouette streaming wired both surfaces (removed from incomplete). Decipher ops 1-15 core+panels live, moved not-started -> incomplete with execution partials named. Remaining partials: UE-232 image pan/zoom gestures, UE-238 go-to/search fold snap + LSP ranges, UE-275/284/331 TUI pane-preview spans, MCP OAuth/prompt surface + A2A echo handler (agent routing pending), decipher canvas/ghost/scrollbar egui paint, swarm live view, self-writing test run wiring. Counts now completed 673 / incomplete 39 / not-started 336.

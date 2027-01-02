@@ -1573,3 +1573,149 @@ mod tests_r40_index_payload {
         assert!(WorkspaceIndex::deserialize_job_payload("garbage").is_none());
     }
 }
+
+// ---------------------------------------------------------------------
+// Round 41: cross-repo concept search. Several workspace roots indexed
+// with the same bounded scanner; concept queries rank declarations by
+// decipher embedding similarity across every repo, so "where is retry
+// backoff handled" searches meaning, not just names, across repos.
+// ---------------------------------------------------------------------
+
+/// One cross-repo hit: repo label + declaration + measured similarity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrossRepoHit {
+    pub repo: String,
+    pub entry: IndexEntry,
+    pub similarity: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CrossRepoIndex {
+    pub repos: Vec<(String, WorkspaceIndex)>,
+}
+
+impl CrossRepoIndex {
+    /// Build from `(label, root, relative files)` triples. File
+    /// discovery stays the caller's (explorer/git ls-files); scanning
+    /// bounds are WorkspaceIndex::build's.
+    pub fn build(roots: &[(String, std::path::PathBuf, Vec<String>)]) -> Self {
+        Self {
+            repos: roots
+                .iter()
+                .map(|(label, root, files)| {
+                    (label.clone(), WorkspaceIndex::build(root, files))
+                })
+                .collect(),
+        }
+    }
+
+    pub fn add_repo(&mut self, label: impl Into<String>, index: WorkspaceIndex) {
+        self.repos.push((label.into(), index));
+    }
+
+    /// Concept search across all repos: embedding similarity of
+    /// name + signature + path against the concept, best first.
+    /// Exact-name hits always rank above pure-meaning hits.
+    pub fn concept_search(&self, concept: &str, limit: usize) -> Vec<CrossRepoHit> {
+        if limit == 0 || concept.trim().is_empty() {
+            return Vec::new();
+        }
+        let query = super::ai_decipher::hashed_embedding(concept);
+        let needle = concept.trim().to_ascii_lowercase();
+        let mut hits: Vec<CrossRepoHit> = Vec::new();
+        for (repo, index) in &self.repos {
+            for entry in &index.entries {
+                let text = format!("{} {} {}", entry.name, entry.signature, entry.path);
+                let mut similarity = super::ai_decipher::cosine(
+                    &super::ai_decipher::hashed_embedding(&text),
+                    &query,
+                );
+                if entry.name.to_ascii_lowercase() == needle {
+                    similarity += 2.0;
+                } else if entry.name.to_ascii_lowercase().contains(&needle) {
+                    similarity += 1.0;
+                }
+                if similarity > 0.05 {
+                    hits.push(CrossRepoHit {
+                        repo: repo.clone(),
+                        entry: entry.clone(),
+                        similarity,
+                    });
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.similarity
+                .partial_cmp(&a.similarity)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.repo.cmp(&b.repo))
+                .then_with(|| a.entry.path.cmp(&b.entry.path))
+                .then_with(|| a.entry.line.cmp(&b.entry.line))
+        });
+        hits.truncate(limit);
+        hits
+    }
+
+    pub fn summary_lines(&self, concept: &str, limit: usize) -> Vec<String> {
+        let total: usize = self.repos.iter().map(|(_, i)| i.entries.len()).sum();
+        let mut out = vec![format!(
+            "Cross-repo concept search '{concept}': {} repo(s), {total} declarations indexed",
+            self.repos.len()
+        )];
+        for (label, index) in &self.repos {
+            out.push(format!("  {label}: {}", index.summary()));
+        }
+        for hit in self.concept_search(concept, limit) {
+            out.push(format!(
+                "  [{:.2}] {}:{}:{} {} {} — {}",
+                hit.similarity,
+                hit.repo,
+                hit.entry.path,
+                hit.entry.line + 1,
+                hit.entry.kind,
+                hit.entry.name,
+                hit.entry.signature
+            ));
+        }
+        if self.repos.is_empty() {
+            out.push("  no repos indexed yet — add a root to search across repos".into());
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests_r41_cross_repo {
+    use super::*;
+
+    #[test]
+    fn concept_search_spans_repos_and_ranks_exact_first() {
+        let mut a = WorkspaceIndex::default();
+        a.entries.push(IndexEntry {
+            path: "src/retry.rs".into(),
+            line: 4,
+            kind: "fn".into(),
+            name: "retry_backoff".into(),
+            signature: "fn retry_backoff(attempt: u32) -> Duration".into(),
+        });
+        let mut b = WorkspaceIndex::default();
+        b.entries.push(IndexEntry {
+            path: "lib/net.rs".into(),
+            line: 9,
+            kind: "fn".into(),
+            name: "sleep_between_attempts".into(),
+            signature: "fn sleep_between_attempts(retry: u32)".into(),
+        });
+        let mut cross = CrossRepoIndex::default();
+        cross.add_repo("alpha", a);
+        cross.add_repo("beta", b);
+        let hits = cross.concept_search("retry_backoff", 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].repo, "alpha");
+        assert!(cross.summary_lines("retry", 5)[0].contains("2 repo(s)"));
+        assert!(CrossRepoIndex::default()
+            .summary_lines("x", 5)
+            .iter()
+            .any(|l| l.contains("no repos indexed")));
+    }
+}

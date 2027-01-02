@@ -2242,6 +2242,28 @@ impl<'a> SpinePolicy<'a> {
     pub fn management_rows(&self) -> Vec<crate::config::AiSettingRow> {
         self.config.rows()
     }
+    /// Verification portfolio verdict for a proof bundle (configured
+    /// required kinds + confidence floor, not the spine default).
+    pub fn assess_proof(
+        &self,
+        proof: &super::research::PatchProof,
+    ) -> Result<(), String> {
+        self.config.verification.assess(proof)
+    }
+    /// TUI/desktop management lines: summary + grouped rows, one
+    /// shared rendering so both surfaces show identical state.
+    pub fn management_lines(&self) -> Vec<String> {
+        let mut lines = vec![self.config.summary_line()];
+        let mut group = "";
+        for row in self.management_rows() {
+            if row.group != group {
+                group = row.group;
+                lines.push(format!("— {group} —"));
+            }
+            lines.push(format!("{}: {}  ({})", row.label, row.value, row.hint));
+        }
+        lines
+    }
 }
 
 impl ContextPack {

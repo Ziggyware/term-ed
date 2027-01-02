@@ -339,7 +339,7 @@ impl DesktopApp {
             }
             let invented = self
                 .app
-                .invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+                .invented_ai_entries_enriched(crate::core::ai_menu::MenuOrigin::Editor);
             if !invented.is_empty() {
                 ui.separator();
                 for entry in &invented {
@@ -453,6 +453,27 @@ impl DesktopApp {
             let centre = avail.center() + Vec2::new(pan_x as f32, pan_y as f32);
             let img_rect = Rect::from_center_size(centre, size);
             painter.rect_filled(img_rect, 0.0, col(pal.sidebar_bg));
+            // UE-232 checkerboard under transparency.
+            for (cx, cy, size, light) in crate::image_view::checkerboard_cells(
+                img_rect.left() as i64,
+                img_rect.top() as i64,
+                img_rect.width() as i64,
+                img_rect.height() as i64,
+                12,
+            ) {
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(cx as f32, cy as f32),
+                        Vec2::new(size as f32, size as f32),
+                    ),
+                    0.0,
+                    if light {
+                        col(pal.popup_bg)
+                    } else {
+                        col(pal.sidebar_bg)
+                    },
+                );
+            }
             painter.image(
                 tex_id,
                 img_rect,
@@ -790,12 +811,57 @@ impl DesktopApp {
         self.editor_context_menu(&resp, &pal);
 
         let rows = ((rect.height() / line_h) as usize).max(1);
+        // Round 41 decipher live state (shared with TUI via core):
+        // settings from .termed/decipher-settings.json, buffer
+        // identity for fold/focus/silhouette caches.
+        let decipher_root = view.root.clone();
+        let decipher_settings = crate::core::ai_decipher_r41::settings(&decipher_root);
+        let (decipher_key, decipher_version, decipher_path) = match self.app.editor() {
+            Some(e) => (
+                e.doc
+                    .path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "untitled".to_string()),
+                e.doc.version,
+                e.doc.path.clone(),
+            ),
+            None => ("untitled".to_string(), 0, None),
+        };
+        let decipher_cursor_moved =
+            crate::core::ai_decipher_r41::note_cursor_changed(&decipher_key, view.cursor.0);
         // Tab switch: restore that editor's scroll (palette/keyboard opens too).
         if view.active_tab != self.last_active_tab {
             self.last_active_tab = view.active_tab;
             self.scroll_top = self.app.editor().map(|e| e.scroll_line).unwrap_or(0);
             self.scroll_col = 0;
             self.last_cursor = view.cursor;
+            // Place-by-meaning anchor: auto-restore once per file
+            // per session on (re)open, relocating by meaning even
+            // if the file was edited since the anchor was saved.
+            if let Some(path) = &decipher_path {
+                let rel = crate::search::relative(&decipher_root, path);
+                if crate::core::ai_decipher_r41::anchor_restore_pending(&rel) {
+                    let text: String = self
+                        .app
+                        .editor()
+                        .map(|e| e.doc.rope.to_string().chars().take(2_000_000).collect())
+                        .unwrap_or_default();
+                    if let Some(restored) = crate::core::ai_decipher_r41::auto_restore_place_anchor(
+                        &decipher_root,
+                        &rel,
+                        &text,
+                        &decipher_settings,
+                    ) {
+                        self.scroll_top = restored.line;
+                        if let Some(e) = self.app.editor_mut() {
+                            e.goto_line(restored.line);
+                        }
+                        self.last_cursor =
+                            self.app.editor().map(|e| e.cursor()).unwrap_or(view.cursor);
+                    }
+                }
+            }
         }
         // UE-232/233: image/archive previews paint instead of text.
         if self.paint_preview(ui, rect, &pal, line_h) {
@@ -817,10 +883,72 @@ impl DesktopApp {
         let body_rows = (rows - sticky_rows).max(1);
         if view.cursor != self.last_cursor {
             self.last_cursor = view.cursor;
-            if view.cursor.0 < self.scroll_top {
+            if wrap {
+                // UE-231 segment-aware follow: row counts collected
+                // first (bounded window around scroll/cursor), then
+                // the shared session helper picks (top, seg).
+                let width_cols =
+                    (((rect.width() - 90.0) / char_w) as usize).max(4);
+                let tab_w = self.app.editor().map(|e| e.doc.tab_width).unwrap_or(4);
+                let lo = self.scroll_top.min(view.cursor.0);
+                let hi = self.scroll_top.max(view.cursor.0);
+                let counts: std::collections::HashMap<usize, usize> =
+                    if hi - lo <= body_rows * 4 + 64 {
+                        match self.app.editor() {
+                            Some(e) => (lo..=hi)
+                                .map(|l| {
+                                    (
+                                        l,
+                                        crate::editor::wrap_line(
+                                            &e.doc.line_str(l),
+                                            width_cols,
+                                            tab_w,
+                                        )
+                                        .len()
+                                        .max(1),
+                                    )
+                                })
+                                .collect(),
+                            None => Default::default(),
+                        }
+                    } else {
+                        Default::default()
+                    };
+                let cursor_seg = self
+                    .app
+                    .editor()
+                    .map(|e| {
+                        crate::editor::wrap_line(
+                            &e.doc.line_str(view.cursor.0),
+                            width_cols,
+                            tab_w,
+                        )
+                        .iter()
+                        .rposition(|s| s.start <= view.cursor.1)
+                        .unwrap_or(0)
+                    })
+                    .unwrap_or(0);
+                if counts.is_empty() {
+                    self.scroll_top = view.cursor.0;
+                    self.scroll_seg = 0;
+                } else {
+                    let (top, seg) = crate::core::session::visual_scroll_follow_seg(
+                        self.scroll_top,
+                        self.scroll_seg,
+                        view.cursor.0,
+                        cursor_seg,
+                        body_rows,
+                        |l| counts.get(&l).copied().unwrap_or(1),
+                    );
+                    self.scroll_top = top;
+                    self.scroll_seg = seg;
+                }
+            } else if view.cursor.0 < self.scroll_top {
                 self.scroll_top = view.cursor.0;
+                self.scroll_seg = 0;
             } else if view.cursor.0 >= self.scroll_top + body_rows {
                 self.scroll_top = view.cursor.0 + 1 - body_rows;
+                self.scroll_seg = 0;
             }
             if !wrap {
                 // Horizontal follow: keep the caret on screen.
@@ -833,13 +961,121 @@ impl DesktopApp {
                 }
             }
         }
+        // Semantic scroll landing (round 41): tick a running fling
+        // (overshoot-settle curve from core), or convert a large
+        // wheel jump with an unmoved cursor into a landing
+        // animation toward the nearest sequence boundary. Dragging
+        // or cursor movement cancels/never hijacks.
+        if resp.dragged() {
+            crate::core::ai_decipher_r41::cancel_scroll_animation();
+            crate::core::ai_decipher_r41::note_animation_scroll(&decipher_key, self.scroll_top);
+        } else if let Some(offset) = crate::core::ai_decipher_r41::tick_scroll_animation() {
+            self.scroll_top = offset.round().max(0.0) as usize;
+            crate::core::ai_decipher_r41::note_animation_scroll(&decipher_key, self.scroll_top);
+            ui.ctx().request_repaint();
+        } else if !decipher_cursor_moved
+            && crate::core::ai_decipher_r41::painted_scroll_jump(&decipher_key, self.scroll_top)
+                .is_some_and(|jump| jump.abs() >= (body_rows as i64).max(12))
+        {
+            let text: String = self
+                .app
+                .editor()
+                .map(|e| e.doc.rope.to_string().chars().take(2_000_000).collect())
+                .unwrap_or_default();
+            if let Some(start) = crate::core::ai_decipher_r41::note_painted_scroll(
+                &decipher_key,
+                self.scroll_top,
+                body_rows,
+                &text,
+                &decipher_settings,
+            ) {
+                self.scroll_top = start;
+                ui.ctx().request_repaint();
+            }
+        } else {
+            crate::core::ai_decipher_r41::note_animation_scroll(&decipher_key, self.scroll_top);
+        }
         let max_top = view.line_count.saturating_sub(1);
         self.scroll_top = self.scroll_top.min(max_top);
         if let Some(editor) = self.app.editors.get_mut(self.app.active) {
             editor.scroll_line = self.scroll_top;
             editor.view_height = body_rows;
         }
-        let lines = session::visible_lines(&mut self.app, self.scroll_top, body_rows);
+        // Duplicate-meaning collapse (round 41): collapsed repeat
+        // windows hide behind their badge row. Stale-version folds
+        // hide nothing (core gate), so edits are never swallowed.
+        let dup_hidden =
+            crate::core::ai_decipher_r41::duplicate_hidden_lines(&decipher_key, decipher_version);
+        let lines =
+            session::visible_lines(&mut self.app, self.scroll_top, body_rows + dup_hidden.len());
+        let lines: Vec<_> = lines
+            .into_iter()
+            .filter(|l| !dup_hidden.contains(&l.number))
+            .collect();
+        // Focus tunnel (round 41): per-line opacity, cached in core
+        // per (file, version, cursor window); text cloned only on
+        // a cache miss while the tunnel is on.
+        let focus_opacity: Option<Vec<f32>> =
+            match crate::core::ai_decipher_r41::focus_opacities_cached(
+                &decipher_key,
+                decipher_version,
+                view.cursor.0,
+                &decipher_settings,
+            ) {
+                Some(cached) => Some(cached),
+                None if crate::core::ai_decipher_r41::focus_tunnel_active() => {
+                    let text: String = self
+                        .app
+                        .editor()
+                        .map(|e| e.doc.rope.to_string().chars().take(2_000_000).collect())
+                        .unwrap_or_default();
+                    crate::core::ai_decipher_r41::focus_opacities(
+                        &decipher_key,
+                        decipher_version,
+                        &text,
+                        view.cursor.0,
+                        &decipher_settings,
+                    )
+                }
+                None => None,
+            };
+        // Silhouette streaming preview (round 41): scheduler
+        // advances one sharpening batch per frame, viewport-first;
+        // unresolved rows paint skeleton bars (never blank).
+        let silhouette_lines: std::collections::HashMap<
+            usize,
+            crate::core::ai_decipher_r41::SilhouetteFrameLine,
+        > = if decipher_settings.enabled && decipher_settings.silhouette_preview {
+            let text: String = if crate::core::ai_decipher_r41::silhouette_needs_text(
+                &decipher_key,
+                decipher_version,
+            ) {
+                self.app
+                    .editor()
+                    .map(|e| e.doc.rope.to_string().chars().take(2_000_000).collect())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let frame = crate::core::ai_decipher_r41::silhouette_frame(
+                &decipher_key,
+                decipher_version,
+                &text,
+                self.scroll_top,
+                self.scroll_top,
+                body_rows + dup_hidden.len(),
+                2,
+                &decipher_settings,
+            );
+            if crate::core::ai_decipher_r41::silhouette_sharpening() {
+                ui.ctx().request_repaint();
+            }
+            frame
+                .map(|(lines, _fraction)| lines.into_iter().map(|l| (l.line, l)).collect())
+                .unwrap_or_default()
+        } else {
+            std::collections::HashMap::new()
+        };
         let digits = format!("{}", view.line_count.max(1)).len();
         let gutter_w = if view.line_numbers {
             digits as f32 * char_w + 20.0
@@ -896,7 +1132,13 @@ impl DesktopApp {
                 }]
             };
             let seg_count = segs.len();
-            for (k, seg) in segs.into_iter().enumerate() {
+            // UE-231: first painted line starts at scroll_seg.
+            let skip = if line.number == self.scroll_top {
+                self.scroll_seg.min(seg_count.saturating_sub(1))
+            } else {
+                0
+            };
+            for (k, seg) in segs.into_iter().enumerate().skip(skip) {
                 if visual.len() >= body_rows {
                     break;
                 }
@@ -907,6 +1149,18 @@ impl DesktopApp {
             let line = &lines[line_idx];
             let seg_end = seg.end.min(line.text.chars().count());
             let y = rect.top() + sticky_h + row_idx as f32 * line_h;
+            // Focus tunnel opacity for this line (1 = full contrast).
+            let row_opacity = focus_opacity
+                .as_ref()
+                .and_then(|o| o.get(line.number).copied())
+                .unwrap_or(1.0);
+            let dim = |c: ratatui::style::Color| {
+                if row_opacity >= 0.999 {
+                    col(c)
+                } else {
+                    col(crate::theme::mix(pal.bg, c, row_opacity))
+                }
+            };
             // Display column -> x on this visual row: continuation rows
             // shift by their indent and drop the columns already shown.
             let x_of = |dc: usize| {
@@ -989,6 +1243,16 @@ impl DesktopApp {
                     ),
                     1.0,
                     color,
+                );
+            }
+            // UE-238 fold chevron in the gutter.
+            if first_seg && let Some(folded) = line.fold {
+                painter.text(
+                    Pos2::new(rect.left() + 2.0, y + line_h / 2.0),
+                    Align2::LEFT_CENTER,
+                    if folded { "\u{25b8}" } else { "\u{25be}" },
+                    FontId::proportional(11.0),
+                    col(pal.gutter_fg),
                 );
             }
             if first_seg && line.bookmark {
@@ -1132,6 +1396,35 @@ impl DesktopApp {
                     },
                 );
             }
+            // Duplicate-meaning badge on a collapsed fold's first
+            // row: click it to cycle occurrences, gutter-click to
+            // expand in place (handled in the click block below).
+            if first_seg
+                && let Some(badge) = crate::core::ai_decipher_r41::duplicate_badge(
+                    &decipher_key,
+                    decipher_version,
+                    line.number,
+                )
+            {
+                let badge_x = rect.right() - minimap_w - 12.0;
+                let badge_w = (badge.chars().count() as f32 * char_w * 0.82)
+                    .min((rect.right() - minimap_w - text_x - 8.0).max(0.0));
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(badge_x - badge_w, y + 1.0),
+                        Vec2::new(badge_w, line_h - 2.0),
+                    ),
+                    3.0,
+                    col(pal.popup_bg),
+                );
+                painter.text(
+                    Pos2::new(badge_x - 4.0, y + 1.0),
+                    Align2::RIGHT_TOP,
+                    &badge,
+                    FontId::proportional(11.0),
+                    col(pal.accent),
+                );
+            }
             // Expand tabs to tab stops for display (this segment only;
             // tab stops stay relative to the whole line via dstart).
             let mut display = String::new();
@@ -1156,7 +1449,7 @@ impl DesktopApp {
                 Align2::LEFT_TOP,
                 &display,
                 font.clone(),
-                col(pal.fg),
+                dim(pal.fg),
             );
             // UE-332: spans paint bold/italic/underline as well as
             // colour; segment text is tab-expanded like the base line
@@ -1185,11 +1478,34 @@ impl DesktopApp {
                     Pos2::new(x_of(display_col(&line.text, start)), y + 1.0),
                     &text,
                     font.clone(),
-                    col(span.fg),
+                    dim(span.fg),
                     span.bold,
                     span.italic,
                     span.underline,
                 );
+            }
+            // Silhouette skeleton bar for not-yet-sharpened rows:
+            // length/indent/cluster-colored shape instead of a
+            // blank flash while streaming regions resolve.
+            if first_seg
+                && let Some(skel) = silhouette_lines.get(&line.number)
+                && skel.state != crate::core::ai_decipher_r40::RegionState::Resolved
+                && skel.length > 0
+            {
+                let (r, g, b) = crate::core::ai_decipher::cluster_color(skel.cluster);
+                let bar_x = x_of(skel.indent);
+                let bar_w = (skel.length as f32 * char_w)
+                    .min((rect.right() - minimap_w - bar_x - 8.0).max(0.0));
+                if bar_w > 0.0 {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(bar_x, y + line_h * 0.28),
+                            Vec2::new(bar_w, line_h * 0.44),
+                        ),
+                        2.0,
+                        Color32::from_rgba_unmultiplied(r, g, b, 150),
+                    );
+                }
             }
             // UE-29/30: bracket-pair highlight + bracket colorization,
             // parity with the TUI (session carries pair + per-line depths).
@@ -1440,7 +1756,18 @@ impl DesktopApp {
                 && pos.x <= sb_x + 9.0
             {
                 let frac = ((pos.y - rect.top()) / track_h).clamp(0.0, 1.0);
-                self.scroll_top = (frac * view.line_count.saturating_sub(1) as f32) as usize;
+                let target =
+                    (frac * view.line_count.saturating_sub(1) as f32) as usize;
+                // Smart-scrollbar snap, computed on drag only.
+                let text: String = self
+                    .app
+                    .editor()
+                    .map(|e| e.doc.rope.to_string().chars().take(500_000).collect())
+                    .unwrap_or_default();
+                self.scroll_top =
+                    crate::core::ai_decipher_views_r41::build_scrollbar(&text)
+                        .snap(target, 8);
+                self.scroll_seg = 0;
                 return;
             }
         }
@@ -1460,6 +1787,44 @@ impl DesktopApp {
                         }
                     }
                     return;
+                }
+                // Duplicate badge gestures: gutter click expands
+                // the fold in place; badge (right side) click
+                // cycles to the next occurrence.
+                let badge_row = ((pos.y - rect.top() - sticky_h) / line_h).max(0.0) as usize;
+                if let Some(v) = visual.get(badge_row) {
+                    let badge_line = lines[v.0].number;
+                    if crate::core::ai_decipher_r41::duplicate_badge(
+                        &decipher_key,
+                        decipher_version,
+                        badge_line,
+                    )
+                    .is_some()
+                    {
+                        if pos.x < text_x {
+                            if resp.clicked() {
+                                crate::core::ai_decipher_r41::expand_duplicate_fold_at(
+                                    &decipher_key,
+                                    decipher_version,
+                                    badge_line,
+                                );
+                            }
+                            return;
+                        }
+                        if resp.clicked() && pos.x > rect.right() - minimap_w - 340.0 {
+                            if let Some(target) = crate::core::ai_decipher_r41::cycle_duplicate(
+                                &decipher_key,
+                                decipher_version,
+                                badge_line,
+                            ) {
+                                self.scroll_top = target;
+                                input::click_to_cursor(&mut self.app, target, 0, false);
+                                self.last_cursor =
+                                    self.app.editor().map(|e| e.cursor()).unwrap_or((0, 0));
+                            }
+                            return;
+                        }
+                    }
                 }
                 if pos.x < text_x {
                     return;

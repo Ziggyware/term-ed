@@ -474,7 +474,8 @@ impl Worker {
         candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
         let mut snippets = Vec::new();
-        let mut budget = 12_000usize;
+        // Auto-context slice sized by the AI context budget config.
+        let mut budget = (self.options.ai.context.budget_chars / 2).clamp(2_000, 12_000);
         for (score, name, path) in candidates.into_iter().take(6) {
             if budget == 0 {
                 break;
@@ -524,6 +525,7 @@ impl Worker {
     /// Connect autodiscovered MCP servers once. Failures are notices,
     /// never fatal: the agent works without them.
     fn ensure_mcp(&mut self) {
+        self.install_mcp_sampling_from_config();
         if self.mcp.is_some() {
             return;
         }
@@ -550,9 +552,110 @@ impl Worker {
         self.tools_schema_cache = None;
     }
 
-    /// Install the sampling provider + approver into the MCP host
-    /// (called when the surface configures provider/approval policy).
-    #[allow(dead_code)] // surface wiring lands with provider config
+    /// Install sampling from current config: policy + per-server
+    /// budgets from `options.ai.mcp`, provider = the configured
+    /// OpenAI-compatible endpoint (local ONNX or custom), approver =
+    /// config approval flag or the shared always-allow grant. Called
+    /// on every `ensure_mcp`, so settings changes take effect.
+    pub(super) fn install_mcp_sampling_from_config(&mut self) {
+        let mcp_cfg = self.options.ai.mcp.clone();
+        let spent = std::mem::take(&mut self.mcp_host.policy.spent);
+        self.mcp_host.policy = mcp_cfg.sampling_policy();
+        self.mcp_host.policy.spent = spent;
+        self.mcp_host.per_server_budgets = mcp_cfg
+            .servers
+            .iter()
+            .filter_map(|(name, cfg)| cfg.sampling_budget_cents.map(|b| (name.clone(), b)))
+            .collect();
+        self.mcp_host.cents_per_1k_tokens = mcp_cfg.sampling_cents_per_1k_tokens;
+        self.mcp_host.ledger.per_server_token_cap = if self.options.ai.budget.max_tokens > 0 {
+            self.options.ai.budget.max_tokens
+        } else {
+            1_000_000
+        };
+        let options = self.options.clone();
+        let model = self.model.clone();
+        let always_allow = self.always_allow_commands.clone();
+        let require_approval = mcp_cfg.sampling_require_approval;
+        self.install_mcp_sampling(
+            Box::new(move |request: &crate::mcp::host::SamplingRequest| {
+                let endpoint = crate::provider::endpoint(&options);
+                let model = if !model.is_empty() {
+                    model.clone()
+                } else if let Some(hint) = request.model_hints.first() {
+                    hint.clone()
+                } else {
+                    return Err(
+                        "sampling: no model configured and no model hint supplied"
+                            .into(),
+                    );
+                };
+                let mut messages = Vec::new();
+                if let Some(system) = &request.system_prompt {
+                    messages.push(json!({"role": "system", "content": system}));
+                }
+                messages.push(json!({"role": "user", "content": request.transcript}));
+                let body = json!({
+                    "model": model,
+                    "messages": messages,
+                    "max_tokens": request.max_tokens.max(1),
+                    "temperature": request.temperature.unwrap_or(0.7),
+                    "stream": false,
+                });
+                let mut req = ureq::Agent::config_builder()
+                    .http_status_as_error(false)
+                    .timeout_global(Some(Duration::from_secs(120)))
+                    .build()
+                    .new_agent()
+                    .post(format!("{endpoint}/chat/completions"))
+                    .header("Content-Type", "application/json");
+                if let Ok(Some(key)) = crate::provider::authorization(&options, &endpoint) {
+                    req = req.header("Authorization", format!("Bearer {}", key.expose()));
+                }
+                let resp = req
+                    .send(body.to_string())
+                    .map_err(|e| format!("sampling provider: {e}"))?;
+                let status = resp.status().as_u16();
+                let mut text = String::new();
+                let _ = resp
+                    .into_body()
+                    .into_reader()
+                    .take(2 * 1024 * 1024)
+                    .read_to_string(&mut text);
+                if status != 200 {
+                    return Err(format!("sampling provider: HTTP {status}"));
+                }
+                let value: Value = serde_json::from_str(&text)
+                    .map_err(|e| format!("sampling provider: bad JSON ({e})"))?;
+                let content = value
+                    .pointer("/choices/0/message/content")
+                    .and_then(Value::as_str)
+                    .ok_or("sampling provider: no completion content")?
+                    .to_string();
+                Ok(crate::mcp::host::SamplingResponse {
+                    text: content,
+                    model: value
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&model)
+                        .to_string(),
+                    input_tokens: value
+                        .pointer("/usage/prompt_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    output_tokens: value
+                        .pointer("/usage/completion_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                })
+            }),
+            Box::new(move |_, _| {
+                !require_approval || always_allow.load(Ordering::SeqCst)
+            }),
+        );
+    }
+
+    /// Install the sampling provider + approver into the MCP host.
     pub(super) fn install_mcp_sampling(
         &mut self,
         provider: crate::mcp::host::SamplingProvider,

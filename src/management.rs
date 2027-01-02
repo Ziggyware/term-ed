@@ -138,4 +138,6 @@ pub(crate) enum EditTarget {
     DebugWatchAdd,
     DebugConsoleInput,
     RemoteConnect,
+    /// UE round 41: join a collab socket session (host:port).
+    CollabSocketJoin,
 }

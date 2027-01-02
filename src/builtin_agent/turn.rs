@@ -37,7 +37,7 @@ impl Worker {
         // The worker has no live LSP diagnostics feed; open_diagnostics
         // stays 0 and failing-test/panic keywords carry that signal.
         let features = classify_task(raw_prompt, &implicated, 0, workspace_files);
-        let decision = route_autonomy(&features);
+        let decision = SpinePolicy::new(&self.options.ai).route(&features);
         let record_index = self.routing_log.record(&decision);
         let step_cap = match decision.level {
             AutonomyLevel::Deterministic => 12,
@@ -62,7 +62,9 @@ impl Worker {
                 "step_cap": step_cap,
             }),
         );
-        let claims = self.repo_context.render_compact(3000);
+        let claims = self
+            .repo_context
+            .render_compact(self.options.ai.context.budget_chars / 8);
         user_content.push_str(&format!(
             "\n\n<termed_research>\n{}\nEscalation trigger: {}.{} \n</termed_research>",
             decision.level.strategy_prompt(),
@@ -105,8 +107,10 @@ impl Worker {
         let Some(turn) = self.turn_research.take() else {
             return;
         };
+        let verification = SpinePolicy::new(&self.options.ai).assess_proof(&turn.proof);
         let accepted = reason == "end_turn"
-            && (turn.proof.files_changed.is_empty() || turn.proof.ready_for_review());
+            && (turn.proof.files_changed.is_empty()
+                || (turn.proof.ready_for_review() && verification.is_ok()));
         let outcome = if reason == "cancelled" {
             RouteOutcome::Failed
         } else if accepted && !turn.escalated {
@@ -136,6 +140,10 @@ impl Worker {
                 "files_changed": turn.proof.files_changed,
                 "proof_confidence": turn.proof.confidence(),
                 "proof_ready": turn.proof.ready_for_review(),
+                "verification": match &verification {
+                    Ok(()) => "portfolio satisfied".to_string(),
+                    Err(e) => e.clone(),
+                },
                 "missing_evidence": turn.proof.missing_evidence(),
                 "economics": economics,
             }),
@@ -160,8 +168,15 @@ impl Worker {
     }
 
     fn turn_inner(&mut self, p: &Value) -> &'static str {
-        self.turn_deadline =
-            Some(Instant::now() + Duration::from_secs(self.options.task_timeout_secs.max(1)));
+        // AI budget wall cap tightens (never widens) the task timeout.
+        let wall_cap = self.options.ai.budget.max_wall_secs;
+        let task_secs = self.options.task_timeout_secs.max(1);
+        let effective_secs = if wall_cap > 0 {
+            task_secs.min(wall_cap)
+        } else {
+            task_secs
+        };
+        self.turn_deadline = Some(Instant::now() + Duration::from_secs(effective_secs.max(1)));
         // Replay protection is scoped to one agent turn.  A later user turn
         // may intentionally repeat a command or write after reviewing it.
         self.runtime.idempotency.clear();

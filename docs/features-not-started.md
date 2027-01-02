@@ -4,21 +4,6 @@ Generated 2026-12-31. Sources: decipher spec 60 operations, ledger backlog candi
 
 Total not-started entries: **351**.
 
-- **Decipher operation 1: Semantic teleport** — source: docs/universal-structure-decipher.md. Semantic teleport: jump to the next place about the same thing, across any file, by embedding intent rather than text search.
-- **Decipher operation 2: Structure-aware folding for any data** — source: docs/universal-structure-decipher.md. Structure-aware folding for any data: fold discovered sequences in logs, prose, binary dumps — no grammar required.
-- **Decipher operation 3: Anomaly surfacing** — source: docs/universal-structure-decipher.md. Anomaly surfacing: the one span whose embedding/statistics break the pattern is pinned in the gutter before you scroll to it.
-- **Decipher operation 4: Duplicate-meaning collapse** — source: docs/universal-structure-decipher.md. Duplicate-meaning collapse: paraphrased repeats fold into one representative with a count, expandable in place.
-- **Decipher operation 5: Reading-time terrain map** — source: docs/universal-structure-decipher.md. Reading-time terrain map: document rendered as elevation by information density; skim valleys, climb peaks.
-- **Decipher operation 6: Boundary-snapped selection** — source: docs/universal-structure-decipher.md. Boundary-snapped selection: selection expands/contracts along discovered sequence boundaries at every scale.
-- **Decipher operation 7: Cross-file sequence matching** — source: docs/universal-structure-decipher.md. Cross-file sequence matching: same structure in different notation (config vs code vs docs) linked and navigable.
-- **Decipher operation 8: Intent-preserving minimap** — source: docs/universal-structure-decipher.md. Intent-preserving minimap: minimap colored by concept cluster with anomaly spikes, clickable by meaning.
-- **Decipher operation 9: Predictive prefetch** — source: docs/universal-structure-decipher.md. Predictive prefetch: scroll trajectory + structure model prefetches and pre-renders where you will land, not where you are.
-- **Decipher operation 10: Semantic diff** — source: docs/universal-structure-decipher.md. Semantic diff: changes described as structure/meaning deltas, not line deltas, for any content type.
-- **Decipher operation 11: Compression-guided summarization** — source: docs/universal-structure-decipher.md. Compression-guided summarization: summary generated from the low-rank tensor factors — the mathematically dominant content first.
-- **Decipher operation 12: Drift detection while typing** — source: docs/universal-structure-decipher.md. Drift detection while typing: edit shifts the document's embedding/structure signature; unintended semantic drift flagged live.
-- **Decipher operation 13: Sequence-level undo** — source: docs/universal-structure-decipher.md. Sequence-level undo: undo grouped by discovered sequence, not keystroke or arbitrary time chunk.
-- **Decipher operation 14: Meaning-based bookmarks** — source: docs/universal-structure-decipher.md. Meaning-based bookmarks: bookmark a concept; it tracks the span even as text around it is rewritten.
-- **Decipher operation 15: Structural search** — source: docs/universal-structure-decipher.md. Structural search: query by shape ("a long sequence containing three short repeats and an anomaly") instead of text.
 - **Decipher operation 16: Adaptive density rendering** — source: docs/universal-structure-decipher.md. Adaptive density rendering: repetitive regions render compressed, unique regions full size, live as you scroll.
 - **Decipher operation 17: Cross-scale zoom** — source: docs/universal-structure-decipher.md. Cross-scale zoom: zoom out from characters to sequences to sections to whole-document tensor factors, continuous.
 - **Decipher operation 18: Provenance by structure** — source: docs/universal-structure-decipher.md. Provenance by structure: pasted/generated content detected by statistical signature mismatch with surrounding sequences.

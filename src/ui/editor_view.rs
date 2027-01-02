@@ -132,6 +132,128 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     let fold_hidden = app.folded_hidden_lines();
     let (folded_headers, foldable_headers) = app.fold_gutter_marks();
     let sticky = app.sticky_scroll_lines();
+    // Round 41 decipher live state (shared with desktop via core).
+    let decipher_root = app.explorer.root.clone();
+    let decipher_settings = crate::core::ai_decipher_r41::settings(&decipher_root);
+    let (decipher_key, decipher_version, decipher_path, decipher_cursor, decipher_scroll) =
+        match app.editor() {
+            Some(e) => (
+                e.doc
+                    .path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "untitled".to_string()),
+                e.doc.version,
+                e.doc.path.clone(),
+                e.cursor().0,
+                e.scroll_line,
+            ),
+            None => ("untitled".to_string(), 0, None, 0, 0),
+        };
+    let decipher_cursor_moved =
+        crate::core::ai_decipher_r41::note_cursor_changed(&decipher_key, decipher_cursor);
+    let decipher_text = |app: &App| -> String {
+        app.editor()
+            .map(|e| e.doc.rope.to_string().chars().take(2_000_000).collect())
+            .unwrap_or_default()
+    };
+    // Place-by-meaning anchor: auto-restore once per file per
+    // session on (re)open.
+    if decipher_settings.enabled
+        && decipher_settings.place_anchors
+        && let Some(path) = &decipher_path
+    {
+        let rel = crate::search::relative(&decipher_root, path);
+        if crate::core::ai_decipher_r41::anchor_restore_pending(&rel) {
+            let text = decipher_text(app);
+            if let Some(restored) = crate::core::ai_decipher_r41::auto_restore_place_anchor(
+                &decipher_root,
+                &rel,
+                &text,
+                &decipher_settings,
+            ) && let Some(ed) = app.editor_mut()
+            {
+                ed.goto_line(restored.line);
+                ed.scroll_line = restored.line;
+            }
+        }
+    }
+    // Semantic scroll landing: tick a running fling, or convert a
+    // large wheel jump with an unmoved cursor into a landing
+    // animation (overshoot-settle in core).
+    if let Some(offset) = crate::core::ai_decipher_r41::tick_scroll_animation() {
+        let line = offset.round().max(0.0) as usize;
+        if let Some(ed) = app.editor_mut() {
+            ed.scroll_line = line;
+        }
+        crate::core::ai_decipher_r41::note_animation_scroll(&decipher_key, line);
+    } else if !decipher_cursor_moved
+        && crate::core::ai_decipher_r41::painted_scroll_jump(&decipher_key, decipher_scroll)
+            .is_some_and(|jump| jump.abs() >= 12)
+    {
+        let text = decipher_text(app);
+        if let Some(start) = crate::core::ai_decipher_r41::note_painted_scroll(
+            &decipher_key,
+            decipher_scroll,
+            area.height as usize,
+            &text,
+            &decipher_settings,
+        ) && let Some(ed) = app.editor_mut()
+        {
+            ed.scroll_line = start;
+        }
+    } else {
+        crate::core::ai_decipher_r41::note_animation_scroll(&decipher_key, decipher_scroll);
+    }
+    // Duplicate-meaning collapse hidden lines (stale version hides
+    // nothing), focus-tunnel opacities (cached), silhouette frame.
+    let dup_hidden =
+        crate::core::ai_decipher_r41::duplicate_hidden_lines(&decipher_key, decipher_version);
+    let focus_opacity: Option<Vec<f32>> = match crate::core::ai_decipher_r41::focus_opacities_cached(
+        &decipher_key,
+        decipher_version,
+        decipher_cursor,
+        &decipher_settings,
+    ) {
+        Some(cached) => Some(cached),
+        None if crate::core::ai_decipher_r41::focus_tunnel_active() => {
+            let text = decipher_text(app);
+            crate::core::ai_decipher_r41::focus_opacities(
+                &decipher_key,
+                decipher_version,
+                &text,
+                decipher_cursor,
+                &decipher_settings,
+            )
+        }
+        None => None,
+    };
+    let silhouette_lines: std::collections::HashMap<
+        usize,
+        crate::core::ai_decipher_r41::SilhouetteFrameLine,
+    > = if decipher_settings.enabled && decipher_settings.silhouette_preview {
+        let text =
+            if crate::core::ai_decipher_r41::silhouette_needs_text(&decipher_key, decipher_version)
+            {
+                decipher_text(app)
+            } else {
+                String::new()
+            };
+        crate::core::ai_decipher_r41::silhouette_frame(
+            &decipher_key,
+            decipher_version,
+            &text,
+            decipher_scroll,
+            decipher_scroll,
+            area.height as usize + dup_hidden.len(),
+            2,
+            &decipher_settings,
+        )
+        .map(|(lines, _fraction)| lines.into_iter().map(|l| (l.line, l)).collect())
+        .unwrap_or_default()
+    } else {
+        std::collections::HashMap::new()
+    };
     let e = app.editors.get_mut(app.active)?;
 
     // ---------------------------------------------------------------- layout
@@ -262,9 +384,9 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
     }
     let body_h = h.saturating_sub(sticky_n);
     let rows: Vec<_> = e
-        .visual_rows(body_h + fold_hidden.len())
+        .visual_rows(body_h + fold_hidden.len() + dup_hidden.len())
         .into_iter()
-        .filter(|r| !fold_hidden.contains(&r.0))
+        .filter(|r| !fold_hidden.contains(&r.0) && !dup_hidden.contains(&r.0))
         .take(body_h)
         .collect();
     // One scratch buffer for the current line's text, refilled only when
@@ -601,6 +723,58 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, pal: &Palette) -> Opt
                         pal.indent_guide
                     });
                 }
+            }
+        }
+
+        // Focus tunnel (round 41): recede non-cluster lines toward
+        // the background by their computed opacity.
+        if let Some(opacity) = focus_opacity.as_ref().and_then(|o| o.get(line).copied())
+            && opacity < 0.999
+        {
+            for x in text.x..text.right() {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    let fg = cell.fg;
+                    cell.set_fg(mix(bg, fg, opacity));
+                }
+            }
+        }
+        // Silhouette skeleton for not-yet-sharpened rows: shape bar
+        // (length/indent/cluster color) instead of a blank flash.
+        if k == 0
+            && let Some(skel) = silhouette_lines.get(&line)
+            && skel.state != crate::core::ai_decipher_r40::RegionState::Resolved
+            && skel.length > 0
+        {
+            let (r, g, b) = crate::core::ai_decipher::cluster_color(skel.cluster);
+            let start_x = text
+                .x
+                .saturating_add(skel.indent.min(u16::MAX as usize) as u16);
+            let bar = "▬".repeat(skel.length.min(text.width as usize));
+            put(
+                buf,
+                start_x,
+                y,
+                &bar,
+                Style::default().fg(Color::Rgb(r, g, b)).bg(bg),
+                text.right(),
+            );
+        }
+        // Duplicate-meaning badge on a collapsed fold's first row.
+        if k == 0
+            && let Some(badge) =
+                crate::core::ai_decipher_r41::duplicate_badge(&decipher_key, decipher_version, line)
+        {
+            let badge_w = badge.chars().count().min(u16::MAX as usize) as u16;
+            let x = text.right().saturating_sub(badge_w);
+            if x > text.x {
+                put(
+                    buf,
+                    x,
+                    y,
+                    &badge,
+                    Style::default().fg(pal.accent).bg(pal.popup_bg),
+                    text.right(),
+                );
             }
         }
 

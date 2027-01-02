@@ -1990,6 +1990,140 @@ pub fn visual_scroll_follow(
     top
 }
 
+/// UE-231: segment-aware cursor-follow. Like
+/// [`visual_scroll_follow`] but the window start is
+/// `(scroll_top, scroll_seg)` — first visible wrapped segment of
+/// the top line — so a single line taller than the viewport can
+/// be followed row by row instead of pinning its first segment.
+/// Returns the new `(scroll_top, scroll_seg)`; smallest move that
+/// puts the cursor's visual row inside `body_rows`.
+pub fn visual_scroll_follow_seg(
+    scroll_top: usize,
+    scroll_seg: usize,
+    cursor_line: usize,
+    cursor_seg: usize,
+    body_rows: usize,
+    row_count: impl Fn(usize) -> usize,
+) -> (usize, usize) {
+    let body_rows = body_rows.max(1);
+    if cursor_line < scroll_top || (cursor_line == scroll_top && cursor_seg < scroll_seg) {
+        // Above the window: cursor becomes the first row, unless its
+        // own segment is deep in a tall line, then it sits at the
+        // bottom row so preceding context stays visible.
+        return if cursor_seg >= body_rows {
+            (cursor_line, cursor_seg + 1 - body_rows)
+        } else {
+            (cursor_line, 0)
+        };
+    }
+    // Visual offset of the cursor row from the window's first row.
+    let mut offset = cursor_seg;
+    if cursor_line == scroll_top {
+        offset -= scroll_seg;
+    } else {
+        offset += row_count(scroll_top).saturating_sub(scroll_seg);
+        for line in scroll_top + 1..cursor_line {
+            offset = offset.saturating_add(row_count(line));
+            if offset >= body_rows { break; }
+        }
+    }
+    if offset < body_rows {
+        return (scroll_top, scroll_seg);
+    }
+    // Below the window: walk back from the cursor filling
+    // body_rows-1 rows above it (its own earlier segments first,
+    // then whole preceding lines, then a partial line).
+    let mut above = body_rows - 1;
+    if cursor_seg >= above {
+        return (cursor_line, cursor_seg - above);
+    }
+    above -= cursor_seg;
+    let mut top = cursor_line;
+    while top > 0 && above > 0 {
+        top -= 1;
+        let rows = row_count(top).max(1);
+        if rows > above {
+            return (top, rows - above);
+        }
+        above -= rows;
+    }
+    (top, 0)
+}
+
+/// UE-275/284/331: prime syntax highlighting for inactive split
+/// panes so their snapshot lines carry styled spans, not plain
+/// text. `snapshot` is `&App` and cannot force highlighting; the
+/// desktop calls this (`&mut App`) before snapshotting. The
+/// round-40 [`PaneSpanCache`](crate::core::splits::PaneSpanCache)
+/// gates the work: a pane whose (buffer, revision, window) key is
+/// cached is skipped entirely; on a miss the pane editor's
+/// highlighter is ensured for the snapshot window (first 60
+/// lines, bounded per pane) and the resulting spans are cached.
+/// Revision folds in document version + theme name, so edits and
+/// theme switches invalidate. Returns panes primed this call.
+pub fn prime_inactive_pane_spans(
+    app: &mut App,
+    cache: &mut crate::core::splits::PaneSpanCache<SpanView>,
+) -> usize {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    if app.split_layout.group_count() <= 1 {
+        cache.retain_layout_groups(&app.split_layout);
+        return 0;
+    }
+    cache.retain_layout_groups(&app.split_layout);
+    let mut primed = 0;
+    for group in app.split_layout.inactive_groups() {
+        let Some(editor_idx) = app
+            .split_group_editors
+            .iter()
+            .find(|(g, _)| *g == group)
+            .map(|(_, i)| *i)
+        else { continue };
+        let Some(editor) = app.editors.get(editor_idx) else { continue };
+        let line_count = editor.doc.len_lines().min(60);
+        if line_count == 0 { continue; }
+        let mut hasher = DefaultHasher::new();
+        editor.doc.path.hash(&mut hasher);
+        editor_idx.hash(&mut hasher);
+        let buffer_id = hasher.finish();
+        let mut hasher = DefaultHasher::new();
+        editor.doc.version.hash(&mut hasher);
+        app.theme.name.hash(&mut hasher);
+        let key = crate::core::splits::PaneBufferKey {
+            buffer_id,
+            revision: hasher.finish(),
+            first_line: 0,
+            line_count,
+        };
+        if cache.get(group, &key).is_some() { continue; }
+        let syntax_theme = app.theme.syntax.clone();
+        let bg = app.theme.palette.bg;
+        let editor = &mut app.editors[editor_idx];
+        editor.hl.ensure_view(
+            &editor.doc.rope,
+            0,
+            line_count - 1,
+            &syntax_theme,
+            bg,
+            Instant::now() + std::time::Duration::from_millis(8),
+        );
+        let spans: Vec<Vec<SpanView>> = (0..line_count)
+            .map(|line| {
+                editor.hl.line(line).map(|hl| {
+                    hl.spans.iter().map(|sp| SpanView {
+                        start: sp.start, end: sp.end, fg: sp.fg,
+                        bold: sp.bold, italic: sp.italic, underline: sp.underline,
+                    }).collect()
+                }).unwrap_or_default()
+            })
+            .collect();
+        cache.get_or_compute(group, key, || spans);
+        primed += 1;
+    }
+    primed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2034,6 +2168,25 @@ mod tests {
         // Wrap off (every line 1 row) matches the old line follow.
         assert_eq!(visual_scroll_follow(0, 7, 0, 5, |_| 1), 3);
         assert_eq!(visual_scroll_follow(3, 7, 0, 5, |_| 1), 3);
+    }
+
+
+    #[test]
+    fn visual_scroll_follow_seg_handles_tall_line() {
+        // Line 2 wraps to 10 rows, others 1; body 5.
+        let rows = |line: usize| if line == 2 { 10 } else { 1 };
+        // Cursor seg 7 of tall line from top: window starts seg 3,
+        // cursor on bottom row.
+        assert_eq!(visual_scroll_follow_seg(0, 0, 2, 7, 5, rows), (2, 3));
+        // Already visible inside tall line: no move.
+        assert_eq!(visual_scroll_follow_seg(2, 3, 2, 7, 5, rows), (2, 3));
+        // Cursor above window segment: jump up, cursor first row.
+        assert_eq!(visual_scroll_follow_seg(2, 3, 2, 1, 5, rows), (2, 0));
+        // Cursor below tall line: walk back through its segments.
+        assert_eq!(visual_scroll_follow_seg(0, 0, 3, 0, 5, rows), (2, 6));
+        // Wrap off matches line follow.
+        assert_eq!(visual_scroll_follow_seg(0, 0, 7, 0, 5, |_| 1), (3, 0));
+        assert_eq!(visual_scroll_follow_seg(3, 0, 7, 0, 5, |_| 1), (3, 0));
     }
 
     #[test]

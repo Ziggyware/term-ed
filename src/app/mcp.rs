@@ -1568,4 +1568,135 @@ impl App {
         }
         self.open_list(ListKind::McpTestCall, rows);
     }
+    /// Round 41 prompt/authority surface: every discovered server's
+    /// prompts (required args marked), authority ceiling, sampling
+    /// budget, OAuth token state — one shared rendering.
+    pub(in crate::app) fn mcp_prompt_authority_list(&mut self) {
+        self.mcp_hub_refresh();
+        let cfg = self.preferences.agent.ai.mcp.clone();
+        let mut lines = Vec::new();
+        for server in &self.mcp_hub_view.servers {
+            lines.push(format!(
+                "{}: {} tool(s), {} prompt(s), {} resource(s); ceiling {}; \
+                 sampling budget {}c; {}",
+                server.name,
+                server.tools.len(),
+                server.prompts.len(),
+                server.resources.len(),
+                cfg.ceiling(&server.name).label(),
+                cfg.sampling_budget_for(&server.name),
+                crate::mcp::http::OAuthTokenStore::status_line(&server.name),
+            ));
+            for prompt in &server.prompts {
+                let args: Vec<String> = prompt
+                    .arguments
+                    .iter()
+                    .map(|(name, required)| {
+                        if *required {
+                            format!("{name}*")
+                        } else {
+                            name.clone()
+                        }
+                    })
+                    .collect();
+                lines.push(format!(
+                    "  prompt {}({}) {}",
+                    prompt.name,
+                    args.join(", "),
+                    prompt.description
+                ));
+            }
+        }
+        if self.mcp_hub_view.servers.is_empty() {
+            lines.push("no MCP servers discovered".into());
+        }
+        lines.push(format!(
+            "sampling: approval {}, rate {}c/1k tokens, trace capacity {}",
+            if cfg.sampling_require_approval { "required" } else { "not required" },
+            cfg.sampling_cents_per_1k_tokens,
+            cfg.trace_log_capacity,
+        ));
+        self.open_ai_lines(
+            "🧾 MCP prompts + authority surface",
+            "prompts, ceilings, sampling budgets, OAuth state (values never shown)",
+            lines,
+        );
+    }
+
+    /// Round 41: start the OAuth flow for the first discovered HTTP
+    /// server without a stored token. Discovery/registration run on
+    /// a thread; the authorize URL is shown for the browser leg and
+    /// the loopback callback captures the code; tokens persist via
+    /// OAuthTokenStore. Pending state is honest, never faked.
+    pub(in crate::app) fn mcp_oauth_flow_list(&mut self) {
+        let discovery = crate::autodiscover::cached(&self.explorer.root);
+        let target = discovery.mcp_servers.iter().find_map(|entry| {
+            let name = entry.get("name")?.as_str()?.to_string();
+            let url = entry.get("url")?.as_str()?.to_string();
+            Some((name, url))
+        });
+        let Some((name, url)) = target else {
+            self.open_ai_lines(
+                "🔐 MCP OAuth",
+                "no HTTP MCP server discovered",
+                vec!["OAuth applies to streamable-HTTP servers with a URL".into()],
+            );
+            return;
+        };
+        if crate::mcp::http::OAuthTokenStore::load(&name).is_some() {
+            self.open_ai_lines(
+                "🔐 MCP OAuth",
+                "token already stored",
+                vec![crate::mcp::http::OAuthTokenStore::status_line(&name)],
+            );
+            return;
+        }
+        // Begin synchronously (discovery is two GETs) so the URL can
+        // be shown now; the callback wait runs on a thread.
+        match crate::mcp::http::OAuthFlow::begin(&url, None, None) {
+            Ok(flow) => {
+                let authorize = flow.authorize_url.clone();
+                let server = name.clone();
+                std::thread::spawn(move || {
+                    if let Ok(stored) =
+                        flow.wait_and_exchange(std::time::Duration::from_secs(300))
+                    {
+                        let _ =
+                            crate::mcp::http::OAuthTokenStore::save(&server, &stored);
+                    }
+                });
+                self.open_ai_lines(
+                    "🔐 MCP OAuth — authorization pending",
+                    "open this URL in a browser; loopback callback captures the code",
+                    vec![
+                        format!("server: {name} ({url})"),
+                        format!("authorize: {authorize}"),
+                        "waiting up to 5 minutes for the redirect;                          token will be stored beside credentials (0600)"
+                            .into(),
+                    ],
+                );
+            }
+            Err(e) => {
+                self.open_ai_lines(
+                    "🔐 MCP OAuth",
+                    "discovery/registration failed",
+                    vec![format!("{name}: {e}")],
+                );
+            }
+        }
+    }
+
+    /// Round 41 TUI management rows for AI settings: the shared
+    /// AiConfig row model via SpinePolicy (same rows desktop uses).
+    pub(in crate::app) fn ai_settings_management_list(&mut self) {
+        let lines = crate::core::ai_spine::SpinePolicy::new(
+            &self.preferences.agent.ai,
+        )
+        .management_lines();
+        self.open_ai_lines(
+            "✧ AI settings",
+            "autonomy / verification / budget / trajectory / context / MCP / A2A",
+            lines,
+        );
+    }
 }

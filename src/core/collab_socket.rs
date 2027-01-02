@@ -23,14 +23,15 @@
 //! Honest limits: no authentication, no encryption, no discovery —
 //! bind loopback (the default helper) or a trusted LAN only, and
 //! treat every frame as untrusted input (ops still go through OT
-//! transform + bounds-checked apply on the receiving side). Threads
-//! are not carried yet; presence + ops are the live-editing core.
+//! transform + bounds-checked apply on the receiving side). Presence,
+//! ops, and comment-thread snapshots (`threads`, round 41) are
+//! carried; thread snapshots merge, never replace.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-use super::collab::{CursorPos, Peer, Selection, TextOp};
+use super::collab::{CursorPos, Peer, Selection, TextOp, ThreadStore};
 
 /// Largest accepted frame payload. Presence/op frames are small; an
 /// op inserting more than this in one edit belongs in a snapshot,
@@ -43,6 +44,9 @@ pub enum CollabFrame {
     Hello { peer_id: String, name: String },
     Presence(Peer),
     Op { file: String, seq: u64, op: TextOp },
+    /// Full comment-thread snapshot (`ThreadStore::to_lines`),
+    /// merge-applied by the receiver (UE-336 round 41).
+    Threads(ThreadStore),
     Bye { peer_id: String },
 }
 
@@ -90,6 +94,9 @@ pub fn encode_frame(frame: &CollabFrame) -> Vec<u8> {
             format!("hello\t{}\t{}", escape_field(peer_id), escape_field(name))
         }
         CollabFrame::Bye { peer_id } => format!("bye\t{}", escape_field(peer_id)),
+        CollabFrame::Threads(store) => {
+            format!("threads\t{}", escape_field(&store.to_lines()))
+        }
         CollabFrame::Presence(peer) => {
             let (has_file, file) = match &peer.file {
                 Some(file) => (1, escape_field(file)),
@@ -156,6 +163,11 @@ fn decode_payload(line: &str) -> Option<CollabFrame> {
         "bye" if fields.len() == 2 => Some(CollabFrame::Bye {
             peer_id: unescape_field(fields[1]),
         }),
+        "threads" if fields.len() == 2 => {
+            ThreadStore::from_lines(&unescape_field(fields[1]))
+                .ok()
+                .map(CollabFrame::Threads)
+        }
         "peer" if fields.len() == 14 => {
             let flag = |field: &str| -> Option<bool> {
                 match field {
@@ -292,6 +304,7 @@ pub struct SocketTransport {
     peers: Vec<PeerConn>,
     local_peer_id: String,
     local_name: String,
+    last_broadcast_ms: u64,
 }
 
 impl SocketTransport {
@@ -301,6 +314,7 @@ impl SocketTransport {
             peers: Vec::new(),
             local_peer_id: peer_id.into(),
             local_name: name.into(),
+            last_broadcast_ms: 0,
         }
     }
 
@@ -404,6 +418,17 @@ impl SocketTransport {
             }
         });
         out
+    }
+
+    /// True at most once per 2s: heartbeat cadence for presence +
+    /// thread broadcasts from the UI tick (never per frame).
+    pub fn due_broadcast(&mut self, now_ms: u64) -> bool {
+        if now_ms.saturating_sub(self.last_broadcast_ms) >= 2000 {
+            self.last_broadcast_ms = now_ms;
+            true
+        } else {
+            false
+        }
     }
 
     /// Say goodbye and drop every connection + the listener.
@@ -537,5 +562,33 @@ mod tests {
 
         guest.shutdown();
         host.shutdown();
+    }
+    #[test]
+    fn threads_frame_round_trips_and_broadcast_cadence() {
+        let mut store = ThreadStore::new();
+        let id = store.create("src/main.rs", 3, 5, "alice", "look\there", 100);
+        store.reply(id, "bob", "on it", 200);
+        let wire = encode_frame(&CollabFrame::Threads(store.clone()));
+        let mut decoder = FrameDecoder::new();
+        assert_eq!(
+            decoder.push(&wire),
+            vec![CollabFrame::Threads(store)],
+            "thread snapshot survives escaping + framing"
+        );
+        // Corrupt thread payload is skipped, stream stays in sync.
+        let bad = b"threads\tnot-a-thread";
+        let mut wire = (bad.len() as u32).to_be_bytes().to_vec();
+        wire.extend_from_slice(bad);
+        wire.extend_from_slice(&encode_frame(&CollabFrame::Bye {
+            peer_id: "bob".into(),
+        }));
+        let frames = decoder.push(&wire);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(decoder.corrupt_frames(), 1);
+
+        let mut transport = SocketTransport::new("me", "Me");
+        assert!(transport.due_broadcast(10_000));
+        assert!(!transport.due_broadcast(11_999));
+        assert!(transport.due_broadcast(12_000));
     }
 }

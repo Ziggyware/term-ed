@@ -412,4 +412,106 @@ impl App {
             crate::core::ai_live_r39_sentinel::a2a_artifact_lines_live(&inputs),
         );
     }
+    /// Round 41: mount/stop the loopback A2A listener from settings
+    /// (`agent.ai.a2a.listener_enabled/port/push_notifications`).
+    /// The listener lives in a process slot (App has no field for
+    /// it); status renders endpoint, task count, push state.
+    pub(in crate::app) fn a2a_listener_toggle(&mut self) {
+        let cfg = self.preferences.agent.ai.a2a.clone();
+        let mut slot = a2a_listener_slot().lock().unwrap();
+        if let Some(listener) = slot.take() {
+            listener.shutdown();
+            drop(slot);
+            self.open_ai_lines(
+                "⇄ A2A listener",
+                "loopback only",
+                vec!["listener stopped".into()],
+            );
+            return;
+        }
+        let version = env!("CARGO_PKG_VERSION");
+        let card = crate::core::a2a::term_ed_agent_card(
+            &format!("http://127.0.0.1:{}/a2a", cfg.listener_port),
+            version,
+        );
+        let mut server = crate::core::a2a::A2aServer::new(
+            card,
+            Box::new(crate::core::a2a::EchoHandler),
+        );
+        server.push_enabled = cfg.push_notifications;
+        match crate::core::a2a::A2aListener::bind(server, cfg.listener_port) {
+            Ok(listener) => {
+                listener.refresh_card_endpoint(version);
+                let endpoint = listener.endpoint();
+                *slot = Some(listener);
+                drop(slot);
+                self.open_ai_lines(
+                    "⇄ A2A listener",
+                    "loopback only; card at /.well-known/agent-card.json",
+                    vec![
+                        format!("listening at {endpoint}"),
+                        "handler: echo smoke peer (agent execution not wired)".into(),
+                        format!(
+                            "push notifications: {}",
+                            if cfg.push_notifications { "on" } else { "off" }
+                        ),
+                    ],
+                );
+            }
+            Err(e) => {
+                drop(slot);
+                self.open_ai_lines(
+                    "⇄ A2A listener",
+                    "bind failed",
+                    vec![format!("{e}")],
+                );
+            }
+        }
+    }
+
+    /// Auto-start at app launch when settings enable it (coordinator
+    /// calls this from startup; no-op when disabled or running).
+    pub(in crate::app) fn a2a_listener_autostart(&mut self) {
+        if self.preferences.agent.ai.a2a.listener_enabled
+            && a2a_listener_slot().lock().unwrap().is_none()
+        {
+            self.a2a_listener_toggle();
+        }
+    }
+
+    pub(in crate::app) fn a2a_listener_status_list(&mut self) {
+        let cfg = &self.preferences.agent.ai.a2a;
+        let mut lines = vec![
+            format!(
+                "settings: enabled={} port={} push={}",
+                cfg.listener_enabled, cfg.listener_port, cfg.push_notifications
+            ),
+            format!("configured peers: {}", cfg.enabled_peers().len()),
+        ];
+        let slot = a2a_listener_slot().lock().unwrap();
+        match slot.as_ref() {
+            Some(listener) => {
+                lines.push(format!("listening at {}", listener.endpoint()));
+                if let Ok(srv) = listener.server.lock() {
+                    lines.push(format!("tasks served: {}", srv.task_count()));
+                    lines.push(format!("push configs: {}", srv.push_config_count()));
+                    lines.extend(srv.push_log_lines().into_iter().rev().take(8));
+                }
+            }
+            None => lines.push(
+                "listener not running — toggle it or enable listener_enabled".into(),
+            ),
+        }
+        drop(slot);
+        self.open_ai_lines("⇄ A2A listener status", "beyond the settings panel", lines);
+    }
+}
+
+/// Process-wide A2A listener slot (one per app process).
+fn a2a_listener_slot(
+) -> &'static std::sync::Mutex<Option<crate::core::a2a::A2aListener>> {
+    static SLOT: std::sync::OnceLock<
+        std::sync::Mutex<Option<crate::core::a2a::A2aListener>>,
+    > = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
 }

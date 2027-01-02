@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 
 use crate::core::mcp_hub::{AuthorityLevel, SubscriptionSet, format_resource_context};
 use crate::mcp::authority::AuthorityGate;
-use crate::mcp::http::{HttpTransport, initialize_params};
+use crate::mcp::http::{
+    HttpTransport, OAuthTokenStore, initialize_params, now_unix, refresh_tokens,
+};
 use crate::mcp::types::McpTool;
 
 pub const PROTOCOL_VERSION: &str = "2025-03-26";
@@ -141,6 +143,12 @@ pub struct McpClient {
     pub tools: Vec<McpTool>,
     pub resources: Vec<McpResource>,
     pub prompts: Vec<McpPrompt>,
+    /// Standalone GET SSE stream (HTTP servers that offer one).
+    sse_rx: Option<Receiver<Value>>,
+    /// Honest stream state: open / 405 fallback / error text.
+    pub sse_state: String,
+    /// OAuth state for HTTP servers (stored/pending/none), value-free.
+    pub oauth_state: String,
     pub connected_at: Instant,
     pub last_latency: Option<Duration>,
     pub calls: u64,
@@ -160,9 +168,45 @@ impl McpClient {
             let Some(url) = config.url.clone() else {
                 return Err(format!("{}: no command or URL configured", config.name));
             };
-            let transport = HttpTransport::new(url, &config.env_keys, DEFAULT_TIMEOUT);
+            let mut transport = HttpTransport::new(url.clone(), &config.env_keys, DEFAULT_TIMEOUT);
+            // Stored OAuth token wins over env; refresh first when
+            // expiring. Failure is recorded, handshake still tries
+            // (env token may work) and 401 surfaces the flow.
+            let mut oauth_state = "none stored".to_string();
+            if let Some(stored) = OAuthTokenStore::load(&config.name) {
+                let stored = if stored.tokens.needs_refresh(now_unix()) {
+                    match refresh_tokens(&stored.discovery(), &stored.client_id, &stored.tokens)
+                    {
+                        Ok(tokens) => {
+                            let next = crate::mcp::http::StoredOAuth { tokens, ..stored };
+                            let _ = OAuthTokenStore::save(&config.name, &next);
+                            oauth_state = "oauth refreshed".into();
+                            next
+                        }
+                        Err(e) => {
+                            oauth_state = format!("oauth refresh failed: {e}");
+                            stored
+                        }
+                    }
+                } else {
+                    oauth_state = "oauth token stored".into();
+                    stored
+                };
+                transport.set_bearer_token(&stored.tokens.access_token);
+            }
             let mut client = Self::bare(config, Transport::Http(Some(Box::new(transport))));
-            client.handshake(host)?;
+            client.oauth_state = oauth_state;
+            client.handshake(host).map_err(|e| {
+                if e.contains("HTTP 401") || e.contains("HTTP 403") {
+                    format!(
+                        "{e}; authorization pending — run the MCP OAuth flow \
+                         for this server (discovery at {url})"
+                    )
+                } else {
+                    e
+                }
+            })?;
+            client.open_sse_stream();
             return Ok(client);
         }
         let mut cmd = Command::new(&config.command);
@@ -223,6 +267,9 @@ impl McpClient {
             tools: Vec::new(),
             resources: Vec::new(),
             prompts: Vec::new(),
+            sse_rx: None,
+            sse_state: "not opened".into(),
+            oauth_state: "none".into(),
             connected_at: Instant::now(),
             last_latency: None,
             calls: 0,
@@ -248,6 +295,49 @@ impl McpClient {
 
     pub fn is_http(&self) -> bool {
         matches!(self.transport, Transport::Http(_))
+    }
+
+    /// Open the standalone GET SSE stream after handshake. 405 is
+    /// spec-legal (POST-only server) and recorded, not an error.
+    fn open_sse_stream(&mut self) {
+        let Transport::Http(Some(http)) = &self.transport else {
+            self.sse_state = "stdio (no GET stream)".into();
+            return;
+        };
+        match http.open_get_sse(None) {
+            Ok(rx) => {
+                self.sse_rx = Some(rx);
+                self.sse_state = "open".into();
+            }
+            Err(e) => {
+                self.sse_state = format!("unavailable: {e}");
+            }
+        }
+    }
+
+    /// Drain the GET SSE stream without blocking: notifications are
+    /// recorded (subscriptions tracked), server-initiated requests
+    /// answered through `host` and POSTed back. Returns count.
+    pub fn poll_sse(&mut self, host: &mut dyn McpHost) -> usize {
+        let mut messages = Vec::new();
+        if let Some(rx) = &self.sse_rx {
+            while let Ok(msg) = rx.try_recv() {
+                messages.push(msg);
+            }
+        }
+        let count = messages.len();
+        for msg in messages {
+            if msg.get("method").is_some() && msg.get("id").is_some() {
+                host.set_current_server(&self.config.name.clone());
+                let reply = Self::server_reply(&msg, host);
+                if let Transport::Http(Some(http)) = &mut self.transport {
+                    let _ = http.post_json(&reply);
+                }
+            } else if msg.get("method").is_some() {
+                self.record_notification(&msg);
+            }
+        }
+        count
     }
 
     fn send_stdio(&mut self, value: &Value) -> Result<(), String> {
@@ -304,6 +394,7 @@ impl McpClient {
         host: &mut dyn McpHost,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.poll_sse(host);
         self.next_id += 1;
         let id = self.next_id;
         let started = Instant::now();
@@ -662,7 +753,7 @@ impl McpClient {
 
     pub fn status_line(&self) -> String {
         format!(
-            "{} · {} tools · {} resources · {} prompts · {} calls · {} failures{}",
+                        "{} · {} tools · {} resources · {} prompts · {} calls · {} failures{}",
             self.config.name,
             self.tools.len(),
             self.resources.len(),
@@ -970,6 +1061,12 @@ impl McpHub {
             }
         }
         Ok(lines.join("\n"))
+    }
+
+    /// Drain every client's GET SSE stream (notifications recorded,
+    /// server requests answered). Returns messages handled.
+    pub fn poll_all_sse(&mut self, host: &mut dyn McpHost) -> usize {
+        self.clients.iter_mut().map(|c| c.poll_sse(host)).sum()
     }
 
     pub fn summary(&self) -> String {
@@ -1468,6 +1565,12 @@ impl McpHub {
                     prompt.description
                 ));
             }
+        }
+        for client in &self.clients {
+            lines.push(format!(
+                "  {} stream: {}; auth: {}",
+                client.config.name, client.sse_state, client.oauth_state
+            ));
         }
         lines.extend(self.authority.summary_lines());
         lines.extend(

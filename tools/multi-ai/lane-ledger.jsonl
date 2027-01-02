@@ -6,3 +6,4 @@
 {"packets": 50, "accepted": 0, "wall_secs": 98.8, "accepted_per_hour": 0.0}
 {"packets": 50, "accepted": 0, "wall_secs": 98.5, "accepted_per_hour": 0.0}
 {"packets": 50, "accepted": 0, "wall_secs": 827.3, "accepted_per_hour": 0.0}
+{"packets": 50, "accepted": 0, "wall_secs": 400.0, "accepted_per_hour": 0.0, "round": 41, "note": "dispatch timed out"}

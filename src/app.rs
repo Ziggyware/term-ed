@@ -860,6 +860,10 @@ pub struct App {
     // UE round 18 state.
     /// UE-347: task output channel ring (newest last, capped).
     pub task_output_lines: Vec<String>,
+    /// UE round 41: structured test run / task channel / collab socket.
+    pub test_run: Option<crate::core::test_explorer::StructuredTestRun>,
+    pub task_channel_run: Option<crate::core::tasks::TaskChannelRun>,
+    pub collab_socket: Option<crate::core::collab_socket::SocketTransport>,
     /// UE-350: remote-cache file -> (host alias, remote path).
     pub remote_origins: std::collections::HashMap<PathBuf, (String, String)>,
     /// UE-343: cached git changed-file count for AI menus (refreshed

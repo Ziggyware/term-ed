@@ -105,9 +105,10 @@ impl Worker {
                 "diagnostic line {line} is past end of {path} ({total_lines} lines); re-check the diagnostic"
             ));
         }
-        let mut pack = ContextPack::with_default_budget(
+        let mut pack = ContextPack::with_config_budget(
             format!("Diagnostic at {path}:{line}"),
             MethodKind::FixDiagnostic.spine_kind(),
+            &self.options.ai,
         );
         pack.add_section(
             "Diagnostic",
@@ -210,9 +211,10 @@ impl Worker {
         }
         let files = self.workspace_files_capped(2000);
         let mut evidence: Vec<Value> = Vec::new();
-        let mut pack = ContextPack::with_default_budget(
+        let mut pack = ContextPack::with_config_budget(
             "Root cause localization",
             MethodKind::RootCause.spine_kind(),
+            &self.options.ai,
         );
         pack.add_section(
             "Trace",
@@ -372,9 +374,10 @@ impl Worker {
             "embeddings": embeddings,
         });
         if a.get("explain").and_then(Value::as_bool).unwrap_or(true) {
-            let mut pack = ContextPack::with_default_budget(
+            let mut pack = ContextPack::with_config_budget(
                 format!("Where is: {query}"),
                 MethodKind::NlSearch.spine_kind(),
+                &self.options.ai,
             );
             pack.add_section(
                 "Ranked Locations",
@@ -473,9 +476,10 @@ impl Worker {
             }
         }
         let (mutations, properties) = test_strengthening_plan(&language);
-        let mut pack = ContextPack::with_default_budget(
+        let mut pack = ContextPack::with_config_budget(
             format!("Tests for {path}"),
             MethodKind::TestGen.spine_kind(),
+            &self.options.ai,
         );
         pack.add_section("Target Code", target, "workspace file");
         pack.add_list_section(
@@ -601,9 +605,10 @@ impl Worker {
         let mut model_status = "not needed (all hunks deterministic)".to_string();
         let mut analysis = Value::Null;
         if !unresolved.is_empty() {
-            let mut pack = ContextPack::with_default_budget(
+            let mut pack = ContextPack::with_config_budget(
                 format!("Merge conflict in {path}"),
                 MethodKind::ConflictResolve.spine_kind(),
+                &self.options.ai,
             );
             for &i in &unresolved {
                 let hunk = &hunks[i];
@@ -762,9 +767,10 @@ impl Worker {
             .take(20)
             .map(|(path, hits)| format!("{path}: {hits} match(es)"))
             .collect();
-        let mut pack = ContextPack::with_default_budget(
+        let mut pack = ContextPack::with_config_budget(
             format!("Migration: {goal}"),
             MethodKind::Migrate.spine_kind(),
+            &self.options.ai,
         );
         pack.add_section(
             "Goal",

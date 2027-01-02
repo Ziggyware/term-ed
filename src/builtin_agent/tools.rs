@@ -360,13 +360,26 @@ impl Worker {
             }
         }
         // --- intervention ---
-        let total = self.options.task_timeout_secs.max(1) as f64;
-        let budget_used = 1.0 - (self.remaining_budget().as_secs_f64() / total).clamp(0.0, 1.0);
-        let action = self
+        // Configured trajectory thresholds + AI budget caps (tokens
+        // real, cost unreported=0, wall from turn deadline) decide.
+        let policy = SpinePolicy::new(&self.options.ai);
+        let (tokens, wall_secs) = self
             .turn_research
             .as_ref()
-            .map(|t| t.monitor.action(budget_used))
-            .unwrap_or(TrajectoryAction::Continue);
+            .map(|t| {
+                let total = self.options.task_timeout_secs.max(1);
+                let elapsed = total.saturating_sub(self.remaining_budget().as_secs());
+                (t.tokens, elapsed)
+            })
+            .unwrap_or((0, 0));
+        let action = if policy.budget_exceeded(tokens, 0, wall_secs).is_some() {
+            TrajectoryAction::Stop
+        } else {
+            self.turn_research
+                .as_ref()
+                .map(|t| policy.trajectory_action(&t.monitor, tokens, 0, wall_secs))
+                .unwrap_or(TrajectoryAction::Continue)
+        };
         if action == TrajectoryAction::Continue {
             return;
         }
@@ -399,7 +412,9 @@ impl Worker {
             TrajectoryAction::CompressContext => {
                 let system_len = self.system_prompt().len();
                 compact_history(&mut self.history, system_len, &self.options);
-                let claims = self.repo_context.render_compact(3000);
+                let claims = self
+                    .repo_context
+                    .render_compact(self.options.ai.context.budget_chars / 8);
                 if let Some(turn) = &mut self.turn_research {
                     turn.pending_hints.push(format!(
                         "[termed] {intervention}. Re-ground on these compiled claims instead of re-reading:\n{claims}"

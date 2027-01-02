@@ -54,6 +54,9 @@ pub struct ProviderHost {
     approver: SamplingApprover,
     elicitation: Option<ElicitationHandler>,
     pub policy: SamplingPolicy,
+    /// Per-server sampling budget overrides (cents) from config;
+    /// absent = `policy.per_server_budget_cents`.
+    pub per_server_budgets: std::collections::HashMap<String, u64>,
     pub ledger: SamplingLedger,
     /// Cents charged per 1k tokens for pre-flight estimates (0 = free/local).
     pub cents_per_1k_tokens: u64,
@@ -72,6 +75,7 @@ impl Default for ProviderHost {
             approver: Box::new(|_, _| false),
             elicitation: None,
             policy: SamplingPolicy::default(),
+            per_server_budgets: std::collections::HashMap::new(),
             ledger: SamplingLedger::default(),
             cents_per_1k_tokens: 0,
             roots: Vec::new(),
@@ -306,6 +310,21 @@ impl McpHost for ProviderHost {
             .first()
             .cloned()
             .unwrap_or_else(|| "default".into());
+        // Effective budget: per-server override wins. $0 = sampling
+        // off for this server even on a free provider (config text).
+        let effective_budget = self
+            .per_server_budgets
+            .get(&server)
+            .copied()
+            .unwrap_or(self.policy.per_server_budget_cents);
+        if effective_budget == 0 {
+            let message =
+                format!("{server}: sampling budget is 0c in config (sampling off)");
+            self.sampling_log.push(message.clone());
+            return Err(message);
+        }
+        let mut policy = self.policy.clone();
+        policy.per_server_budget_cents = effective_budget;
         let approved = (self.approver)(&request, est_cents);
         // UE-387: one composed lattice decision (approval, allowlist,
         // cent + token budgets, ceiling/scoped grant) with a typed
@@ -319,7 +338,7 @@ impl McpHost for ProviderHost {
                 approved,
                 provider_installed: true,
             },
-            &self.policy,
+            &policy,
             &self.ledger,
         );
         if let Some(reason) = &decision.deny {
@@ -485,4 +504,27 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("fs__sampling")));
         assert!(lines.iter().any(|l| l.contains("allow")));
     }
+    #[test]
+    fn per_server_budget_override_and_zero_off() {
+        let mut host = ProviderHost::default()
+            .with_provider(Box::new(|_: &SamplingRequest| {
+                Ok(SamplingResponse {
+                    text: "ok".into(),
+                    model: "fast-model".into(),
+                    input_tokens: 4,
+                    output_tokens: 2,
+                })
+            }))
+            .with_approver(Box::new(|_, _| true));
+        host.policy = SamplingPolicy::new(100, true);
+        host.ledger.per_server_token_cap = 10_000;
+        host.set_current_server("fs");
+        // Explicit per-server $0 = off even though global allows.
+        host.per_server_budgets.insert("fs".into(), 0);
+        assert!(host.sampling(&params()).is_err());
+        host.per_server_budgets.insert("fs".into(), 50);
+        assert!(host.sampling(&params()).is_ok());
+        assert!(host.surface_lines().iter().any(|l| l.contains("installed")));
+    }
+
 }

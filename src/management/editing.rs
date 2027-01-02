@@ -486,7 +486,8 @@ impl App {
                 | EditTarget::HttpAssertion
                 | EditTarget::DebugWatchAdd
                 | EditTarget::DebugConsoleInput
-                | EditTarget::RemoteConnect,
+                | EditTarget::RemoteConnect
+                | EditTarget::CollabSocketJoin,
             ) => None,
             Some(EditTarget::Ludicrous(_)) => None,
             Some(EditTarget::EmbeddingModel) => Some(PaletteMode::Backends),
@@ -856,6 +857,11 @@ impl App {
             EditTarget::RemoteConnect => {
                 self.management.edit = None;
                 self.remote_connect_target(input);
+                return Ok(());
+            }
+            EditTarget::CollabSocketJoin => {
+                self.management.edit = None;
+                self.collab_socket_join(input);
                 return Ok(());
             }
             EditTarget::CreateSkill => {

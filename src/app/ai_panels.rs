@@ -23,7 +23,8 @@ impl App {
                 ContextPack::from_diff_context(&diff, &branch, &commits)
             }
             AiTaskKind::SelfHealingBuild => {
-                let mut pack = ContextPack::with_default_budget("Self-healing build", kind);
+                let mut pack = crate::core::ai_spine::SpinePolicy::new(&self.preferences.agent.ai)
+                    .context_pack("Self-healing build", kind);
                 let mut diagnostics = Vec::new();
                 if let Some(path) = self.editor().and_then(|e| e.doc.path.clone()) {
                     for d in self.lsp.diagnostics_for(&path) {
@@ -108,6 +109,9 @@ impl App {
                 pack
             }
         };
+        let mut pack = pack;
+        crate::core::ai_spine::SpinePolicy::new(&self.preferences.agent.ai)
+            .apply_context_budget(&mut pack);
         let toolchain = if root.join("Cargo.toml").exists() {
             "cargo"
         } else if root.join("package.json").exists() {
@@ -171,17 +175,24 @@ impl App {
         // ai_menu_cap setting, model risk ceiling read-only, any
         // recorded reply for this fingerprint applied under
         // dedupe/cap; risk labels audited per entry.
-        let lines = match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
-            Some(ctx) => {
-                let base = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
-                let cap = usize::from(self.preferences.editor.ai_menu_cap);
-                let inputs = self.live_orchestration_inputs();
-                crate::core::ai_live_r39_agent::menu_enrichment_lines_live(
-                    &inputs, &ctx, &base, cap,
-                )
-            }
-            None => vec!["invented menus disabled or secret file — enrichment unavailable".into()],
-        };
+        // UE-228: live round state first (streaming/done/unavailable),
+        // then the enrichment audit lines.
+        let mut lines = vec![self.menu_enrichment_status()];
+        lines.extend(
+            match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
+                Some(ctx) => {
+                    let base = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
+                    let cap = usize::from(self.preferences.editor.ai_menu_cap);
+                    let inputs = self.live_orchestration_inputs();
+                    crate::core::ai_live_r39_agent::menu_enrichment_lines_live(
+                        &inputs, &ctx, &base, cap,
+                    )
+                }
+                None => {
+                    vec!["invented menus disabled or secret file — enrichment unavailable".into()]
+                }
+            },
+        );
         self.open_ai_lines(
             "✧ Invented-menu enrichment — live async path",
             "menu renders instantly; model entries merge under cap/risk/dedupe",

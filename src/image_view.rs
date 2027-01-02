@@ -352,6 +352,34 @@ pub fn checkerboard_light(x: i64, y: i64, cell: i64) -> bool {
     (x.div_euclid(cell) + y.div_euclid(cell)) % 2 == 0
 }
 
+/// UE-232: checkerboard squares covering display rect
+/// (`x`,`y`,`w`,`h`) in the same units as `cell`, as
+/// `(x, y, size, light)` clipped to the rect — desktop paints these
+/// under the image texture so transparency reads as transparency,
+/// TUI uses cell units. Capped at 8192 squares (cell is grown
+/// until the rect fits) so a huge rect cannot flood a frame.
+pub fn checkerboard_cells(x: i64, y: i64, w: i64, h: i64, cell: i64) -> Vec<(i64, i64, i64, bool)> {
+    if w <= 0 || h <= 0 { return Vec::new(); }
+    let mut cell = cell.max(1);
+    while (w / cell + 2).saturating_mul(h / cell + 2) > 8192 { cell *= 2; }
+    let mut out = Vec::new();
+    let mut cy = y.div_euclid(cell) * cell;
+    while cy < y + h {
+        let mut cx = x.div_euclid(cell) * cell;
+        while cx < x + w {
+            let (sx, sy) = (cx.max(x), cy.max(y));
+            let size = (cx + cell).min(x + w) - sx;
+            let size_y = (cy + cell).min(y + h) - sy;
+            if size > 0 && size_y > 0 {
+                out.push((sx, sy, size.min(size_y), checkerboard_light(cx, cy, cell)));
+            }
+            cx += cell;
+        }
+        cy += cell;
+    }
+    out
+}
+
 fn resize_premultiplied(
     image: &RgbaImage,
     width: u32,
@@ -468,5 +496,17 @@ mod tests {
         let (pixels, scale) = image.sample_pixels(1000, 600);
         assert_eq!(scale, 0.5);
         assert_eq!(pixels.dimensions(), (1000, 500));
+    }
+    #[test]
+    fn checkerboard_cells_cover_rect_and_alternate() {
+        let cells = checkerboard_cells(0, 0, 16, 16, 8);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells.iter().filter(|c| c.3).count(), 2);
+        // Offset rect clips to its bounds.
+        let cells = checkerboard_cells(4, 4, 16, 8, 8);
+        assert!(cells.iter().all(|&(x, y, _, _)| x >= 4 && y >= 4));
+        assert!(checkerboard_cells(0, 0, 0, 8, 8).is_empty());
+        // Huge rect stays capped.
+        assert!(checkerboard_cells(0, 0, 100_000, 100_000, 1).len() <= 8192);
     }
 }

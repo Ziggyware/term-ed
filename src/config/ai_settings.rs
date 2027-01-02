@@ -377,6 +377,24 @@ impl AiConfig {
                 "stamped on new contracts",
             ),
             row(
+                "a2a_listener",
+                "A2A",
+                "Loopback listener",
+                if self.a2a.listener_enabled {
+                    format!("on (port {})", self.a2a.listener_port)
+                } else {
+                    "off".into()
+                },
+                "serve agent card + tasks on 127.0.0.1",
+            ),
+            row(
+                "a2a_push",
+                "A2A",
+                "Push notifications",
+                on_off(self.a2a.push_notifications),
+                "deliver task updates to registered webhooks",
+            ),
+            row(
                 "a2a_budget_cost",
                 "A2A",
                 "Contract cost budget",
@@ -522,6 +540,8 @@ impl AiConfig {
                     &[100_000, 500_000, 2_000_000, 0],
                 );
             }
+            "a2a_listener" => self.a2a.listener_enabled ^= true,
+            "a2a_push" => self.a2a.push_notifications ^= true,
             "a2a_budget_cost" => {
                 cycle_u64(
                     &mut self.a2a.contract.budget_cost_cents,

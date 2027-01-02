@@ -144,6 +144,21 @@ impl App {
         }
     }
 
+    /// UE round 41 fold snap: cloned fold state + ranges so jump
+    /// handlers can snap a landing line via `FoldState::snap_dir`
+    /// without holding a borrow across the editor mutation.
+    pub(in crate::app) fn fold_snap_context(
+        &self,
+    ) -> Option<(crate::core::folding::FoldState, Vec<(usize, usize)>)> {
+        let path = self.editor().and_then(|e| e.doc.path.clone())?;
+        let (_, state) = self.folds.iter().find(|(p, _)| *p == path)?;
+        if state.is_empty() {
+            return None;
+        }
+        let lines = self.doc_lines();
+        Some((state.clone(), crate::core::folding::fold_ranges(&lines)))
+    }
+
     /// Lines hidden by folding in the active editor (UE-238), for both
     /// renderers (session visible_lines + TUI editor view).
     pub fn folded_hidden_lines(&self) -> std::collections::BTreeSet<usize> {

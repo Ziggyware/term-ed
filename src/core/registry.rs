@@ -571,6 +571,49 @@ pub fn desktop_effect(cmd: Command) -> DesktopEffect {
         | AiDependencyOmniscienceHorizon
         | AiDeadCodeAudit
         | AiSettingsSurfaceAudit
+        | AiDecipherTeleport
+        | AiDecipherFoldAny
+        | AiDecipherAnomalyPins
+        | AiDecipherDuplicateCollapse
+        | AiDecipherReadingTerrain
+        | AiDecipherBoundarySelection
+        | AiDecipherIntentMinimap
+        | AiDecipherPrefetch
+        | AiDecipherSemanticDiff
+        | AiDecipherCompressionSummary
+        | AiDecipherDrift
+        | AiDecipherSequenceUndo
+        | AiDecipherMeaningBookmarks
+        | AiDecipherStructuralSearch
+        | AiDecipherCrossFile
+        | AiDecipherFocusTunnel
+        | AiDecipherPlaceAnchor
+        | AiDecipherCycleDuplicate
+        | AiDecipherSettings
+        | AiDecipherCanvas
+        | AiPredictAccept
+        | AiTimeScrubber
+        | AiParallelUniverse
+        | AiSelfWritingTests
+        | AiDemonstrationApply
+        | AiSemanticBisect
+        | AiBisectGood
+        | AiBisectBad
+        | AiBisectSkip
+        | AiDoppelgangerMerge
+        | AiHealingRefs
+        | AiSemanticBreakpoints
+        | AiIntentReformat
+        | AiCrossRepoSearch
+        | AiSmartScrollbar
+        | CollabSocketHost
+        | CollabSocketJoin
+        | CollabSocketStop
+        | McpPromptAuthority
+        | McpOauthFlow
+        | AiSettingsManagement
+        | A2aListenerToggle
+        | A2aListenerStatus
         | RemoteSaveBack
         | ExtensionThemeApply
         | TaskOutputPanel

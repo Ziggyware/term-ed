@@ -274,6 +274,104 @@ impl A2aClient {
         }
         Ok((self.register(task, contract), events))
     }
+    /// `message/stream` consumed incrementally off the socket: each
+    /// SSE event is folded into the tracked task and handed to
+    /// `on_event` as it arrives, never waiting for the full body.
+    /// (The transport-trait `submit_streaming` remains for scripted
+    /// peers; this is the production HTTP path.)
+    pub fn submit_streaming_incremental(
+        &mut self,
+        mut message: A2aMessage,
+        contract: Option<&DelegationContract>,
+        now_unix: i64,
+        on_event: &mut dyn FnMut(&StreamEvent),
+    ) -> Result<A2aTask, A2aError> {
+        if let Some(contract) = contract {
+            contract.validate(now_unix)?;
+            if let Some(existing_id) = self.task_by_idempotency.get(&contract.idempotency_key) {
+                if let Some(existing) = self.tasks.get(existing_id) {
+                    return Ok(existing.clone());
+                }
+            }
+            contract.attach_to(&mut message);
+        }
+        if message.message_id.is_empty() {
+            message.message_id = make_id("msg", &message.text_content(), self.next_rpc_id);
+        }
+        let id = self.next_rpc_id;
+        self.next_rpc_id += 1;
+        let request = json!({
+            "jsonrpc": "2.0", "id": id, "method": "message/stream",
+            "params": { "message": message.to_json() },
+        });
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        let mut req = agent
+            .post(&self.endpoint)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream");
+        if let Some((name, value)) = &self.auth_header {
+            req = req.header(name, value);
+        }
+        let resp = req
+            .send(request.to_string())
+            .map_err(|e| A2aError::Transport(format!("message/stream: {e}")))?;
+        let status = resp.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(A2aError::AuthRequired(format!(
+                "message/stream returned HTTP {status}"
+            )));
+        }
+        if !(200..300).contains(&status) {
+            return Err(A2aError::Http {
+                status,
+                body: String::new(),
+            });
+        }
+        let reader = std::io::BufReader::new(resp.into_body().into_reader());
+        let mut task: Option<A2aTask> = None;
+        let mut rpc_error: Option<A2aError> = None;
+        stream_events_from_reader(reader, &mut |event| {
+            on_event(event);
+            match event {
+                StreamEvent::Task(incoming) if task.is_none() => {
+                    let mut seeded = incoming.clone();
+                    seeded.updated_unix = now_unix;
+                    task = Some(seeded);
+                }
+                StreamEvent::RpcError { code, message } => {
+                    rpc_error = Some(A2aError::JsonRpc {
+                        code: *code,
+                        message: message.clone(),
+                    });
+                    return false;
+                }
+                _ => {
+                    if let Some(current) = task.as_mut() {
+                        let _ = apply_stream_event(current, event, now_unix);
+                    }
+                }
+            }
+            true
+        })?;
+        if let Some(error) = rpc_error {
+            return Err(error);
+        }
+        let mut task = task.ok_or_else(|| {
+            A2aError::Protocol("message/stream never delivered a task".into())
+        })?;
+        if let Some(contract) = contract {
+            task.parent_task_id = contract.parent_task_id.clone();
+            task.metadata
+                .insert(DELEGATION_METADATA_KEY.into(), contract.to_metadata());
+            contract.check_usage(task.usage)?;
+        }
+        Ok(self.register(task, contract))
+    }
+
     /// Fetch current task state (`tasks/get`) and reconcile it with
     /// the tracked copy through the state machine.
     pub fn get_task(&mut self, task_id: &str, now_unix: i64) -> Result<A2aTask, A2aError> {

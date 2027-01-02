@@ -289,6 +289,60 @@ pub fn lineage_lines(graph: &LineageGraph, cluster: usize) -> Vec<String> {
     out
 }
 
+/// Round 41: concept-level timeline rendering for ask-the-timeline —
+/// every era with birth/peak/last-touch evidence from real touches.
+pub fn concept_timeline_lines(eras: &[ConceptEra]) -> Vec<String> {
+    if eras.is_empty() {
+        return vec![
+            "Concept timeline: no history touches supplied — unknown, not absent.".into(),
+        ];
+    }
+    let mut out = vec![format!("Concept timeline: {} concept era(s)", eras.len())];
+    for era in eras {
+        out.push(format!(
+            "  '{}' clusters {:?} born {} ('{}'), last {}, {} touch(es), {} line(s) changed",
+            era.concept,
+            era.clusters,
+            short(Some(&era.first_commit)),
+            era.introduced_by,
+            short(Some(&era.last_commit)),
+            era.touch_count,
+            era.lines_changed
+        ));
+    }
+    out
+}
+
+/// Round 41: full ask-the-timeline view — cursor cluster lineage,
+/// every cluster's life, split/merge edges, and the concept eras.
+/// This is the complete-history replacement for the recent-commits
+/// text the why-cluster palette view showed before.
+pub fn full_timeline_lines(
+    commits: &[HistoryCommit],
+    touches: &[ClusterTouch],
+    cursor_cluster: usize,
+) -> Vec<String> {
+    if commits.is_empty() {
+        return vec![
+            "Ask the timeline: no commit history available for this file.".into(),
+        ];
+    }
+    let graph = build_lineage(commits, touches);
+    let mut out = vec![format!(
+        "Ask the timeline: {} commits, {} cluster(s) traced",
+        commits.len(),
+        graph.clusters.len()
+    )];
+    out.extend(lineage_lines(&graph, cursor_cluster));
+    for cluster in &graph.clusters {
+        if cluster.cluster != cursor_cluster {
+            out.extend(lineage_lines(&graph, cluster.cluster));
+        }
+    }
+    out.extend(concept_timeline_lines(&concept_timeline(commits, touches)));
+    out
+}
+
 fn short(hash: Option<&str>) -> String {
     hash.map(|h| h.chars().take(8).collect())
         .unwrap_or_else(|| "?".into())
@@ -348,5 +402,16 @@ mod tests {
         assert_eq!(eras[0].introduced_by, "add auth");
         assert_eq!(eras[0].clusters, vec![1, 2]);
         assert_eq!(eras[1].concept, "billing");
+    }
+
+    #[test]
+    fn full_timeline_lines_cover_lineage_and_eras() {
+        let (commits, touches) = fixture();
+        let lines = full_timeline_lines(&commits, &touches, 1);
+        assert!(lines[0].contains("4 commits"));
+        assert!(lines.iter().any(|l| l.contains("Concept timeline")));
+        assert!(lines.iter().any(|l| l.contains("'auth'")));
+        assert!(full_timeline_lines(&[], &[], 0)[0].contains("no commit history"));
+        assert!(concept_timeline_lines(&[])[0].contains("unknown"));
     }
 }

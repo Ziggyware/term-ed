@@ -186,6 +186,9 @@ impl App {
                 std::process::id()
             ),
             task_output_lines: Vec::new(),
+            test_run: None,
+            task_channel_run: None,
+            collab_socket: None,
             remote_origins: std::collections::HashMap::new(),
             git_changed_cache: 0,
             index_building: false,
@@ -237,6 +240,7 @@ impl App {
         app.plugins.warm_up();
         // UE-269: user keybindings active from startup.
         app.keybindings_reload(false);
+        app.a2a_listener_autostart();
         // UE-326: surface quarantined corrupt stores exactly once.
         for quarantined in [
             app.macro_store.take_last_quarantine(),
@@ -294,7 +298,7 @@ impl App {
             self.mcp_utility_poll();
         }
         self.update_search();
-        let search_changed = self.pump_search();
+        let search_changed = self.pump_search() || self.poll_menu_enrichment();
         let mut diagnostics_changed = false;
         let diagnostic_result = self.diagnostics_rx.as_ref().map(|rx| rx.try_recv());
         match diagnostic_result {
@@ -529,6 +533,39 @@ impl App {
     }
 
     pub(crate) fn save_active_now(&mut self) {
+        // UE round 41 pre-save coupled-span gate: warn (never trap
+        // the user in an unsavable state) when strongly coupled
+        // spans were not edited alongside the pending change.
+        let gate_warning = self.editor().and_then(|e| {
+            if e.doc.path.is_none() || !e.doc.is_dirty() {
+                return None;
+            }
+            let text: String = e.doc.rope.to_string().chars().take(2_000_000).collect();
+            let edited: std::collections::BTreeSet<usize> = text
+                .lines()
+                .zip(e.doc.saved_text.lines())
+                .enumerate()
+                .filter(|(_, (now, saved))| now != saved)
+                .map(|(i, _)| i)
+                .collect();
+            if edited.is_empty() {
+                return None;
+            }
+            let gate = crate::core::ai_decipher_views_r41::pre_save_gate(
+                &text,
+                e.cursor().0,
+                &edited,
+                0.7,
+                0.9,
+            );
+            match gate.verdict {
+                crate::core::ai_decipher_views_r41::GateVerdict::Allow => None,
+                _ => Some(gate.reason),
+            }
+        });
+        if let Some(warning) = gate_warning {
+            self.toast(format!("Save gate: {warning}"), ToastKind::Info);
+        }
         let Some(e) = self.editor_mut() else { return };
         if e.doc.path.is_none() {
             self.open_palette(PaletteMode::SaveAs);

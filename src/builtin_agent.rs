@@ -25,14 +25,14 @@ use crate::aep::AepPatch;
 use crate::agui::AGUIHub;
 use crate::config::{AgentConfig, CommandPolicy};
 use crate::core::ai_spine::{
-    BlastRadius, ContextPack, MethodKind, VerificationPlan, compose_method_prompt,
+    BlastRadius, ContextPack, MethodKind, SpinePolicy, VerificationPlan, compose_method_prompt,
     extract_proposed_edit, parse_method_output, toolchain_hint,
 };
 use crate::core::research::{
     AutonomyDecision, AutonomyLevel, ClaimKind, PatchProof, RepoContext, RouteOutcome, RoutingLog,
     RunEconomics, TrajectoryAction, TrajectoryMonitor, VerificationKind, classify_task,
     content_hash, mentioned_paths, parse_conflicts, parse_stack_frames, rank_locations,
-    resolve_conflict_deterministic, revision_of, route_autonomy, search_tokens,
+    resolve_conflict_deterministic, revision_of, search_tokens,
     test_strengthening_plan,
 };
 use crate::decisions::{

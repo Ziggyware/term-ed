@@ -248,6 +248,59 @@ impl FoldState {
         self.hiding_header(line, ranges).unwrap_or(line)
     }
 
+    /// UE-238: directional snap for PageUp/PageDown and other jumps.
+    /// Moving down (`dir > 0`) past a folded region lands on the first
+    /// visible line after it (never inside, never back on the header
+    /// the user just left); moving up lands on the hiding header.
+    /// `dir == 0` is [`snap_to_visible`](Self::snap_to_visible).
+    /// `total` bounds the down-landing to the last line.
+    pub fn snap_dir(&self, line: usize, ranges: &[(usize, usize)], dir: isize, total: usize) -> usize {
+        if total == 0 { return 0; }
+        let line = line.min(total - 1);
+        let Some(header) = self.hiding_header(line, ranges) else { return line };
+        if dir > 0 {
+            // First line after every folded region hiding `line`;
+            // nested/overlapping regions can extend past the outer end.
+            let mut end = line;
+            for &(h, e) in ranges {
+                if self.folded.contains(&h) && h < line && line <= e { end = end.max(e); }
+            }
+            // That landing may itself be hidden by a later fold: recurse
+            // is bounded because `end + 1 > line` strictly increases.
+            let next = (end + 1).min(total - 1);
+            if next == line || !self.is_hidden(next, ranges) { next } else { self.snap_dir(next, ranges, dir, total) }
+        } else {
+            let _ = header;
+            header
+        }
+    }
+
+    /// UE-238/278: next visible line strictly after (`dir > 0`) or
+    /// before `line`, skipping folded regions whole; `None` at the
+    /// document edge. Line-by-line cursor movement uses this so the
+    /// caret can never step into a hidden line.
+    pub fn next_visible(&self, line: usize, ranges: &[(usize, usize)], dir: isize, total: usize) -> Option<usize> {
+        if total == 0 || dir == 0 { return None; }
+        if dir > 0 {
+            let mut next = line.checked_add(1)?;
+            while next < total && self.is_hidden(next, ranges) {
+                next = self.snap_dir(next, ranges, 1, total);
+                if next <= line { return None; }
+                if !self.is_hidden(next, ranges) { break; }
+                next += 1;
+            }
+            (next < total).then_some(next)
+        } else {
+            let mut prev = line.checked_sub(1)?;
+            while self.is_hidden(prev, ranges) {
+                prev = self.snap_to_visible(prev, ranges);
+                if prev >= line { return None; }
+                break;
+            }
+            Some(prev)
+        }
+    }
+
     /// UE-278: gutter chevron for `line`: `Some('▸')` folded header,
     /// `Some('▾')` foldable-but-open header, `None` otherwise. One
     /// definition for both surfaces; callers cap painting to the
@@ -481,5 +534,22 @@ mod tests {
         assert_eq!(state.hiding_header(2, &ranges), Some(0));
         assert_eq!(state.snap_to_visible(5, &ranges), 0);
         assert_eq!(state.snap_to_visible(6, &ranges), 6);
+    }
+    #[test]
+    fn snap_dir_and_next_visible_never_land_inside_fold() {
+        let ranges = fold_ranges(NESTED); // (0,5), (1,3)
+        let mut state = FoldState::default();
+        state.fold(1);
+        // Down into the fold: land after it, not on header 1.
+        assert_eq!(state.snap_dir(2, &ranges, 1, NESTED.len()), 4);
+        // Up into the fold: land on the header.
+        assert_eq!(state.snap_dir(2, &ranges, -1, NESTED.len()), 1);
+        assert_eq!(state.snap_dir(0, &ranges, 1, NESTED.len()), 0);
+        assert_eq!(state.next_visible(1, &ranges, 1, NESTED.len()), Some(4));
+        assert_eq!(state.next_visible(4, &ranges, -1, NESTED.len()), Some(1));
+        assert_eq!(state.next_visible(0, &ranges, -1, NESTED.len()), None);
+        state.fold(0);
+        assert_eq!(state.next_visible(0, &ranges, 1, NESTED.len()), Some(6));
+        assert_eq!(state.snap_dir(3, &ranges, 1, NESTED.len()), 6);
     }
 }

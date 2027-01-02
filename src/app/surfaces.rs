@@ -213,7 +213,168 @@ impl App {
         } else {
             self.toast(notes.join("; "), ToastKind::Error);
         }
+        // UE-336: socket session (when live) gets the same presence +
+        // threads; directory transport above is kept, not replaced.
+        self.collab_socket_broadcast();
         self.collab_panel();
+    }
+
+    /// Local peer record for presence broadcasts (both transports).
+    pub(in crate::app) fn collab_me(&self) -> crate::core::collab::Peer {
+        let (line, col) = self.editor().map(|e| e.cursor()).unwrap_or((0, 0));
+        crate::core::collab::Peer {
+            id: self.collab_peer_id.clone(),
+            name: self.collab_peer_id.clone(),
+            color: crate::core::collab::color_for_id(&self.collab_peer_id),
+            file: self.rel_current_file(),
+            cursor: crate::core::collab::CursorPos { line, col },
+            selection: None,
+            last_seen_ms: now_ms(),
+        }
+    }
+
+    /// UE-336: start hosting a socket collab session on loopback
+    /// (ephemeral port; the toast carries the address to share).
+    pub(in crate::app) fn collab_socket_host(&mut self) {
+        if let Some(addr) = self
+            .collab_socket
+            .as_ref()
+            .and_then(|t| t.local_addr())
+        {
+            self.toast(
+                format!("Collab socket already hosting at {addr} — peers join that address"),
+                ToastKind::Info,
+            );
+            self.collab_panel();
+            return;
+        }
+        let mut transport = crate::core::collab_socket::SocketTransport::new(
+            self.collab_peer_id.clone(),
+            self.collab_peer_id.clone(),
+        );
+        match transport.listen_loopback(0) {
+            Ok(addr) => {
+                self.collab_socket = Some(transport);
+                self.toast(
+                    format!("Collab socket hosting at {addr} — Collaboration: Join Socket Session on the peer"),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast(format!("Collab socket listen failed: {e}"), ToastKind::Error),
+        }
+        self.collab_panel();
+    }
+
+    /// UE-336: join a hosted socket session (`host:port` from the
+    /// prompt). Presence + threads broadcast immediately on connect.
+    pub(crate) fn collab_socket_join(&mut self, addr: &str) {
+        let addr: std::net::SocketAddr = match addr.trim().parse() {
+            Ok(addr) => addr,
+            Err(_) => {
+                self.toast(
+                    format!("Not a socket address: '{}' (want host:port)", addr.trim()),
+                    ToastKind::Error,
+                );
+                return;
+            }
+        };
+        if self.collab_socket.is_none() {
+            self.collab_socket = Some(crate::core::collab_socket::SocketTransport::new(
+                self.collab_peer_id.clone(),
+                self.collab_peer_id.clone(),
+            ));
+        }
+        let joined = self
+            .collab_socket
+            .as_mut()
+            .expect("socket just ensured")
+            .connect(addr, std::time::Duration::from_secs(5));
+        match joined {
+            Ok(()) => {
+                self.collab_socket_broadcast();
+                self.toast(format!("Collab socket joined {addr}"), ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("Collab socket join {addr} failed: {e}"), ToastKind::Error),
+        }
+        self.collab_panel();
+    }
+
+    /// UE-336: end the socket session (bye to peers, drop listener).
+    pub(in crate::app) fn collab_socket_stop(&mut self) {
+        match self.collab_socket.take() {
+            Some(mut transport) => {
+                transport.shutdown();
+                self.toast("Collab socket session stopped", ToastKind::Info);
+            }
+            None => self.toast("No collab socket session running", ToastKind::Info),
+        }
+        self.collab_panel();
+    }
+
+    /// Broadcast presence + thread snapshot to socket peers, if any.
+    pub(in crate::app) fn collab_socket_broadcast(&mut self) {
+        if self.collab_socket.is_none() {
+            return;
+        }
+        let me = self.collab_me();
+        let threads = self.collab_threads.clone();
+        if let Some(transport) = &mut self.collab_socket {
+            transport.broadcast(&crate::core::collab_socket::CollabFrame::Presence(me));
+            transport.broadcast(&crate::core::collab_socket::CollabFrame::Threads(threads));
+        }
+    }
+
+    /// UE-336: UI-tick poll of the socket session — presence upserts,
+    /// thread snapshots merge, hello/bye surface as toasts, and our
+    /// own presence+threads rebroadcast on the 2s heartbeat. Called
+    /// from `poll_task_watcher` (the tick's live-work hook).
+    pub(in crate::app) fn collab_socket_poll(&mut self) -> bool {
+        use crate::core::collab_socket::CollabFrame;
+        let Some(transport) = &mut self.collab_socket else {
+            return false;
+        };
+        let frames = transport.poll();
+        let due = transport.due_broadcast(now_ms());
+        let mut changed = !frames.is_empty();
+        let mut greet_back = false;
+        for (_addr, frame) in frames {
+            match frame {
+                CollabFrame::Hello { peer_id, .. } => {
+                    if peer_id != self.collab_peer_id {
+                        self.toast(format!("Collab peer {peer_id} joined (socket)"), ToastKind::Info);
+                        greet_back = true;
+                    }
+                }
+                CollabFrame::Presence(peer) => {
+                    if peer.id != self.collab_peer_id {
+                        self.collab_presence.upsert(peer);
+                    }
+                }
+                CollabFrame::Threads(store) => {
+                    if self.collab_threads.merge(&store) > 0 {
+                        changed = true;
+                    }
+                }
+                CollabFrame::Op { file, op, .. } => {
+                    // Presence/threads are the mounted socket surface;
+                    // remote text ops are surfaced, not auto-applied
+                    // to buffers (OT apply hook is a named partial).
+                    self.toast(
+                        format!("Collab op for {file} received over socket (not auto-applied): {op:?}"),
+                        ToastKind::Info,
+                    );
+                }
+                CollabFrame::Bye { peer_id } => {
+                    if peer_id != self.collab_peer_id {
+                        self.toast(format!("Collab peer {peer_id} left (socket)"), ToastKind::Info);
+                    }
+                }
+            }
+        }
+        if greet_back || due {
+            self.collab_socket_broadcast();
+        }
+        changed
     }
 
     pub(in crate::app) fn http_env_resolver(&self) -> Option<crate::core::http_env::EnvResolver> {
@@ -511,10 +672,25 @@ impl App {
             rel.as_deref(),
             now,
         );
-        let mut list: Vec<(String, String, String)> = rows
-            .into_iter()
-            .map(|r| (r, String::new(), String::new()))
-            .collect();
+        let mut list: Vec<(String, String, String)> = Vec::new();
+        if let Some(transport) = &self.collab_socket {
+            list.push((
+                format!(
+                    "🔌 socket session: {} peer connection(s){}",
+                    transport.peer_count(),
+                    transport
+                        .local_addr()
+                        .map(|a| format!(", hosting at {a}"))
+                        .unwrap_or_default()
+                ),
+                "presence + threads sync over socket; directory sync still available".to_string(),
+                String::new(),
+            ));
+        }
+        list.extend(
+            rows.into_iter()
+                .map(|r| (r, String::new(), String::new())),
+        );
         if list.is_empty() {
             list.push((
                 "No peers or comment threads yet".to_string(),
@@ -543,6 +719,7 @@ impl App {
             .collab_threads
             .create(rel, start, end, "me", body, now_ms());
         self.toast(format!("Comment thread #{id} added"), ToastKind::Success);
+        self.collab_socket_broadcast();
         self.collab_panel();
     }
 

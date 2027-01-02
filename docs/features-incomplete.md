@@ -12,12 +12,6 @@ Total incomplete entries: **209** (187 UE + 22 decipher/protocol/refactor).
 - **Universal structure detection**
   - State: Delimiter/entropy/repetition/MDL live from buffer.
   - Remaining: BGE embedding feed (hashed lexical fallback today), cross-file sequence matching, settings toggles.
-- **Semantic scroll landing**
-  - State: Endpoint + decay curve computed, rationale view.
-  - Remaining: Wire into real fling scrolling/animation both surfaces; overshoot-settle in live scroll.
-- **Silhouette streaming preview**
-  - State: Skeleton model + braille terrain + minimap.
-  - Remaining: Drive async-streaming paint: viewport-first resolution, progressive sharpening, no blank flash.
 - **Ultra-graphics deep-analysis views**
   - State: Palette text graphics with labeled quantities.
   - Remaining: Custom egui panels/canvas desktop; equivalent TUI density maintained.
@@ -71,46 +65,64 @@ Total incomplete entries: **209** (187 UE + 22 decipher/protocol/refactor).
   - Remaining: builtin_agent/app/ai_spine consume autonomy/trajectory/budget/context config at all sites; TUI management rows.
 ## AI / agent / A2A (90)
 
-- **UE-205 Editor context menu invented AI section (both surfaces), appended after the static code-intelligence actions** — Editor context menu invented AI section (both surfaces), appended after the static code-intelligence actions.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 11: Partials (honest): invention is local heuristics only — model enrichment/re-ranking of entries (streaming in after menu open) is not wired yet; the entry model carries what an enricher needs, and UE-220's invent-more entry is the on-demand model path. Desktop editor right-click still opens the palette-style context menu (no native egui editor context menu yet), so UE-205 on desktop is via that palette. Explorer/tab/search invented sections are desktop native menus; the TUI has no such native menus, so TUI coverage is palette + editor context menu + AI menu. Still partial from before: image/arc
-- **UE-223 Git-origin invented entries** — Git-origin invented entries: review N changed files (real `git status --porcelain` count, probed only for this menu), draft a commit message from the changes, find risky changes, unsaved-buffer check.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
-- **UE-228 Model-enrichment merge** — Model-enrichment merge: `merge_enrichment` parses model title|description lines (bullets/numbering tolerated), dedupes, interleaves after the top heuristic entries, read-only guardrails. Partial: live model streaming into an open menu is not wired yet.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
-- **UE-231 Desktop soft-wrap painting** — Desktop soft-wrap painting: visual rows from the shared `wrap_line` segments, decorations clipped per segment, click/drag/ double-click map through painted rows; wrap-off painting unchanged. Partial: cursor-follow scroll is line-based; wide-char columns use the existing 1-per-char desktop mapping.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
 - **UE-232 Desktop image preview painting** — Desktop image preview painting: actual image fit-to-rect with zoom/pan/actual-pixels state, cached egui texture (2048 cap), caption with dimensions/format. Partial: single cached texture, no mouse pan/zoom gestures, no transparency checkerboard.
   - State: Checked in and usable in part; ledger names a partial for this item/round.
   - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
 - **UE-238 Code folding** — Code folding: indent-based fold ranges in shared core (`core::folding`), Toggle Fold / Fold All / Unfold All commands, folded lines hidden on desktop. Partial: TUI does not hide folded lines yet (commands work, painting parity pending); no fold gutter chevrons, no LSP folding ranges.
   - State: Checked in and usable in part; ledger names a partial for this item/round.
   - Remaining: Close the ledger partial for round 12: Partials (honest): UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, UE-238/239 TUI painting. Still partial from before: search-results/terminal-dock desktop rendering, splits, macro record/playback, user keybindings file, SCM panel (UE-223 is the invented-menu slice of it).
-- **UE-271 Test discovery (cargo/pytest/jest/go) with explorer list; Enter runs that test in the integrated terminal with shell-quoted argv** — [flagship: test explorer] Test discovery (cargo/pytest/jest/go) with explorer list; Enter runs that test in the integrated terminal with shell-quoted argv.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
 - **UE-275 Split layout engine in core (tree, ratios, focus/resize/equalize/close, rects with dividers, serialize) wired to split/focus/close/resize commands with per-group editor memory. Partial** — [flagship: splits] Split layout engine in core (tree, ratios, focus/resize/equalize/close, rects with dividers, serialize) wired to split/focus/close/resize commands with per-group editor memory. Partial: surfaces still paint the active group full-area; multi-pane painting is the next splits slice.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
-- **UE-278 TUI code folding painting** — [carry-over] TUI code folding painting: folded lines hidden, gutter chevrons (▸/▾), click mapping through hidden lines.
   - State: Checked in and usable in part; ledger names a partial for this item/round.
   - Remaining: Close the ledger partial for round 14: Partials (honest): UE-274 no live DAP session (payload + terminal run only); UE-275 multi-pane painting pending on both surfaces; UE-278 fold chevrons computed only up to 20k-line files and cursor movement can still land inside a folded region; UE-270 index is lexical, not type-aware, and rebuilds wholesale (no incremental mtime updates yet); UE-271 test runs go through the terminal shell, results parsed from scrollback rather than a structured runner. Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures/click-open, desktop termina
 - **UE-284 Desktop multi-pane painting** — [flagship: splits] Desktop multi-pane painting: inactive previews stacked right, draggable divider resizes active group, click preview focuses it. Partial: previews are plain text (no syntax spans yet) and layout is right-stack rather than full tree.
   - State: Checked in and usable in part; ledger names a partial for this item/round.
   - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
-- **UE-288 Structured test runner** — [flagship: tests] Structured test runner: per-test pass/fail/ignored parsing (cargo/pytest/go/jest), status list with failure detail, rerun-failed-only argv per framework.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 15: Partials (honest): UE-284 desktop previews plain-text + right-stack layout (full tree painting next); UE-281 JS/TS has no PATH DAP adapter (terminal fallback); UE-288 structured results parse terminal output after the run rather than streaming; UE-290 HTTP execute is synchronous (30s timeout) and .http body-file refs/chaining are not supported; UE-293 recorder captures one chord (sequences bind via file); UE-294 step move/duplicate are core-only (delete is in UI). Still partial from before: UE-228 live enrichment streaming, UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-
 - **UE-331 Full-tree split painting** — [overhaul: desktop] Full-tree split painting: every pane paints in its normalized layout rect with title bar, line numbers, cursor line, coverage bar and styled spans; click-to-focus; divider drag via active-pane edge. Right-stack preview deleted. Partial: inactive-pane spans only where already highlighted.
   - State: Checked in and usable in part; ledger names a partial for this item/round.
   - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
-- **UE-336 Collaboration transport** — [flagship: collab] Collaboration transport: shared-directory transport (presence heartbeat files, thread snapshot, append-only per-peer op logs, atomic publish, corrupt/expired skipping) with Sync command publishing presence+threads and importing peers. Partial: directory transport only (synced folder/NFS/SSHFS), no socket transport, threads last-writer-wins.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
-- **UE-340 Tasks background/watch** — [flagship: tasks] Tasks background/watch: watch specs in tasks.json (globs/debounce, builtin per-toolchain defaults), poll-based FileWatcher with debounce coalescing, TaskOutputChannel ring buffer with problem parsing; Watch Toggle command reruns the task on file changes. Partial: rerun goes through the terminal; output channel not yet a painted panel.
-  - State: Checked in and usable in part; ledger names a partial for this item/round.
-  - Remaining: Close the ledger partial for round 17: Partials (honest): UE-331 inactive spans when pre-highlighted; UE-333 Python-only kernel; UE-334 theme colours not painted; UE-335 remote save-back pending; UE-336 directory transport only; UE-339 prepareRename UI pending; UE-340 output channel unpainted. Still partial from before: UE-228 live AI-menu enrichment streaming (merge_enrichment still test-only), UE-231 wrap scroll-follow, UE-232/233 preview gestures, explorer drag-drop.
 
+- **Decipher operation 1: Semantic teleport** — source: docs/universal-structure-decipher.md. Semantic teleport: jump to the next place about the same thing, across any file, by embedding intent rather than text search.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 2: Structure-aware folding for any data** — source: docs/universal-structure-decipher.md. Structure-aware folding for any data: fold discovered sequences in logs, prose, binary dumps — no grammar required.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 3: Anomaly surfacing** — source: docs/universal-structure-decipher.md. Anomaly surfacing: the one span whose embedding/statistics break the pattern is pinned in the gutter before you scroll to it.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 4: Duplicate-meaning collapse** — source: docs/universal-structure-decipher.md. Duplicate-meaning collapse: paraphrased repeats fold into one representative with a count, expandable in place.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 5: Reading-time terrain map** — source: docs/universal-structure-decipher.md. Reading-time terrain map: document rendered as elevation by information density; skim valleys, climb peaks.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 6: Boundary-snapped selection** — source: docs/universal-structure-decipher.md. Boundary-snapped selection: selection expands/contracts along discovered sequence boundaries at every scale.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 7: Cross-file sequence matching** — source: docs/universal-structure-decipher.md. Cross-file sequence matching: same structure in different notation (config vs code vs docs) linked and navigable.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 8: Intent-preserving minimap** — source: docs/universal-structure-decipher.md. Intent-preserving minimap: minimap colored by concept cluster with anomaly spikes, clickable by meaning.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 9: Predictive prefetch** — source: docs/universal-structure-decipher.md. Predictive prefetch: scroll trajectory + structure model prefetches and pre-renders where you will land, not where you are.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 10: Semantic diff** — source: docs/universal-structure-decipher.md. Semantic diff: changes described as structure/meaning deltas, not line deltas, for any content type.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 11: Compression-guided summarization** — source: docs/universal-structure-decipher.md. Compression-guided summarization: summary generated from the low-rank tensor factors — the mathematically dominant content first.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 12: Drift detection while typing** — source: docs/universal-structure-decipher.md. Drift detection while typing: edit shifts the document's embedding/structure signature; unintended semantic drift flagged live.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 13: Sequence-level undo** — source: docs/universal-structure-decipher.md. Sequence-level undo: undo grouped by discovered sequence, not keystroke or arbitrary time chunk.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 14: Meaning-based bookmarks** — source: docs/universal-structure-decipher.md. Meaning-based bookmarks: bookmark a concept; it tracks the span even as text around it is rewritten.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.
+- **Decipher operation 15: Structural search** — source: docs/universal-structure-decipher.md. Structural search: query by shape ("a long sequence containing three short repeats and an anomaly") instead of text.
+  - State: Round 41 core computation + palette panel live from buffer/workspace (ai_decipher_ops_r41).
+  - Remaining: Execution surface per op (jump/fold/selection/paint/prompt/edit-feed) where named in round-41 report.

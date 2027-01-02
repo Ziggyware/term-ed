@@ -1178,3 +1178,254 @@ mod tests_r40_streaming {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE-271/UE-288 (round 41): structured runner — spawn argv directly (no
+// terminal shell, no scrollback scraping), stream stdout+stderr lines
+// into StreamingTestParser as they arrive.
+// ---------------------------------------------------------------------------
+
+/// Argv for a structured (stream-parsed) run of `framework`.
+pub fn structured_argv(framework: &str) -> Vec<String> {
+    match framework {
+        "go" => vec!["go".into(), "test".into(), "./...".into(), "-v".into()],
+        "jest" => vec!["npx".into(), "jest".into(), "--verbose".into()],
+        "pytest" => vec!["python3".into(), "-m".into(), "pytest".into(), "-v".into()],
+        _ => vec!["cargo".into(), "test".into()],
+    }
+}
+
+/// Paint-ready status rows (label, hint, payload) shared by both
+/// surfaces' list panel; `running` marks the live state in the header.
+pub fn status_rows(
+    results: &[TestResult],
+    running: bool,
+) -> Vec<(String, String, String)> {
+    let count = |s: TestStatus| results.iter().filter(|r| r.status == s).count();
+    let mut rows = vec![(
+        format!(
+            "🧪 {} passed, {} failed, {} ignored ({} total){}",
+            count(TestStatus::Passed),
+            count(TestStatus::Failed),
+            count(TestStatus::Ignored),
+            results.len(),
+            if running { " — running…" } else { "" }
+        ),
+        "Enter on a failure copies its detail".into(),
+        String::new(),
+    )];
+    for r in results {
+        rows.push((
+            format!("{} {}", r.status.glyph(), r.name),
+            r.detail.clone(),
+            r.name.clone(),
+        ));
+    }
+    rows
+}
+
+enum RunEvent {
+    Chunk(String),
+    Eof,
+    Exit(Option<i32>),
+}
+
+/// One structured test run in flight. Owns the child process; reader
+/// threads forward stdout/stderr lines over a channel, `poll` (UI
+/// tick, never blocks) feeds them to the parser and reports whether
+/// anything changed. Finished only after exit AND both pipes EOF, so
+/// no trailing result line is lost to thread scheduling.
+pub struct StructuredTestRun {
+    framework: String,
+    argv: Vec<String>,
+    parser: StreamingTestParser,
+    rx: std::sync::mpsc::Receiver<RunEvent>,
+    child: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    eofs: usize,
+    exit_code: Option<Option<i32>>,
+    output_lines: Vec<String>,
+}
+
+impl StructuredTestRun {
+    pub fn spawn(framework: &str, argv: &[String], cwd: &Path) -> Result<Self, String> {
+        let (program, args) = argv.split_first().ok_or("empty test argv")?;
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{program}: {e}"))?;
+        let (tx, rx) = std::sync::mpsc::channel::<RunEvent>();
+        for pipe in [
+            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(pipe).lines() {
+                    match line {
+                        Ok(line) => {
+                            if tx.send(RunEvent::Chunk(format!("{line}\n"))).is_err() {
+                                return;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let _ = tx.send(RunEvent::Eof);
+            });
+        }
+        let child = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+        {
+            let child = std::sync::Arc::clone(&child);
+            std::thread::spawn(move || loop {
+                let status = {
+                    let mut guard = child.lock().unwrap_or_else(|p| p.into_inner());
+                    match guard.as_mut() {
+                        Some(c) => c.try_wait(),
+                        None => return,
+                    }
+                };
+                match status {
+                    Ok(Some(status)) => {
+                        let _ = tx.send(RunEvent::Exit(status.code()));
+                        return;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    Err(_) => {
+                        let _ = tx.send(RunEvent::Exit(None));
+                        return;
+                    }
+                }
+            });
+        }
+        Ok(StructuredTestRun {
+            framework: framework.to_string(),
+            argv: argv.to_vec(),
+            parser: StreamingTestParser::new(framework),
+            rx,
+            child,
+            eofs: 0,
+            exit_code: None,
+            output_lines: Vec::new(),
+        })
+    }
+
+    /// Drain available output into the parser. True when results,
+    /// output, or run state changed (surface should repaint).
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.rx.try_recv() {
+            changed = true;
+            match event {
+                RunEvent::Chunk(chunk) => {
+                    self.parser.feed_chunk(&chunk);
+                    for line in chunk.lines() {
+                        self.output_lines.push(line.to_string());
+                    }
+                    if self.output_lines.len() > 2000 {
+                        let excess = self.output_lines.len() - 2000;
+                        self.output_lines.drain(..excess);
+                    }
+                }
+                RunEvent::Eof => self.eofs += 1,
+                RunEvent::Exit(code) => self.exit_code = Some(code),
+            }
+        }
+        if self.is_finished() {
+            self.parser.finish();
+        }
+        changed
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.exit_code.is_some() && self.eofs >= 2
+    }
+
+    pub fn exit_code(&self) -> Option<Option<i32>> {
+        self.exit_code
+    }
+
+    pub fn framework(&self) -> &str {
+        &self.framework
+    }
+
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+
+    pub fn results(&self) -> &[TestResult] {
+        self.parser.results()
+    }
+
+    pub fn summary(&self) -> TestRunSummary {
+        self.parser.summary()
+    }
+
+    pub fn output_lines(&self) -> &[String] {
+        &self.output_lines
+    }
+
+    /// Argv rerunning only this run's failures (empty when none).
+    pub fn rerun_failed_argv(&self) -> Vec<String> {
+        rerun_failed_argv(&self.framework, self.parser.results())
+    }
+
+    pub fn kill(&mut self) {
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(child) = guard.as_mut()
+        {
+            let _ = child.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_r41_structured_run {
+    use super::*;
+
+    #[test]
+    fn structured_argv_and_status_rows() {
+        assert_eq!(structured_argv("cargo"), vec!["cargo", "test"]);
+        assert_eq!(structured_argv("go")[3], "-v");
+        let results = parse_results("cargo", "test a::one ... ok\ntest a::two ... FAILED\n");
+        let rows = status_rows(&results, true);
+        assert!(rows[0].0.contains("1 passed, 1 failed"));
+        assert!(rows[0].0.contains("running"));
+        assert_eq!(rows[2].2, "a::two");
+    }
+
+    #[test]
+    fn spawn_streams_results_without_shell_or_scrollback() {
+        // Direct argv (sh only as the fixture program): lines arrive
+        // via pipes and are parsed live, exit code recorded.
+        let argv: Vec<String> = [
+            "sh",
+            "-c",
+            "printf 'test a::one ... ok\\ntest a::two ... FAILED\\n'; exit 3",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut run =
+            StructuredTestRun::spawn("cargo", &argv, Path::new(".")).expect("spawn sh fixture");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !run.is_finished() {
+            run.poll();
+            assert!(std::time::Instant::now() < deadline, "run never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        run.poll();
+        assert_eq!(run.exit_code(), Some(Some(3)));
+        assert_eq!(run.results().len(), 2);
+        assert_eq!(run.summary().failed, 1);
+        assert_eq!(run.rerun_failed_argv(), vec!["cargo", "test", "--", "two"]);
+        assert!(run.output_lines().iter().any(|l| l.contains("a::one")));
+    }
+}

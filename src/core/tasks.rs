@@ -2701,3 +2701,237 @@ ValueError: boom
         assert_eq!(top.dropped_lines, 4);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE-340 (round 41): watch/background runs feed the output channel
+// directly — spawned process, streamed pipes, painted panel rows.
+// ---------------------------------------------------------------------------
+
+impl TaskOutputChannel {
+    /// Paint-ready list rows (label, hint, payload) for both surfaces'
+    /// panel: status header, problem rows (payload `path:line:col`
+    /// for click-to-jump), then the tail window of output. Built from
+    /// [`TaskOutputChannel::panel_model_tail`] so TUI list and desktop
+    /// panel paint identical content.
+    pub fn panel_rows(&self, max_rows: usize) -> Vec<(String, String, String)> {
+        let model = self.panel_model_tail(max_rows);
+        let mut rows = vec![(
+            format!("☰ {}", model.status_line),
+            format!(
+                "{} line(s){} — Enter copies a line / jumps to a problem",
+                model.total_lines,
+                if model.dropped_lines > 0 {
+                    format!(", {} dropped", model.dropped_lines)
+                } else {
+                    String::new()
+                }
+            ),
+            String::new(),
+        )];
+        for problem in &model.problems {
+            rows.push((
+                format!(
+                    "{} {}:{}:{} {}",
+                    if problem.is_error() { "✗" } else { "⚠" },
+                    problem.path,
+                    problem.line,
+                    problem.column,
+                    problem.message
+                ),
+                problem.severity.clone(),
+                format!("{}:{}:{}", problem.path, problem.line, problem.column),
+            ));
+        }
+        for row in &model.rows {
+            rows.push((row.text.clone(), String::new(), row.text.clone()));
+        }
+        rows
+    }
+}
+
+enum TaskRunEvent {
+    Chunk(String),
+    Eof,
+    Exit(Option<i32>),
+}
+
+/// One task run streaming into its [`TaskOutputChannel`]: the shell
+/// line (already quoted by [`shell_line`]) runs under `sh -c`
+/// (`cmd /C` on Windows), stdout+stderr lines feed the channel as
+/// they arrive, and `poll` (UI tick, never blocks) records the exit
+/// state. Watch re-runs replace the previous run (killing it first
+/// if still going) and clear the channel, so the panel always shows
+/// the latest run — the terminal is no longer in this path.
+pub struct TaskChannelRun {
+    channel: TaskOutputChannel,
+    rx: std::sync::mpsc::Receiver<TaskRunEvent>,
+    child: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    eofs: usize,
+    exit_code: Option<Option<i32>>,
+}
+
+impl TaskChannelRun {
+    pub fn spawn_shell(
+        label: &str,
+        problem_matcher: &str,
+        shell_line: &str,
+        cwd: &Path,
+    ) -> Result<Self, String> {
+        let (program, flag) = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("sh", "-c")
+        };
+        let mut child = std::process::Command::new(program)
+            .args([flag, shell_line])
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{program}: {e}"))?;
+        let (tx, rx) = std::sync::mpsc::channel::<TaskRunEvent>();
+        for pipe in [
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(pipe).lines() {
+                    match line {
+                        Ok(line) => {
+                            if tx.send(TaskRunEvent::Chunk(format!("{line}\n"))).is_err() {
+                                return;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let _ = tx.send(TaskRunEvent::Eof);
+            });
+        }
+        let child = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+        {
+            let child = std::sync::Arc::clone(&child);
+            std::thread::spawn(move || loop {
+                let status = {
+                    let mut guard = child.lock().unwrap_or_else(|p| p.into_inner());
+                    match guard.as_mut() {
+                        Some(c) => c.try_wait(),
+                        None => return,
+                    }
+                };
+                match status {
+                    Ok(Some(status)) => {
+                        let _ = tx.send(TaskRunEvent::Exit(status.code()));
+                        return;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    Err(_) => {
+                        let _ = tx.send(TaskRunEvent::Exit(None));
+                        return;
+                    }
+                }
+            });
+        }
+        let mut channel = TaskOutputChannel::new(label, problem_matcher);
+        channel.mark_started();
+        channel.push_line(format!("▶ task '{label}'"));
+        channel.push_line(format!("$ {shell_line}"));
+        Ok(TaskChannelRun {
+            channel,
+            rx,
+            child,
+            eofs: 0,
+            exit_code: None,
+        })
+    }
+
+    /// Drain available output into the channel; on completion record
+    /// exit state. True when anything changed (repaint the panel).
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.rx.try_recv() {
+            changed = true;
+            match event {
+                TaskRunEvent::Chunk(chunk) => self.channel.push(&chunk),
+                TaskRunEvent::Eof => self.eofs += 1,
+                TaskRunEvent::Exit(code) => self.exit_code = Some(code),
+            }
+        }
+        if self.is_finished() && self.channel.is_running() {
+            self.channel.mark_finished(self.exit_code.flatten());
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.exit_code.is_some() && self.eofs >= 2
+    }
+
+    pub fn channel(&self) -> &TaskOutputChannel {
+        &self.channel
+    }
+
+    pub fn kill(&mut self) {
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(child) = guard.as_mut()
+        {
+            let _ = child.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_r41_channel_run {
+    use super::*;
+
+    #[test]
+    fn panel_rows_carry_status_problems_and_output() {
+        let mut channel = TaskOutputChannel::new("build", "$rustc");
+        channel.mark_started();
+        channel.push("error[E0308]: mismatched types\n  --> src/main.rs:4:9\nhello\n");
+        let rows = channel.panel_rows(50);
+        assert!(rows[0].0.contains("build — running"), "{:?}", rows[0]);
+        assert!(
+            rows.iter().any(|r| r.2 == "src/main.rs:4:9"),
+            "problem payload for jump: {rows:?}"
+        );
+        assert!(rows.iter().any(|r| r.0 == "hello"));
+    }
+
+    #[test]
+    fn spawn_shell_streams_into_channel_and_records_exit() {
+        let mut run = TaskChannelRun::spawn_shell(
+            "echoer",
+            "",
+            "printf 'one\\ntwo\\n'; exit 5",
+            Path::new("."),
+        )
+        .expect("spawn sh fixture");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !run.is_finished() {
+            run.poll();
+            assert!(std::time::Instant::now() < deadline, "run never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        run.poll();
+        let channel = run.channel();
+        assert_eq!(channel.state(), TaskRunState::Failed);
+        assert_eq!(channel.exit_code(), Some(5));
+        let lines = channel.lines();
+        assert!(lines.contains(&"one") && lines.contains(&"two"), "{lines:?}");
+        assert!(channel.panel_rows(50)[0].0.contains("failed (exit 5)"));
+    }
+}

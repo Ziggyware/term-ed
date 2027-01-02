@@ -84,6 +84,9 @@ pub mod ai_continuity;
 // Universal Structure Decipher (Michael-ordered 2026-12-31).
 pub mod ai_decipher;
 pub mod ai_decipher_r40;
+pub mod ai_decipher_r41;
+pub mod ai_decipher_ops_r41;
+pub mod ai_decipher_views_r41;
 // UE round 31: AI sentinel spines (UE-601..UE-620).
 pub mod ai_sentinel;
 // UE round 32: AI horizon engines, live inputs (UE-621..UE-640).
