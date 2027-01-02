@@ -906,7 +906,7 @@ fn config_file_roots(root: &Path) -> Vec<(String, String, Option<String>)> {
         root.join(".zed").join("settings.json"),
     ];
     let mut out = Vec::new();
-    let mut push_roots = |value: &Value, label: &str, server: Option<String>, out: &mut Vec<_>| {
+    let push_roots = |value: &Value, label: &str, server: Option<String>, out: &mut Vec<_>| {
         if let Some(roots) = value.get("roots").and_then(Value::as_array) {
             for entry in roots {
                 let path = entry
@@ -999,7 +999,7 @@ fn gather_roots(
     }
 
     let mut exposures: Vec<RootExposure> = Vec::new();
-    let mut upsert = |exposure: RootExposure, exposures: &mut Vec<RootExposure>| {
+    let upsert = |exposure: RootExposure, exposures: &mut Vec<RootExposure>| {
         if let Some(existing) = exposures.iter_mut().find(|e| e.root == exposure.root) {
             for server in exposure.servers {
                 if !existing.servers.contains(&server) {
