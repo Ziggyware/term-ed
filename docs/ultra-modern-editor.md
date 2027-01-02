@@ -3484,3 +3484,21 @@ partials: sampling/elicitation requests from servers are auto-denied
 by the page's host (no approve/deny UI yet — budget line shown);
 per-tool authority override control not yet on the page (authority
 level shown, decision logged); Windows visual check is Michael's.
+
+## Round 40 (2027-01-02) — finish-incomplete, 50 worked / 23 completed / 1 purged
+7 parallel packets, disjoint ownership; external lanes 0 accepted.
+Completed: UE-027 view toggles persist immediately; UE-270/342 index
+stamps across job boundary; UE-274/281 js-debug TCP adapter discovery +
+launch wired; UE-290 HTTP body-file refs; UE-293 chord recorder fixes;
+UE-294 macro typed-text capture + playback; UE-312/333 notebook rich
+MIME + magics; UE-313 coverage paint model; UE-314/334/348 extension
+themes incl. tokenColors painted; UE-315/335 remote write-back API;
+UE-316 collab thread merge wired; UE-317 env selection; UE-318 watch
+auto-eval API; UE-339 rename prefill; UE-608/609 live governance panels
+(ai_live_r40_governance); file-split verified (ai_decipher split).
+Purged: UE-252 copy-as-Go-raw (banned class) + dead decipher_spectrum_lines.
+Core-landed, surface hook remaining (stay incomplete): UE-205/223/228,
+UE-231, UE-232, UE-238/278, UE-271/288, UE-275/284/331, UE-336, UE-340,
+decipher tensor/scroll/silhouette/fold/anchor/focus cores, predictive
+ghost, timeline lineage, MCP GET-SSE/OAuth/ProviderHost, A2A listener,
+AI SpinePolicy. Counts: completed 664 / incomplete 35 / not-started 351.

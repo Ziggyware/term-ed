@@ -1471,31 +1471,6 @@ pub(super) fn c_string(text: &str) -> String {
     out
 }
 
-/// UE-252: Go raw string (backtick-quoted). Partial: Go raw strings
-/// cannot contain a backtick and strip carriage returns, so text
-/// with either falls back to an interpreted double-quoted literal.
-pub(super) fn go_raw_string(text: &str) -> String {
-    if !text.contains('`') && !text.contains('\r') {
-        return format!("`{text}`");
-    }
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32))
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
 
 /// UE-254: trailing-period toggle (UE-178's rule, period).
 pub(super) fn toggle_trailing_period_lines(lines: Vec<String>) -> Vec<String> {

@@ -800,121 +800,10 @@ pub struct TestResult {
 /// test's individual status so the explorer can paint ✓/✗ per test and
 /// rerun only failures. Later lines for the same test win.
 pub fn parse_results(framework: &str, text: &str) -> Vec<TestResult> {
-    let mut results: Vec<TestResult> = Vec::new();
-    let mut upsert = |name: &str, status: TestStatus, detail: &str| {
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        if let Some(r) = results.iter_mut().find(|r| r.name == name) {
-            r.status = status;
-            if !detail.is_empty() {
-                r.detail = detail.to_string();
-            }
-        } else {
-            results.push(TestResult {
-                name,
-                status,
-                duration_ms: None,
-                detail: detail.to_string(),
-            });
-        }
-    };
-    match framework {
-        "pytest" => {
-            for line in text.lines() {
-                // path::test_name PASSED [ 50%]  /  FAILED / SKIPPED / ERROR
-                for (marker, status) in [
-                    (" PASSED", TestStatus::Passed),
-                    (" FAILED", TestStatus::Failed),
-                    (" SKIPPED", TestStatus::Ignored),
-                    (" ERROR", TestStatus::Failed),
-                ] {
-                    if let Some(idx) = line.find(marker) {
-                        let name = line[..idx].trim();
-                        if name.contains("::") || name.starts_with("test") {
-                            upsert(name, status, "");
-                        }
-                    }
-                }
-            }
-        }
-        "go" => {
-            for line in text.lines() {
-                let line = line.trim();
-                for (prefix, status) in [
-                    ("--- PASS: ", TestStatus::Passed),
-                    ("--- FAIL: ", TestStatus::Failed),
-                    ("--- SKIP: ", TestStatus::Ignored),
-                ] {
-                    if let Some(rest) = line.strip_prefix(prefix) {
-                        let name = rest.split_whitespace().next().unwrap_or(rest);
-                        upsert(name, status, "");
-                    }
-                }
-            }
-        }
-        "jest" => {
-            for line in text.lines() {
-                let line = line.trim();
-                if let Some(rest) = line.strip_prefix("✓ ").or_else(|| line.strip_prefix("√ "))
-                {
-                    upsert(
-                        rest.split('(').next().unwrap_or(rest),
-                        TestStatus::Passed,
-                        "",
-                    );
-                } else if let Some(rest) =
-                    line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× "))
-                {
-                    upsert(
-                        rest.split('(').next().unwrap_or(rest),
-                        TestStatus::Failed,
-                        "",
-                    );
-                } else if let Some(rest) = line.strip_prefix("○ ") {
-                    upsert(
-                        rest.split('(').next().unwrap_or(rest),
-                        TestStatus::Ignored,
-                        "",
-                    );
-                }
-            }
-        }
-        _ => {
-            // cargo libtest: `test module::name ... ok|FAILED|ignored`
-            let mut current_failure: Option<String> = None;
-            for line in text.lines() {
-                let line = line.trim();
-                if let Some(rest) = line.strip_prefix("test ")
-                    && let Some((name, outcome)) = rest.rsplit_once(" ... ")
-                {
-                    let status = match outcome.trim() {
-                        "ok" => TestStatus::Passed,
-                        "FAILED" => TestStatus::Failed,
-                        "ignored" => TestStatus::Ignored,
-                        _ => continue,
-                    };
-                    upsert(name, status, "");
-                    continue;
-                }
-                // Failure detail block: `---- module::name stdout ----`
-                if let Some(rest) = line.strip_prefix("---- ")
-                    && let Some(name) = rest.strip_suffix(" stdout ----")
-                {
-                    current_failure = Some(name.trim().to_string());
-                    continue;
-                }
-                if let Some(name) = &current_failure
-                    && (line.contains("panicked at") || line.starts_with("assertion"))
-                {
-                    let name = name.clone();
-                    upsert(&name, TestStatus::Failed, line);
-                }
-            }
-        }
-    }
-    results
+    let mut parser = StreamingTestParser::new(framework);
+    parser.feed_chunk(text);
+    parser.finish();
+    parser.into_results()
 }
 
 /// Argv to rerun only the failed tests, per framework. Empty when there
@@ -1001,5 +890,291 @@ mod tests_r15 {
         let go = parse_results("go", "--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\n");
         assert_eq!(go.len(), 2);
         assert_eq!(rerun_failed_argv("go", &go)[4], "^(TestB)$");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UE-271/UE-288 (round 40): incremental, line-fed result parsing.
+// Previously structured results were parsed from terminal scrollback
+// after the run finished. `StreamingTestParser` consumes output as it
+// arrives (arbitrary chunk boundaries, including mid-line splits), so
+// surfaces can paint per-test ✓/✗ live while the suite is still
+// running. `parse_results` is now a thin wrapper over it, so batch and
+// streaming parses can never disagree.
+// ---------------------------------------------------------------------------
+
+/// Incremental per-test result parser for one framework's output.
+/// Feed chunks with [`StreamingTestParser::feed_chunk`] (or whole lines
+/// with `feed_line`); each call returns the results that were created
+/// or changed by that input, in first-touched order, so a surface can
+/// update only those rows. Call `finish` at end-of-stream to flush a
+/// final unterminated line.
+#[derive(Debug, Clone)]
+pub struct StreamingTestParser {
+    framework: String,
+    results: Vec<TestResult>,
+    /// Cargo failure-detail block currently being read
+    /// (`---- name stdout ----`).
+    current_failure: Option<String>,
+    /// Partial line not yet terminated by `\n`.
+    partial: String,
+    finished: bool,
+}
+
+impl StreamingTestParser {
+    pub fn new(framework: &str) -> StreamingTestParser {
+        StreamingTestParser {
+            framework: framework.to_string(),
+            results: Vec::new(),
+            current_failure: None,
+            partial: String::new(),
+            finished: false,
+        }
+    }
+
+    pub fn framework(&self) -> &str {
+        &self.framework
+    }
+
+    /// All results so far, first-seen order. Later lines for the same
+    /// test update its entry in place.
+    pub fn results(&self) -> &[TestResult] {
+        &self.results
+    }
+
+    pub fn into_results(self) -> Vec<TestResult> {
+        self.results
+    }
+
+    /// Live counts for a status line while the run is in flight.
+    pub fn summary(&self) -> TestRunSummary {
+        let mut summary = TestRunSummary::default();
+        for r in &self.results {
+            match r.status {
+                TestStatus::Passed => summary.passed += 1,
+                TestStatus::Failed => {
+                    summary.failed += 1;
+                    summary.record_failure(&r.name);
+                }
+                TestStatus::Ignored => summary.ignored += 1,
+                TestStatus::Unknown => {}
+            }
+        }
+        summary
+    }
+
+    fn upsert(
+        &mut self,
+        name: &str,
+        status: TestStatus,
+        detail: &str,
+        touched: &mut Vec<String>,
+    ) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(r) = self.results.iter_mut().find(|r| r.name == name) {
+            r.status = status;
+            if !detail.is_empty() {
+                r.detail = detail.to_string();
+            }
+        } else {
+            self.results.push(TestResult {
+                name: name.to_string(),
+                status,
+                duration_ms: None,
+                detail: detail.to_string(),
+            });
+        }
+        if !touched.iter().any(|t| t == name) {
+            touched.push(name.to_string());
+        }
+    }
+
+    fn touched_results(&self, touched: &[String]) -> Vec<TestResult> {
+        touched
+            .iter()
+            .filter_map(|name| self.results.iter().find(|r| &r.name == name).cloned())
+            .collect()
+    }
+
+    /// Feed one complete line (with or without trailing newline).
+    /// Returns results created/changed by this line.
+    pub fn feed_line(&mut self, raw: &str) -> Vec<TestResult> {
+        let mut touched: Vec<String> = Vec::new();
+        self.feed_line_inner(raw, &mut touched);
+        self.touched_results(&touched)
+    }
+
+    fn feed_line_inner(&mut self, raw: &str, touched: &mut Vec<String>) {
+        match self.framework.as_str() {
+            "pytest" => {
+                for (marker, status) in [
+                    (" PASSED", TestStatus::Passed),
+                    (" FAILED", TestStatus::Failed),
+                    (" SKIPPED", TestStatus::Ignored),
+                    (" ERROR", TestStatus::Failed),
+                ] {
+                    if let Some(idx) = raw.find(marker) {
+                        let name = raw[..idx].trim().to_string();
+                        if name.contains("::") || name.starts_with("test") {
+                            self.upsert(&name, status, "", touched);
+                        }
+                    }
+                }
+            }
+            "go" => {
+                let line = raw.trim();
+                for (prefix, status) in [
+                    ("--- PASS: ", TestStatus::Passed),
+                    ("--- FAIL: ", TestStatus::Failed),
+                    ("--- SKIP: ", TestStatus::Ignored),
+                ] {
+                    if let Some(rest) = line.strip_prefix(prefix) {
+                        let name = rest
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or(rest)
+                            .to_string();
+                        self.upsert(&name, status, "", touched);
+                    }
+                }
+            }
+            "jest" => {
+                let line = raw.trim();
+                let (rest, status) =
+                    if let Some(r) = line.strip_prefix("✓ ").or_else(|| line.strip_prefix("√ ")) {
+                        (Some(r), TestStatus::Passed)
+                    } else if let Some(r) =
+                        line.strip_prefix("✕ ").or_else(|| line.strip_prefix("× "))
+                    {
+                        (Some(r), TestStatus::Failed)
+                    } else if let Some(r) = line.strip_prefix("○ ") {
+                        (Some(r), TestStatus::Ignored)
+                    } else {
+                        (None, TestStatus::Unknown)
+                    };
+                if let Some(rest) = rest {
+                    let name = rest.split('(').next().unwrap_or(rest).to_string();
+                    self.upsert(&name, status, "", touched);
+                }
+            }
+            _ => {
+                // cargo libtest (also the fallback for unknown names,
+                // matching the historical parse_results behaviour).
+                let line = raw.trim();
+                if let Some(rest) = line.strip_prefix("test ")
+                    && let Some((name, outcome)) = rest.rsplit_once(" ... ")
+                {
+                    let status = match outcome.trim() {
+                        "ok" => Some(TestStatus::Passed),
+                        "FAILED" => Some(TestStatus::Failed),
+                        "ignored" => Some(TestStatus::Ignored),
+                        _ => None,
+                    };
+                    if let Some(status) = status {
+                        let name = name.to_string();
+                        self.upsert(&name, status, "", touched);
+                        return;
+                    }
+                }
+                if let Some(rest) = line.strip_prefix("---- ")
+                    && let Some(name) = rest.strip_suffix(" stdout ----")
+                {
+                    self.current_failure = Some(name.trim().to_string());
+                    return;
+                }
+                if let Some(name) = self.current_failure.clone()
+                    && (line.contains("panicked at") || line.starts_with("assertion"))
+                {
+                    let detail = line.to_string();
+                    self.upsert(&name, TestStatus::Failed, &detail, touched);
+                }
+            }
+        }
+    }
+
+    /// Feed an arbitrary chunk of runner output. Lines may be split
+    /// across chunks at any byte boundary that is also a char
+    /// boundary; `\r\n` is handled. Returns results created/changed
+    /// by the complete lines in this chunk.
+    pub fn feed_chunk(&mut self, chunk: &str) -> Vec<TestResult> {
+        let mut touched: Vec<String> = Vec::new();
+        self.partial.push_str(chunk);
+        while let Some(idx) = self.partial.find('\n') {
+            let line: String = self.partial.drain(..=idx).collect();
+            self.feed_line_inner(line.trim_end_matches(['\n', '\r']), &mut touched);
+        }
+        self.touched_results(&touched)
+    }
+
+    /// Flush any final unterminated line. Idempotent; feeding after
+    /// `finish` still works (a new partial line starts).
+    pub fn finish(&mut self) -> Vec<TestResult> {
+        if self.finished && self.partial.is_empty() {
+            return Vec::new();
+        }
+        self.finished = true;
+        if self.partial.is_empty() {
+            return Vec::new();
+        }
+        let line = std::mem::take(&mut self.partial);
+        self.feed_line(line.trim_end_matches('\r'))
+    }
+}
+
+#[cfg(test)]
+mod tests_r40_streaming {
+    use super::*;
+
+    #[test]
+    fn streaming_matches_batch_across_chunk_boundaries() {
+        let text = "test a::one ... ok\ntest a::two ... FAILED\ntest a::three ... ignored\n---- a::two stdout ----\nthread panicked at src/lib.rs:1:1:\nassertion failed\n";
+        let batch = parse_results("cargo", text);
+        // Feed one char at a time: every line is split mid-way.
+        let mut parser = StreamingTestParser::new("cargo");
+        let mut live_updates = 0;
+        for ch in text.chars() {
+            live_updates += parser.feed_chunk(&ch.to_string()).len();
+        }
+        parser.finish();
+        assert_eq!(parser.results(), batch.as_slice());
+        assert!(live_updates >= 3, "results surfaced before finish");
+        let summary = parser.summary();
+        assert_eq!((summary.passed, summary.failed, summary.ignored), (1, 1, 1));
+        assert_eq!(summary.failures, vec!["a::two".to_string()]);
+    }
+
+    #[test]
+    fn streaming_live_status_and_unterminated_tail() {
+        let mut parser = StreamingTestParser::new("pytest");
+        let changed = parser.feed_chunk("tests/t.py::test_a PASSED [ 50%]\ntests/t.py::test_b FAI");
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].status, TestStatus::Passed);
+        assert_eq!(parser.summary().passed, 1);
+        // Rest of the split line, no trailing newline: finish flushes it.
+        assert!(parser.feed_chunk("LED [100%]").is_empty());
+        let flushed = parser.finish();
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0].status, TestStatus::Failed);
+        assert_eq!(parser.results().len(), 2);
+        assert!(parser.finish().is_empty(), "finish is idempotent");
+    }
+
+    #[test]
+    fn streaming_go_and_jest_lines() {
+        let mut go = StreamingTestParser::new("go");
+        assert_eq!(go.feed_line("--- PASS: TestA (0.00s)").len(), 1);
+        assert_eq!(go.feed_line("--- FAIL: TestB (0.01s)")[0].name, "TestB");
+        let mut jest = StreamingTestParser::new("jest");
+        jest.feed_chunk("✓ adds numbers (3 ms)\r\n✕ divides (1 ms)\r\n");
+        assert_eq!(jest.results().len(), 2);
+        assert_eq!(jest.summary().failed, 1);
+        // Batch entry point agrees with streaming for these too.
+        assert_eq!(
+            parse_results("jest", "✓ adds numbers (3 ms)\n✕ divides (1 ms)\n"),
+            jest.into_results()
+        );
     }
 }

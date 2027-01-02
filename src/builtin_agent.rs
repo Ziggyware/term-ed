@@ -295,6 +295,11 @@ struct Worker {
     /// connected on first tool-schema build. Their tools join the agent
     /// surface namespaced `server__tool`, permission-gated per call.
     mcp: Option<crate::mcp::McpHub>,
+    /// Round 40: real MCP host (roots = workspace, gated sampling/
+    /// elicitation) instead of NullHost. Sampling provider/approver
+    /// install via `install_mcp_sampling`; until then sampling is
+    /// refused honestly and roots are advertised for real.
+    mcp_host: crate::mcp::ProviderHost,
     /// Compiled, provenance-bearing context claims accumulated from
     /// exploration across turns (RP-02). Injected compactly each turn;
     /// invalidated when a claimed file changes under the agent.

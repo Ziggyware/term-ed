@@ -71,10 +71,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_stall_clock_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⏱ Trajectory Stall-Clock Integrity (RP-05)",
             "progress resets the clock; heartbeat never does",
-            crate::core::ai_sentinel::stall_clock_lines(&[]),
+            crate::core::ai_live_r39_custody::stall_clock_lines_live(&inputs),
         );
     }
 }

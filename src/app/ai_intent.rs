@@ -95,18 +95,22 @@ impl App {
     }
 
     pub(in crate::app) fn ai_self_healing_governor_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "🩹 Self-healing build loop governor",
             "sandbox-only, capped, oscillation stops the loop",
-            crate::core::ai_stewardship::self_healing_governor_lines(&[], 5),
+            crate::core::ai_live_r39_assurance::self_healing_governor_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_dead_code_wiring_audit_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "🪦 Dead-code wiring audit",
             "wire, delete, or keep-with-reason; warnings priced",
-            crate::core::ai_stewardship::dead_code_wiring_lines(&[], 0),
+            crate::core::ai_live_r39_assurance::dead_code_wiring_lines_live(&inputs),
         );
     }
 
@@ -141,10 +145,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_blame_coverage_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🗺 Blame Extraction Coverage and Cache Honesty",
             "partial blame labeled partial; stale cache never impersonates head",
-            crate::core::ai_continuity::blame_coverage_lines(&[]),
+            crate::core::ai_live_r39_continuity::blame_coverage_lines_live(&inputs),
         );
     }
 }

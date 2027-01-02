@@ -432,6 +432,80 @@ impl EnvResolver {
     }
 }
 
+/// A set of named environments with one *selected* (UE-317): the
+/// selection is what substitution uses. Surfaces hold an `EnvSet`
+/// (built from `.env` + JSON env files), call [`EnvSet::select`] from
+/// the picker, and resolve templates/requests through
+/// [`EnvSet::resolver`] / [`EnvSet::resolve_template`] — the selected
+/// environment is applied by construction, not re-derived (and
+/// possibly dropped) at each call site.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvSet {
+    envs: Vec<Env>,
+    selected: Option<String>,
+}
+
+impl EnvSet {
+    /// Build from parsed environments (e.g. [`parse_json_envs`]
+    /// output, whose `$shared` layer is already merged in, plus an
+    /// optional `.env` env). Nothing is selected initially.
+    pub fn new(envs: Vec<Env>) -> Self {
+        EnvSet {
+            envs,
+            selected: None,
+        }
+    }
+
+    /// Environment names in declaration order, for pickers.
+    pub fn names(&self) -> Vec<&str> {
+        self.envs.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    /// The selected environment name, if any.
+    pub fn selected_name(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// Select an environment by name. `None`/empty clears the
+    /// selection (substitution then has no environment layer).
+    /// Returns false — selection unchanged — for an unknown name,
+    /// so a stale persisted name cannot silently select nothing.
+    pub fn select(&mut self, name: Option<&str>) -> bool {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            None => {
+                self.selected = None;
+                true
+            }
+            Some(name) if self.envs.iter().any(|e| e.name == name) => {
+                self.selected = Some(name.to_string());
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// The selected environment, if any.
+    pub fn selected(&self) -> Option<&Env> {
+        let name = self.selected.as_deref()?;
+        self.envs.iter().find(|e| e.name == name)
+    }
+
+    /// Resolver with the selected environment as its layer (empty
+    /// resolver when nothing is selected). This is the substitution
+    /// entry point request sending should use.
+    pub fn resolver(&self) -> EnvResolver {
+        match self.selected() {
+            Some(env) => EnvResolver::from_layers(vec![env.clone()]),
+            None => EnvResolver::new(),
+        }
+    }
+
+    /// Substitute `{{variables}}` using the selected environment.
+    pub fn resolve_template(&self, template: &str) -> ResolvedTemplate {
+        self.resolver().resolve_template(template)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Responses and history
 // ---------------------------------------------------------------------------
@@ -1784,5 +1858,32 @@ mod tests {
         let mut bare = sample_response();
         bare.status_text = String::new();
         assert_eq!(diff_summary(&bare, &bare.clone()).status_line, "200 → 200");
+    }
+
+    #[test]
+    fn env_set_selection_drives_substitution() {
+        let envs = parse_json_envs(
+            r#"{"$shared": {"version": "v1"},
+                "dev": {"host": "dev.example.com"},
+                "prod": {"host": "api.example.com"}}"#,
+        )
+        .unwrap();
+        let mut set = EnvSet::new(envs);
+        // Nothing selected: placeholder stays literal and is reported.
+        let unresolved = set.resolve_template("https://{{host}}/{{version}}");
+        assert!(!unresolved.is_complete());
+        assert!(set.select(Some("prod")));
+        assert_eq!(set.selected_name(), Some("prod"));
+        let resolved = set.resolve_template("https://{{host}}/{{version}}");
+        assert_eq!(resolved.text, "https://api.example.com/v1");
+        assert!(resolved.is_complete());
+        // Unknown name: selection unchanged, not silently cleared.
+        assert!(!set.select(Some("staging")));
+        assert_eq!(set.selected_name(), Some("prod"));
+        // Switching selection changes substitution.
+        assert!(set.select(Some("dev")));
+        assert_eq!(set.resolve_template("{{host}}").text, "dev.example.com");
+        assert!(set.select(None));
+        assert_eq!(set.selected_name(), None);
     }
 }

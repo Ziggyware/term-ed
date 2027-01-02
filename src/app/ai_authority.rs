@@ -26,10 +26,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_authority_receipts_list(&mut self) {
+        // UE-528: full custody receipts from the assurance ledger,
+        // chain-verified, cross-checked vs decision log + mints.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 Authority decision receipts (RP-06)",
             "hash-chained allow/deny receipts, tamper detected",
-            crate::core::ai_custody::authority_receipt_lines(&[]),
+            crate::core::ai_live_r39_assurance::authority_receipts_lines_live(&inputs),
         );
     }
 
@@ -64,18 +67,21 @@ impl App {
     }
 
     pub(in crate::app) fn ai_authority_attenuation_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔐 Delegation Authority Attenuation (RP-06)",
             "authority only narrows down the chain, never widens",
-            crate::core::ai_sentinel::authority_attenuation_lines(&[]),
+            crate::core::ai_live_r39_continuity::authority_attenuation_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_contract_burn_list(&mut self) {
+        // UE-608: roster contracts + transactions + trace + git, live.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💸 Delegation Contract Budget Burn (RP-07)",
             "budget, scope and subdelegation enforced by Overwatch",
-            crate::core::ai_sentinel::contract_burn_lines(&[]),
+            crate::core::ai_live_r40_governance::contract_burn_lines_live(&inputs),
         );
     }
 }

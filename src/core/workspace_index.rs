@@ -1362,3 +1362,214 @@ mod tests_r15 {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE-270/UE-342 (round 40): carry file stamps across the background-job
+// boundary. The job runner returns a single String, so the index built on
+// the job thread is serialized to text and installed on the UI thread.
+// The old ad-hoc format dropped `stamps`, forcing the first
+// `refresh_incremental` after a background build to rescan every file.
+// This versioned payload carries entries AND stamps, with reversible
+// escaping; the legacy (header + entry lines, no stamps) payload still
+// parses so an in-flight job from before an upgrade installs cleanly.
+// ---------------------------------------------------------------------------
+
+fn esc_field(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn unesc_field(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+impl WorkspaceIndex {
+    /// Serialize for the background-job boundary (single `String`
+    /// result), including per-file stamps so the first incremental
+    /// refresh after install only re-reads files that actually changed.
+    pub fn serialize_job_payload(&self) -> String {
+        let mut out = format!(
+            "termed-index-v2\t{}\t{}",
+            self.files_scanned, self.bytes_scanned
+        );
+        for e in &self.entries {
+            out.push_str(&format!(
+                "\nE\t{}\t{}\t{}\t{}\t{}",
+                esc_field(&e.path),
+                e.line,
+                esc_field(&e.kind),
+                esc_field(&e.name),
+                esc_field(&e.signature)
+            ));
+        }
+        for (path, (secs, nanos, len)) in &self.stamps {
+            out.push_str(&format!(
+                "\nS\t{}\t{secs}\t{nanos}\t{len}",
+                esc_field(path)
+            ));
+        }
+        out
+    }
+
+    /// Inverse of [`WorkspaceIndex::serialize_job_payload`]. Also
+    /// accepts the legacy payload (`files\tbytes` header followed by
+    /// unprefixed entry lines, stamps absent). Malformed lines are
+    /// skipped, never fatal; `None` only when the header is unreadable.
+    pub fn deserialize_job_payload(text: &str) -> Option<WorkspaceIndex> {
+        let mut lines = text.lines();
+        let head = lines.next()?;
+        let mut parts = head.split('\t');
+        let first = parts.next()?;
+        let (files_scanned, bytes_scanned, v2) = if first == "termed-index-v2" {
+            (
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+                true,
+            )
+        } else {
+            (first.parse().ok()?, parts.next()?.parse().ok()?, false)
+        };
+        let mut index = WorkspaceIndex {
+            entries: Vec::new(),
+            files_scanned,
+            bytes_scanned,
+            stamps: BTreeMap::new(),
+        };
+        for line in lines {
+            if v2 {
+                if let Some(rest) = line.strip_prefix("E\t") {
+                    let mut p = rest.splitn(5, '\t');
+                    if let (Some(path), Some(line_no), Some(kind), Some(name)) =
+                        (p.next(), p.next(), p.next(), p.next())
+                    {
+                        if let Ok(line_no) = line_no.parse() {
+                            index.entries.push(IndexEntry {
+                                path: unesc_field(path),
+                                line: line_no,
+                                kind: unesc_field(kind),
+                                name: unesc_field(name),
+                                signature: unesc_field(p.next().unwrap_or_default()),
+                            });
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix("S\t") {
+                    let mut p = rest.splitn(4, '\t');
+                    if let (Some(path), Some(secs), Some(nanos), Some(len)) =
+                        (p.next(), p.next(), p.next(), p.next())
+                    {
+                        if let (Ok(secs), Ok(nanos), Ok(len)) =
+                            (secs.parse(), nanos.parse(), len.parse())
+                        {
+                            index
+                                .stamps
+                                .insert(unesc_field(path), (secs, nanos, len));
+                        }
+                    }
+                }
+            } else {
+                let mut p = line.splitn(5, '\t');
+                if let (Some(path), Some(line_no), Some(kind), Some(name)) =
+                    (p.next(), p.next(), p.next(), p.next())
+                {
+                    if let Ok(line_no) = line_no.parse() {
+                        index.entries.push(IndexEntry {
+                            path: path.to_string(),
+                            line: line_no,
+                            kind: kind.to_string(),
+                            name: name.to_string(),
+                            signature: p.next().unwrap_or_default().to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        Some(index)
+    }
+}
+
+#[cfg(test)]
+mod tests_r40_index_payload {
+    use super::*;
+
+    #[test]
+    fn job_payload_round_trips_stamps_so_first_refresh_is_incremental() {
+        let dir =
+            std::env::temp_dir().join(format!("termed-idx-r40-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn alpha() {}\n").unwrap();
+        std::fs::write(dir.join("b.rs"), "fn beta() {}\n").unwrap();
+        let files = vec!["a.rs".to_string(), "b.rs".to_string()];
+        let built = WorkspaceIndex::build(&dir, &files);
+        assert_eq!(built.stamps.len(), 2);
+
+        // Simulate the job boundary: only the String crosses.
+        let payload = built.serialize_job_payload();
+        let mut installed =
+            WorkspaceIndex::deserialize_job_payload(&payload).expect("payload parses");
+        assert_eq!(installed.entries, built.entries);
+        assert_eq!(installed.stamps, built.stamps);
+        assert_eq!(installed.files_scanned, built.files_scanned);
+
+        // The UE-342 gap: this refresh used to rescan everything
+        // (stamps were empty); now nothing changed, so nothing re-reads.
+        let report = installed.refresh_incremental(&dir, &files);
+        assert_eq!(report.unchanged, 2);
+        assert_eq!(report.added + report.changed + report.removed, 0);
+
+        // Ranked search still works on the installed index.
+        let hits = installed.search("alpha", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "a.rs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn job_payload_escapes_and_accepts_legacy() {
+        let mut ix = WorkspaceIndex::default();
+        ix.files_scanned = 1;
+        ix.entries.push(IndexEntry {
+            path: "weird\tpath.rs".to_string(),
+            line: 3,
+            kind: "fn".to_string(),
+            name: "x".to_string(),
+            signature: "fn x() { /* \\ */ }".to_string(),
+        });
+        ix.stamps.insert("weird\tpath.rs".to_string(), (10, 20, 30));
+        let back = WorkspaceIndex::deserialize_job_payload(&ix.serialize_job_payload())
+            .expect("v2 parses");
+        assert_eq!(back.entries, ix.entries);
+        assert_eq!(back.stamps, ix.stamps);
+
+        let legacy = "2\t123\nsrc/a.rs\t0\tfn\talpha\tfn alpha() {}";
+        let old = WorkspaceIndex::deserialize_job_payload(legacy).expect("legacy parses");
+        assert_eq!(old.files_scanned, 2);
+        assert_eq!(old.entries.len(), 1);
+        assert!(old.stamps.is_empty());
+        assert!(WorkspaceIndex::deserialize_job_payload("garbage").is_none());
+    }
+}

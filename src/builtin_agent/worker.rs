@@ -7,13 +7,17 @@ impl Worker {
         replies: Receiver<Value>,
         cancel: Arc<AtomicBool>,
     ) -> Self {
+        let cwd = crate::search::absolute_path(&cwd);
+        let mcp_host = crate::mcp::ProviderHost::default()
+            .with_roots(&[cwd.as_path()])
+            .unwrap_or_default();
         let decisions = default_engine();
         let policy = PermissionPolicy::with_thresholds(decisions.clone(), 0.20, 0.75);
         let model_selector = ModelSelector::new(decisions.clone());
         let agui = AGUIHub::new();
 
         Self {
-            cwd: crate::search::absolute_path(&cwd),
+            cwd,
             options: AgentConfig::default(),
             skill_context: String::new(),
             out,
@@ -46,6 +50,7 @@ impl Worker {
             turn_deadline: None,
             runtime: crate::ai::Runtime::new(false),
             mcp: None,
+            mcp_host,
             repo_context: RepoContext::default(),
             routing_log: RoutingLog::default(),
             economics: RunEconomics::default(),
@@ -524,10 +529,11 @@ impl Worker {
         }
         let discovery = crate::autodiscover::cached(&self.cwd);
         if discovery.mcp_servers.is_empty() {
+            let cwd = self.cwd.clone();
             self.mcp = Some(crate::mcp::McpHub::connect_discovered(
                 &[],
-                &self.cwd,
-                &mut crate::mcp::NullHost,
+                &cwd,
+                &mut self.mcp_host,
             ));
             return;
         }
@@ -535,13 +541,25 @@ impl Worker {
         let hub = crate::mcp::McpHub::connect_discovered(
             &discovery.mcp_servers,
             &cwd,
-            &mut crate::mcp::NullHost,
+            &mut self.mcp_host,
         );
         if !hub.clients.is_empty() || !hub.errors.is_empty() {
             self.notice(&format!("MCP servers:\n{}", hub.summary()), false);
         }
         self.mcp = Some(hub);
         self.tools_schema_cache = None;
+    }
+
+    /// Install the sampling provider + approver into the MCP host
+    /// (called when the surface configures provider/approval policy).
+    #[allow(dead_code)] // surface wiring lands with provider config
+    pub(super) fn install_mcp_sampling(
+        &mut self,
+        provider: crate::mcp::host::SamplingProvider,
+        approver: crate::mcp::host::SamplingApprover,
+    ) {
+        self.mcp_host.set_provider(provider);
+        self.mcp_host.set_approver(approver);
     }
 
     pub(super) fn cached_tools_schema(&mut self) -> Arc<Vec<Value>> {

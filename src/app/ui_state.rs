@@ -106,6 +106,8 @@ impl App {
         set(&mut pal.border, "panel.border");
         set(&mut pal.error, "editorError.foreground");
         set(&mut pal.warning, "editorWarning.foreground");
+        // UE-348: syntax token colors painted, not just workbench keys.
+        applied += crate::theme::apply_token_colors(&mut self.theme, &colors.token_foregrounds);
         self.theme.name = format!("{label} ({ext})");
         self.toast(
             format!("Applied contributed theme {label}: {applied} color(s) painted"),

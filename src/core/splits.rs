@@ -754,3 +754,176 @@ mod tests {
         assert_eq!(layout.split_active(SplitDirection::Vertical), 5);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UE-275/UE-284/UE-331 (round 40): inactive-pane syntax spans.
+// Full-tree painting paints every pane, but spans were only present
+// where highlighting had already run (the active editor), so inactive
+// panes rendered plain until focused. This cache is the core-side
+// store surfaces fill for inactive panes: keyed by (group, buffer
+// identity + revision), bounded, and invalidated by revision change
+// or group close. It is generic over the surface's span type so core
+// stays free of highlight/theme types; the compute closure is where
+// a surface runs its highlighter for the pane's visible lines.
+// ---------------------------------------------------------------------------
+
+/// Identity of the buffer a pane is showing, for span-cache keying.
+/// `revision` must change on every edit (and on theme/syntax change)
+/// for cached spans to stay honest; `first_line`/`line_count` scope
+/// the cached window so scrolling an inactive pane recomputes only
+/// when the window moves.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PaneBufferKey {
+    pub buffer_id: u64,
+    pub revision: u64,
+    pub first_line: usize,
+    pub line_count: usize,
+}
+
+/// Bounded cache of computed syntax spans per split group.
+/// `S` is the surface's span type (e.g. the session `SpanView`);
+/// entries are `Vec<Vec<S>>` — spans per line, aligned with
+/// `PaneBufferKey::first_line..first_line + line_count`.
+#[derive(Clone, Debug)]
+pub struct PaneSpanCache<S> {
+    entries: Vec<(usize, PaneBufferKey, Vec<Vec<S>>)>,
+    capacity: usize,
+}
+
+impl<S> Default for PaneSpanCache<S> {
+    fn default() -> Self {
+        PaneSpanCache::new(16)
+    }
+}
+
+impl<S> PaneSpanCache<S> {
+    pub fn new(capacity: usize) -> PaneSpanCache<S> {
+        PaneSpanCache {
+            entries: Vec::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    /// Cached spans for `group` if they were computed for exactly
+    /// `key`; `None` on any mismatch (edit, scroll, buffer swap).
+    pub fn get(&self, group: usize, key: &PaneBufferKey) -> Option<&Vec<Vec<S>>> {
+        self.entries
+            .iter()
+            .find(|(g, k, _)| *g == group && k == key)
+            .map(|(_, _, spans)| spans)
+    }
+
+    /// Spans for `group`/`key`, computing and caching them on a miss.
+    /// A stale entry for the same group is replaced, never kept
+    /// alongside; least-recently-inserted groups are evicted past
+    /// capacity. Returns the cached spans.
+    pub fn get_or_compute<F: FnOnce() -> Vec<Vec<S>>>(
+        &mut self,
+        group: usize,
+        key: PaneBufferKey,
+        compute: F,
+    ) -> &Vec<Vec<S>> {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|(g, k, _)| *g == group && *k == key)
+        {
+            // Refresh recency so active split sets survive eviction.
+            let entry = self.entries.remove(pos);
+            self.entries.push(entry);
+            return &self.entries.last().expect("just pushed").2;
+        }
+        let spans = compute();
+        self.entries.retain(|(g, _, _)| *g != group);
+        self.entries.push((group, key, spans));
+        while self.entries.len() > self.capacity {
+            self.entries.remove(0);
+        }
+        &self.entries.last().expect("just pushed").2
+    }
+
+    /// Drop one group's spans (pane closed or buffer replaced).
+    pub fn invalidate_group(&mut self, group: usize) {
+        self.entries.retain(|(g, _, _)| *g != group);
+    }
+
+    /// Drop spans for groups no longer in `layout` (after close /
+    /// layout restore), keeping the cache honest about live panes.
+    pub fn retain_layout_groups(&mut self, layout: &SplitLayout) {
+        let live = layout.groups();
+        self.entries.retain(|(g, _, _)| live.contains(g));
+    }
+
+    pub fn cached_groups(&self) -> Vec<usize> {
+        self.entries.iter().map(|(g, _, _)| *g).collect()
+    }
+}
+
+impl SplitLayout {
+    /// Groups other than the active one, in layout order — the panes
+    /// a surface must compute/cache spans for so they paint styled
+    /// without being focused (UE-331).
+    pub fn inactive_groups(&self) -> Vec<usize> {
+        self.groups()
+            .into_iter()
+            .filter(|g| *g != self.active_group)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests_r40_pane_spans {
+    use super::*;
+
+    fn key(revision: u64) -> PaneBufferKey {
+        PaneBufferKey {
+            buffer_id: 7,
+            revision,
+            first_line: 0,
+            line_count: 60,
+        }
+    }
+
+    #[test]
+    fn inactive_pane_spans_compute_once_then_hit_cache() {
+        let mut layout = SplitLayout::default();
+        let inactive = layout.active_group;
+        layout.split_active(SplitDirection::Vertical);
+        assert_eq!(layout.inactive_groups(), vec![inactive]);
+
+        let mut cache: PaneSpanCache<(usize, usize)> = PaneSpanCache::default();
+        let mut computes = 0;
+        for _ in 0..3 {
+            let spans = cache.get_or_compute(inactive, key(1), || {
+                computes += 1;
+                vec![vec![(0, 2)], vec![]]
+            });
+            assert_eq!(spans.len(), 2);
+        }
+        assert_eq!(computes, 1, "same key must not recompute");
+
+        // An edit (revision bump) invalidates: stale spans never served.
+        assert!(cache.get(inactive, &key(2)).is_none());
+        cache.get_or_compute(inactive, key(2), || vec![vec![(1, 3)]]);
+        assert_eq!(cache.get(inactive, &key(2)).map(|s| s.len()), Some(1));
+        assert!(cache.get(inactive, &key(1)).is_none(), "stale entry replaced");
+    }
+
+    #[test]
+    fn pane_span_cache_evicts_and_follows_layout() {
+        let mut cache: PaneSpanCache<u8> = PaneSpanCache::new(2);
+        for group in [1usize, 2, 3] {
+            cache.get_or_compute(group, key(1), || vec![vec![group as u8]]);
+        }
+        assert_eq!(cache.cached_groups(), vec![2, 3], "capacity evicts oldest");
+
+        let mut layout = SplitLayout::default();
+        layout.split_active(SplitDirection::Horizontal); // groups 0,1
+        cache.retain_layout_groups(&layout);
+        assert!(cache.cached_groups().is_empty(), "closed groups dropped");
+
+        cache.get_or_compute(1, key(1), || vec![vec![9]]);
+        cache.invalidate_group(1);
+        assert!(cache.cached_groups().is_empty());
+    }
+}

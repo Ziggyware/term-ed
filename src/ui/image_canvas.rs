@@ -138,11 +138,14 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         };
         for y in 0..ih {
             for x in 0..iw {
-                let checker = if (x / 2 + y) % 2 == 0 {
-                    mix(stage, pal.fg, 0.08)
-                } else {
-                    mix(stage, pal.fg, 0.16)
-                };
+                // UE-232: shared checkerboard definition (desktop
+                // paints the same pattern in pixels behind alpha).
+                let checker =
+                    if crate::image_view::checkerboard_light(i64::from(x / 2), i64::from(y), 1) {
+                        mix(stage, pal.fg, 0.08)
+                    } else {
+                        mix(stage, pal.fg, 0.16)
+                    };
                 let (symbol, fg, bg) = if protocol == crate::graphics::Protocol::Quadrant {
                     // TL, TR, BL, BR subpixels, composited first so alpha
                     // participates in the two-color partition honestly.
@@ -183,7 +186,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
         area.x + 1,
         foot,
         &format!(
-            "{}{} · {:.0}% · 1 = 1:1 · arrows pan",
+            "{}{} · {:.0}% · 1 = 1:1 · arrows pan · wheel zoom",
             app.graphics.protocol.label(),
             if native {
                 format!(" · {dpi:.1}× DPI")

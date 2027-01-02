@@ -289,6 +289,35 @@ impl App {
         let Some(config) = self.launch_cache.get(index).cloned() else {
             return;
         };
+        // UE-281: JS/TS goes through the js-debug TCP adapter.
+        if crate::core::dap_session::adapter_for_program(&config.program).is_none()
+            && crate::core::dap_session::is_js_debug_program(&config.program)
+        {
+            let root = self.explorer.root.clone();
+            match crate::core::dap_session::DapSession::launch_js_debug(
+                &config,
+                &self.breakpoints,
+                &root,
+            ) {
+                Ok(session) => {
+                    self.dap_session = Some(session);
+                    self.dap_stopped = None;
+                    self.toast(
+                        format!("Debug session starting: {} via js-debug", config.name),
+                        ToastKind::Success,
+                    );
+                    return;
+                }
+                Err(e) => self.toast(
+                    format!("js-debug launch failed ({e}) — running in terminal instead"),
+                    ToastKind::Info,
+                ),
+            }
+            let mut argv = vec![config.program.clone()];
+            argv.extend(config.args.iter().cloned());
+            self.run_argv_in_terminal(&argv);
+            return;
+        }
         let Some(adapter) = crate::core::dap_session::adapter_for_program(&config.program) else {
             self.toast(
                 format!(

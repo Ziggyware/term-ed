@@ -1998,6 +1998,131 @@ impl TaskOutputChannel {
         self.total_lines = 0;
         self.dropped_lines = 0;
     }
+
+    /// UE-340 (round 40): paint-ready panel model for this channel —
+    /// see [`TaskPanelModel`]. `scroll_top` is the first buffered line
+    /// to show; pass `usize::MAX` (or use
+    /// [`TaskOutputChannel::panel_model_tail`]) to follow the tail,
+    /// which is what a watch/background pane does until the user
+    /// scrolls away.
+    pub fn panel_model(&self, scroll_top: usize, max_rows: usize) -> TaskPanelModel {
+        let problems = self.problems();
+        let error_count = problems.iter().filter(|p| p.is_error()).count();
+        let warning_count = problems.iter().filter(|p| p.severity == "warning").count();
+        let lines = self.lines();
+        let total = lines.len();
+        let max_rows = max_rows.max(1);
+        let first = if scroll_top >= total {
+            total.saturating_sub(max_rows)
+        } else {
+            scroll_top.min(total.saturating_sub(1).max(0))
+        };
+        let mut rows: Vec<TaskPanelRow> = Vec::new();
+        if self.dropped_lines > 0 && first == 0 {
+            rows.push(TaskPanelRow {
+                kind: TaskPanelRowKind::Notice,
+                text: format!(
+                    "… {} earlier line(s) dropped (ring buffer {})",
+                    self.dropped_lines, self.capacity
+                ),
+                line_index: None,
+            });
+        }
+        if total == 0 {
+            rows.push(TaskPanelRow {
+                kind: TaskPanelRowKind::Notice,
+                text: match self.state {
+                    TaskRunState::Running => "Running… no output yet".to_string(),
+                    TaskRunState::Idle => "No output yet — run the task".to_string(),
+                    TaskRunState::Succeeded => "Finished with no output".to_string(),
+                    TaskRunState::Failed => "Failed with no output".to_string(),
+                },
+                line_index: None,
+            });
+        }
+        for (offset, line) in lines[first..].iter().take(max_rows).enumerate() {
+            rows.push(TaskPanelRow {
+                kind: TaskPanelRowKind::Output,
+                text: (*line).to_string(),
+                line_index: Some(first + offset),
+            });
+        }
+        TaskPanelModel {
+            title: self.name.clone(),
+            status_line: self.panel_status_line(error_count, warning_count),
+            state: self.state,
+            exit_code: self.exit_code,
+            rows,
+            first_line: first,
+            total_lines: total,
+            dropped_lines: self.dropped_lines,
+            at_bottom: first + max_rows >= total,
+            problems,
+            error_count,
+            warning_count,
+        }
+    }
+
+    /// Tail-following panel model: the last `max_rows` lines.
+    pub fn panel_model_tail(&self, max_rows: usize) -> TaskPanelModel {
+        self.panel_model(usize::MAX, max_rows)
+    }
+
+    fn panel_status_line(&self, errors: usize, warnings: usize) -> String {
+        let state = match (self.state, self.exit_code) {
+            (TaskRunState::Idle, _) => "idle".to_string(),
+            (TaskRunState::Running, _) => "running…".to_string(),
+            (TaskRunState::Succeeded, _) => "succeeded (exit 0)".to_string(),
+            (TaskRunState::Failed, Some(code)) => format!("failed (exit {code})"),
+            (TaskRunState::Failed, None) => "failed".to_string(),
+        };
+        let mut out = format!("{} — {state}", self.name);
+        if errors > 0 || warnings > 0 {
+            out.push_str(&format!(" · {errors} error(s), {warnings} warning(s)"));
+        }
+        out
+    }
+}
+
+/// UE-340 (round 40): everything a surface needs to paint one task's
+/// output panel without reaching into the channel: title/status for
+/// the header, a window of rows for the body, scroll bookkeeping, and
+/// the parsed problems for a problems strip / click-to-jump. Rows are
+/// plain text plus a kind; surfaces own colors and hit-testing, and
+/// map a clicked problem back through `problems[i].path/line/column`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskPanelModel {
+    pub title: String,
+    /// `name — running… · 2 error(s), 1 warning(s)` header text.
+    pub status_line: String,
+    pub state: TaskRunState,
+    pub exit_code: Option<i32>,
+    pub rows: Vec<TaskPanelRow>,
+    /// Buffered-line index of the first output row shown.
+    pub first_line: usize,
+    /// Buffered lines available (partial trailing line included).
+    pub total_lines: usize,
+    pub dropped_lines: u64,
+    /// True when the window reaches the newest line (tail-follow).
+    pub at_bottom: bool,
+    pub problems: Vec<Problem>,
+    pub error_count: usize,
+    pub warning_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskPanelRowKind {
+    Output,
+    /// Dropped-lines / empty-state notice, painted dimmed.
+    Notice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskPanelRow {
+    pub kind: TaskPanelRowKind,
+    pub text: String,
+    /// Index into the channel's buffered lines; `None` for notices.
+    pub line_index: Option<usize>,
 }
 
 #[cfg(test)]
@@ -2527,5 +2652,52 @@ ValueError: boom
         channel.push_line("src/main.c:10:5: error: boom");
         assert_eq!(channel.error_count(), 1);
         assert_eq!(channel.text(), "src/main.c:10:5: error: boom\n");
+    }
+
+    #[test]
+    fn panel_model_windows_status_and_problems() {
+        let mut channel = TaskOutputChannel::with_capacity("build", "$rustc", 3);
+        // Empty state is a notice row, not a blank panel.
+        let model = channel.panel_model_tail(10);
+        assert_eq!(model.rows.len(), 1);
+        assert_eq!(model.rows[0].kind, TaskPanelRowKind::Notice);
+        assert!(model.status_line.contains("idle"), "{}", model.status_line);
+        assert!(model.at_bottom);
+
+        channel.mark_started();
+        for i in 1..=5 {
+            channel.push_line(format!("line {i}"));
+        }
+        channel.push("error[E0308]: mismatched types\n  --> src/main.rs:10:5\n");
+        channel.mark_finished(Some(101));
+
+        // Tail window: last rows, dropped notice only at the top.
+        let tail = channel.panel_model_tail(2);
+        assert_eq!(tail.total_lines, 3, "ring buffer keeps 3 of 7 lines");
+        assert_eq!(tail.first_line, 1);
+        assert!(tail.at_bottom);
+        assert_eq!(tail.rows.len(), 2);
+        assert_eq!(tail.rows[0].line_index, Some(1));
+        assert!(tail.rows.iter().all(|r| r.kind == TaskPanelRowKind::Output));
+        assert_eq!(tail.error_count, 1);
+        assert_eq!(tail.problems[0].path, "src/main.rs");
+        assert!(
+            tail.status_line.contains("failed (exit 101)"),
+            "{}",
+            tail.status_line
+        );
+        assert!(
+            tail.status_line.contains("1 error(s)"),
+            "{}",
+            tail.status_line
+        );
+
+        // Scrolled to top: dropped-lines notice leads, not at bottom.
+        let top = channel.panel_model(0, 2);
+        assert_eq!(top.rows[0].kind, TaskPanelRowKind::Notice);
+        assert!(top.rows[0].text.contains("dropped"), "{}", top.rows[0].text);
+        assert_eq!(top.rows[1].text, "line 5");
+        assert!(!top.at_bottom);
+        assert_eq!(top.dropped_lines, 4);
     }
 }

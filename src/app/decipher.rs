@@ -22,11 +22,18 @@ impl App {
 
     // ---- UE round 31: AI improvements only (UE-601..UE-620) ----
     pub(in crate::app) fn ai_decipher_spectrum_list(&mut self) {
+        // UE-601 (round 39): spectrum-driven rank choice over the
+        // live buffer, source named; no fixed rank, no static input.
         let (text, _, _) = self.decipher_buffer();
+        let source = self
+            .editor()
+            .and_then(|e| e.doc.path.clone())
+            .map(|path| crate::search::relative(&self.explorer.root, &path))
+            .unwrap_or_else(|| "untitled buffer".to_string());
         self.open_ai_lines(
             "📈 Decipher Rank-k Spectrum",
             "singular spectrum, energy share, knee and residual — live from buffer",
-            crate::core::ai_sentinel::decipher_spectrum_lines(&text),
+            crate::core::ai_live_r39_sentinel::decipher_spectrum_lines_live(&text, &source),
         );
     }
 

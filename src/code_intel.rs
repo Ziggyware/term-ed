@@ -466,6 +466,105 @@ pub fn rename(
     Ok(edits)
 }
 
+/// UE-339 (round 40): what the rename prompt should open with.
+///
+/// `range` is `(line, start_col, end_col)` in 0-based character
+/// columns — the span the UI selects/highlights so the user sees
+/// exactly what will change; `placeholder` is the prompt's initial
+/// value. `source` records whether the server's `prepareRename`
+/// answer or the local word produced it, so surfaces can label a
+/// server-validated rename differently from a local guess.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamePrefill {
+    pub range: (usize, usize, usize),
+    pub placeholder: String,
+    pub source: RenamePrefillSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenamePrefillSource {
+    /// Local word under the caret; not server-validated.
+    Local,
+    /// Server `prepareRename` range/placeholder.
+    Server,
+}
+
+/// How a rename should be driven, from server capabilities. Surfaces
+/// ask this instead of open-coding the capability checks: with
+/// `prepareRename` support the prompt opens locally at once and the
+/// server answer refines it asynchronously (never blocking the
+/// prompt); without it, a rename-capable server still gets the
+/// rename request; with neither, the local mechanical rename runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameCapability {
+    PrepareThenPrompt,
+    PromptOnly,
+    LocalOnly,
+}
+
+pub fn rename_capability(supports_prepare_rename: bool, supports_rename: bool) -> RenameCapability {
+    match (supports_prepare_rename, supports_rename) {
+        (true, _) => RenameCapability::PrepareThenPrompt,
+        (false, true) => RenameCapability::PromptOnly,
+        (false, false) => RenameCapability::LocalOnly,
+    }
+}
+
+/// Local prefill for the word at `col` on `line_text` (0-based
+/// `line`), or `None` when there is no renameable word there —
+/// whitespace/punctuation, a pure number, or a reserved word (the
+/// same refusal [`rename`] would produce, surfaced before the prompt
+/// opens instead of after the user types a new name).
+pub fn rename_prefill(line_text: &str, line: usize, col: usize) -> Option<RenamePrefill> {
+    let word = word_at(line_text, col)?;
+    if word.text.chars().next().is_some_and(|c| c.is_ascii_digit()) || is_reserved(&word.text) {
+        return None;
+    }
+    Some(RenamePrefill {
+        range: (line, word.start, word.end),
+        placeholder: word.text,
+        source: RenamePrefillSource::Local,
+    })
+}
+
+/// Merge a server `prepareRename` answer into the local prefill.
+/// `server_range` is `((start_line, start_col), (end_line, end_col))`
+/// already converted to character columns by the caller (LSP encoding
+/// conversion stays in the LSP layer); `server_placeholder` is the
+/// server's suggested initial value, if any.
+///
+/// A sane single-line server range wins over the local word span; a
+/// non-empty placeholder wins over the word text. A multi-line,
+/// empty, or reversed range is ignored rather than trusted — the
+/// prompt must never select a span the rename will not touch. The
+/// result is marked [`RenamePrefillSource::Server`] only when the
+/// server actually contributed the range or the placeholder.
+pub fn merge_server_prefill(
+    local: RenamePrefill,
+    server_range: Option<((usize, usize), (usize, usize))>,
+    server_placeholder: Option<&str>,
+) -> RenamePrefill {
+    let mut out = local;
+    let mut contributed = false;
+    if let Some(((start_line, start_col), (end_line, end_col))) = server_range {
+        if start_line == end_line && end_col > start_col {
+            out.range = (start_line, start_col, end_col);
+            contributed = true;
+        }
+    }
+    if let Some(placeholder) = server_placeholder {
+        let placeholder = placeholder.trim();
+        if !placeholder.is_empty() {
+            out.placeholder = placeholder.to_string();
+            contributed = true;
+        }
+    }
+    if contributed {
+        out.source = RenamePrefillSource::Server;
+    }
+    out
+}
+
 fn is_reserved(name: &str) -> bool {
     const RESERVED: &[&str] = &[
         "as",
@@ -978,6 +1077,42 @@ fn main() {
             "{:?}",
             report.findings
         );
+    }
+
+    #[test]
+    fn rename_prefill_local_and_server_merge() {
+        let line = "    let total = magnitude(origin);";
+        let col = line.find("magnitude").unwrap() + 2;
+        let local = rename_prefill(line, 9, col).expect("word prefill");
+        assert_eq!(local.placeholder, "magnitude");
+        assert_eq!(local.range, (9, col - 2, col - 2 + "magnitude".len()));
+        assert_eq!(local.source, RenamePrefillSource::Local);
+        // No word / reserved word / number: no prompt prefill.
+        assert!(rename_prefill(line, 9, 0).is_none());
+        assert!(rename_prefill("fn main() {}", 0, 0).is_none());
+        assert!(rename_prefill("let x = 42;", 0, 9).is_none());
+
+        // Server range + placeholder win and mark the source.
+        let merged = merge_server_prefill(
+            local.clone(),
+            Some(((9, 16), (9, 25))),
+            Some("magnitude_v2"),
+        );
+        assert_eq!(merged.range, (9, 16, 25));
+        assert_eq!(merged.placeholder, "magnitude_v2");
+        assert_eq!(merged.source, RenamePrefillSource::Server);
+        // Insane server answers are ignored, local prefill stands.
+        let merged = merge_server_prefill(local.clone(), Some(((9, 25), (10, 3))), Some("  "));
+        assert_eq!(merged, local);
+        let merged = merge_server_prefill(local.clone(), Some(((9, 25), (9, 25))), None);
+        assert_eq!(merged, local);
+
+        assert_eq!(
+            rename_capability(true, true),
+            RenameCapability::PrepareThenPrompt
+        );
+        assert_eq!(rename_capability(false, true), RenameCapability::PromptOnly);
+        assert_eq!(rename_capability(false, false), RenameCapability::LocalOnly);
     }
 
     #[test]

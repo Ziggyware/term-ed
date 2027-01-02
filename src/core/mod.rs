@@ -14,10 +14,10 @@
 //! rendering left to write.
 
 pub mod ai_menu;
-pub mod multiline_completion;
 pub mod folding;
-pub mod palette_info;
 pub mod input;
+pub mod multiline_completion;
+pub mod palette_info;
 pub mod registry;
 pub mod session;
 // UE round 14 flagship subsystems.
@@ -83,6 +83,7 @@ pub mod ai_closure;
 pub mod ai_continuity;
 // Universal Structure Decipher (Michael-ordered 2026-12-31).
 pub mod ai_decipher;
+pub mod ai_decipher_r40;
 // UE round 31: AI sentinel spines (UE-601..UE-620).
 pub mod ai_sentinel;
 // UE round 32: AI horizon engines, live inputs (UE-621..UE-640).
@@ -110,4 +111,16 @@ pub mod ai_live_r38_context;
 pub mod ai_live_r38_governance;
 pub mod ai_live_r38_mcp;
 pub mod ai_live_r38_proof;
+// UE round 39: live-input adapters (50 incomplete items).
+pub mod ai_live_r39_agent;
+pub mod ai_live_r39_assurance;
+pub mod ai_live_r39_continuity;
+pub mod ai_live_r39_custody;
+pub mod ai_live_r39_mcp;
+pub mod ai_live_r39_sentinel;
+// UE round 40: live-input governance adapters + decipher/collab/timeline cores.
+pub mod ai_live_r40_governance;
+pub mod collab_socket;
+pub mod job_stamps;
+pub mod timeline_lineage;
 pub mod edit_transactions;

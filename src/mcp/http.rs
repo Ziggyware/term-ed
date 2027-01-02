@@ -308,3 +308,395 @@ mod tests {
         assert!(parse_response_messages("application/json", "not json").is_err());
     }
 }
+
+// ---------- Round 40: standalone GET SSE + OAuth (MCP 2025-06-18 auth) ----------
+
+/// Incremental SSE parser for the standalone GET stream: feed lines as
+/// they arrive off the socket, get complete JSON-RPC messages. (The
+/// POST path still parses whole bodies via `parse_sse_events`.)
+#[derive(Debug, Default)]
+pub struct SseStreamParser {
+    data_lines: Vec<String>,
+    pub last_event_id: Option<String>,
+    pub retry_ms: Option<u64>,
+}
+
+impl SseStreamParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Feed one line (without newline). Returns a message on blank line.
+    pub fn feed_line(&mut self, line: &str) -> Option<Value> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            if self.data_lines.is_empty() {
+                return None;
+            }
+            let data = self.data_lines.join("\n");
+            self.data_lines.clear();
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                return None;
+            }
+            return serde_json::from_str(data).ok();
+        }
+        if let Some(data) = line.strip_prefix("data:") {
+            self.data_lines
+                .push(data.strip_prefix(' ').unwrap_or(data).to_string());
+        } else if let Some(id) = line.strip_prefix("id:") {
+            self.last_event_id = Some(id.trim().to_string());
+        } else if let Some(retry) = line.strip_prefix("retry:") {
+            self.retry_ms = retry.trim().parse().ok();
+        }
+        None
+    }
+    /// Feed an arbitrary chunk (partial lines buffered by caller via
+    /// `BufRead::lines` in `open_get_sse`; here split on '\n').
+    pub fn feed_chunk(&mut self, chunk: &str) -> Vec<Value> {
+        chunk
+            .split('\n')
+            .filter_map(|l| self.feed_line(l))
+            .collect()
+    }
+}
+
+impl HttpTransport {
+    /// Replace/insert the bearer credential (OAuth token or env token).
+    /// Value is held in memory only; never logged by this module.
+    pub fn set_bearer_token(&mut self, token: &str) {
+        self.auth_headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+        if !token.is_empty() {
+            self.auth_headers
+                .push(("Authorization".into(), format!("Bearer {token}")));
+        }
+    }
+
+    pub fn has_bearer_token(&self) -> bool {
+        self.auth_headers
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case("authorization"))
+    }
+
+    /// Open the standalone GET SSE stream (server→client notifications
+    /// and requests outside a POST). Spawns a reader thread; messages
+    /// arrive on the channel. `Err` on 405 (server offers no GET
+    /// stream — spec-legal) or other non-200, so callers fall back to
+    /// POST-only honestly. Dropping the receiver ends the thread at
+    /// the next event; `Last-Event-ID` resumption is the caller's via
+    /// `resume_from`.
+    pub fn open_get_sse(
+        &self,
+        resume_from: Option<&str>,
+    ) -> Result<std::sync::mpsc::Receiver<Value>, String> {
+        let mut req = self
+            .agent
+            .get(&self.url)
+            .header("Accept", "text/event-stream");
+        if let Some(session) = &self.session_id {
+            req = req.header("Mcp-Session-Id", session);
+        }
+        if let Some(version) = &self.protocol_version {
+            req = req.header("MCP-Protocol-Version", version);
+        }
+        if let Some(id) = resume_from {
+            req = req.header("Last-Event-ID", id);
+        }
+        for (name, value) in &self.auth_headers {
+            req = req.header(name, value);
+        }
+        let resp = req
+            .call()
+            .map_err(|e| format!("GET {} (SSE) failed: {e}", self.url))?;
+        let status = resp.status().as_u16();
+        if status == 405 {
+            return Err("server offers no standalone GET SSE stream (405)".into());
+        }
+        if status != 200 {
+            return Err(format!("GET SSE stream: HTTP {status}"));
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let reader = std::io::BufReader::new(resp.into_body().into_reader());
+            let mut parser = SseStreamParser::new();
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                if let Some(msg) = parser.feed_line(&line)
+                    && tx.send(msg).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(rx)
+    }
+}
+
+/// Parsed `WWW-Authenticate: Bearer …` challenge from a 401.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OAuthChallenge {
+    pub resource_metadata: Option<String>,
+    pub scope: Option<String>,
+    pub error: Option<String>,
+}
+
+pub fn parse_www_authenticate(header: &str) -> OAuthChallenge {
+    let mut out = OAuthChallenge::default();
+    for part in header.split(',') {
+        let part = part.trim().trim_start_matches("Bearer").trim();
+        if let Some((k, v)) = part.split_once('=') {
+            let v = v.trim().trim_matches('"').to_string();
+            match k.trim() {
+                "resource_metadata" => out.resource_metadata = Some(v),
+                "scope" => out.scope = Some(v),
+                "error" => out.error = Some(v),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// RFC 9728 protected-resource metadata (subset term-ed consumes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProtectedResourceMetadata {
+    pub resource: String,
+    pub authorization_servers: Vec<String>,
+    pub scopes_supported: Vec<String>,
+}
+
+impl ProtectedResourceMetadata {
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            resource: v.get("resource")?.as_str()?.to_string(),
+            authorization_servers: str_list(v, "authorization_servers"),
+            scopes_supported: str_list(v, "scopes_supported"),
+        })
+    }
+}
+
+/// RFC 8414 authorization-server metadata (subset).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuthorizationServerMetadata {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub registration_endpoint: Option<String>,
+    pub code_challenge_methods_supported: Vec<String>,
+}
+
+impl AuthorizationServerMetadata {
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            issuer: v.get("issuer")?.as_str()?.to_string(),
+            authorization_endpoint: v.get("authorization_endpoint")?.as_str()?.to_string(),
+            token_endpoint: v.get("token_endpoint")?.as_str()?.to_string(),
+            registration_endpoint: v
+                .get("registration_endpoint")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            code_challenge_methods_supported: str_list(
+                v,
+                "code_challenge_methods_supported",
+            ),
+        })
+    }
+    pub fn supports_pkce_s256(&self) -> bool {
+        self.code_challenge_methods_supported
+            .iter()
+            .any(|m| m == "S256")
+    }
+}
+
+fn str_list(v: &Value, key: &str) -> Vec<String> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// OAuth tokens. Storage is the caller's secure store via
+/// `to_json`/`from_json`; this type never renders token values
+/// (`summary` is value-free) and expiry is caller-clock checked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OAuthTokenSet {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at_unix: Option<i64>,
+    pub scope: Option<String>,
+}
+
+impl OAuthTokenSet {
+    pub fn from_token_response(v: &Value, now_unix: i64) -> Option<Self> {
+        Some(Self {
+            access_token: v.get("access_token")?.as_str()?.to_string(),
+            refresh_token: v
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            expires_at_unix: v
+                .get("expires_in")
+                .and_then(Value::as_i64)
+                .map(|s| now_unix + s),
+            scope: v.get("scope").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+    /// Expired or within 30s of expiry (refresh before use).
+    pub fn needs_refresh(&self, now_unix: i64) -> bool {
+        self.expires_at_unix
+            .is_some_and(|exp| now_unix + 30 >= exp)
+    }
+    pub fn summary(&self) -> String {
+        format!(
+            "oauth token present (refresh: {}, expires_at: {:?}, scope: {})",
+            if self.refresh_token.is_some() { "yes" } else { "no" },
+            self.expires_at_unix,
+            self.scope.as_deref().unwrap_or("-")
+        )
+    }
+    pub fn to_json(&self) -> Value {
+        json!({
+            "access_token": self.access_token,
+            "refresh_token": self.refresh_token,
+            "expires_at_unix": self.expires_at_unix,
+            "scope": self.scope,
+        })
+    }
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            access_token: v.get("access_token")?.as_str()?.to_string(),
+            refresh_token: v
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            expires_at_unix: v.get("expires_at_unix").and_then(Value::as_i64),
+            scope: v.get("scope").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+}
+
+fn pct(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// PKCE S256 challenge for a verifier (RFC 7636).
+pub fn pkce_s256_challenge(verifier: &str) -> String {
+    use base64::Engine;
+    let hex = crate::core::ai_live_r37_agent::sha256_hex(verifier.as_bytes());
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Authorization URL for the browser leg (caller opens it; the
+/// redirect/code capture is a surface concern, not faked here).
+pub fn authorize_url(
+    meta: &AuthorizationServerMetadata,
+    client_id: &str,
+    redirect_uri: &str,
+    resource: &str,
+    scope: Option<&str>,
+    state: &str,
+    code_verifier: &str,
+) -> String {
+    let mut url = format!(
+        "{}?response_type=code&client_id={}&redirect_uri={}&resource={}&state={}\
+         &code_challenge={}&code_challenge_method=S256",
+        meta.authorization_endpoint,
+        pct(client_id),
+        pct(redirect_uri),
+        pct(resource),
+        pct(state),
+        pkce_s256_challenge(code_verifier),
+    );
+    if let Some(scope) = scope {
+        url.push_str(&format!("&scope={}", pct(scope)));
+    }
+    url
+}
+
+/// Form body for the token endpoint (code exchange or refresh).
+pub fn token_request_body(
+    grant: &str,
+    client_id: &str,
+    resource: &str,
+    code_or_refresh: &str,
+    redirect_uri: Option<&str>,
+    code_verifier: Option<&str>,
+) -> String {
+    let field = if grant == "refresh_token" {
+        "refresh_token"
+    } else {
+        "code"
+    };
+    let mut body = format!(
+        "grant_type={}&client_id={}&resource={}&{}={}",
+        pct(grant),
+        pct(client_id),
+        pct(resource),
+        field,
+        pct(code_or_refresh),
+    );
+    if let Some(r) = redirect_uri {
+        body.push_str(&format!("&redirect_uri={}", pct(r)));
+    }
+    if let Some(v) = code_verifier {
+        body.push_str(&format!("&code_verifier={}", pct(v)));
+    }
+    body
+}
+
+#[cfg(test)]
+mod oauth_sse_tests {
+    use super::*;
+
+    #[test]
+    fn incremental_sse_and_oauth_types() {
+        let mut p = SseStreamParser::new();
+        assert!(p.feed_line("id: 42").is_none());
+        assert!(p.feed_line("data: {\"jsonrpc\":\"2.0\",").is_none());
+        let msg = p.feed_line("data: \"method\":\"notifications/x\"}").unwrap_or(Value::Null);
+        assert_eq!(msg, Value::Null); // not dispatched until blank line
+        let msg = p.feed_line("").unwrap();
+        assert_eq!(msg["method"], json!("notifications/x"));
+        assert_eq!(p.last_event_id.as_deref(), Some("42"));
+
+        let ch = parse_www_authenticate(
+            "Bearer resource_metadata=\"https://x/.well-known/oauth-protected-resource\", scope=\"mcp:read\"",
+        );
+        assert_eq!(ch.scope.as_deref(), Some("mcp:read"));
+        assert!(ch.resource_metadata.unwrap().contains("oauth-protected-resource"));
+
+        // RFC 7636 appendix B vector.
+        assert_eq!(
+            pkce_s256_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        let tokens = OAuthTokenSet::from_token_response(
+            &json!({"access_token":"SECRETVAL","refresh_token":"r","expires_in":3600}),
+            1_000,
+        )
+        .unwrap();
+        assert!(!tokens.needs_refresh(1_000));
+        assert!(tokens.needs_refresh(4_600));
+        assert!(!tokens.summary().contains("SECRETVAL"));
+        let body = token_request_body("refresh_token", "cid", "https://res", "r t", None, None);
+        assert!(body.contains("refresh_token=r%20t"));
+    }
+}

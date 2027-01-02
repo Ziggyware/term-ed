@@ -25,9 +25,10 @@
 //!   prefixed body-diff lines, signed latency delta), built on
 //!   `core::http_env::diff_responses`.
 //!
-//! Not supported (documented, never silently mangled): request-body file
-//! references (`< ./payload.json`) are left as literal body text because
-//! parsing has no base directory; `{{name.response...}}` chaining and
+//! Request-body file references (`< ./payload.json`) resolve via
+//! [`resolve_body_file_ref`] with the `.http` file's directory (parsing
+//! itself has no base directory). Not supported (documented, never
+//! silently mangled): `{{name.response...}}` chaining and
 //! `{{$dotenv ...}}` dynamic variables are left unsubstituted.
 
 use std::collections::HashMap;
@@ -1156,5 +1157,153 @@ Authorization: Bearer {{token}}
         assert!(same.body_diff_lines.is_empty());
         assert_eq!(same.latency_delta_ms, 0);
         assert!(same.render().contains("body: unchanged"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UE-290 (round 40): request-body file references.
+// REST Client format: a body consisting of a single line
+// `< ./payload.json` (optionally `<@utf-8 ./payload.json`) means "send
+// this file's contents". Parsing has no base directory, so resolution
+// is a separate step the caller runs with the .http file's directory
+// before `execute`/`curl_command`. Missing/oversized/non-UTF-8 files
+// are honest errors — the literal `< path` text is never sent.
+// ---------------------------------------------------------------------------
+
+/// If `body` is a body-file reference, the referenced path as written.
+/// Only a body that is exactly one `< path` line counts; a `<` inside
+/// a larger body (XML, comparisons) is ordinary body text.
+pub fn body_file_ref(body: &str) -> Option<String> {
+    let line = body.trim();
+    if line.contains('\n') {
+        return None;
+    }
+    let rest = line.strip_prefix('<')?.trim();
+    // `<@utf-8 path` encoding marker; other encodings are rejected by
+    // resolve_body_file_ref rather than silently mis-decoded.
+    let rest = if let Some(enc_and_path) = rest.strip_prefix('@') {
+        let (enc, path) = enc_and_path.split_once(char::is_whitespace)?;
+        if !enc.eq_ignore_ascii_case("utf-8") && !enc.eq_ignore_ascii_case("utf8") {
+            return Some(format!("\0unsupported-encoding:{enc}"));
+        }
+        path.trim()
+    } else {
+        rest
+    };
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest.to_string())
+    }
+}
+
+/// Resolve a body-file reference against `base_dir` (the directory of
+/// the `.http` file). Requests without a reference pass through
+/// unchanged. The file is capped at [`MAX_BODY_BYTES`]; relative
+/// paths resolve under `base_dir`, absolute paths are used as-is.
+pub fn resolve_body_file_ref(
+    req: &HttpRequest,
+    base_dir: &std::path::Path,
+) -> Result<HttpRequest, String> {
+    let Some(reference) = body_file_ref(&req.body) else {
+        return Ok(req.clone());
+    };
+    if let Some(enc) = reference.strip_prefix("\0unsupported-encoding:") {
+        return Err(format!(
+            "body file encoding {enc:?} is not supported (utf-8 only)"
+        ));
+    }
+    let path = {
+        let p = std::path::Path::new(&reference);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base_dir.join(p)
+        }
+    };
+    let meta = std::fs::metadata(&path)
+        .map_err(|e| format!("body file {}: {e}", path.display()))?;
+    if meta.len() > MAX_BODY_BYTES as u64 {
+        return Err(format!(
+            "body file {} is {} bytes, over the {}-byte cap",
+            path.display(),
+            meta.len(),
+            MAX_BODY_BYTES
+        ));
+    }
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("body file {}: {e}", path.display()))?;
+    let body = String::from_utf8(bytes).map_err(|_| {
+        format!("body file {} is not valid UTF-8", path.display())
+    })?;
+    let mut resolved = req.clone();
+    resolved.body = body;
+    Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests_r40_body_file {
+    use super::*;
+
+    fn req(body: &str) -> HttpRequest {
+        HttpRequest {
+            name: String::new(),
+            method: "POST".to_string(),
+            url: "https://api.example.com/x".to_string(),
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            body: body.to_string(),
+        }
+    }
+
+    #[test]
+    fn body_file_ref_recognition() {
+        assert_eq!(body_file_ref("< ./payload.json").as_deref(), Some("./payload.json"));
+        assert_eq!(
+            body_file_ref("<@utf-8 ./payload.json").as_deref(),
+            Some("./payload.json")
+        );
+        assert_eq!(body_file_ref("<root><a/></root>"), None, "XML body is not a ref");
+        assert_eq!(body_file_ref("{\"a\": 1 < 2}"), None);
+        assert_eq!(body_file_ref("< a.json\nextra"), None, "multi-line is not a ref");
+        assert_eq!(body_file_ref(""), None);
+    }
+
+    #[test]
+    fn body_file_resolves_against_base_dir_and_feeds_curl() {
+        let dir =
+            std::env::temp_dir().join(format!("termed-http-r40-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("payload.json"), "{\"name\":\"Ada\"}").unwrap();
+
+        let resolved = resolve_body_file_ref(&req("< ./payload.json"), &dir).unwrap();
+        assert_eq!(resolved.body, "{\"name\":\"Ada\"}");
+        // copy-as-curl of the resolved request carries the real body,
+        // never the `< path` reference text.
+        let curl = curl_command(&resolved);
+        assert!(curl.contains("--data-raw"));
+        assert!(curl.contains("Ada"));
+        assert!(!curl.contains("payload.json"));
+
+        // No reference: unchanged. Missing file: honest error.
+        assert_eq!(
+            resolve_body_file_ref(&req("{}"), &dir).unwrap().body,
+            "{}"
+        );
+        let err = resolve_body_file_ref(&req("< ./missing.json"), &dir).unwrap_err();
+        assert!(err.contains("missing.json"), "{err}");
+        assert!(resolve_body_file_ref(&req("<@latin1 ./payload.json"), &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn execute_caps_and_timeout_constants_are_the_documented_ones() {
+        // UE-290 verification: execute() uses TIMEOUT as the ureq
+        // global timeout and caps bodies at MAX_BODY_BYTES (see its
+        // body); pin the values so a silent change is a test failure.
+        assert_eq!(TIMEOUT, std::time::Duration::from_secs(30));
+        assert_eq!(MAX_BODY_BYTES, 2 * 1024 * 1024);
+        // curl equivalent advertises the same timeout.
+        assert!(curl_command(&req("")).contains("--max-time 30"));
     }
 }

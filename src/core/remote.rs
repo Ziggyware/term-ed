@@ -28,14 +28,20 @@
 //!   POSIX semantics regardless of the local OS.
 //! * Remote file browsing — [`list_dir_argv`] / [`parse_ls_output`]
 //!   (one `ls -la` round-trip per folder), [`read_file_argv`]
-//!   (size-capped), [`write_file_plan`] (scp upload), and
-//!   [`remote_breadcrumbs`] for the path bar.
+//!   (size-capped), [`write_file_plan`] (scp upload),
+//!   [`write_back_plan`] + [`execute_write_back`] (validated,
+//!   size-capped save-back execution with timeout and capped error
+//!   surfacing — the one place this module spawns, argv only, never
+//!   a shell), and [`remote_breadcrumbs`] for the path bar.
 //! * [`RemoteProfile`] / [`RemoteProfileStore`] — named connection
 //!   profiles (host, user, port, identity, jump host, remote root,
 //!   forwards) with a line-based persistence format that round-trips.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------
 // Errors
@@ -1402,6 +1408,160 @@ pub fn write_file_plan(
     )
 }
 
+/// Cap on a save-back upload: refusing to scp a file larger than
+/// this protects against uploading a build artifact by mistake.
+/// 64 MiB.
+pub const MAX_WRITE_BACK_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A validated save-back upload ready to execute (UE-315/335).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteBackPlan {
+    /// Full scp argv (see [`write_file_plan`]); executed directly,
+    /// never through a shell.
+    pub argv: Vec<String>,
+    /// Local cache file being uploaded.
+    pub local_path: String,
+    /// Destination path on the remote host.
+    pub remote_path: String,
+    /// Local file size at plan time (checked against the cap).
+    pub bytes: u64,
+}
+
+/// Outcome of [`execute_write_back`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteBackOutcome {
+    /// Bytes uploaded (the plan's checked size).
+    pub bytes: u64,
+    /// Remote destination, for the success toast.
+    pub remote_path: String,
+}
+
+/// Plan a save-back upload, validating the local file first: it must
+/// exist, be a regular file, and be at most [`MAX_WRITE_BACK_BYTES`]
+/// (or `max_bytes` via [`write_back_plan_capped`]). Errors are
+/// human-readable strings for direct toast display.
+pub fn write_back_plan(
+    host: &ResolvedHost,
+    options: &SshOptions,
+    local_path: &str,
+    remote_path: &str,
+) -> Result<WriteBackPlan, String> {
+    write_back_plan_capped(host, options, local_path, remote_path, MAX_WRITE_BACK_BYTES)
+}
+
+/// [`write_back_plan`] with an explicit size cap.
+pub fn write_back_plan_capped(
+    host: &ResolvedHost,
+    options: &SshOptions,
+    local_path: &str,
+    remote_path: &str,
+    max_bytes: u64,
+) -> Result<WriteBackPlan, String> {
+    if local_path.trim().is_empty() {
+        return Err("save-back: no local file".to_string());
+    }
+    if remote_path.trim().is_empty() {
+        return Err("save-back: no remote path".to_string());
+    }
+    let meta = std::fs::metadata(local_path)
+        .map_err(|e| format!("save-back: cannot stat {local_path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("save-back: {local_path} is not a regular file"));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "save-back: {local_path} is {} bytes, over the {max_bytes}-byte upload cap",
+            meta.len()
+        ));
+    }
+    Ok(WriteBackPlan {
+        argv: write_file_plan(host, options, local_path, remote_path),
+        local_path: local_path.to_string(),
+        remote_path: remote_path.to_string(),
+        bytes: meta.len(),
+    })
+}
+
+/// Execute a [`WriteBackPlan`] (scp argv, no shell) with a hard
+/// `timeout`: on expiry the child is killed and an error returned,
+/// never a hang. stderr is captured capped at 8 KiB and folded into
+/// the error on nonzero exit, so auth/host-key failures surface
+/// verbatim instead of a bare exit code. Blocking — callers run it
+/// on a job thread, as with other argv plans.
+pub fn execute_write_back(
+    plan: &WriteBackPlan,
+    timeout: Duration,
+) -> Result<WriteBackOutcome, String> {
+    let (program, args) = plan
+        .argv
+        .split_first()
+        .ok_or_else(|| "save-back: empty upload argv".to_string())?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("save-back: cannot run {program}: {e}"))?;
+    // Drain stderr on a thread so a chatty scp cannot deadlock on a
+    // full pipe; keep only the first 8 KiB.
+    let stderr_thread = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if kept.len() < 8192 {
+                            let take = (8192 - kept.len()).min(n);
+                            kept.extend_from_slice(&buf[..take]);
+                        }
+                    }
+                }
+            }
+            String::from_utf8_lossy(&kept).trim().to_string()
+        })
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "save-back: upload to {} timed out after {:?}",
+                        plan.remote_path, timeout
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(format!("save-back: waiting on {program}: {e}")),
+        }
+    };
+    let stderr = stderr_thread
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
+    if status.success() {
+        Ok(WriteBackOutcome {
+            bytes: plan.bytes,
+            remote_path: plan.remote_path.clone(),
+        })
+    } else if stderr.is_empty() {
+        Err(format!(
+            "save-back: upload to {} failed ({status})",
+            plan.remote_path
+        ))
+    } else {
+        Err(format!(
+            "save-back: upload to {} failed ({status}): {stderr}",
+            plan.remote_path
+        ))
+    }
+}
+
 /// One clickable segment of a remote path bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteBreadcrumb {
@@ -2069,5 +2229,55 @@ ls: cannot open directory: Permission denied
         let relative = remote_breadcrumbs("../a");
         assert_eq!(relative[0].label, "..");
         assert_eq!(relative[1].path, "../a");
+    }
+
+    #[test]
+    fn write_back_plan_validates_and_execute_surfaces_errors() {
+        let config = parse_ssh_config(CONFIG).unwrap();
+        let prod = config.resolve("prod-box");
+        let dir = std::env::temp_dir().join(format!("term-ed-writeback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = dir.join("cache file.txt");
+        std::fs::write(&local, "hello").unwrap();
+        let local = local.to_string_lossy().into_owned();
+        let plan =
+            write_back_plan(&prod, &SshOptions::default(), &local, "/home/me/f.txt").unwrap();
+        assert_eq!(plan.bytes, 5);
+        assert_eq!(plan.argv[0], "scp");
+        // Over-cap and missing files are refused at plan time.
+        assert!(write_back_plan_capped(&prod, &SshOptions::default(), &local, "/r", 4).is_err());
+        assert!(write_back_plan(&prod, &SshOptions::default(), "/no/such/file", "/r").is_err());
+        assert!(write_back_plan(&prod, &SshOptions::default(), &local, " ").is_err());
+        // Execution: success, failure with stderr, and timeout kill,
+        // driven by harmless local argv stand-ins for scp.
+        let ok = WriteBackPlan {
+            argv: vec!["true".to_string()],
+            local_path: local.clone(),
+            remote_path: "/home/me/f.txt".to_string(),
+            bytes: 5,
+        };
+        assert_eq!(
+            execute_write_back(&ok, Duration::from_secs(5))
+                .unwrap()
+                .bytes,
+            5
+        );
+        let bad = WriteBackPlan {
+            argv: vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "echo permission denied >&2; exit 1".to_string(),
+            ],
+            ..ok.clone()
+        };
+        let err = execute_write_back(&bad, Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("permission denied"), "{err}");
+        let slow = WriteBackPlan {
+            argv: vec!["sleep".to_string(), "5".to_string()],
+            ..ok
+        };
+        let err = execute_write_back(&slow, Duration::from_millis(100)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

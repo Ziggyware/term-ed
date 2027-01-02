@@ -707,6 +707,198 @@ fn derive_palette(theme: &Theme) -> Palette {
     }
 }
 
+// ------------------------------------------------- contributed token colors
+//
+// UE-348 (round 40): a contributed VS Code theme's `tokenColors` were
+// parsed (core::extensions::ContributedThemeColors::token_foregrounds)
+// but only its workbench `colors{}` were painted. The functions below
+// map those scope foregrounds onto the editor's syntax theme so token
+// colors actually paint, and expose the same mapping as a flat
+// [`TokenPalette`] for surfaces that color tokens by class instead of
+// running syntect scopes.
+
+/// Editor token classes colored from a contributed theme's scopes.
+/// Every field is `None` when the theme declares no matching scope, so
+/// callers keep their current color instead of inventing one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TokenPalette {
+    pub foreground: Option<Color>,
+    pub comment: Option<Color>,
+    pub string: Option<Color>,
+    pub keyword: Option<Color>,
+    pub number: Option<Color>,
+    pub function: Option<Color>,
+    pub type_name: Option<Color>,
+    pub variable: Option<Color>,
+    pub constant: Option<Color>,
+    pub operator: Option<Color>,
+    pub punctuation: Option<Color>,
+    pub invalid: Option<Color>,
+}
+
+/// Scope candidates per token class, most specific first. Mirrors the
+/// scope groups the built-in themes paint (see `visual_studio_dark`).
+const TOKEN_CLASS_SCOPES: &[(&str, &[&str])] = &[
+    ("foreground", &["*", "foreground"]),
+    ("comment", &["comment", "punctuation.definition.comment"]),
+    ("string", &["string", "string.quoted"]),
+    (
+        "keyword",
+        &["keyword.control", "keyword", "storage.type", "storage"],
+    ),
+    ("number", &["constant.numeric", "constant"]),
+    (
+        "function",
+        &["entity.name.function", "support.function", "meta.function"],
+    ),
+    (
+        "type_name",
+        &[
+            "entity.name.type",
+            "entity.name.class",
+            "support.type",
+            "support.class",
+        ],
+    ),
+    ("variable", &["variable", "variable.other"]),
+    (
+        "constant",
+        &["constant.language", "variable.other.constant", "constant"],
+    ),
+    ("operator", &["keyword.operator", "keyword"]),
+    ("punctuation", &["punctuation", "meta.brace"]),
+    ("invalid", &["invalid", "invalid.illegal"]),
+];
+
+/// Foreground for `scope` from a token-foreground map: exact match,
+/// then progressively shorter dotted prefixes, then the scopeless
+/// default under `"*"` — the same fallback
+/// `ContributedThemeColors::token_foreground` documents, applied here
+/// to the plain map so this module needs no extensions dependency.
+fn scope_foreground<'a>(
+    token_foregrounds: &'a std::collections::BTreeMap<String, String>,
+    scope: &str,
+) -> Option<&'a str> {
+    let mut candidate = scope.trim();
+    loop {
+        if let Some(hex) = token_foregrounds.get(candidate) {
+            return Some(hex.as_str());
+        }
+        match candidate.rfind('.') {
+            Some(dot) if dot > 0 => candidate = &candidate[..dot],
+            _ => break,
+        }
+    }
+    token_foregrounds.get("*").map(String::as_str)
+}
+
+/// Map a contributed theme's token foregrounds (scope/rule name ->
+/// normalized hex, as parsed by `core::extensions`) onto token
+/// classes. Alpha in `#rrggbbaa` is composited over `bg` so the
+/// result is always an opaque paintable color.
+pub fn token_palette(
+    token_foregrounds: &std::collections::BTreeMap<String, String>,
+    bg: Color,
+) -> TokenPalette {
+    let pick = |class: &str| -> Option<Color> {
+        let (_, scopes) = TOKEN_CLASS_SCOPES.iter().find(|(name, _)| *name == class)?;
+        scopes
+            .iter()
+            .find_map(|scope| scope_foreground(token_foregrounds, scope))
+            .map(|hex_value| {
+                let digits = hex_value.trim().trim_start_matches('#');
+                let alpha = if digits.len() == 8 {
+                    u8::from_str_radix(&digits[6..8], 16).unwrap_or(0xff)
+                } else {
+                    0xff
+                };
+                from_syntect(
+                    SColor {
+                        r: hex_rgb(hex_value).0,
+                        g: hex_rgb(hex_value).1,
+                        b: hex_rgb(hex_value).2,
+                        a: alpha,
+                    },
+                    bg,
+                )
+            })
+    };
+    TokenPalette {
+        foreground: pick("foreground"),
+        comment: pick("comment"),
+        string: pick("string"),
+        keyword: pick("keyword"),
+        number: pick("number"),
+        function: pick("function"),
+        type_name: pick("type_name"),
+        variable: pick("variable"),
+        constant: pick("constant"),
+        operator: pick("operator"),
+        punctuation: pick("punctuation"),
+        invalid: pick("invalid"),
+    }
+}
+
+/// True when `key` looks like a TextMate scope (dotted lowercase
+/// segments) rather than a token rule *name* (`"Comment"`,
+/// `"Keyword Control"`), which syntect selectors cannot express.
+fn is_scope_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+        && key.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+}
+
+/// Paint a contributed theme's token colors onto `entry`'s syntax
+/// theme: every scope-keyed foreground becomes (or replaces) a
+/// syntect scope rule, and the scopeless `"*"` default becomes the
+/// theme foreground. Rule-name keys and unparseable selectors are
+/// skipped. Returns how many token colors were applied, so the caller
+/// can report syntax colors alongside the workbench count. The
+/// workbench palette is untouched — callers apply that separately.
+pub fn apply_token_colors(
+    entry: &mut ThemeEntry,
+    token_foregrounds: &std::collections::BTreeMap<String, String>,
+) -> usize {
+    let mut applied = 0usize;
+    for (key, hex_value) in token_foregrounds {
+        let (r, g, b) = hex_rgb(hex_value);
+        let digits = hex_value.trim().trim_start_matches('#');
+        let alpha = if digits.len() == 8 {
+            u8::from_str_radix(&digits[6..8], 16).unwrap_or(0xff)
+        } else {
+            0xff
+        };
+        let color = SColor { r, g, b, a: alpha };
+        if key == "*" {
+            entry.syntax.settings.foreground = Some(color);
+            applied += 1;
+            continue;
+        }
+        if !is_scope_key(key) {
+            continue;
+        }
+        let Ok(selectors) = ScopeSelectors::from_str(key) else {
+            continue;
+        };
+        // Replace any existing rule for the identical selector so the
+        // contributed color wins deterministically instead of depending
+        // on syntect's specificity tie-breaking.
+        entry.syntax.scopes.retain(|item| item.scope != selectors);
+        entry.syntax.scopes.push(ThemeItem {
+            scope: selectors,
+            style: StyleModifier {
+                foreground: Some(color),
+                background: None,
+                font_style: None,
+            },
+        });
+        applied += 1;
+    }
+    applied
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,6 +911,77 @@ mod tests {
         assert_eq!(hex_rgb("#gg0000"), (0, 0, 0));
         assert_eq!(hex_rgb("é12345"), (0, 0, 0));
         assert_eq!(hex("#00ff00"), ratatui::style::Color::Rgb(0, 255, 0));
+    }
+
+    #[test]
+    fn token_palette_maps_scopes_with_prefix_fallback() {
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("*".to_string(), "#d4d4d4".to_string());
+        map.insert("comment".to_string(), "#6a9955".to_string());
+        map.insert("keyword.control".to_string(), "#c586c0".to_string());
+        map.insert("string".to_string(), "#ce9178".to_string());
+        map.insert("entity.name.function".to_string(), "#dcdcaa".to_string());
+        let palette = token_palette(&map, hex("#1e1e1e"));
+        assert_eq!(palette.foreground, Some(hex("#d4d4d4")));
+        assert_eq!(palette.comment, Some(hex("#6a9955")));
+        assert_eq!(palette.string, Some(hex("#ce9178")));
+        assert_eq!(palette.function, Some(hex("#dcdcaa")));
+        // `keyword` falls back through `keyword.control` candidate and
+        // the dotted-prefix walk; undeclared classes keep the `*`
+        // default rather than inventing a color.
+        assert_eq!(palette.keyword, Some(hex("#c586c0")));
+        assert_eq!(palette.number, Some(hex("#d4d4d4")));
+        // Empty map: every class stays unset.
+        assert_eq!(
+            token_palette(&Default::default(), hex("#000000")),
+            TokenPalette::default()
+        );
+    }
+
+    #[test]
+    fn apply_token_colors_paints_scopes_and_skips_rule_names() {
+        let mut entry = load("Visual Studio Dark").unwrap();
+        let before = entry.syntax.scopes.len();
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("*".to_string(), "#eeeeee".to_string());
+        map.insert("comment".to_string(), "#ff0000".to_string());
+        map.insert("keyword.control.rust".to_string(), "#00ff0080".to_string());
+        // Rule name, not a scope: skipped, not a parse error.
+        map.insert("Comment".to_string(), "#0000ff".to_string());
+        let applied = apply_token_colors(&mut entry, &map);
+        assert_eq!(applied, 3);
+        assert_eq!(
+            entry.syntax.settings.foreground,
+            Some(SColor {
+                r: 0xee,
+                g: 0xee,
+                b: 0xee,
+                a: 0xff
+            })
+        );
+        // The exact `comment, punctuation...` built-in rule is a
+        // different selector, so both rules exist; the contributed
+        // single-scope rule is present with its color and alpha.
+        assert!(entry.syntax.scopes.len() > before);
+        let rust_kw = entry
+            .syntax
+            .scopes
+            .iter()
+            .find(|item| item.scope == ScopeSelectors::from_str("keyword.control.rust").unwrap())
+            .expect("contributed scope rule painted");
+        assert_eq!(
+            rust_kw.style.foreground,
+            Some(SColor {
+                r: 0,
+                g: 0xff,
+                b: 0,
+                a: 0x80
+            })
+        );
+        // Re-applying replaces instead of duplicating.
+        let count = entry.syntax.scopes.len();
+        assert_eq!(apply_token_colors(&mut entry, &map), 3);
+        assert_eq!(entry.syntax.scopes.len(), count);
     }
 
     #[test]

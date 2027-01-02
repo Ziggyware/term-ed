@@ -3,30 +3,61 @@
 use super::*;
 
 impl App {
-    /// UE-354: seed the roster from the live agent shape, then list
-    /// the delegation graph.
+    /// UE-354: build the roster from the live agent configuration —
+    /// primary agent as root, enabled sub-agent profiles as children,
+    /// budgets from AI settings (0 = uncapped/unknown, named as such
+    /// in panels). No invented nodes or budgets: a profile that is
+    /// not configured does not appear, and appearing here does not
+    /// claim a live process (UE-393 reads heartbeats/trace for that).
     pub(in crate::app) fn agent_roster_seed(&mut self) {
         use crate::core::agent_roster::{AgentBudget, AgentNode, AgentRole};
         if !self.agent_roster.is_empty() {
             return;
         }
+        let agent = &self.preferences.agent;
+        let ai = &agent.ai;
+        let root_model = if agent.model.is_empty() {
+            agent.provider.clone()
+        } else {
+            format!("{}/{}", agent.provider, agent.model)
+        };
         let _ = self.agent_roster.add(
             AgentNode::new("root", "Root agent", AgentRole::Root)
-                .with_budget(AgentBudget::new(200_000, 500)),
+                .with_model_hint(root_model)
+                .with_budget(AgentBudget::new(
+                    ai.budget.max_tokens,
+                    ai.budget.max_cost_cents,
+                )),
         );
-        for (id, name, role) in [
-            ("planner", "Planner", AgentRole::Planner),
-            ("coder", "Coder", AgentRole::Coder),
-            ("reviewer", "Reviewer", AgentRole::Reviewer),
-            ("tester", "Tester", AgentRole::Tester),
-            ("researcher", "Researcher", AgentRole::Researcher),
-            ("adversary", "Adversary", AgentRole::Adversary),
-        ] {
-            let _ = self.agent_roster.add(
-                AgentNode::new(id, name, role)
-                    .with_parent("root")
-                    .with_budget(AgentBudget::new(60_000, 150)),
-            );
+        let defaults = &ai.a2a.contract;
+        for sub in &self.preferences.sub_agents {
+            if !sub.enabled || sub.id == "root" {
+                continue;
+            }
+            let role = match sub.id.as_str() {
+                "planner" | "coordinator" => AgentRole::Planner,
+                "reviewer" => AgentRole::Reviewer,
+                "tester" => AgentRole::Tester,
+                "researcher" => AgentRole::Researcher,
+                "adversary" => AgentRole::Adversary,
+                _ => AgentRole::Coder,
+            };
+            let model = if sub.agent.model.is_empty() {
+                sub.agent.provider.clone()
+            } else {
+                format!("{}/{}", sub.agent.provider, sub.agent.model)
+            };
+            let mut node = AgentNode::new(sub.id.clone(), sub.name.clone(), role)
+                .with_parent("root")
+                .with_model_hint(model)
+                .with_budget(AgentBudget::new(
+                    defaults.budget_tokens,
+                    defaults.budget_cost_cents,
+                ));
+            if sub.agent.read_only {
+                node.permissions.push("read-only".into());
+            }
+            let _ = self.agent_roster.add(node);
         }
     }
 
@@ -40,25 +71,6 @@ impl App {
             LiveBuffer, LiveDiagnostic, LiveInputs, LiveProvider, LiveSetting, OrchestrationPolicy,
         };
         self.agent_roster_seed();
-        if self.agent_contracts.is_empty() {
-            let defaults = &self.preferences.agent.ai.a2a.contract;
-            self.agent_contracts.push(
-                crate::core::agent_roster::AgentContract::new(
-                    "contract-coder-1",
-                    "coder",
-                    "Implement approved changes inside workspace scope",
-                )
-                .with_budget(crate::core::agent_roster::AgentBudget::new(
-                    defaults.budget_tokens,
-                    defaults.budget_cost_cents,
-                ))
-                .with_scope_paths(vec![self.explorer.root.display().to_string()])
-                .with_verification_criteria(vec![
-                    "release build passes".into(),
-                    "no functionality removed".into(),
-                ]),
-            );
-        }
         let root = self.explorer.root.clone();
         let mut buffers = Vec::new();
         let mut diagnostics = Vec::new();
@@ -200,17 +212,14 @@ impl App {
     }
 
     pub(in crate::app) fn agent_roster_list(&mut self) {
-        self.agent_roster_seed();
+        // UE-354: configured roster + trace activity + heartbeats.
+        let inputs = self.live_orchestration_inputs();
         let mut rows = vec![(
-            format!(
-                "🤖 {} agent(s), {} active",
-                self.agent_roster.len(),
-                self.agent_roster.active_count()
-            ),
+            format!("🤖 {} configured agent(s)", inputs.nodes.len()),
             "delegation graph — Enter copies a line".into(),
             String::new(),
         )];
-        for line in self.agent_roster.delegation_tree_lines() {
+        for line in crate::core::ai_live_r39_agent::roster_lines_live(&inputs) {
             rows.push((line.clone(), String::new(), line));
         }
         self.open_list(ListKind::AgentRoster, rows);
@@ -218,22 +227,11 @@ impl App {
 
     pub(in crate::app) fn agent_contracts_list(&mut self) {
         self.agent_roster_seed();
-        if self.agent_contracts.is_empty() {
-            // Seed a standing contract for the coder so the surface
-            // is real before the first delegated task.
-            self.agent_contracts.push(
-                crate::core::agent_roster::AgentContract::new(
-                    "contract-coder-1",
-                    "coder",
-                    "Implement approved changes inside workspace scope",
-                )
-                .with_scope_paths(vec![self.explorer.root.display().to_string()])
-                .with_verification_criteria(vec![
-                    "release build passes".into(),
-                    "no functionality removed".into(),
-                ]),
-            );
-        }
+        // No standing contract is seeded: opening this panel never
+        // manufactures a contract or an approval. Breach checks run
+        // on measured trace tokens per agent and the real changed
+        // paths, not on (0, &[]).
+        let (changed, _) = self.ai_live_signals();
         let mut rows = vec![(
             format!(
                 "📜 {} contract(s) — Enter approves a proposed one",
@@ -242,11 +240,25 @@ impl App {
             "Overwatch enforces scope + budget; breaches surface here".into(),
             String::new(),
         )];
+        if self.agent_contracts.is_empty() {
+            rows.push((
+                "No contracts yet — contracts are created when work is                  delegated under a contract, not seeded by this panel"
+                    .into(),
+                String::new(),
+                String::new(),
+            ));
+        }
         for contract in &self.agent_contracts {
             for line in contract.summary_lines() {
                 rows.push((line, String::new(), contract.id.clone()));
             }
-            if let Some(breach) = contract.check_breach(0, &[]) {
+            let used_tokens: u64 = self
+                .agent_trace
+                .iter()
+                .filter(|e| e.agent_id == contract.agent_id)
+                .map(|e| e.tokens)
+                .sum();
+            if let Some(breach) = contract.check_breach(used_tokens, &changed) {
                 rows.push((
                     format!("⚠ breach: {breach}"),
                     String::new(),
@@ -277,20 +289,14 @@ impl App {
     }
 
     pub(in crate::app) fn agent_live_roster_list(&mut self) {
-        // UE-393: seeded roster registered as live agents with heartbeats.
-        self.agent_roster_seed();
+        // UE-393: liveness from heartbeat records + trace activity
+        // only; opening the panel registers nobody.
+        let inputs = self.live_orchestration_inputs();
         let now = (now_ms() / 1000) as i64;
-        let mut live = crate::core::agent_roster::LiveRoster::new(120);
-        for node in self.agent_roster.nodes.clone() {
-            let _ = live.register(node, "local", now);
-        }
-        let report = live.health_report(now);
-        let mut lines = vec![report.summary_line()];
-        lines.extend(report.lines);
         self.open_ai_lines(
             "🤖 Live agent roster — heartbeats and eligibility",
             "stale agents expire; delegation blockers named",
-            lines,
+            crate::core::ai_live_r39_agent::live_roster_lines_live(&inputs, now),
         );
     }
 
@@ -514,18 +520,22 @@ impl App {
     }
 
     pub(in crate::app) fn agent_memory_conflict_resolution_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "⚖ Agent-memory conflict resolution",
             "authority, evidence and recency decide; ties block reliance",
-            crate::core::ai_custody::memory_conflict_resolution_lines(&[]),
+            crate::core::ai_live_r39_assurance::memory_conflict_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_checkpoint_replay_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "⏮ Intent checkpoint replay (RP-08)",
             "human/agent divergence replayed, rebase or replan",
-            crate::core::ai_custody::checkpoint_replay_lines(&[]),
+            crate::core::ai_live_r39_assurance::checkpoint_replay_lines_live(&inputs),
         );
     }
 
@@ -631,18 +641,20 @@ impl App {
     }
 
     pub(in crate::app) fn agent_edit_leases_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔒 Multi-Agent Edit Lease Conflicts",
             "concurrent agents, leased regions, merge through review",
-            crate::core::ai_sentinel::edit_lease_lines(&[]),
+            crate::core::ai_live_r39_sentinel::edit_lease_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn agent_memory_governance_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧠 Agent Memory Write Governance",
             "decisions and conventions remembered; secrets and guesses never",
-            crate::core::ai_sentinel::memory_governance_lines(&[]),
+            crate::core::ai_live_r39_sentinel::memory_governance_lines_live(&inputs),
         );
     }
 
@@ -950,11 +962,43 @@ impl App {
                 ToastKind::Info,
             );
         }
-        let context = if self.agent.options.auto_context {
+        let mut context = if self.agent.options.auto_context {
             self.agent_context()
         } else {
             Vec::new()
         };
+        if self.agent.options.auto_context {
+            // UE-362: inject compiled RepoContext claims into every
+            // prompt (budgeted by the context setting), unless the
+            // active file is private — same boundary as agent_context.
+            let private = self
+                .editor()
+                .and_then(|e| e.doc.path.as_ref())
+                .is_some_and(|path| crate::credentials::is_private_path(path));
+            if !private {
+                let inputs = self.live_orchestration_inputs();
+                if let Some(block) =
+                    crate::core::ai_live_r39_agent::repo_context_prompt_block(&inputs)
+                {
+                    context.push(serde_json::json!({"type": "text", "text": block}));
+                }
+            }
+        }
+        // UE-366/UE-393 writers: a real turn dispatch records its
+        // attempt and the root agent's heartbeat. Cost/tokens join
+        // later from trace/provider usage; nothing is recorded as
+        // measured-zero here.
+        let root = self.explorer.root.clone();
+        let _ = crate::core::ai_live_r39_agent::record_run_attempt(&root, "agent-turn", "root");
+        let _ = crate::core::ai_live_r39_agent::record_agent_heartbeat(
+            &root,
+            "root",
+            "Root agent",
+            "root",
+            "in-process",
+            "unknown",
+            "working",
+        );
         self.local_diagnostics = None;
         self.diagnostics_loading = false;
         self.diagnostics_rx = None;

@@ -198,6 +198,26 @@ impl GutterMark {
         }
     }
 
+    /// Stable paint code shared by surfaces (desktop session view
+    /// already encodes covered=1, uncovered=2, partial=3).
+    pub fn paint_code(&self) -> u8 {
+        match self {
+            GutterMark::Covered => 1,
+            GutterMark::Uncovered => 2,
+            GutterMark::PartialBranch => 3,
+        }
+    }
+
+    /// Semantic theme color role a painter resolves against its
+    /// palette (never a hard-coded color in core).
+    pub fn color_role(&self) -> &'static str {
+        match self {
+            GutterMark::Covered => "success",
+            GutterMark::Uncovered => "error",
+            GutterMark::PartialBranch => "warning",
+        }
+    }
+
     /// Label for legends / accessibility text.
     pub fn label(&self) -> &'static str {
         match self {
@@ -206,6 +226,22 @@ impl GutterMark {
             GutterMark::PartialBranch => "partial branch",
         }
     }
+}
+
+/// One paint-ready gutter row: everything a TUI/desktop painter
+/// needs for a visible line, precomputed in core (UE-313).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GutterPaintRow {
+    /// One-based line number.
+    pub line: u32,
+    /// The mark for that line.
+    pub mark: GutterMark,
+    /// Gutter glyph to paint.
+    pub glyph: char,
+    /// Stable paint code (see [`GutterMark::paint_code`]).
+    pub paint_code: u8,
+    /// Semantic color role (see [`GutterMark::color_role`]).
+    pub color_role: &'static str,
 }
 
 /// Coverage for one source file.
@@ -362,6 +398,29 @@ impl FileCoverage {
             }
         }
         marks
+    }
+
+    /// Mark for one one-based line, if instrumented.
+    pub fn mark_for_line(&self, line: u32) -> Option<GutterMark> {
+        self.gutter_marks().get(&line).copied()
+    }
+
+    /// Paint-ready rows in the visible one-based range (see
+    /// [`CoverageReport::gutter_paint_rows`]).
+    pub fn gutter_paint_rows(&self, first: u32, last: u32) -> Vec<GutterPaintRow> {
+        if first > last {
+            return Vec::new();
+        }
+        self.gutter_marks()
+            .range(first..=last)
+            .map(|(line, mark)| GutterPaintRow {
+                line: *line,
+                mark: *mark,
+                glyph: mark.glyph(),
+                paint_code: mark.paint_code(),
+                color_role: mark.color_role(),
+            })
+            .collect()
     }
 
     /// Merge another record for the same file into this one: line and
@@ -548,6 +607,18 @@ impl CoverageReport {
     pub fn gutter_marks(&self, path: &str) -> BTreeMap<u32, GutterMark> {
         self.file(path)
             .map(FileCoverage::gutter_marks)
+            .unwrap_or_default()
+    }
+
+    /// Paint-ready gutter rows for `path` restricted to the visible
+    /// one-based range `first..=last` (inclusive; empty when the
+    /// range is inverted or the file is absent). Painters iterate
+    /// this instead of rebuilding mark maps per frame; path matching
+    /// is exact — callers with report-relative paths resolve via
+    /// [`Self::file_by_suffix`] and [`FileCoverage::gutter_paint_rows`].
+    pub fn gutter_paint_rows(&self, path: &str, first: u32, last: u32) -> Vec<GutterPaintRow> {
+        self.file(path)
+            .map(|file| file.gutter_paint_rows(first, last))
             .unwrap_or_default()
     }
 
@@ -1302,5 +1373,31 @@ end_of_record
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].lines_found(), 1);
         assert!(parse_cobertura("<coverage><class").files.is_empty());
+    }
+
+    #[test]
+    fn gutter_paint_rows_visible_range_and_codes() {
+        let report = parse_lcov(LCOV);
+        let rows = report.gutter_paint_rows("src/main.rs", 4, 5);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].mark, GutterMark::PartialBranch);
+        assert_eq!(rows[0].paint_code, 3);
+        assert_eq!(rows[0].color_role, "warning");
+        assert_eq!(rows[1].mark, GutterMark::Uncovered);
+        assert_eq!(rows[1].paint_code, 2);
+        assert_eq!(rows[1].color_role, "error");
+        assert!(report.gutter_paint_rows("src/main.rs", 5, 4).is_empty());
+        assert!(report.gutter_paint_rows("missing.rs", 1, 99).is_empty());
+        let file = report.file("src/main.rs").unwrap();
+        assert_eq!(file.mark_for_line(3), Some(GutterMark::Covered));
+        assert_eq!(file.mark_for_line(999), None);
+        // Cobertura parses into the same paint model.
+        let cob = parse_cobertura(COBERTURA);
+        assert!(!cob.files.is_empty());
+        assert!(
+            cob.files
+                .iter()
+                .any(|f| !f.gutter_paint_rows(1, 10_000).is_empty())
+        );
     }
 }

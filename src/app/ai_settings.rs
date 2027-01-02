@@ -64,18 +64,21 @@ impl App {
     }
 
     pub(in crate::app) fn ai_settings_migration_validator_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "🧳 Settings migration validator",
             "lossless or flagged; unknown keys preserved",
-            crate::core::ai_stewardship::settings_migration_lines(&[]),
+            crate::core::ai_live_r39_assurance::settings_migration_validator_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_legacy_settings_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧳 Settings legacy-key feed",
             "unknown, renamed and no-op keys classified",
-            crate::core::ai_custody::legacy_key_lines(&[]),
+            crate::core::ai_live_r39_custody::legacy_key_lines_live(&inputs),
         );
     }
 
@@ -100,18 +103,21 @@ impl App {
     }
 
     pub(in crate::app) fn ai_preset_exposure_list(&mut self) {
+        // UE-600: built-in + user presets previewed against live rows.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Preset UI Exposure and Apply Preview",
             "findable in the UI, previewed before apply, revertible",
-            crate::core::ai_continuity::preset_exposure_lines(&[]),
+            crate::core::ai_live_r39_continuity::preset_exposure_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_preset_conflicts_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎛 Settings Preset Conflict Resolution",
             "presets over knobs; conflicts named, old configs still parse",
-            crate::core::ai_sentinel::preset_conflict_lines(&[]),
+            crate::core::ai_live_r39_sentinel::preset_conflict_lines_live(&inputs),
         );
     }
 }

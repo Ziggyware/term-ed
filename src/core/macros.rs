@@ -35,6 +35,45 @@ pub const EXCLUDED: &[&str] = &[
     "macro.list",
 ];
 
+/// UE-294: step prefix for captured typed text. A macro step is a
+/// command id, except text steps (`text:<hex>`) and argument steps
+/// (`arg:<hex(command-id)>:<hex(argument)>`), which carry the exact
+/// text/argument the user typed — command ids alone cannot replay
+/// typing, since typed characters never dispatch a command. Playback
+/// (coordinator, `app/core.rs::play_macro`) must decode these via
+/// [`decode_text_step`] / [`decode_arg_step`] and insert/run them;
+/// capture wiring is `record_text` from the typed-char/paste path
+/// and `record_with_arg` from prompt-argument commands.
+pub const TEXT_STEP_PREFIX: &str = "text:";
+/// UE-294: step prefix for a command captured with its argument.
+pub const ARG_STEP_PREFIX: &str = "arg:";
+
+/// Encode typed text as a macro step (hex, so any text round-trips).
+pub fn encode_text_step(text: &str) -> String {
+    format!("{TEXT_STEP_PREFIX}{}", hex_encode(text))
+}
+
+/// Decode a text step back to the typed text; `None` for other steps.
+pub fn decode_text_step(step: &str) -> Option<String> {
+    hex_decode(step.strip_prefix(TEXT_STEP_PREFIX)?).ok()
+}
+
+/// Encode a command id + argument as one macro step.
+pub fn encode_arg_step(command_id: &str, argument: &str) -> String {
+    format!(
+        "{ARG_STEP_PREFIX}{}:{}",
+        hex_encode(command_id),
+        hex_encode(argument)
+    )
+}
+
+/// Decode an argument step to `(command_id, argument)`.
+pub fn decode_arg_step(step: &str) -> Option<(String, String)> {
+    let rest = step.strip_prefix(ARG_STEP_PREFIX)?;
+    let (id, arg) = rest.split_once(':')?;
+    Some((hex_decode(id).ok()?, hex_decode(arg).ok()?))
+}
+
 /// Maximum macro name length, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
 /// Maximum number of steps in one macro.
@@ -105,6 +144,36 @@ impl MacroRecorder {
         }
         if self.current.len() < MAX_STEPS {
             self.current.push(command_id.to_string());
+        }
+    }
+
+    /// UE-294: capture typed/pasted text. Consecutive text coalesces
+    /// into one step, so typing a word is one replayable insertion,
+    /// not one step per character. No-op when not recording or empty.
+    pub fn record_text(&mut self, text: &str) {
+        if !self.recording || text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.current.last_mut()
+            && let Some(existing) = decode_text_step(last)
+        {
+            *last = encode_text_step(&format!("{existing}{text}"));
+            return;
+        }
+        if self.current.len() < MAX_STEPS {
+            self.current.push(encode_text_step(text));
+        }
+    }
+
+    /// UE-294: capture a command together with the argument it was
+    /// run with (prompt input, chosen path, …), so playback replays
+    /// the same invocation instead of re-prompting or running bare.
+    pub fn record_with_arg(&mut self, command_id: &str, argument: &str) {
+        if !self.recording || command_id.is_empty() || command_id.starts_with("macro.") {
+            return;
+        }
+        if self.current.len() < MAX_STEPS {
+            self.current.push(encode_arg_step(command_id, argument));
         }
     }
 
@@ -740,12 +809,23 @@ impl Macro {
         true
     }
 
-    /// Numbered step listing for the editor surface.
+    /// Numbered step listing for the editor surface. Text/argument
+    /// steps are shown decoded (what will actually be typed/run),
+    /// never as raw hex.
     pub fn step_lines(&self) -> Vec<String> {
         self.steps
             .iter()
             .enumerate()
-            .map(|(i, s)| format!("{:>3}. {s}", i + 1))
+            .map(|(i, s)| {
+                let shown = if let Some(text) = decode_text_step(s) {
+                    format!("type {text:?}")
+                } else if let Some((id, arg)) = decode_arg_step(s) {
+                    format!("{id} {arg:?}")
+                } else {
+                    s.clone()
+                };
+                format!("{:>3}. {shown}", i + 1)
+            })
             .collect()
     }
 }
@@ -857,6 +937,35 @@ mod tests_r15 {
         assert_eq!(m.remove_step(0).as_deref(), Some("a"));
         assert_eq!(repeat_plan(&m.steps, 2).len(), 6);
         assert!(repeat_plan(&m.steps, usize::MAX).len() <= MAX_STEPS);
+    }
+
+    #[test]
+    fn recorder_captures_typed_text_and_arguments() {
+        let mut r = MacroRecorder::new();
+        r.record_text("ignored"); // not recording
+        r.start();
+        r.record("edit.end");
+        r.record_text("h");
+        r.record_text("i\n");
+        r.record_with_arg("goto.line", "42");
+        r.record_text("!");
+        let steps = r.stop();
+        assert_eq!(steps.len(), 4, "consecutive typing coalesces: {steps:?}");
+        assert_eq!(steps[0], "edit.end");
+        assert_eq!(decode_text_step(&steps[1]).as_deref(), Some("hi\n"));
+        assert_eq!(
+            decode_arg_step(&steps[2]),
+            Some(("goto.line".to_string(), "42".to_string()))
+        );
+        assert_eq!(decode_text_step(&steps[3]).as_deref(), Some("!"));
+        assert_eq!(decode_text_step("edit.end"), None);
+        assert_eq!(decode_arg_step("edit.end"), None);
+        // Text steps survive named persistence exactly.
+        let mut store = MacroStore::new();
+        store.add("typed", steps).unwrap();
+        let back = MacroStore::deserialize(&store.serialize()).unwrap();
+        assert_eq!(back, store);
+        assert!(store.get("typed").unwrap().step_lines()[1].contains("hi"));
     }
 
     #[test]

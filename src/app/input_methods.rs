@@ -700,6 +700,13 @@ impl App {
             KeyCode::Char(c) if !ctrl && !alt => Some(c),
             _ => None,
         };
+        // UE-294: typed text is captured into a recording macro.
+        if let Some(c) = typed
+            && self.macro_recorder.is_recording()
+            && !self.macro_playing
+        {
+            self.macro_recorder.record_text(&c.to_string());
+        }
         self.lsp_after_type(typed);
         self.mlc_after_type(if code == KeyCode::Enter {
             Some('\n')

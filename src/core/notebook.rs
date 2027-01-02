@@ -14,6 +14,7 @@
 //! by name instead of being dropped. [`Notebook::to_json_string`] writes a
 //! valid nbformat-4 document back out so cell operations can be persisted.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -122,6 +123,15 @@ pub struct CellOutput {
     pub text: String,
     /// MIME types present in a rich output bundle, sorted.
     pub mime_types: Vec<String>,
+    /// Rich MIME payloads retained verbatim (UE-312/333): `text/html`,
+    /// `image/png` (base64), `image/svg+xml`, `application/json`
+    /// (compact JSON text), etc. Entries over
+    /// [`MAX_MIME_PAYLOAD_CHARS`] are dropped (type kept in
+    /// `mime_types`) so a huge plot cannot bloat the model; surfaces
+    /// render from here (e.g. [`CellOutput::image_data_uri`]) and
+    /// serialization writes the payload back instead of an empty
+    /// string.
+    pub mime_data: BTreeMap<String, String>,
     /// True when the bundle carries an image MIME type.
     pub has_image: bool,
     /// The first image MIME type present, e.g. `image/png`.
@@ -140,7 +150,42 @@ impl Default for OutputKind {
     }
 }
 
+/// Cap on one retained rich-MIME payload, in chars. Base64 PNGs from
+/// matplotlib are typically well under this; anything larger keeps
+/// its MIME type listed but not its bytes.
+pub const MAX_MIME_PAYLOAD_CHARS: usize = 8_000_000;
+
 impl CellOutput {
+    /// Retained payload for one MIME type, if present and under cap.
+    pub fn mime_payload(&self, mime: &str) -> Option<&str> {
+        self.mime_data.get(mime).map(String::as_str)
+    }
+
+    /// `data:` URI for the retained image payload, ready for a
+    /// desktop `<img>`/texture loader. `None` when no image payload
+    /// was retained (type-only or over cap). SVG payloads are
+    /// percent-encoded minimally (`#`/`%`/quotes) since they are XML
+    /// text, not base64.
+    pub fn image_data_uri(&self) -> Option<String> {
+        let mime = self.image_mime.as_deref()?;
+        let payload = self.mime_payload(mime)?.trim();
+        if payload.is_empty() {
+            return None;
+        }
+        if mime == "image/svg+xml" {
+            let encoded = payload
+                .replace('%', "%25")
+                .replace('#', "%23")
+                .replace('"', "%22")
+                .replace('\n', "%0A");
+            Some(format!("data:{mime};utf8,{encoded}"))
+        } else {
+            // Base64 payloads may carry newlines; data URIs must not.
+            let compact: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+            Some(format!("data:{mime};base64,{compact}"))
+        }
+    }
+
     /// True for error outputs.
     pub fn is_error(&self) -> bool {
         matches!(self.kind, OutputKind::Error)
@@ -796,6 +841,11 @@ fn output_to_json(output: &CellOutput) -> serde_json::Value {
             serde_json::Value::String(output.text.clone()),
         );
     }
+    for (mime, payload) in &output.mime_data {
+        if mime != "text/plain" {
+            data.insert(mime.clone(), serde_json::Value::String(payload.clone()));
+        }
+    }
     for mime in &output.mime_types {
         data.entry(mime.clone())
             .or_insert_with(|| serde_json::Value::String(String::new()));
@@ -941,8 +991,29 @@ fn parse_output(value: &serde_json::Value) -> CellOutput {
                     .find(|mime| mime.starts_with("image/"))
                     .cloned();
                 output.has_image = output.image_mime.is_some();
+                for mime in &mime_types {
+                    let payload = match data.get(mime) {
+                        Some(serde_json::Value::String(_)) | Some(serde_json::Value::Array(_)) => {
+                            multiline_string(data.get(mime))
+                        }
+                        Some(other) => other.to_string(),
+                        None => String::new(),
+                    };
+                    if !payload.is_empty() && payload.chars().count() <= MAX_MIME_PAYLOAD_CHARS {
+                        output.mime_data.insert(mime.clone(), payload);
+                    }
+                }
                 output.mime_types = mime_types;
                 output.text = strip_ansi(&multiline_string(data.get("text/plain")));
+                if output.text.trim().is_empty() {
+                    // Rich-only output (pandas HTML table, etc.): derive
+                    // readable text so TUI rows/markdown are not blank.
+                    if let Some(html) = output.mime_data.get("text/html").cloned() {
+                        output.text = html_to_text(&html);
+                    } else if let Some(md) = output.mime_data.get("text/markdown").cloned() {
+                        output.text = md;
+                    }
+                }
             }
         }
     }
@@ -990,6 +1061,84 @@ fn multiline_string(value: Option<&serde_json::Value>) -> String {
             .join(""),
         _ => String::new(),
     }
+}
+
+/// Reduce an HTML fragment to readable plain text: tags dropped,
+/// table cells/rows and block elements become spacing/newlines,
+/// common entities decoded. Deliberately small — this is a fallback
+/// rendering for `text/html`-only outputs, not a browser.
+pub fn html_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut chars = html.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => {
+                let mut tag = String::new();
+                for c in chars.by_ref() {
+                    if c == '>' {
+                        break;
+                    }
+                    tag.push(c);
+                }
+                let name = tag
+                    .trim_start_matches('/')
+                    .split(|c: char| c.is_whitespace() || c == '/')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                match name.as_str() {
+                    "br" | "p" | "div" | "tr" | "li" | "h1" | "h2" | "h3" | "h4" | "table"
+                    | "thead" | "tbody" => out.push('\n'),
+                    "td" | "th" => out.push_str("  "),
+                    _ => {}
+                }
+            }
+            '&' => {
+                let mut entity = String::new();
+                let mut closed = false;
+                for c in chars.by_ref() {
+                    if c == ';' {
+                        closed = true;
+                        break;
+                    }
+                    if entity.len() > 10 || c.is_whitespace() {
+                        entity.push(c);
+                        break;
+                    }
+                    entity.push(c);
+                }
+                if closed {
+                    match entity.as_str() {
+                        "amp" => out.push('&'),
+                        "lt" => out.push('<'),
+                        "gt" => out.push('>'),
+                        "quot" => out.push('"'),
+                        "apos" | "#39" => out.push('\''),
+                        "nbsp" => out.push(' '),
+                        _ => {
+                            out.push('&');
+                            out.push_str(&entity);
+                            out.push(';');
+                        }
+                    }
+                } else {
+                    out.push('&');
+                    out.push_str(&entity);
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    // Collapse blank-line runs from block tags; trim cell padding.
+    let mut lines: Vec<&str> = Vec::new();
+    for line in out.lines() {
+        let line = line.trim_end();
+        if line.trim().is_empty() && lines.last().is_some_and(|l: &&str| l.trim().is_empty()) {
+            continue;
+        }
+        lines.push(line);
+    }
+    lines.join("\n").trim().to_string()
 }
 
 /// Strip ANSI CSI escape sequences (color codes in tracebacks/streams).
@@ -1201,9 +1350,13 @@ pub fn merge_with_next(mut notebook: Notebook, index: usize) -> Notebook {
 // expression becomes an `execute_result` unless it is `None` or the
 // statement ends with `;`, `display()` is provided, `sys.exit(0)` does
 // not kill the kernel, and the execution count increments once per
-// dispatched cell. Not supported: IPython magics (`%time`), shell escapes
-// (`!ls`), top-level `await`, rich MIME display (text/plain only), and
-// interactive `input()` (stdin reads EOF inside a cell). A cell that
+// dispatched cell. Rich MIME display is supported (`_repr_html_` /
+// `_repr_png_` / `_repr_jpeg_` / `_repr_svg_` bundles retained in
+// [`CellOutput::mime_data`]), as are line magics `%time`/`%timeit`/
+// `%pwd`/`%cd`/`%env`/`%who`/`%lsmagic` and the `%%time` cell magic
+// (unknown magics error clearly). Not supported: shell escapes
+// (`!ls`), other cell magics, top-level `await`, and interactive
+// `input()` (stdin reads EOF inside a cell). A cell that
 // exceeds its timeout gets the whole kernel process killed — there is no
 // safe way to interrupt arbitrary Python from outside — and the session is
 // marked dead until [`KernelSession::restart`]; its variables are lost.
@@ -1229,7 +1382,7 @@ const RESULT_MARKER: &str = "__TERM_ED_KERNEL_RESULT__ ";
 /// globals namespace, captures each cell's streams into capped buffers,
 /// and answers with one JSON line per cell (see protocol notes above).
 const KERNEL_BOOTSTRAP: &str = r##"
-import sys, io, json, ast, textwrap, traceback
+import sys, io, json, ast, textwrap, traceback, os, time, base64
 
 _in = sys.stdin.buffer
 _out = sys.stdout
@@ -1290,11 +1443,103 @@ class _Capped(io.TextIOBase):
 _globals = {'__name__': '__main__', '__doc__': None, '__package__': None}
 _state = {'displays': []}
 
+def _mime_bundle(obj):
+    # Jupyter rich display (UE-333): _repr_html_/_repr_png_/_repr_jpeg_/
+    # _repr_svg_ when the object offers them, text/plain always.
+    bundle = {}
+    for mime, method in (('text/html', '_repr_html_'),
+                         ('image/png', '_repr_png_'),
+                         ('image/jpeg', '_repr_jpeg_'),
+                         ('image/svg+xml', '_repr_svg_')):
+        fn = getattr(obj, method, None)
+        if callable(fn):
+            try:
+                value = fn()
+            except BaseException:
+                value = None
+            if isinstance(value, tuple):
+                value = value[0] if value else None
+            if isinstance(value, (bytes, bytearray)):
+                value = base64.b64encode(bytes(value)).decode('ascii')
+            if isinstance(value, str) and value:
+                bundle[mime] = value[:8000000]
+    bundle['text/plain'] = _truncate_repr(obj)
+    return bundle
+
 def _display(*objs, **_kwargs):
     if not objs:
-        _state['displays'].append('')
+        _state['displays'].append({'text/plain': ''})
     for obj in objs:
-        _state['displays'].append(_truncate_repr(obj))
+        _state['displays'].append(_mime_bundle(obj))
+
+def _magic_time_stmt(source):
+    start = time.perf_counter()
+    exec(compile(source, '<cell>', 'exec'), _globals)
+    print('CPU times: %.3f s' % (time.perf_counter() - start))
+
+def _magic_pwd():
+    print(os.getcwd())
+
+def _magic_cd(arg):
+    os.chdir(os.path.expanduser(arg or '~'))
+    print(os.getcwd())
+
+def _magic_env(arg):
+    if '=' in arg:
+        key, _, value = arg.partition('=')
+        os.environ[key.strip()] = value.strip()
+    elif arg:
+        print(os.environ.get(arg, ''))
+    else:
+        print('\n'.join('%s=%s' % kv for kv in sorted(os.environ.items())))
+
+def _magic_who():
+    print(' '.join(sorted(k for k in _globals if not k.startswith('_'))))
+
+def _unknown_magic(name):
+    raise NameError("magic %%%s is not supported by the term-ed kernel "
+                    "(supported: %%time, %%timeit, %%pwd, %%cd, %%env, "
+                    "%%who, %%%%time)" % name)
+
+def _transform_magics(source):
+    # Line magics at column 0 + %%time cell magic (UE-333). Returns
+    # (source, time_whole_cell). Unknown magics become a clear error
+    # instead of a SyntaxError. Indented % lines are left alone.
+    lines = source.splitlines()
+    time_cell = False
+    if lines and lines[0].strip().startswith('%%'):
+        head = lines[0].strip()[2:]
+        name = head.split(None, 1)[0] if head.split() else ''
+        if name == 'time':
+            time_cell = True
+            lines = lines[1:]
+        else:
+            return '_unknown_magic(%r)' % ('%' + name), False
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.startswith('%') or line[:1] in (' ', '\t'):
+            out.append(line)
+            continue
+        body = stripped[1:]
+        parts = body.split(None, 1)
+        name = parts[0] if parts else ''
+        arg = parts[1].strip() if len(parts) > 1 else ''
+        if name in ('time', 'timeit') and arg:
+            out.append('_magic_time_stmt(%r)' % arg)
+        elif name == 'pwd':
+            out.append('_magic_pwd()')
+        elif name == 'cd':
+            out.append('_magic_cd(%r)' % arg)
+        elif name == 'env':
+            out.append('_magic_env(%r)' % arg)
+        elif name == 'who':
+            out.append('_magic_who()')
+        elif name == 'lsmagic':
+            out.append("print('%time %timeit %pwd %cd %env %who %%time')")
+        else:
+            out.append('_unknown_magic(%r)' % name)
+    return '\n'.join(out), time_cell
 
 def _error(exc):
     if isinstance(exc, SystemExit) and exc.code in (None, 0):
@@ -1341,8 +1586,18 @@ def _run(source):
     _globals.setdefault('display', _display)
     old = (sys.stdout, sys.stderr, sys.stdin)
     sys.stdout, sys.stderr, sys.stdin = out, err, io.StringIO('')
+    cell_start = time.perf_counter()
+    time_cell = False
     try:
         source = textwrap.dedent(source)
+        source, time_cell = _transform_magics(source)
+        for _name, _fn in (('_magic_time_stmt', _magic_time_stmt),
+                           ('_unknown_magic', _unknown_magic),
+                           ('_magic_pwd', _magic_pwd),
+                           ('_magic_cd', _magic_cd),
+                           ('_magic_env', _magic_env),
+                           ('_magic_who', _magic_who)):
+            _globals.setdefault(_name, _fn)
         tree = ast.parse(source, filename='<cell>', mode='exec')
         body = tree.body
         last = None
@@ -1360,14 +1615,19 @@ def _run(source):
             if value is not None:
                 _globals['_'] = value
                 if not _suppressed(source, last):
-                    result = _clean(_truncate_repr(value))
+                    result = _mime_bundle(value)
     except BaseException as exc:
         error = _error(exc)
     finally:
         sys.stdout, sys.stderr, sys.stdin = old
+    if time_cell:
+        try:
+            out.write('CPU times: %.3f s\n' % (time.perf_counter() - cell_start))
+        except BaseException:
+            pass
     return {'stdout': _clean(out.getvalue()),
             'stderr': _clean(err.getvalue()),
-            'displays': [_clean(d) for d in _state['displays']],
+            'displays': [{k: _clean(v) for k, v in d.items()} for d in _state['displays']],
             'result': result,
             'error': error}
 
@@ -1985,6 +2245,48 @@ fn text_output(kind: OutputKind, text: &str) -> CellOutput {
     }
 }
 
+/// Build a rich `execute_result` / `display_data` output from a kernel
+/// MIME bundle object (`{"text/html": ..., "image/png": ...}`),
+/// retaining payloads under the same cap as parsed notebooks.
+fn rich_output(
+    kind: OutputKind,
+    bundle: &serde_json::Map<String, serde_json::Value>,
+) -> CellOutput {
+    let mut output = CellOutput {
+        kind,
+        ..CellOutput::default()
+    };
+    for (mime, value) in bundle {
+        let Some(payload) = value.as_str() else {
+            continue;
+        };
+        output.mime_types.push(mime.clone());
+        if !payload.is_empty() && payload.chars().count() <= MAX_MIME_PAYLOAD_CHARS {
+            output.mime_data.insert(mime.clone(), payload.to_string());
+        }
+    }
+    output.mime_types.sort();
+    output.image_mime = output
+        .mime_types
+        .iter()
+        .find(|mime| mime.starts_with("image/"))
+        .cloned();
+    output.has_image = output.image_mime.is_some();
+    output.text = strip_ansi(
+        output
+            .mime_data
+            .get("text/plain")
+            .map(String::as_str)
+            .unwrap_or(""),
+    );
+    if output.text.trim().is_empty() {
+        if let Some(html) = output.mime_data.get("text/html").cloned() {
+            output.text = html_to_text(&html);
+        }
+    }
+    output
+}
+
 /// Parse one `__TERM_ED_KERNEL_RESULT__ <json>` line into cell outputs.
 fn parse_result_line(line: &str) -> Result<Vec<CellOutput>, String> {
     let json = line
@@ -2011,13 +2313,22 @@ fn parse_result_line(line: &str) -> Result<Vec<CellOutput>, String> {
     }
     if let Some(displays) = payload.get("displays").and_then(|value| value.as_array()) {
         for display in displays {
-            if let Some(text) = display.as_str() {
+            if let Some(bundle) = display.as_object() {
+                outputs.push(rich_output(OutputKind::DisplayData, bundle));
+            } else if let Some(text) = display.as_str() {
+                // Pre-rich-bundle kernel payload shape.
                 outputs.push(text_output(OutputKind::DisplayData, text));
             }
         }
     }
-    if let Some(result) = payload.get("result").and_then(|value| value.as_str()) {
-        outputs.push(text_output(OutputKind::ExecuteResult, result));
+    match payload.get("result") {
+        Some(serde_json::Value::Object(bundle)) => {
+            outputs.push(rich_output(OutputKind::ExecuteResult, bundle));
+        }
+        Some(serde_json::Value::String(text)) => {
+            outputs.push(text_output(OutputKind::ExecuteResult, text));
+        }
+        _ => {}
     }
     if let Some(error) = payload.get("error").filter(|value| !value.is_null()) {
         let traceback = error
@@ -2410,5 +2721,79 @@ mod tests {
         kernel.shutdown();
         kernel.shutdown(); // idempotent
         assert!(!kernel.is_alive());
+    }
+
+    #[test]
+    fn rich_mime_payloads_retained_and_round_trip() {
+        let text = r##"{"cells": [{"cell_type": "code", "metadata": {},
+            "execution_count": 1, "source": ["plot()"],
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {"image/png": "iVBORw0KGgo=\n",
+                         "text/html": "<table><tr><td>a &amp; b</td><td>2</td></tr></table>"}}]}],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"##;
+        let nb = parse_notebook(text).unwrap();
+        let output = &nb.cells[0].outputs[0];
+        assert_eq!(output.mime_payload("image/png"), Some("iVBORw0KGgo=\n"));
+        assert_eq!(
+            output.image_data_uri().as_deref(),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        // No text/plain: readable text derived from the HTML table.
+        assert!(output.text.contains("a & b"), "{:?}", output.text);
+        // Serialization writes payloads back, not empty strings.
+        let json = nb.to_json_string();
+        assert!(json.contains("iVBORw0KGgo="), "{json}");
+        let reparsed = parse_notebook(&json).unwrap();
+        assert_eq!(
+            reparsed.cells[0].outputs[0].mime_payload("image/png"),
+            Some("iVBORw0KGgo=\n")
+        );
+        assert_eq!(
+            html_to_text("<p>one</p><p>two &lt; three</p>"),
+            "one\ntwo < three"
+        );
+    }
+
+    #[test]
+    fn kernel_rich_bundle_and_magics() {
+        // Skip when no Python is available (same stance as other
+        // kernel tests in this module).
+        let Ok(mut kernel) = KernelSession::spawn(std::env::temp_dir().as_path()) else {
+            return;
+        };
+        let timeout = Duration::from_secs(10);
+        let outputs = kernel.execute(
+            "class Plot:\n    def _repr_html_(self): return '<b>hi</b>'\n    def _repr_png_(self): return b'\\x89PNG'\ndisplay(Plot())",
+            timeout,
+        );
+        let rich = outputs
+            .iter()
+            .find(|o| o.mime_payload("text/html").is_some())
+            .expect("rich display output");
+        assert_eq!(rich.mime_payload("text/html"), Some("<b>hi</b>"));
+        assert!(rich.mime_payload("image/png").is_some());
+        assert!(
+            rich.image_data_uri()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        let outputs = kernel.execute("%pwd", timeout);
+        assert!(
+            outputs.iter().any(|o| !o.text.trim().is_empty()),
+            "{outputs:?}"
+        );
+        let outputs = kernel.execute("%time x = 1 + 1", timeout);
+        assert!(
+            outputs.iter().any(|o| o.text.contains("CPU times")),
+            "{outputs:?}"
+        );
+        let outputs = kernel.execute("%%time\ny = 2", timeout);
+        assert!(
+            outputs.iter().any(|o| o.text.contains("CPU times")),
+            "{outputs:?}"
+        );
+        let outputs = kernel.execute("%nosuchmagic", timeout);
+        assert!(outputs.iter().any(|o| o.is_error()), "{outputs:?}");
+        kernel.shutdown();
     }
 }

@@ -1438,3 +1438,58 @@ for line in sys.stdin:
         assert!(machine.report().contains("circuit closed"));
     }
 }
+
+impl McpHub {
+    /// Prompt + authority surface lines for both surfaces: every
+    /// server's prompts (with required args) and the authority
+    /// decision log, so MCP utility views render one shared model.
+    pub fn prompt_authority_surface_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for client in &self.clients {
+            lines.push(format!(
+                "{}: {} tool(s), {} prompt(s), {} resource(s)",
+                client.config.name,
+                client.tools.len(),
+                client.prompts.len(),
+                client.resources.len()
+            ));
+            for prompt in &client.prompts {
+                let args: Vec<String> = prompt
+                    .arguments
+                    .iter()
+                    .map(|(name, _desc, required)| {
+                        if *required { format!("{name}*") } else { name.clone() }
+                    })
+                    .collect();
+                lines.push(format!(
+                    "  prompt {}({}) {}",
+                    prompt.name,
+                    args.join(", "),
+                    prompt.description
+                ));
+            }
+        }
+        lines.extend(self.authority.summary_lines());
+        lines.extend(
+            self.authority
+                .decision_log()
+                .iter()
+                .rev()
+                .take(8)
+                .map(|d| format!("  {d}")),
+        );
+        lines
+    }
+}
+
+#[cfg(test)]
+mod prompt_surface_tests {
+    use super::*;
+
+    #[test]
+    fn empty_hub_surface_still_renders_authority() {
+        let hub = McpHub::connect_discovered(&[], Path::new("."), &mut NullHost);
+        let lines = hub.prompt_authority_surface_lines();
+        assert!(!lines.is_empty());
+    }
+}

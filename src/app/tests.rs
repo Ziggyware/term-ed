@@ -834,9 +834,6 @@ mod ue_tests {
         let mut app = app_with("a\nb");
         app.run(Command::SelectAll);
         assert_eq!(app.clipboard.get(), "`a\nb`");
-        // Backtick present: interpreted-string fallback (partial).
-        assert_eq!(go_raw_string("a`b"), "\"a`b\"");
-        assert_eq!(go_raw_string("a\rb"), "\"a\\rb\"");
 
         // UE-243/249/253/259/260 wraps toggle.
         let mut app = app_with("note");

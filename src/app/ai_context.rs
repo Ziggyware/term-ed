@@ -4,35 +4,16 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_repo_context_list(&mut self) {
-        // Compile claims from live signals; facts/evidence stay
-        // separated and sourced, never blurred (RP-02).
-        let (changed, diagnostics) = self.ai_live_signals();
-        let branch = self.git_branch.clone().unwrap_or_else(|| "detached".into());
-        self.repo_context.add(
-            crate::core::research::ClaimKind::Fact,
-            format!("branch {branch}, {} changed file(s)", changed.len()),
-            None,
-        );
-        for path in changed.iter().take(20) {
-            self.repo_context.add(
-                crate::core::research::ClaimKind::Evidence,
-                format!("working tree change in {path}"),
-                Some((path.clone(), "working-tree".into())),
-            );
-        }
-        if diagnostics > 0 {
-            self.repo_context.add(
-                crate::core::research::ClaimKind::Evidence,
-                format!("{diagnostics} LSP diagnostic(s) on active file"),
-                None,
-            );
-        }
+        // UE-362: claims compiled from live git/buffer/diagnostic/
+        // memory/contract/transaction state; snapshot deduped by
+        // fingerprint; same claims injected into agent prompts.
+        let inputs = self.live_orchestration_inputs();
         let mut rows = vec![(
             "🧠 RepoContext — claims with provenance (RP-02)".into(),
             "facts / hypotheses / decisions / evidence, stale-marked".into(),
             String::new(),
         )];
-        for line in self.repo_context.lines() {
+        for line in crate::core::ai_live_r39_agent::repo_context_lines_live(&inputs) {
             rows.push((line.clone(), String::new(), line));
         }
         self.open_list(ListKind::AiResearch, rows);
@@ -298,18 +279,21 @@ impl App {
     }
 
     pub(in crate::app) fn ai_bench_provenance_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📐 Bench Harness Profile Provenance",
             "harness, machine, warmup and variance decide if a profile testifies",
-            crate::core::ai_continuity::bench_provenance_lines(&[]),
+            crate::core::ai_live_r39_continuity::bench_provenance_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_stale_context_guard_list(&mut self) {
+        // UE-604: latest pack/claims vs current file + buffer revisions.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧊 Context-Pack Staleness Invalidation (RP-02)",
             "edits invalidate claims; stale context never prompts",
-            crate::core::ai_sentinel::context_staleness_lines(&[]),
+            crate::core::ai_live_r39_custody::context_staleness_guard_lines_live(&inputs),
         );
     }
 

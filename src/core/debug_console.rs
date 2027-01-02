@@ -714,6 +714,33 @@ impl WatchStore {
         self.record_result(id, WatchResult::err(error))
     }
 
+    /// Auto-evaluate every enabled watch on a debug stop (UE-318):
+    /// `evaluator` is the session callback (DAP `evaluate` in the
+    /// app; a closure in tests) returning `(value, type_name)` or an
+    /// error string. Each result is recorded in place; one failing
+    /// watch never blocks the rest. Disabled watches are skipped.
+    /// Returns `(attempted, succeeded, failed)`.
+    pub fn evaluate_all_on_stop<F>(&mut self, mut evaluator: F) -> (usize, usize, usize)
+    where
+        F: FnMut(&str) -> Result<(String, Option<String>), String>,
+    {
+        let pending = self.pending_evaluations();
+        let (mut ok, mut failed) = (0, 0);
+        for (id, expression) in &pending {
+            match evaluator(expression) {
+                Ok((value, type_name)) => {
+                    let _ = self.record_value(*id, value, type_name, None);
+                    ok += 1;
+                }
+                Err(error) => {
+                    let _ = self.record_error(*id, error);
+                    failed += 1;
+                }
+            }
+        }
+        (pending.len(), ok, failed)
+    }
+
     /// Drop all recorded values (e.g. when the debuggee restarts) while
     /// keeping the expressions themselves.
     pub fn clear_results(&mut self) {
@@ -1281,6 +1308,24 @@ impl DebugConsole {
         }
     }
 
+    /// Debug-stop hook: auto-evaluate all enabled watches through
+    /// the session callback (see [`WatchStore::evaluate_all_on_stop`])
+    /// and note the outcome in the transcript. App wiring: call on
+    /// every DAP `stopped` event (or drive the same queue
+    /// asynchronously when evaluate is request/response).
+    pub fn on_stop<F>(&mut self, evaluator: F) -> (usize, usize, usize)
+    where
+        F: FnMut(&str) -> Result<(String, Option<String>), String>,
+    {
+        let (attempted, ok, failed) = self.watches.evaluate_all_on_stop(evaluator);
+        if attempted > 0 {
+            self.record_notice(&format!(
+                "watches re-evaluated on stop: {ok} ok, {failed} failed"
+            ));
+        }
+        (attempted, ok, failed)
+    }
+
     pub fn record_output(&mut self, value: &str, type_name: Option<&str>) {
         let text = match type_name {
             Some(t) => format!("{value} ({t})"),
@@ -1522,5 +1567,38 @@ mod tests {
         assert!(lines[2].starts_with("⚠ "));
         assert_eq!(lines[3], "◆ hit count=42");
         assert_eq!(console.history.entries(), ["count"].as_slice());
+    }
+
+    #[test]
+    fn watches_auto_evaluate_on_stop() {
+        let mut console = DebugConsole::new();
+        let a = console.watches.add("count").unwrap();
+        let b = console.watches.add("missing_name").unwrap();
+        let c = console.watches.add("other").unwrap();
+        console.watches.set_enabled(c, false);
+        let (attempted, ok, failed) = console.on_stop(|expr| match expr {
+            "count" => Ok(("42".to_string(), Some("i32".to_string()))),
+            _ => Err("name not defined".to_string()),
+        });
+        assert_eq!((attempted, ok, failed), (2, 1, 1));
+        assert_eq!(
+            console.watches.get(a).unwrap().display(),
+            "count = 42 (i32)"
+        );
+        assert!(
+            console
+                .watches
+                .get(b)
+                .unwrap()
+                .display()
+                .contains("name not defined")
+        );
+        assert!(console.watches.get(c).unwrap().last_result.is_none());
+        assert!(
+            console
+                .transcript_lines()
+                .iter()
+                .any(|l| l.contains("re-evaluated on stop"))
+        );
     }
 }

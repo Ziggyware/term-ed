@@ -2073,6 +2073,29 @@ impl ExtensionRegistry {
             .find(|(_, theme)| theme.id == theme_id)
     }
 
+    /// Resolve the on-disk file for the applied theme `theme_id`:
+    /// `(extension_id, path)` where path joins the winning
+    /// extension's install source (its root directory, as recorded
+    /// at install) with the theme's relative path. `None` when no
+    /// enabled extension contributes that theme, the winner's source
+    /// is unknown/empty, or the relative path escapes the root
+    /// (`..`/absolute) — surfaces must not guess by scanning other
+    /// extensions' directories, which can load the wrong theme.
+    pub fn applied_theme_file(&self, theme_id: &str) -> Option<(String, String)> {
+        let (ext_id, theme) = self.theme_by_id(theme_id)?;
+        let entry = self.entries.get(ext_id)?;
+        let root = entry.source.trim().trim_end_matches(['/', '\\']);
+        let rel = theme.path.trim().trim_start_matches("./");
+        if root.is_empty()
+            || rel.is_empty()
+            || rel.starts_with(['/', '\\'])
+            || rel.split(['/', '\\']).any(|part| part == "..")
+        {
+            return None;
+        }
+        Some((ext_id.to_string(), format!("{root}/{rel}")))
+    }
+
     /// The language in effect for `language_id` (first enabled
     /// claimant wins, case-insensitive), as
     /// `(extension_id, language)`.
@@ -2860,5 +2883,26 @@ mod tests_ue334 {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(bindings.len(), lines.len());
         assert_eq!(bindings[0].command_id, "acme.alpha.run");
+    }
+
+    #[test]
+    fn applied_theme_file_resolves_winner_root_and_rejects_escape() {
+        let mut registry = ExtensionRegistry::new();
+        registry.install(parse_manifest(SAMPLE).unwrap(), "/ext/git-lens");
+        assert_eq!(
+            registry.applied_theme_file("git-lens-dark"),
+            Some((
+                "ziggyware.git-lens".to_string(),
+                "/ext/git-lens/themes/dark.json".to_string()
+            ))
+        );
+        assert_eq!(registry.applied_theme_file("no-such-theme"), None);
+        // Unknown install source: no guessing across directories.
+        let mut bare = ExtensionRegistry::new();
+        bare.install(parse_manifest(SAMPLE).unwrap(), "");
+        assert_eq!(bare.applied_theme_file("git-lens-dark"), None);
+        // Disabled winner contributes nothing.
+        registry.set_enabled("ziggyware.git-lens", false).unwrap();
+        assert_eq!(registry.applied_theme_file("git-lens-dark"), None);
     }
 }

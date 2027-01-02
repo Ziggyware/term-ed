@@ -359,6 +359,10 @@ pub struct LineView {
     /// Coverage gutter mark (UE-331): 0 none, 1 covered,
     /// 2 uncovered, 3 partial-branch.
     pub coverage: u8,
+    /// UE-238/278 fold gutter state: `Some(true)` folded header,
+    /// `Some(false)` foldable-but-open header, `None` not a header.
+    /// Desktop paints the chevron from this (TUI already does).
+    pub fold: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -1558,6 +1562,8 @@ fn splits_view(app: &App) -> Vec<SplitPaneView> {
                                     .unwrap_or_default(),
                                 change: 0,
                                 coverage: 0,
+                                // Split panes paint no fold gutter yet.
+                                fold: None,
                             }
                         })
                         .collect()
@@ -1687,6 +1693,9 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
     // UE-238: folded lines are skipped (computed before the editor
     // borrow below).
     let hidden = app.folded_hidden_lines();
+    // UE-278: fold gutter chevrons for the desktop, same marks the
+    // TUI paints.
+    let (folded_headers, foldable_headers) = app.fold_gutter_marks();
     let bookmarked: Vec<usize> = app
         .editor()
         .and_then(|e| e.doc.path.as_deref())
@@ -1814,14 +1823,227 @@ pub fn visible_lines(app: &mut App, top: usize, count: usize) -> Vec<LineView> {
                     .ok()
                     .and_then(|one_based| coverage_marks.get(&one_based).copied())
                     .unwrap_or(0),
+                fold: foldable_headers
+                    .contains(&line)
+                    .then(|| folded_headers.contains(&line)),
             }
         })
         .collect()
 }
 
+/// UE-027: view toggles that must survive across sessions, as one
+/// value the session file can store/restore atomically. The app's
+/// save/restore already carries these keys in its `view` object;
+/// this is the single definition of the key set, defaults, and
+/// clamping so save and restore cannot drift apart. Coordinator
+/// wiring: build the saved `view` object from [`ViewToggles::to_pairs`]
+/// and restore via [`ViewToggles::from_pairs`], and call
+/// `save_session()` immediately in the toggle/zoom dispatch arms so
+/// a crash does not lose a toggle made since the last quit/focus save.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewToggles {
+    pub cursor_line_highlight: bool,
+    pub relative_line_numbers: bool,
+    pub bracket_pair_highlight: bool,
+    pub reduced_motion: bool,
+    pub zoom: f32,
+}
+
+impl Default for ViewToggles {
+    fn default() -> Self {
+        Self {
+            cursor_line_highlight: true,
+            relative_line_numbers: false,
+            bracket_pair_highlight: true,
+            reduced_motion: false,
+            zoom: 1.0,
+        }
+    }
+}
+
+impl ViewToggles {
+    pub fn capture(app: &App) -> Self {
+        Self {
+            cursor_line_highlight: app.cursor_line_highlight,
+            relative_line_numbers: app.relative_line_numbers,
+            bracket_pair_highlight: app.bracket_pair_highlight,
+            reduced_motion: app.reduced_motion,
+            zoom: app.zoom,
+        }
+    }
+
+    pub fn apply(&self, app: &mut App) {
+        app.cursor_line_highlight = self.cursor_line_highlight;
+        app.relative_line_numbers = self.relative_line_numbers;
+        app.bracket_pair_highlight = self.bracket_pair_highlight;
+        app.reduced_motion = self.reduced_motion;
+        app.zoom = self.zoom.clamp(0.5, 2.5);
+    }
+
+    /// Stable session-file pairs (`key`, string value).
+    pub fn to_pairs(&self) -> Vec<(&'static str, String)> {
+        vec![
+            (
+                "cursor_line_highlight",
+                self.cursor_line_highlight.to_string(),
+            ),
+            (
+                "relative_line_numbers",
+                self.relative_line_numbers.to_string(),
+            ),
+            (
+                "bracket_pair_highlight",
+                self.bracket_pair_highlight.to_string(),
+            ),
+            ("reduced_motion", self.reduced_motion.to_string()),
+            ("zoom", format!("{:.3}", self.zoom)),
+        ]
+    }
+
+    /// Restore from saved pairs. Unknown keys and unparseable values
+    /// keep the default for that toggle (a hand-edited or older
+    /// session file must never reset the rest); zoom is clamped to
+    /// the same 0.5..=2.5 range the zoom commands enforce.
+    pub fn from_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut out = Self::default();
+        for (key, value) in pairs {
+            match key {
+                "cursor_line_highlight" => {
+                    if let Ok(v) = value.parse() {
+                        out.cursor_line_highlight = v;
+                    }
+                }
+                "relative_line_numbers" => {
+                    if let Ok(v) = value.parse() {
+                        out.relative_line_numbers = v;
+                    }
+                }
+                "bracket_pair_highlight" => {
+                    if let Ok(v) = value.parse() {
+                        out.bracket_pair_highlight = v;
+                    }
+                }
+                "reduced_motion" => {
+                    if let Ok(v) = value.parse() {
+                        out.reduced_motion = v;
+                    }
+                }
+                "zoom" => {
+                    if let Ok(v) = value.parse::<f32>()
+                        && v.is_finite()
+                    {
+                        out.zoom = v.clamp(0.5, 2.5);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// UE-231: cursor-follow scroll in *visual* (wrapped) rows for the
+/// desktop. The old follow compared line numbers against `body_rows`,
+/// so a cursor on a later wrapped row of a long line could sit below
+/// the painted rows while its line number looked "in view".
+///
+/// `row_count(line)` is the number of visual rows that line paints
+/// (1 when wrap is off, `wrap_line(..).len()` when on; folded-hidden
+/// lines should report 0). Returns the new `scroll_top` line: the
+/// smallest move that puts the cursor's visual row inside
+/// `body_rows` rows starting at the top line's first row. When the
+/// cursor's own segment index is >= `body_rows` (one line taller
+/// than the viewport) the top lands on the cursor line and the
+/// caller must also apply a segment offset (`scroll_seg`) — a
+/// line-only top cannot express that position.
+pub fn visual_scroll_follow(
+    scroll_top: usize,
+    cursor_line: usize,
+    cursor_seg: usize,
+    body_rows: usize,
+    row_count: impl Fn(usize) -> usize,
+) -> usize {
+    let body_rows = body_rows.max(1);
+    if cursor_line < scroll_top {
+        return cursor_line;
+    }
+    // Visual offset of the cursor row from the top line's first row,
+    // capped just past the viewport so long documents stay O(viewport).
+    let mut offset = cursor_seg;
+    for line in scroll_top..cursor_line {
+        offset = offset.saturating_add(row_count(line));
+        if offset >= body_rows {
+            break;
+        }
+    }
+    if offset < body_rows {
+        return scroll_top;
+    }
+    // Advance the top until the cursor row fits, never past the
+    // cursor line itself.
+    let mut top = scroll_top;
+    let mut excess = offset + 1 - body_rows;
+    while top < cursor_line && excess > 0 {
+        excess = excess.saturating_sub(row_count(top).max(1));
+        top += 1;
+    }
+    top
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_toggles_round_trip_and_clamp() {
+        let toggles = ViewToggles {
+            cursor_line_highlight: false,
+            relative_line_numbers: true,
+            bracket_pair_highlight: false,
+            reduced_motion: true,
+            zoom: 1.75,
+        };
+        let pairs = toggles.to_pairs();
+        let back = ViewToggles::from_pairs(pairs.iter().map(|(k, v)| (*k, v.as_str())));
+        assert_eq!(back, toggles);
+        // Malformed/unknown entries keep defaults; zoom clamps.
+        let restored = ViewToggles::from_pairs([
+            ("cursor_line_highlight", "maybe"),
+            ("zoom", "99"),
+            ("nonsense", "true"),
+        ]);
+        assert!(restored.cursor_line_highlight, "default kept");
+        assert_eq!(restored.zoom, 2.5);
+        let restored = ViewToggles::from_pairs([("zoom", "NaN")]);
+        assert_eq!(restored.zoom, 1.0, "non-finite zoom rejected");
+    }
+
+    #[test]
+    fn visual_scroll_follow_counts_wrapped_rows() {
+        // Lines 0.. paint 1 row each except line 2, which wraps to 10.
+        let rows = |line: usize| if line == 2 { 10 } else { 1 };
+        // Cursor on line 3 with a 5-row body: line-based follow would
+        // keep top=0 (3 < 5) but the cursor paints at visual row 12.
+        assert_eq!(visual_scroll_follow(0, 3, 0, 5, rows), 3);
+        // Cursor on wrapped segment 7 of line 2, body 5: top lands on
+        // the cursor line (caller applies scroll_seg for the rest).
+        assert_eq!(visual_scroll_follow(0, 2, 7, 5, rows), 2);
+        // Already visible: no move. Above the top: jump to cursor.
+        assert_eq!(visual_scroll_follow(0, 1, 0, 5, rows), 0);
+        assert_eq!(visual_scroll_follow(9, 4, 0, 5, rows), 4);
+        // Wrap off (every line 1 row) matches the old line follow.
+        assert_eq!(visual_scroll_follow(0, 7, 0, 5, |_| 1), 3);
+        assert_eq!(visual_scroll_follow(3, 7, 0, 5, |_| 1), 3);
+    }
+
+    #[test]
+    fn wide_char_display_columns_are_not_one_per_char() {
+        // UE-231: the shared display_col the desktop should use counts
+        // wide chars as 2 and expands tabs; the desktop's local
+        // 1-per-char closure did not.
+        assert_eq!(crate::editor::display_col("a\u{4e16}b", 2, 4), 3);
+        assert_eq!(crate::editor::display_col("\tb", 1, 4), 4);
+    }
 
     #[test]
     fn snapshot_of_empty_app_is_coherent() {

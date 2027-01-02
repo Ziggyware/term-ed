@@ -607,7 +607,7 @@ impl Worker {
         let Some(hub) = &mut self.mcp else {
             return Err("MCP hub not connected".into());
         };
-        hub.call(name, arguments.clone(), &mut crate::mcp::NullHost)
+        hub.call(name, arguments.clone(), &mut self.mcp_host)
     }
 
     fn host_tool(&mut self, id: &str, name: &str, arguments: &Value) -> Result<String, String> {

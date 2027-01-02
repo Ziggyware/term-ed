@@ -577,9 +577,15 @@ impl ChordDispatcher {
                 candidates: prefix_of_longer,
             };
         }
+        // UE-293: a chord that breaks a pending sequence must not be
+        // swallowed — `ctrl+k` then `ctrl+s` should still fire the
+        // `ctrl+s` binding, not vanish into the dead sequence.
+        let broke_sequence = self.pending.len() > 1 && exact.is_none();
+        let last = self.pending.last().cloned().unwrap_or_default();
         self.pending.clear();
         match exact {
             Some(b) => ChordOutcome::Fired(b.command_id.clone()),
+            None if broke_sequence => self.feed(bindings, &last),
             None => ChordOutcome::NoMatch,
         }
     }
@@ -596,19 +602,68 @@ impl ChordDispatcher {
     }
 }
 
+/// UE-293: build a canonical chord from recorder parts, or `None`
+/// when there is no real key (modifier-only presses while recording
+/// must keep waiting, not bind `ctrl+shift`). `key` is the pressed
+/// key's name (`p`, `f5`, `enter`, …); the result is normalized, so
+/// the recorder surface and the file format agree by construction.
+/// Coordinator wiring: the recorder in `app/input_methods.rs`
+/// currently hand-builds `ctrl+alt+shift+<char>` and only accepts
+/// char keys — route it through this to also record F-keys and
+/// named keys.
+pub fn chord_from_parts(ctrl: bool, alt: bool, shift: bool, key: &str) -> Option<String> {
+    let key = key.trim().to_ascii_lowercase();
+    if key.is_empty() || modifier_rank(&key).is_some() {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if ctrl {
+        parts.push("ctrl");
+    }
+    if alt {
+        parts.push("alt");
+    }
+    if shift {
+        parts.push("shift");
+    }
+    let mut chord = parts.join("+");
+    if !chord.is_empty() {
+        chord.push('+');
+    }
+    chord.push_str(&key);
+    let normalized = normalize_keys(&chord);
+    has_real_key(&normalized).then_some(normalized)
+}
+
 /// UE-293: append one binding to keybindings file text, replacing any
 /// existing binding for the same normalized keys. Returns new text.
+/// Comments, blank lines, and unrelated bindings are preserved
+/// verbatim — recording one chord must not rewrite (and strip the
+/// comments from) the user's whole keybindings file.
 pub fn upsert_binding_text(text: &str, keys: &str, command_id: &str) -> String {
     let normalized = normalize_keys(keys);
-    let (existing, _) = parse(text);
-    let mut lines: Vec<String> =
-        vec!["# term-ed user keybindings — \"keys\" = \"command.id\"".to_string()];
-    for b in &existing {
-        if b.keys != normalized {
-            lines.push(format!("\"{}\" = \"{}\"", b.keys, b.command_id));
+    let replacement = format!("\"{normalized}\" = \"{command_id}\"");
+    let mut replaced = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let (bindings, _) = parse(line);
+        if bindings.iter().any(|b| b.keys == normalized) {
+            if !replaced {
+                lines.push(replacement.clone());
+                replaced = true;
+            }
+            // Later duplicates of the same keys are dropped: the
+            // recorder's binding is now the single definition.
+            continue;
         }
+        lines.push(line.to_string());
     }
-    lines.push(format!("\"{normalized}\" = \"{command_id}\""));
+    if !replaced {
+        if lines.is_empty() {
+            lines.push("# term-ed user keybindings — \"keys\" = \"command.id\"".to_string());
+        }
+        lines.push(replacement);
+    }
     lines.join("\n") + "\n"
 }
 
@@ -644,5 +699,48 @@ mod tests_r15 {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].command_id, "save-all");
+    }
+
+    #[test]
+    fn broken_sequence_does_not_swallow_the_next_chord() {
+        let b = bindings();
+        let mut d = ChordDispatcher::new();
+        assert!(matches!(d.feed(&b, "ctrl+k"), ChordOutcome::Pending { .. }));
+        // ctrl+s breaks ctrl+k …: it fires its own binding instead
+        // of vanishing, and the dispatcher is left clean.
+        assert_eq!(d.feed(&b, "ctrl+s"), ChordOutcome::Fired("save".into()));
+        assert!(!d.is_pending());
+    }
+
+    #[test]
+    fn upsert_preserves_comments_and_other_bindings() {
+        let original = "# my bindings\n\n\"ctrl+s\" = \"save\" # keep\n\"ctrl+q\" = \"quit\"\n";
+        let text = upsert_binding_text(original, "ctrl+k ctrl+c", "edit.comment");
+        assert!(text.contains("# my bindings"), "{text}");
+        assert!(text.contains("\"ctrl+s\" = \"save\" # keep"), "{text}");
+        let (b, errors) = parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(b.len(), 3);
+        // Replacing keeps the rest of the file intact too.
+        let text = upsert_binding_text(&text, "ctrl+s", "save-all");
+        assert!(text.contains("# my bindings"), "{text}");
+        let (b, _) = parse(&text);
+        assert_eq!(b.len(), 3);
+        assert!(b.iter().any(|x| x.command_id == "save-all"));
+    }
+
+    #[test]
+    fn chord_from_parts_requires_a_real_key() {
+        assert_eq!(
+            chord_from_parts(true, false, true, "P").as_deref(),
+            Some("ctrl+shift+p")
+        );
+        assert_eq!(
+            chord_from_parts(false, true, false, "f5").as_deref(),
+            Some("alt+f5")
+        );
+        assert_eq!(chord_from_parts(true, false, false, "shift"), None);
+        assert_eq!(chord_from_parts(true, false, false, ""), None);
+        assert_eq!(chord_from_parts(true, false, false, "control"), None);
     }
 }

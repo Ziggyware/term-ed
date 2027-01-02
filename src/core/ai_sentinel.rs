@@ -15,58 +15,10 @@ fn blank(s: &str) -> bool {
     s.trim().is_empty()
 }
 
-// UE-601 [flagship decipher] Rank-k spectrum with deflation energy.
-// The sparse structure tensor's singular spectrum, computed live:
-// how much structure each rank carries, where the knee is, and how
-// much residual deflation leaves behind. Never densified.
-pub fn decipher_spectrum_lines(text: &str) -> Vec<String> {
-    if text.trim().is_empty() {
-        return vec![
-            "decipher rank-k spectrum: no buffer content to analyze yet".into(),
-            "  open a file; the sparse tensor spectrum computes from live content".into(),
-        ];
-    }
-    let spectrum = super::ai_decipher::singular_spectrum(text, 12);
-    let total: f64 = spectrum.iter().map(|v| (*v as f64) * (*v as f64)).sum();
-    let mut lines = vec![format!(
-        "decipher rank-k spectrum: {} rank(s), total energy {total:.4}",
-        spectrum.len()
-    )];
-    let mut cumulative = 0.0f64;
-    for (i, v) in spectrum.iter().enumerate() {
-        let share = if total > 0.0 {
-            (*v as f64) * (*v as f64) / total
-        } else {
-            0.0
-        };
-        cumulative += share;
-        let bar = "#".repeat((share * 40.0).round() as usize);
-        lines.push(format!(
-            "  rank {:>2}: sigma {v:.4}  energy {:>5.1}%  cumulative {:>5.1}%  {bar}",
-            i + 1,
-            share * 100.0,
-            cumulative * 100.0
-        ));
-    }
-    let knee = spectrum
-        .windows(2)
-        .position(|w| w[0] > 0.0 && (w[1] / w[0]) < 0.5)
-        .map(|i| i + 1);
-    match knee {
-        Some(k) => lines.push(format!(
-            "  knee at rank {k}: structure is effectively rank-{k}; deflation beyond it chases noise"
-        )),
-        None => lines.push(
-            "  no sharp knee: structure is genuinely high-rank; keep deflating".into(),
-        ),
-    }
-    lines.push(format!(
-        "  residual after {} rank(s): {:.1}% of energy unexplained",
-        spectrum.len(),
-        (1.0 - cumulative) * 100.0
-    ));
-    lines
-}
+// UE-601 decipher spectrum: the original fixed-rank panel fn was
+// removed in round 40 (zero callers; superseded by
+// ai_live_r39_sentinel::decipher_spectrum_lines_live, which the
+// panel calls). Engine remains ai_decipher::singular_spectrum.
 
 // UE-602 [decipher] Semantic boundary confidence map.
 // Entropy change-points with per-boundary confidence, computed live:
@@ -1984,12 +1936,6 @@ pub fn preset_conflict_lines(records: &[PresetConflicts]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn spectrum_empty_and_live() {
-        assert!(decipher_spectrum_lines("")[0].contains("no buffer"));
-        let text = "fn a() { x(); }\n".repeat(60);
-        assert!(decipher_spectrum_lines(&text)[0].contains("spectrum"));
-    }
     #[test]
     fn boundaries_empty_and_live() {
         assert!(decipher_boundary_lines("")[0].contains("no buffer"));

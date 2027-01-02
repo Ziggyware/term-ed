@@ -226,6 +226,43 @@ impl FoldState {
         }
         hidden
     }
+
+    /// UE-238/278: the folded header hiding `line`, if any. When folds
+    /// nest, the outermost folded header wins — it is the visible line
+    /// the user can unfold to reveal `line`.
+    pub fn hiding_header(&self, line: usize, ranges: &[(usize, usize)]) -> Option<usize> {
+        ranges
+            .iter()
+            .filter(|&&(header, end)| header < line && line <= end && self.folded.contains(&header))
+            .map(|&(header, _)| header)
+            .min()
+    }
+
+    /// UE-238/278: snap a landing line out of a folded region. Cursor
+    /// movement that is not line-by-line (PageUp/PageDown, go-to-line,
+    /// mouse click, search jump) must never leave the caret on a
+    /// hidden line: it lands on the hiding header instead, which is
+    /// visible and one toggle away from the target. Visible lines
+    /// (including headers) pass through unchanged.
+    pub fn snap_to_visible(&self, line: usize, ranges: &[(usize, usize)]) -> usize {
+        self.hiding_header(line, ranges).unwrap_or(line)
+    }
+
+    /// UE-278: gutter chevron for `line`: `Some('▸')` folded header,
+    /// `Some('▾')` foldable-but-open header, `None` otherwise. One
+    /// definition for both surfaces; callers cap painting to the
+    /// first visual row of the line and yield the cell to breakpoint /
+    /// bookmark markers when those share the gutter column.
+    pub fn chevron(&self, line: usize, ranges: &[(usize, usize)]) -> Option<char> {
+        if !ranges.iter().any(|&(header, _)| header == line) {
+            return None;
+        }
+        Some(if self.folded.contains(&line) {
+            '▸'
+        } else {
+            '▾'
+        })
+    }
 }
 
 #[cfg(test)]
@@ -421,5 +458,28 @@ mod tests {
         state.unfold_all();
         assert!(state.is_empty());
         assert_eq!(state.hidden_lines(&ranges), BTreeSet::new());
+    }
+
+    #[test]
+    fn snap_to_visible_lands_on_outermost_hiding_header() {
+        let ranges = fold_ranges(NESTED); // (0,5), (1,3)
+        let mut state = FoldState::new();
+        // Nothing folded: every line is its own landing.
+        assert_eq!(state.snap_to_visible(2, &ranges), 2);
+        assert_eq!(state.chevron(0, &ranges), Some('▾'));
+        assert_eq!(state.chevron(2, &ranges), None);
+
+        state.fold(1);
+        assert_eq!(state.snap_to_visible(2, &ranges), 1, "hidden body");
+        assert_eq!(state.snap_to_visible(3, &ranges), 1);
+        assert_eq!(state.snap_to_visible(1, &ranges), 1, "header visible");
+        assert_eq!(state.snap_to_visible(4, &ranges), 4, "closing visible");
+        assert_eq!(state.chevron(1, &ranges), Some('▸'));
+
+        // Nested folds: outermost header is the visible landing.
+        state.fold(0);
+        assert_eq!(state.hiding_header(2, &ranges), Some(0));
+        assert_eq!(state.snap_to_visible(5, &ranges), 0);
+        assert_eq!(state.snap_to_visible(6, &ranges), 6);
     }
 }

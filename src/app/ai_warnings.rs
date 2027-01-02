@@ -44,10 +44,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_warning_feed_audit_list(&mut self) {
+        // UE-539: live task output + warnings ledger vs last snapshot.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚠ Build warning feed audit",
             "new vs known warnings, dead code routed to wiring audit",
-            crate::core::ai_custody::warning_feed_lines(&[]),
+            crate::core::ai_live_r39_custody::warning_feed_audit_lines_live(&inputs),
         );
     }
 
@@ -72,18 +74,20 @@ impl App {
     }
 
     pub(in crate::app) fn ai_warning_reconciliation_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "⚖ Warning Audit-to-Queue Reconciliation",
             "audit and queue reconcile exactly, owner and deadline set",
-            crate::core::ai_continuity::warning_reconciliation_lines(&[]),
+            crate::core::ai_live_r39_continuity::warning_reconciliation_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_warning_burndown_ratchet_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📉 AI-Path Warning Burn-Down Ratchet",
             "warnings in agent/MCP/A2A/settings paths only ever decrease",
-            crate::core::ai_sentinel::warning_burndown_lines(&[]),
+            crate::core::ai_live_r39_sentinel::warning_burndown_lines_live(&inputs),
         );
     }
 }

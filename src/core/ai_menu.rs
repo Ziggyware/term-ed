@@ -810,6 +810,209 @@ pub fn apply_enrichment(
     interleave_enrichment(base, model, cap)
 }
 
+/// UE-205/223/228 (round 40): identity of one open menu instance.
+///
+/// The fingerprint alone cannot tell two successive opens of the same
+/// context apart (menu closed, reopened at the same caret), so the
+/// caller bumps `generation` on every open/close and hands the token to
+/// the enrichment stream; chunks addressed to an older generation are
+/// dropped even when the context fingerprint still matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MenuToken {
+    pub generation: u64,
+    pub fingerprint: u64,
+}
+
+impl MenuToken {
+    pub fn new(generation: u64, ctx: &MenuContext) -> Self {
+        MenuToken {
+            generation,
+            fingerprint: context_fingerprint(ctx),
+        }
+    }
+
+    /// True while `current` is still the context this token was minted
+    /// for and `live_generation` is still the open menu's generation.
+    pub fn is_live(&self, live_generation: u64, current: &MenuContext) -> bool {
+        self.generation == live_generation && self.fingerprint == context_fingerprint(current)
+    }
+}
+
+/// UE-228 (round 40): incremental, line-fed enrichment for an open menu.
+///
+/// [`apply_enrichment`] merges a complete model reply at once; a model
+/// that *streams* needs the same merge applied as lines arrive, without
+/// re-parsing or duplicating what already landed. This stream owns that
+/// state: feed raw chunks (any split point, including mid-line) with
+/// [`EnrichmentStream::feed_chunk`], repaint from the returned menu when
+/// it is `Some`, and call [`EnrichmentStream::finish`] at end-of-stream
+/// to flush a final unterminated line.
+///
+/// Staleness is checked on every feed against both the [`MenuToken`]
+/// generation and the live context fingerprint: once stale (or
+/// [`EnrichmentStream::invalidate`]d on menu close) the stream is dead
+/// permanently — late chunks return `None` and are counted in
+/// [`EnrichmentStream::dropped_chunks`], never resurrecting entries for
+/// a menu the user already left. Dedupe state persists across chunks,
+/// the model-entry cap and risk ceiling from the request hold for the
+/// whole stream, and an over-long unterminated line is discarded rather
+/// than buffered without bound.
+#[derive(Clone, Debug)]
+pub struct EnrichmentStream {
+    token: MenuToken,
+    request: EnrichmentRequest,
+    base: Vec<InventedEntry>,
+    seen: Vec<String>,
+    model: Vec<InventedEntry>,
+    partial: String,
+    dead: bool,
+    dropped_chunks: usize,
+    discarded_lines: usize,
+}
+
+/// Ceiling for one buffered partial model line; longer means the model
+/// is not speaking the suggestion format and the line is dropped.
+const MAX_STREAM_LINE_BYTES: usize = 8 * 1024;
+
+impl EnrichmentStream {
+    /// Start streaming enrichment for the menu identified by `token`
+    /// (minted from the same context as `request`) over its locally
+    /// generated `base` entries.
+    pub fn new(token: MenuToken, request: EnrichmentRequest, base: Vec<InventedEntry>) -> Self {
+        let seen = base.iter().map(|e| normalize_pick_key(&e.title)).collect();
+        EnrichmentStream {
+            token,
+            request,
+            base,
+            seen,
+            model: Vec::new(),
+            partial: String::new(),
+            dead: false,
+            dropped_chunks: 0,
+            discarded_lines: 0,
+        }
+    }
+
+    pub fn token(&self) -> MenuToken {
+        self.token
+    }
+
+    /// Model entries accepted so far (before interleave/cap).
+    pub fn accepted(&self) -> usize {
+        self.model.len()
+    }
+
+    /// Chunks dropped because the menu closed or the context moved.
+    pub fn dropped_chunks(&self) -> usize {
+        self.dropped_chunks
+    }
+
+    /// Complete lines discarded as malformed, duplicate, over the model
+    /// cap, or over-long. (Duplicates/malformed are counted by the
+    /// parser's silence: lines fed minus lines accepted or buffered.)
+    pub fn discarded_lines(&self) -> usize {
+        self.discarded_lines
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.dead
+    }
+
+    /// Menu closed (or superseded): every later chunk is dropped.
+    pub fn invalidate(&mut self) {
+        self.dead = true;
+        self.partial.clear();
+    }
+
+    fn live(&mut self, live_generation: u64, current: &MenuContext) -> bool {
+        if self.dead {
+            return false;
+        }
+        if !self.token.is_live(live_generation, current)
+            || self.token.fingerprint != self.request.fingerprint
+        {
+            // Context moved or a newer menu replaced this one: die
+            // permanently so a later chunk that happens to match again
+            // (caret moved back) cannot resurrect stale suggestions.
+            self.invalidate();
+            return false;
+        }
+        true
+    }
+
+    fn menu(&self) -> Vec<InventedEntry> {
+        let cap = self.request.cap.min(MAX_ENTRIES);
+        interleave_enrichment(self.base.clone(), self.model.clone(), cap)
+    }
+
+    fn accept_lines(&mut self, text: &str) {
+        if self.model.len() >= self.request.max_model_entries {
+            self.discarded_lines += text.lines().filter(|l| !l.trim().is_empty()).count();
+            return;
+        }
+        let before = self.model.len();
+        let mut parsed = parse_model_entries(text, &mut self.seen, self.request.max_risk);
+        let room = self.request.max_model_entries - self.model.len();
+        if parsed.len() > room {
+            self.discarded_lines += parsed.len() - room;
+            parsed.truncate(room);
+        }
+        self.model.extend(parsed);
+        let fed = text.lines().filter(|l| !l.trim().is_empty()).count();
+        self.discarded_lines += fed.saturating_sub(self.model.len() - before);
+    }
+
+    /// Feed one streamed chunk. Returns the repaint-ready merged menu
+    /// when the chunk completed at least one line (even a discarded
+    /// one, so the caller can clear a "thinking" affordance), `None`
+    /// when nothing completed yet or the chunk was dropped as stale.
+    pub fn feed_chunk(
+        &mut self,
+        live_generation: u64,
+        current: &MenuContext,
+        chunk: &str,
+    ) -> Option<Vec<InventedEntry>> {
+        if !self.live(live_generation, current) {
+            self.dropped_chunks += 1;
+            return None;
+        }
+        self.partial.push_str(chunk);
+        let Some(last_newline) = self.partial.rfind('\n') else {
+            if self.partial.len() > MAX_STREAM_LINE_BYTES {
+                self.partial.clear();
+                self.discarded_lines += 1;
+                return Some(self.menu());
+            }
+            return None;
+        };
+        let complete: String = self.partial.drain(..=last_newline).collect();
+        if self.partial.len() > MAX_STREAM_LINE_BYTES {
+            self.partial.clear();
+            self.discarded_lines += 1;
+        }
+        self.accept_lines(&complete);
+        Some(self.menu())
+    }
+
+    /// End of stream: flush a final unterminated line and return the
+    /// final menu, or `None` if the stream is stale/dead.
+    pub fn finish(
+        &mut self,
+        live_generation: u64,
+        current: &MenuContext,
+    ) -> Option<Vec<InventedEntry>> {
+        if !self.live(live_generation, current) {
+            self.dropped_chunks += 1;
+            return None;
+        }
+        let rest = std::mem::take(&mut self.partial);
+        if !rest.trim().is_empty() {
+            self.accept_lines(&rest);
+        }
+        Some(self.menu())
+    }
+}
+
 /// Invent entries for `ctx`, best first, at most `cap` of them.
 /// Pure and allocation-light: safe to call on every menu open.
 pub fn generate(ctx: &MenuContext, cap: usize) -> Vec<InventedEntry> {
@@ -2462,6 +2665,87 @@ mod tests {
             .unwrap();
         assert_eq!(rewrite.risk, Risk::Edit);
         assert!(rewrite.prompt.contains("approval"), "{}", rewrite.prompt);
+    }
+
+    #[test]
+    fn enrichment_stream_merges_incrementally_across_chunk_splits() {
+        let mut c = ctx();
+        c.symbol = Some(("parse_header".into(), "function".into()));
+        let base = generate(&c, 8);
+        let request = enrichment_request(&c, &base, 8, Risk::ReadOnly).unwrap();
+        let token = MenuToken::new(7, &c);
+        let mut stream = EnrichmentStream::new(token, request, base[..3].to_vec());
+        // Mid-line split: nothing to repaint yet.
+        assert!(stream.feed_chunk(7, &c, "profile the hot").is_none());
+        let menu = stream
+            .feed_chunk(7, &c, " path | Find where time goes | edit-and-run\n")
+            .unwrap();
+        assert!(
+            menu.iter()
+                .any(|e| e.title.contains("profile the hot path"))
+        );
+        let profile = menu.iter().find(|e| e.title.contains("profile")).unwrap();
+        // Risk ceiling holds mid-stream, guardrail included.
+        assert_eq!(profile.risk, Risk::ReadOnly);
+        assert!(profile.prompt.contains("do not edit any file"));
+        // Duplicate across chunks dedupes; malformed line discarded.
+        let menu = stream
+            .feed_chunk(
+                7,
+                &c,
+                "profile the hot path | again | read-only\nnot a suggestion\n",
+            )
+            .unwrap();
+        assert_eq!(
+            menu.iter()
+                .filter(|e| e.title.contains("profile the hot path"))
+                .count(),
+            1
+        );
+        assert_eq!(stream.accepted(), 1);
+        assert_eq!(stream.discarded_lines(), 2);
+        // Final unterminated line flushes on finish.
+        assert!(
+            stream
+                .feed_chunk(7, &c, "add a benchmark | Measure first")
+                .is_none()
+        );
+        let menu = stream.finish(7, &c).unwrap();
+        assert!(menu.iter().any(|e| e.title.contains("add a benchmark")));
+        assert_eq!(stream.accepted(), 2);
+    }
+
+    #[test]
+    fn enrichment_stream_drops_stale_closed_and_superseded_menus() {
+        let c = ctx();
+        let base = generate(&c, 8);
+        let request = enrichment_request(&c, &base, 8, Risk::ReadOnly).unwrap();
+        // Context moved: chunk dropped, stream stays dead even if the
+        // caret later moves back to the original context.
+        let mut stream =
+            EnrichmentStream::new(MenuToken::new(1, &c), request.clone(), base.clone());
+        let mut moved = c.clone();
+        moved.caret_line += 3;
+        assert!(
+            stream
+                .feed_chunk(1, &moved, "late idea | Too late\n")
+                .is_none()
+        );
+        assert!(stream.is_dead());
+        assert!(stream.feed_chunk(1, &c, "late idea | Too late\n").is_none());
+        assert_eq!(stream.dropped_chunks(), 2);
+        assert_eq!(stream.accepted(), 0);
+        // Same context, newer menu generation (closed + reopened):
+        // the old stream's chunks are addressed to a dead menu.
+        let mut stream =
+            EnrichmentStream::new(MenuToken::new(1, &c), request.clone(), base.clone());
+        assert!(stream.feed_chunk(2, &c, "late idea | Too late\n").is_none());
+        assert!(stream.is_dead());
+        // Explicit invalidation on close.
+        let mut stream = EnrichmentStream::new(MenuToken::new(3, &c), request, base);
+        stream.invalidate();
+        assert!(stream.finish(3, &c).is_none());
+        assert_eq!(stream.dropped_chunks(), 1);
     }
 
     #[test]

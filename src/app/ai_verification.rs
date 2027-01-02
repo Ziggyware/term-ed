@@ -130,24 +130,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_test_selection_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let selections = vec![crate::core::ai_custody::TestSelection {
-            change: "working tree".into(),
-            changed_symbols: changed.clone(),
-            selected_tests: Vec::new(),
-            covered_symbols: Vec::new(),
-            predicted_failure_tests: Vec::new(),
-            unselected_risky_tests: Vec::new(),
-            flaky_tests: Vec::new(),
-            budget_tests: 0,
-            full_suite_tests: 0,
-            selected_seconds: 0,
-            full_suite_seconds: 0,
-        }];
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "🎲 Counterfactual test selection",
             "predicted failures first; uncovered symbols block",
-            crate::core::ai_custody::test_selection_lines(&selections),
+            crate::core::ai_live_r39_custody::test_selection_lines_live(&inputs),
         );
     }
 
@@ -182,10 +170,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_spec_oracle_independence_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📜 Specification-Mining Oracle Independence",
             "mined spec enforced by tests that can actually fail",
-            crate::core::ai_sentinel::spec_mining_lines(&[]),
+            crate::core::ai_live_r39_sentinel::spec_mining_lines_live(&inputs),
         );
     }
 }

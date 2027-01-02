@@ -70,6 +70,13 @@ pub struct DesktopApp {
     app: App,
     activity: Activity,
     scroll_top: usize,
+    /// UE-231: first visible wrapped segment of `scroll_top` when a
+    /// single line is taller than the viewport (mirrors the TUI
+    /// editor's `scroll_seg`); 0 in the common case. Coordinator:
+    /// read/write this in window/editor.rs cursor-follow + visual
+    /// row expansion, then drop the allow.
+    #[allow(dead_code)]
+    scroll_seg: usize,
     scroll_col: usize,
     last_cursor: (usize, usize),
     last_active_tab: usize,
@@ -115,6 +122,7 @@ pub fn run(app: App) -> anyhow::Result<()> {
                 app,
                 activity: Activity::Explorer,
                 scroll_top: 0,
+                scroll_seg: 0,
                 scroll_col: 0,
                 last_cursor: (0, 0),
                 last_active_tab: usize::MAX,

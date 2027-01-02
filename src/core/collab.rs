@@ -991,6 +991,56 @@ impl ThreadStore {
     /// thread\t<id>\t<file>\t<start>\t<end>\t<resolved 0/1>\t<orphaned 0/1>
     /// comment\t<thread-id>\t<id>\t<author>\t<created-ms>\t<body>
     /// ```
+    /// Merge a peer's thread snapshot into this store (UE-316):
+    /// union by thread id — new threads are adopted, existing
+    /// threads gain any comments they lack (deduplicated by comment
+    /// id, kept chronological), and `resolved`/`orphaned` are
+    /// OR-merged so a resolution made on either side sticks.
+    /// Anchors keep the local copy (this side knows its own edits).
+    /// Returns how many threads/comments were newly adopted. This
+    /// replaces replace-if-empty sync, which silently dropped
+    /// remote replies whenever local threads existed.
+    pub fn merge(&mut self, other: &ThreadStore) -> usize {
+        let mut adopted = 0;
+        for incoming in &other.threads {
+            match self.threads.iter_mut().find(|t| t.id == incoming.id) {
+                None => {
+                    self.threads.push(incoming.clone());
+                    adopted += 1;
+                }
+                Some(local) => {
+                    for comment in &incoming.comments {
+                        if !local.comments.iter().any(|c| {
+                            c.id == comment.id
+                                && c.author == comment.author
+                                && c.created_ms == comment.created_ms
+                                && c.body == comment.body
+                        }) {
+                            local.comments.push(comment.clone());
+                            adopted += 1;
+                        }
+                    }
+                    local.comments.sort_by_key(|c| (c.created_ms, c.id));
+                    local.resolved |= incoming.resolved;
+                    local.orphaned |= incoming.orphaned;
+                }
+            }
+        }
+        self.threads.sort_by_key(|t| t.id);
+        self.next_thread_id = self
+            .next_thread_id
+            .max(other.next_thread_id)
+            .max(self.threads.iter().map(|t| t.id + 1).max().unwrap_or(1));
+        self.next_comment_id = self.next_comment_id.max(other.next_comment_id).max(
+            self.threads
+                .iter()
+                .flat_map(|t| t.comments.iter().map(|c| c.id + 1))
+                .max()
+                .unwrap_or(1),
+        );
+        adopted
+    }
+
     pub fn to_lines(&self) -> String {
         let mut out = String::new();
         for thread in &self.threads {
@@ -2004,5 +2054,30 @@ mod tests {
         for encoded in [encode_component("a/b.c"), encode_component("☃")] {
             assert!(!encoded.contains('/') && !encoded.contains('.'));
         }
+    }
+
+    #[test]
+    fn thread_merge_unions_replies_and_resolution() {
+        let mut local = ThreadStore::new();
+        let id = local.create("src/main.rs", 1, 2, "Alice", "why?", 100);
+        // Peer snapshot: same thread with a reply + resolved, plus a
+        // brand-new thread local has never seen.
+        let mut remote = ThreadStore::new();
+        let rid = remote.create("src/main.rs", 1, 2, "Alice", "why?", 100);
+        assert_eq!(rid, id);
+        remote.reply(rid, "Bob", "because IO", 200);
+        remote.set_resolved(rid, true);
+        remote.create("README.md", 0, 0, "Bob", "docs?", 300);
+        let adopted = local.merge(&remote);
+        assert!(adopted >= 2, "adopted={adopted}");
+        let merged = local.get(id).unwrap();
+        assert_eq!(merged.comments.len(), 2);
+        assert!(merged.resolved);
+        assert_eq!(local.len(), 2);
+        // Merging again is a no-op (dedupe by ids).
+        assert_eq!(local.merge(&remote), 0);
+        // New local ids do not collide with adopted ones.
+        let new_id = local.create("a.rs", 0, 0, "C", "hi", 400);
+        assert!(local.get(new_id).is_some());
     }
 }

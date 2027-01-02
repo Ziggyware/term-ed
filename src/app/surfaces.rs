@@ -196,10 +196,10 @@ impl App {
         for peer in &peers {
             self.collab_presence.upsert(peer.clone());
         }
-        if self.collab_threads.open_count(None) == 0
-            && let Some(threads) = transport.poll_threads()
-        {
-            self.collab_threads = threads;
+        // UE-316: merge remote replies/resolutions instead of only
+        // adopting threads when the local store is empty.
+        if let Some(threads) = transport.poll_threads() {
+            self.collab_threads.merge(&threads);
         }
         if notes.is_empty() {
             self.toast(
@@ -636,23 +636,9 @@ impl App {
             self.toast("Building workspace index in background…", ToastKind::Info);
             self.job_runner.submit("index-build", move || {
                 let ix = crate::core::workspace_index::WorkspaceIndex::build(&root, &files);
-                let esc = |t: &str| {
-                    t.replace('\\', "\\\\")
-                        .replace('\t', " ")
-                        .replace('\n', " ")
-                };
-                let mut out = format!("{}\t{}", ix.files_scanned, ix.bytes_scanned);
-                for e in &ix.entries {
-                    out.push_str(&format!(
-                        "\n{}\t{}\t{}\t{}\t{}",
-                        esc(&e.path),
-                        e.line,
-                        esc(&e.kind),
-                        esc(&e.name),
-                        esc(&e.signature)
-                    ));
-                }
-                Ok(out)
+                // UE-270/342: stamps ride the payload so the first
+                // incremental refresh does not rescan everything.
+                Ok(ix.serialize_job_payload())
             });
         }
     }

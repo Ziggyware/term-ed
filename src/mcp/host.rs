@@ -111,6 +111,32 @@ impl ProviderHost {
     pub fn has_provider(&self) -> bool {
         self.provider.is_some()
     }
+    /// Install/replace the sampling provider after construction
+    /// (builtin_agent installs once its provider is configured).
+    pub fn set_provider(&mut self, provider: SamplingProvider) {
+        self.provider = Some(provider);
+    }
+    pub fn set_approver(&mut self, approver: SamplingApprover) {
+        self.approver = approver;
+    }
+    /// Prompt/authority surface rendering for both surfaces: provider
+    /// state, roots, budgets, decision log, sampling log tail.
+    pub fn surface_lines(&self) -> Vec<String> {
+        let mut lines = vec![
+            format!(
+                "sampling provider: {}",
+                if self.has_provider() { "installed" } else { "not installed (refused honestly)" }
+            ),
+            format!("roots advertised: {}", self.roots.len()),
+            format!(
+                "sampling budget: {} cents/server, approval required: {}",
+                self.policy.per_server_budget_cents, self.policy.require_approval
+            ),
+        ];
+        lines.extend(self.sampling_decision_lines());
+        lines.extend(self.sampling_log.iter().rev().take(8).cloned());
+        lines
+    }
     pub fn with_sampling_authority(mut self, gate: AuthorityGate) -> Self {
         self.sampling_authority = gate;
         self

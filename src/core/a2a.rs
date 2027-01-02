@@ -17,10 +17,10 @@
 //! [`super::http_client::execute`] (ureq, 30s cap, 2MiB body cap).
 //! Streaming is parsed incrementally by [`SseParser`] but the HTTP
 //! transport reads the full SSE body before returning events —
-//! there is no socket-level incremental delivery yet. The server
-//! side is pure request/response functions ([`A2aServer::handle_http`],
-//! [`A2aServer::handle_jsonrpc`]) ready to mount on a transport;
-//! no listener is wired into the app in this packet. Time is
+//! socket-level incremental delivery is `stream_events_from_reader`.
+//! The server handler core mounts on the loopback socket listener
+//! ([`A2aListener`], round 40); app-level start/stop UI is the
+//! surface's wiring. Time is
 //! caller-supplied unix seconds, matching `agent_roster`.
 #![allow(unused_imports)]
 use super::agent_roster::{AgentRole, ExternalAgentEntry, ExternalRoster, Roster};
@@ -209,6 +209,7 @@ mod contract;
 mod transport;
 mod client;
 mod server;
+mod listener;
 
 pub use card::*;
 pub use message::*;
@@ -217,6 +218,7 @@ pub use contract::*;
 pub use transport::*;
 pub use client::*;
 pub use server::*;
+pub use listener::*;
 use message::{parts_from_json, parts_to_json};
 use client::{parse_task_or_message};
 use server::{rpc_result, rpc_error};

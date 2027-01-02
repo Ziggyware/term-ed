@@ -4,61 +4,40 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn ai_patch_proof_list(&mut self) {
-        let (changed, diagnostics) = self.ai_live_signals();
-        let mut proof = crate::core::research::PatchProof {
-            requirement: "working-tree change".into(),
-            files_changed: changed.clone(),
-            ..Default::default()
-        };
-        proof
-            .results
-            .push(crate::core::research::VerificationResult {
-                kind: crate::core::research::VerificationKind::StaticAnalysis,
-                passed: diagnostics == 0,
-                detail: format!("{diagnostics} diagnostic(s) on active file"),
-            });
-        if let Some(plan) = &self.ai_verify_plan {
-            proof.assumptions.push(format!(
-                "verification plan armed: {} step(s); execution evidence joins when steps run",
-                plan.steps.len()
-            ));
-        }
+        // UE-363: bundle from real execution evidence (git, all-buffer
+        // diagnostics, test run, trace steps, transactions, ledger).
+        let inputs = self.live_orchestration_inputs();
         let mut rows = vec![(
             "🧾 PatchProof — verifier-carrying patch (RP-03)".into(),
             "self-review alone never suffices".into(),
             String::new(),
         )];
-        for line in proof.report().lines() {
-            rows.push((line.to_string(), String::new(), line.to_string()));
+        for line in crate::core::ai_live_r39_agent::patch_proof_lines_live(&inputs) {
+            rows.push((line.clone(), String::new(), line));
         }
-        for gap in proof.missing_evidence() {
-            rows.push((format!("  missing: {gap}"), String::new(), gap));
+        if let Some(plan) = &self.ai_verify_plan {
+            rows.push((
+                format!(
+                    "armed verification plan: {} step(s); execution evidence joins when steps run",
+                    plan.steps.len()
+                ),
+                String::new(),
+                String::new(),
+            ));
         }
         self.open_list(ListKind::AiResearch, rows);
     }
 
     pub(in crate::app) fn ai_verification_gate_list(&mut self) {
-        // UE-381: standard gate; static step seeded from live diagnostics,
-        // remaining steps pending execution evidence (never faked).
-        let (_, diagnostics) = self.ai_live_signals();
-        let mut gate = crate::core::research::GateRun::standard();
-        let mut lines = gate.lines();
-        lines.push(format!(
-            "live seed: static analysis would {} ({} diagnostic(s)); run steps to record real results",
-            if diagnostics == 0 { "pass" } else { "fail" },
-            diagnostics
-        ));
-        if let Some(plan) = &self.ai_verify_plan {
-            lines.push(format!(
-                "armed verification plan: {} step(s)",
-                plan.steps.len()
-            ));
-        }
-        let _ = &mut gate;
+        // UE-381: gate executed against real evidence (recorded
+        // steps, live diagnostics, last test run, policy skips);
+        // steps without evidence stay pending, never faked.
+        let inputs = self.live_orchestration_inputs();
+        let plan_steps = self.ai_verify_plan.as_ref().map(|plan| plan.steps.len());
         self.open_ai_lines(
             "🚦 Verification gate — hard failures abort the run (RP-03)",
             "pending steps are not results; execution evidence only",
-            lines,
+            crate::core::ai_live_r39_assurance::verification_gate_lines_live(&inputs, plan_steps),
         );
     }
 
@@ -122,12 +101,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_security_adversary_plan_list(&mut self) {
-        let (changed, _) = self.ai_live_signals();
-        let lines_in = self.ai_changed_lines(12, 400);
+        // UE-478: attack surface from real changed lines (diff +
+        // untracked), recorded findings, verify-security policy.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🥷 Security adversary planner",
             "prove the exploit, then prove the fix",
-            crate::core::ai_assurance::security_adversary_lines(&changed, &lines_in),
+            crate::core::ai_live_r39_assurance::security_adversary_plan_lines_live(&inputs),
         );
     }
 
@@ -142,10 +122,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_dependency_migration_verification_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "📦 Dependency migration verification",
             "unverified usages block; rollback pin required",
-            crate::core::ai_custody::dependency_migration_verification_lines(&[]),
+            crate::core::ai_live_r39_custody::dependency_migration_lines_live(&inputs),
         );
     }
 
@@ -170,26 +151,29 @@ impl App {
     }
 
     pub(in crate::app) fn ai_exploit_attestation_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🛡 Exploit Runner Containment Attestation",
             "containment attested before any proof executes",
-            crate::core::ai_continuity::exploit_attestation_lines(&[]),
+            crate::core::ai_live_r39_continuity::exploit_attestation_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_proof_bundle_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🧾 PatchProof Bundle Completeness Gate (RP-03)",
             "no bundle, no merge; generated tests are not an oracle",
-            crate::core::ai_sentinel::proof_bundle_lines(&[]),
+            crate::core::ai_live_r39_continuity::proof_bundle_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn ai_counterfactual_gate_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔮 Counterfactual Blast-Radius Simulation",
             "predicted failures shown before the change exists",
-            crate::core::ai_sentinel::counterfactual_lines(&[]),
+            crate::core::ai_live_r39_sentinel::counterfactual_lines_live(&inputs),
         );
     }
 }

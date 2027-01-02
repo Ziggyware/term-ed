@@ -2186,3 +2186,113 @@ mod tests {
         assert_eq!(toolchain_hint(["README.md"]), "");
     }
 }
+
+// ---------- Round 40: AI settings consumption in the spine ----------
+// Every AiConfig knob reaches a real decision here: context budget
+// sizes packs, autonomy routes, budget caps stop work, trajectory
+// thresholds act. Surfaces pass `&preferences.agent.ai` once per task
+// via SpinePolicy instead of re-reading config at each site.
+
+/// Config-bound policy for one AI task, borrowed from `AiConfig`.
+pub struct SpinePolicy<'a> {
+    pub config: &'a crate::config::AiConfig,
+}
+
+impl<'a> SpinePolicy<'a> {
+    pub fn new(config: &'a crate::config::AiConfig) -> Self {
+        Self { config }
+    }
+    /// Context pack sized by `context.budget_chars` (not the default).
+    pub fn context_pack(&self, title: impl Into<String>, kind: AiTaskKind) -> ContextPack {
+        ContextPack::new(title, kind, self.config.context.budget_chars)
+    }
+    /// Re-budget an existing pack (e.g. from_symbol_context) to config.
+    pub fn apply_context_budget(&self, pack: &mut ContextPack) {
+        pack.budget_chars = self.config.context.budget_chars;
+    }
+    /// Autonomy routing under the configured mode cap/floor.
+    pub fn route(
+        &self,
+        features: &super::research::TaskFeatures,
+    ) -> super::research::AutonomyDecision {
+        self.config.autonomy.route(features)
+    }
+    /// First exceeded budget dimension, if any (stop-the-tree check).
+    pub fn budget_exceeded(&self, tokens: u64, cost_cents: u64, wall_secs: u64) -> Option<&'static str> {
+        self.config.budget.exceeded(tokens, cost_cents, wall_secs)
+    }
+    /// Budget fraction consumed, for trajectory ask-human thresholds.
+    pub fn budget_fraction(&self, tokens: u64, cost_cents: u64, wall_secs: u64) -> f64 {
+        self.config.budget.fraction(tokens, cost_cents, wall_secs)
+    }
+    /// Trajectory verdict under configured thresholds.
+    pub fn trajectory_action(
+        &self,
+        monitor: &super::research::TrajectoryMonitor,
+        tokens: u64,
+        cost_cents: u64,
+        wall_secs: u64,
+    ) -> super::research::TrajectoryAction {
+        self.config
+            .trajectory
+            .action(monitor, self.budget_fraction(tokens, cost_cents, wall_secs))
+    }
+    /// Management rows for TUI/desktop: the shared AiConfig row model,
+    /// so both surfaces render identical settings state.
+    pub fn management_rows(&self) -> Vec<crate::config::AiSettingRow> {
+        self.config.rows()
+    }
+}
+
+impl ContextPack {
+    /// Pack sized directly from config (call-site shorthand).
+    pub fn with_config_budget(
+        title: impl Into<String>,
+        kind: AiTaskKind,
+        config: &crate::config::AiConfig,
+    ) -> Self {
+        SpinePolicy::new(config).context_pack(title, kind)
+    }
+}
+
+#[cfg(test)]
+mod spine_policy_tests {
+    use super::*;
+    use crate::config::{AiConfig, AutonomyMode, BudgetPreset};
+
+    #[test]
+    fn config_knobs_change_spine_behavior() {
+        let mut cfg = AiConfig::default();
+        cfg.context.budget_chars = 1_234;
+        cfg.budget.apply_preset(BudgetPreset::Frugal);
+        cfg.autonomy.mode = AutonomyMode::AgentlessFirst;
+        let policy = SpinePolicy::new(&cfg);
+        let pack = policy.context_pack("t", AiTaskKind::IntentArchaeology);
+        assert_eq!(pack.budget_chars, 1_234);
+        assert_eq!(
+            ContextPack::with_config_budget("t", AiTaskKind::IntentArchaeology, &cfg)
+                .budget_chars,
+            1_234
+        );
+        assert_eq!(policy.budget_exceeded(200_001, 0, 0), Some("token budget"));
+        assert_eq!(policy.budget_exceeded(1, 0, 0), None);
+        assert!(policy.budget_fraction(100_000, 0, 0) > 0.4);
+        // AgentlessFirst caps any route at Agentless.
+        let features = super::super::research::TaskFeatures {
+            blast_radius: 20,
+            ..Default::default()
+        };
+        assert_eq!(
+            policy.route(&features).level,
+            super::super::research::AutonomyLevel::Agentless
+        );
+        assert!(!policy.management_rows().is_empty());
+        // Trajectory disabled in config => always Continue.
+        cfg.trajectory.enabled = false;
+        let monitor = super::super::research::TrajectoryMonitor::default();
+        assert_eq!(
+            SpinePolicy::new(&cfg).trajectory_action(&monitor, 0, 0, 0),
+            super::super::research::TrajectoryAction::Continue
+        );
+    }
+}

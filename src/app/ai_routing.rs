@@ -35,13 +35,17 @@ impl App {
     }
 
     pub(in crate::app) fn ai_run_economics_list(&mut self) {
+        // UE-366: recorded attempts/outcomes + trace spend +
+        // transactions; unknown cost named, never $0.
+        let inputs = self.live_orchestration_inputs();
         let mut rows = vec![(
             "💸 Run economics — cost per accepted result".into(),
             "equal budgets, Agentless baseline, false accept/reject counted".into(),
             String::new(),
         )];
-        let report = self.run_economics.report();
-        rows.push((report.clone(), String::new(), report));
+        for line in crate::core::ai_live_r39_agent::run_economics_lines_live(&inputs) {
+            rows.push((line.clone(), String::new(), line));
+        }
         for line in self.agent_trace.lines(None).into_iter().take(30) {
             rows.push((line.clone(), String::new(), line));
         }
@@ -49,15 +53,13 @@ impl App {
     }
 
     pub(in crate::app) fn ai_usage_ledger_list(&mut self) {
-        // UE-383: ledger surface; provider usage events join as turns report them.
-        let ledger = crate::core::research::UsageLedger::default();
-        let mut lines = ledger.lines();
-        lines.push(self.run_economics.report());
-        lines.extend(ledger.forecast(10.0, 20).lines());
+        // UE-383: recorded provider usage/outcomes, forecast against
+        // the configured AI budget setting.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "💸 Provider usage ledger — cost per accepted, by model",
             "unreported cost is labelled, never invented",
-            lines,
+            crate::core::ai_live_r39_agent::usage_ledger_lines_live(&inputs),
         );
     }
 
@@ -120,10 +122,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_provider_failover_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔀 Provider failover audit",
             "try-all rule enforced, failover cost priced",
-            crate::core::ai_custody::provider_failover_lines(&[]),
+            crate::core::ai_live_r39_custody::provider_failover_lines_live(&inputs),
         );
     }
 
@@ -158,10 +161,11 @@ impl App {
     }
 
     pub(in crate::app) fn ai_escalation_regret_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🎚 Autonomy Escalation Regret Calibration (RP-01)",
             "was an agent necessary? always answerable",
-            crate::core::ai_sentinel::escalation_regret_lines(&[]),
+            crate::core::ai_live_r39_continuity::escalation_regret_lines_live(&inputs),
         );
     }
 }

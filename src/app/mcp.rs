@@ -49,17 +49,49 @@ impl App {
             }
             hub.add_server(server);
         }
+        // UE-357: persisted per-server policy joins discovery —
+        // a server/tool disabled in settings stays disabled here.
+        // Union with in-session toggles (preserved above) so a
+        // palette toggle is never silently undone by a refresh;
+        // re-enabling a settings-disabled server happens in
+        // settings (desktop MCP panel), which owns the config.
+        let cfg = &self.preferences.agent.ai.mcp;
+        for server in &mut hub.servers {
+            if !cfg.server_enabled(&server.name) {
+                server.enabled = false;
+            }
+            for tool in &cfg.server(&server.name).disabled_tools {
+                if !server.disabled_tools.contains(tool) {
+                    server.disabled_tools.push(tool.clone());
+                }
+            }
+            if !server.enabled && matches!(server.status, ServerStatus::Unknown) {
+                server.status = ServerStatus::Disabled;
+            }
+        }
         self.mcp_hub_view = hub;
     }
 
     pub(in crate::app) fn mcp_hub_list(&mut self) {
+        // UE-357 live: discovered servers + persisted policy +
+        // last-advertised inventory from the schema baseline.
         self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let seed_lines =
+            crate::core::ai_live_r39_mcp::seed_hub_from_baseline(&mut self.mcp_hub_view, &root);
+        let cfg = self.preferences.agent.ai.mcp.clone();
         let mut rows = vec![(
             format!("🔌 {}", self.mcp_hub_view.health_summary()),
             "Enter toggles server/tool; tools join agent surface permission-gated".into(),
             String::new(),
         )];
         for line in self.mcp_hub_view.summary_lines() {
+            rows.push((line, String::new(), String::new()));
+        }
+        for line in seed_lines {
+            rows.push((line, String::new(), String::new()));
+        }
+        for line in crate::core::ai_live_r39_mcp::hub_policy_lines(&self.mcp_hub_view, &cfg) {
             rows.push((line, String::new(), String::new()));
         }
         for server in &self.mcp_hub_view.servers {
@@ -70,7 +102,18 @@ impl App {
                     server.name,
                     server.status.label()
                 ),
-                server.transport.label(),
+                format!(
+                    "{} · {} tool(s), {} resource(s), {} prompt(s) · env keys (names only): {}",
+                    server.transport.label(),
+                    server.tools.len(),
+                    server.resources.len(),
+                    server.prompts.len(),
+                    if server.env_keys.is_empty() {
+                        "none".to_string()
+                    } else {
+                        server.env_keys.join(", ")
+                    }
+                ),
                 server.name.clone(),
             ));
             for tool in &server.tools {
@@ -160,29 +203,27 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_sampling_list(&mut self) {
+        // UE-359 live: policy from persisted McpConfig (the old
+        // panel read an unseeded SamplingPolicy::default over an
+        // unrefreshed hub — always $0.00, no servers), spend from
+        // the persisted sampling ledger + in-memory spend.
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let cfg = self.preferences.agent.ai.mcp.clone();
+        let spent = self.mcp_sampling.spent.clone();
+        let lines = crate::core::ai_live_r39_mcp::sampling_gate_lines(
+            &root,
+            &self.mcp_hub_view,
+            &cfg,
+            &spent,
+        );
         let mut rows = vec![(
-            format!("🎲 sampling policy: {}", self.mcp_sampling.summary_line()),
+            "🎲 MCP sampling policy gate".to_string(),
             "servers request completions only through this gate".into(),
             String::new(),
         )];
-        for server in &self.mcp_hub_view.servers {
-            rows.push((
-                format!(
-                    "{}: remaining {} of {}",
-                    server.name,
-                    crate::core::mcp_hub::format_cents(self.mcp_sampling.remaining(&server.name)),
-                    crate::core::mcp_hub::format_cents(self.mcp_sampling.per_server_budget_cents),
-                ),
-                String::new(),
-                String::new(),
-            ));
-        }
-        if self.mcp_hub_view.servers.is_empty() {
-            rows.push((
-                "No MCP servers discovered yet".into(),
-                String::new(),
-                String::new(),
-            ));
+        for line in lines {
+            rows.push((line, String::new(), String::new()));
         }
         self.open_list(ListKind::Info, rows);
     }
@@ -1141,10 +1182,17 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_capability_drift_list(&mut self) {
+        self.mcp_hub_refresh();
+
+        let inputs = self.live_orchestration_inputs();
+
         self.open_ai_lines(
             "🚧 MCP capability drift quarantine",
             "new write/execute tools quarantined pending re-approval",
-            crate::core::ai_custody::capability_drift_lines(&[]),
+            crate::core::ai_live_r39_custody::capability_drift_lines_live(
+                &inputs,
+                &self.mcp_hub_view,
+            ),
         );
     }
 
@@ -1284,26 +1332,38 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_idempotency_list(&mut self) {
+        // UE-610 live: tool-call ledger + cache store + inventory
+        // cache policy (was ai_sentinel engine fed &[]).
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let cfg = self.preferences.agent.ai.mcp.clone();
         self.open_ai_lines(
             "♻ Tool-Call Idempotency and Cache Safety",
             "retries never double-apply; cache keys carry authority",
-            crate::core::ai_sentinel::mcp_idempotency_lines(&[]),
+            crate::core::ai_live_r39_mcp::idempotency_lines_live(&root, &self.mcp_hub_view, &cfg),
         );
     }
 
     pub(in crate::app) fn mcp_elicitation_list(&mut self) {
+        // UE-611 live: elicitation feed + consent observations +
+        // advertised prompt-argument fields (was engine fed &[]).
+        self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
         self.open_ai_lines(
             "🙋 Elicitation Consent Rendering",
             "server asks, Michael decides; forms render natively both surfaces",
-            crate::core::ai_sentinel::mcp_elicitation_lines(&[]),
+            crate::core::ai_live_r39_mcp::elicitation_lines_live(&root, &self.mcp_hub_view),
         );
     }
 
     pub(in crate::app) fn mcp_server_auth_list(&mut self) {
+        // UE-612 live: code-derived launch shapes + observed
+        // launch ledger; token values never shown (was &[]).
+        let root = self.explorer.root.clone();
         self.open_ai_lines(
             "🛂 Server-Mode Auth Token Scope",
             "loopback only, scoped token, editor tools never unauthenticated",
-            crate::core::ai_sentinel::mcp_server_auth_lines(&[]),
+            crate::core::ai_live_r39_mcp::server_auth_lines_live(&root),
         );
     }
 
@@ -1365,7 +1425,13 @@ impl App {
     }
 
     pub(in crate::app) fn mcp_inventory_list(&mut self) {
+        // UE-371 live: discovered inventory joined with the
+        // persisted baseline's last-advertised tools; status is
+        // last-observed, provenance named (no fabricated ping).
         self.mcp_hub_refresh();
+        let root = self.explorer.root.clone();
+        let seed_lines =
+            crate::core::ai_live_r39_mcp::seed_hub_from_baseline(&mut self.mcp_hub_view, &root);
         let mut rows = vec![(
             format!(
                 "🔌 MCP live inventory — {}",
@@ -1374,6 +1440,14 @@ impl App {
             "tools / resources / prompts as advertised by discovered servers".into(),
             String::new(),
         )];
+        for line in seed_lines {
+            rows.push((line, String::new(), String::new()));
+        }
+        for line in
+            crate::core::ai_live_r39_mcp::inventory_provenance_lines(&self.mcp_hub_view, &root)
+        {
+            rows.push((line, String::new(), String::new()));
+        }
         for server in &self.mcp_hub_view.servers {
             rows.push((
                 format!(
@@ -1389,22 +1463,61 @@ impl App {
                 server.name.clone(),
             ));
             for tool in &server.tools {
+                let args: Vec<String> = tool
+                    .arg_names
+                    .iter()
+                    .map(|arg| {
+                        if tool.required_args.iter().any(|r| r == arg) {
+                            format!("{arg}!")
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect();
                 rows.push((
-                    format!("  tool {}({})", tool.name, tool.arg_names.join(", ")),
-                    tool.description.clone(),
+                    format!(
+                        "  tool {}({}){}",
+                        tool.name,
+                        args.join(", "),
+                        if server.tool_enabled(&tool.name) {
+                            ""
+                        } else {
+                            " [disabled]"
+                        }
+                    ),
+                    if tool.description.is_empty() {
+                        "description unknown (baseline-seeded schema)".into()
+                    } else {
+                        tool.description.clone()
+                    },
                     server.namespaced_tool(&tool.name),
                 ));
             }
             for resource in &server.resources {
                 rows.push((
                     format!("  resource {}", resource.uri),
-                    resource.name.clone(),
+                    if resource.mime.is_empty() {
+                        resource.name.clone()
+                    } else {
+                        format!("{} [{}]", resource.name, resource.mime)
+                    },
                     resource.uri.clone(),
                 ));
             }
             for prompt in &server.prompts {
+                let args: Vec<String> = prompt
+                    .arguments
+                    .iter()
+                    .map(|(arg, required)| {
+                        if *required {
+                            format!("{arg}!")
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect();
                 rows.push((
-                    format!("  prompt /{}", prompt.name),
+                    format!("  prompt /{}({})", prompt.name, args.join(", ")),
                     prompt.description.clone(),
                     prompt.name.clone(),
                 ));

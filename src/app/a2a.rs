@@ -396,18 +396,20 @@ impl App {
     }
 
     pub(in crate::app) fn a2a_lifecycle_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔁 Task Lifecycle State-Machine Legality",
             "submitted, working, input-required, completed: no illegal jumps",
-            crate::core::ai_sentinel::a2a_lifecycle_lines(&[]),
+            crate::core::ai_live_r39_sentinel::a2a_lifecycle_lines_live(&inputs),
         );
     }
 
     pub(in crate::app) fn a2a_artifact_provenance_list(&mut self) {
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🏷 Artifact Provenance Chain",
             "every artifact names its agent, task, contract and verification",
-            crate::core::ai_sentinel::a2a_artifact_lines(&[]),
+            crate::core::ai_live_r39_sentinel::a2a_artifact_lines_live(&inputs),
         );
     }
 }

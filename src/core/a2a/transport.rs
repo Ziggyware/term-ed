@@ -636,3 +636,126 @@ mod tests {
         assert!(reducer.report().last_error.is_some());
     }
 }
+
+// ---------- Round 40: incremental streaming body + push delivery ----------
+
+/// Consume an SSE body incrementally from any buffered reader: each
+/// event is handed to `on_event` as soon as its blank line arrives,
+/// never waiting for the full body. Returns events delivered; stops
+/// early when `on_event` returns false. This is the socket-level
+/// path `submit_streaming`'s whole-body parse cannot provide.
+pub fn stream_events_from_reader<R: std::io::BufRead>(
+    reader: R,
+    on_event: &mut dyn FnMut(&StreamEvent) -> bool,
+) -> Result<usize, A2aError> {
+    let mut parser = SseParser::new();
+    let mut delivered = 0usize;
+    for line in reader.lines() {
+        let line = line.map_err(|e| A2aError::Transport(format!("stream read: {e}")))?;
+        for event in parser.feed(&format!("{line}\n")) {
+            delivered += 1;
+            if !on_event(&event) {
+                return Ok(delivered);
+            }
+        }
+    }
+    for event in parser.finish() {
+        delivered += 1;
+        if !on_event(&event) {
+            break;
+        }
+    }
+    Ok(delivered)
+}
+
+/// Push-notification target a peer registered for a task (A2A
+/// `pushNotificationConfig`): webhook URL plus optional bearer token
+/// (held in memory, never rendered).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushNotificationConfig {
+    pub url: String,
+    pub token: Option<String>,
+}
+
+impl PushNotificationConfig {
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            url: v.get("url")?.as_str()?.to_string(),
+            token: v.get("token").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+    /// Deliver one stream event to the webhook through the transport
+    /// seam (real HTTP in production). Non-2xx is a typed error.
+    pub fn deliver(
+        &self,
+        transport: &dyn A2aTransport,
+        event: &StreamEvent,
+    ) -> Result<(), A2aError> {
+        let mut headers = vec![("Content-Type".into(), "application/json".into())];
+        if let Some(token) = &self.token {
+            headers.push(("Authorization".into(), format!("Bearer {token}")));
+        }
+        let body = json!({ "jsonrpc": "2.0", "result": event.to_json() }).to_string();
+        let (status, resp) = transport.request("POST", &self.url, &headers, &body)?;
+        if (200..300).contains(&status) {
+            Ok(())
+        } else {
+            Err(A2aError::Http { status, body: resp })
+        }
+    }
+}
+
+#[cfg(test)]
+mod incremental_push_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn reader_streaming_is_incremental_and_push_delivers() {
+        let body = "data: {\"jsonrpc\":\"2.0\",\"result\":{\"kind\":\"status-update\",\"taskId\":\"t1\",\"status\":{\"state\":\"working\"},\"final\":false}}\n\n\
+                    data: {\"jsonrpc\":\"2.0\",\"result\":{\"kind\":\"status-update\",\"taskId\":\"t1\",\"status\":{\"state\":\"completed\"},\"final\":true}}\n\n";
+        let mut seen = Vec::new();
+        let n = stream_events_from_reader(std::io::Cursor::new(body), &mut |e| {
+            seen.push(e.is_final());
+            true
+        })
+        .unwrap();
+        assert_eq!((n, seen), (2, vec![false, true]));
+
+        struct Capture(Rc<RefCell<Vec<(String, Vec<(String, String)>)>>>);
+        impl A2aTransport for Capture {
+            fn request(
+                &self,
+                _m: &str,
+                url: &str,
+                headers: &[(String, String)],
+                _b: &str,
+            ) -> Result<(u16, String), A2aError> {
+                self.0.borrow_mut().push((url.into(), headers.to_vec()));
+                Ok((204, String::new()))
+            }
+        }
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let cfg = PushNotificationConfig::from_json(
+            &json!({ "url": "https://peer.example/hook", "token": "sekret" }),
+        )
+        .unwrap();
+        cfg.deliver(
+            &Capture(calls.clone()),
+            &StreamEvent::StatusUpdate {
+                task_id: "t1".into(),
+                state: TaskState::Completed,
+                message: None,
+                final_: true,
+            },
+        )
+        .unwrap();
+        let calls = calls.borrow();
+        assert_eq!(calls[0].0, "https://peer.example/hook");
+        assert!(calls[0]
+            .1
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer sekret"));
+    }
+}

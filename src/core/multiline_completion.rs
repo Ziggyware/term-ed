@@ -1275,3 +1275,162 @@ impl GhostState {
         Some(s)
     }
 }
+
+// ---------- Round 40: predictive-block accept gesture + ghost paint ----------
+// The decipher predictive ghost (ai_decipher::predictive_ghost_block) and
+// model candidates share this state: surfaces paint `paint_model()` and
+// route accept/dismiss/typing gestures here; only the returned insert
+// text touches the buffer (caller applies it, advancing revision).
+
+/// One painted ghost row: first row is inline at the caret, the rest
+/// are virtual rows below. `dimmed` is always true — ghost never paints
+/// as real text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GhostPaintLine {
+    pub text: String,
+    pub inline_at_caret: bool,
+    pub dimmed: bool,
+}
+
+/// Result of an accept gesture: text to insert at the anchor, and
+/// whether a remainder ghost stays live for the next gesture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GhostAcceptance {
+    pub insert: String,
+    pub remainder_live: bool,
+    pub source: Source,
+}
+
+impl GhostState {
+    /// Inline ghost paint model for both surfaces (empty = paint none).
+    pub fn paint_model(&self) -> Vec<GhostPaintLine> {
+        let Some(c) = self.current() else { return Vec::new() };
+        c.text
+            .split('\n')
+            .enumerate()
+            .map(|(i, l)| GhostPaintLine {
+                text: l.to_string(),
+                inline_at_caret: i == 0,
+                dimmed: true,
+            })
+            .collect()
+    }
+
+    /// Accept full/word/line/block. Partial accepts keep the remainder
+    /// as the live ghost (anchor revision bumped by caller after the
+    /// insert lands); full accept clears. Records telemetry once.
+    pub fn accept_gesture(&mut self, how: Accept) -> Option<GhostAcceptance> {
+        let c = self.current()?.clone();
+        let (insert, remainder) = accept_slice(&c.text, how);
+        if insert.is_empty() {
+            return None;
+        }
+        self.telemetry.record_accepted(c.source);
+        let remainder_live = !remainder.is_empty();
+        if remainder_live {
+            if let Some(cur) = self.candidates.get_mut(self.selected) {
+                cur.text = remainder;
+            }
+            // Other candidates predicted the old caret: stale now.
+            let keep = self.candidates[self.selected].clone();
+            self.candidates = vec![keep];
+            self.selected = 0;
+        } else {
+            self.clear();
+        }
+        Some(GhostAcceptance { insert, remainder_live, source: c.source })
+    }
+
+    /// Dismiss gesture (Esc): clears and counts, returns whether a
+    /// ghost was actually showing (so Esc falls through otherwise).
+    pub fn dismiss_gesture(&mut self) -> bool {
+        if !self.visible() {
+            return false;
+        }
+        self.telemetry.dismissed += 1;
+        self.clear();
+        true
+    }
+
+    /// Stale-on-type invalidation. Typing exactly the ghost's next
+    /// chars shrinks it (still predictive); any other edit, or a
+    /// revision that is not the anchor's successor, kills it.
+    /// Returns true while a ghost remains live.
+    pub fn on_typed(&mut self, typed: &str, new_revision: u64) -> bool {
+        let Some((_, _, _, anchor_rev)) = self.anchor.clone() else {
+            return self.visible();
+        };
+        if new_revision != anchor_rev && new_revision != anchor_rev + 1 {
+            self.clear();
+            return false;
+        }
+        let Some(c) = self.current().cloned() else { return false };
+        if !typed.is_empty() && c.text.starts_with(typed) {
+            let rest = c.text[typed.len()..].to_string();
+            if rest.is_empty() {
+                self.clear();
+                return false;
+            }
+            if let Some(cur) = self.candidates.get_mut(self.selected) {
+                cur.text = rest;
+            }
+            if let Some(a) = &mut self.anchor {
+                a.3 = new_revision;
+            }
+            true
+        } else if typed.is_empty() {
+            true // caret move without edit: caller re-anchors or clears
+        } else {
+            self.clear();
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod ghost_gesture_tests {
+    use super::*;
+
+    fn state(text: &str) -> GhostState {
+        let mut g = GhostState::default();
+        g.candidates.push(Candidate {
+            text: text.into(),
+            source: Source::Structure,
+            confidence: 90,
+            grounding: 1.0,
+            label: "predictive block".into(),
+        });
+        g.anchor = Some(("a.rs".into(), 3, 4, 7));
+        g
+    }
+
+    #[test]
+    fn paint_accept_word_line_full_and_dismiss() {
+        let mut g = state("let x = 1;\nlet y = 2;\n");
+        let paint = g.paint_model();
+        assert_eq!(paint.len(), 3);
+        assert!(paint[0].inline_at_caret && paint.iter().all(|p| p.dimmed));
+        let a = g.accept_gesture(Accept::Word).unwrap();
+        assert_eq!(a.insert, "let");
+        assert!(a.remainder_live && g.visible());
+        let a = g.accept_gesture(Accept::Line).unwrap();
+        assert_eq!(a.insert, " x = 1;\n");
+        assert!(g.dismiss_gesture());
+        assert!(!g.visible() && !g.dismiss_gesture());
+        assert_eq!(g.telemetry.dismissed, 1);
+        let mut g = state("done();");
+        assert!(!g.accept_gesture(Accept::All).unwrap().remainder_live);
+        assert!(!g.visible());
+    }
+
+    #[test]
+    fn typing_shrinks_matching_ghost_and_kills_stale() {
+        let mut g = state("println!();");
+        assert!(g.on_typed("print", 8));
+        assert_eq!(g.current().unwrap().text, "ln!();");
+        assert!(!g.on_typed("x", 9)); // diverges
+        let mut g = state("abc");
+        assert!(!g.on_typed("a", 99)); // revision jumped: stale
+        assert!(!g.visible());
+    }
+}

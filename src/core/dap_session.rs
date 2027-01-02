@@ -54,8 +54,8 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -406,10 +406,11 @@ pub fn parse_variables(body: &serde_json::Value) -> Vec<Variable> {
 /// the right version) is checked when [`DapSession::launch`] spawns it.
 /// Returns `None` when term-ed has no known stdio DAP adapter for the type:
 ///
-/// * JavaScript/TypeScript need Microsoft's `js-debug` adapter, which is a
-///   bundled VS Code component rather than a standalone binary on PATH, and
-///   `node --inspect` speaks the Chrome DevTools protocol, not DAP — so
-///   `.js`/`.ts` deliberately return `None` instead of a wrong command.
+/// * JavaScript/TypeScript need Microsoft's `js-debug` adapter, which is
+///   a TCP DAP server (`node dapDebugServer.js <port>`), not a stdio
+///   binary, and `node --inspect` speaks CDP, not DAP — so `.js`/`.ts`
+///   return `None` here; use [`discover_js_debug_adapter`] +
+///   [`DapSession::launch_js_debug`] for the TCP path.
 /// * Java needs the `java-debug` plugin inside a language server, and PHP
 ///   needs the `php-debug` adapter script; neither has a stable PATH name.
 pub fn adapter_for_program(program: &str) -> Option<Vec<String>> {
@@ -471,7 +472,9 @@ enum ReaderMsg {
 /// land in the session (and surface as [`DapEvent`]s) on a later poll.
 pub struct DapSession {
     child: Option<Child>,
-    stdin: Option<ChildStdin>,
+    /// Adapter input: child stdin (stdio adapters) or the TCP
+    /// stream (js-debug server). Named for the stdio origin.
+    stdin: Option<Box<dyn Write + Send>>,
     /// Processes spawned for `runInTerminal` reverse requests, killed with
     /// the session so debuggees never outlive their debugger.
     debuggees: Vec<Child>,
@@ -544,15 +547,128 @@ impl DapSession {
                 )
             })?;
 
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
+        let stdin: Option<Box<dyn Write + Send>> = child
+            .stdin
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Write + Send>);
+        let stdout: Option<Box<dyn Read + Send>> = child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>);
         let stderr = child.stderr.take();
+        let launch_args = launch_arguments(config, cwd);
+        Self::from_transport(
+            child, stdin, stdout, stderr, config, breakpoints, cwd, launch_args,
+        )
+    }
 
+    /// UE-281 (round 40): launch JavaScript/TypeScript through
+    /// Microsoft's js-debug adapter. js-debug is a TCP DAP server
+    /// (`node dapDebugServer.js <port> <host>`), not a stdio adapter,
+    /// so this discovers it (see [`discover_js_debug_adapter`]),
+    /// spawns the server on a free loopback port, connects, and runs
+    /// the same initialize/launch/setBreakpoints/configurationDone
+    /// pipeline as stdio adapters. Honest failure when no adapter or
+    /// no `node` is found — callers fall back to the terminal.
+    pub fn launch_js_debug(
+        config: &LaunchConfig,
+        breakpoints: &BreakpointStore,
+        cwd: &Path,
+    ) -> Result<DapSession, String> {
+        if config.program.trim().is_empty() {
+            return Err(format!(
+                "launch configuration '{}' has no program",
+                config.name
+            ));
+        }
+        let adapter = discover_js_debug_adapter().ok_or_else(|| {
+            "no js-debug adapter found (looked in $TERM_ED_JS_DEBUG_SERVER,              PATH, VS Code/Cursor extensions, Mason, and system locations);              install vscode-js-debug or set TERM_ED_JS_DEBUG_SERVER to              dapDebugServer.js"
+                .to_string()
+        })?;
+        // Reserve a free loopback port, then hand it to the server.
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .map_err(|e| format!("cannot reserve a port for js-debug: {e}"))?;
+        let argv = adapter.server_argv(port);
+        let mut child = Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start js-debug '{}': {e}", argv.join(" ")))?;
+        let stderr = child.stderr.take();
+        // The server prints "Debug server listening at ..." on stdout;
+        // drain it so it can never block, forwarding lines as output.
+        let server_stdout = child.stdout.take();
+
+        // Connect with a bounded retry while the server starts.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let stream = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) => {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        return Err(format!(
+                            "js-debug server exited ({status}) before accepting                              a connection on port {port}"
+                        ));
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!(
+                            "js-debug server did not accept a connection on                              127.0.0.1:{port} within 10s: {e}"
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let reader_stream = stream
+            .try_clone()
+            .map_err(|e| format!("cannot clone js-debug connection: {e}"))?;
+        let writer: Option<Box<dyn Write + Send>> =
+            Some(Box::new(stream) as Box<dyn Write + Send>);
+        let reader: Option<Box<dyn Read + Send>> =
+            Some(Box::new(reader_stream) as Box<dyn Read + Send>);
+        // Drain server stdout in the background (listening banner).
+        if let Some(mut out) = server_stdout {
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = out.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            });
+        }
+        let launch_args = js_launch_arguments(config, cwd);
+        Self::from_transport(
+            child, writer, reader, stderr, config, breakpoints, cwd, launch_args,
+        )
+    }
+
+    /// Shared session construction for stdio and TCP adapters:
+    /// reader/stderr threads plus the pipelined opening handshake.
+    #[allow(clippy::too_many_arguments)]
+    fn from_transport(
+        child: Child,
+        stdin: Option<Box<dyn Write + Send>>,
+        stdout: Option<Box<dyn Read + Send>>,
+        stderr: Option<std::process::ChildStderr>,
+        config: &LaunchConfig,
+        breakpoints: &BreakpointStore,
+        _cwd: &Path,
+        launch_args: serde_json::Value,
+    ) -> Result<DapSession, String> {
         let (tx, rx) = mpsc::channel::<ReaderMsg>();
         let reader_alive = Arc::new(AtomicBool::new(true));
 
-        // Stdout reader: frame splitting + forwarding. Never panics; EOF
-        // and read errors both end the thread after an Eof notice.
+        // Adapter reader: frame splitting + forwarding. Never panics;
+        // EOF and read errors both end the thread after an Eof notice.
         if let Some(mut stdout) = stdout {
             let tx = tx.clone();
             let alive = Arc::clone(&reader_alive);
@@ -561,12 +677,12 @@ impl DapSession {
                 let mut chunk = [0u8; 8192];
                 loop {
                     match stdout.read(&mut chunk) {
-                        Ok(0) => break, // EOF: adapter exited or closed stdout.
+                        Ok(0) => break,
                         Ok(n) => {
                             for frame in reader.push(&chunk[..n]) {
                                 if tx.send(ReaderMsg::Frame(frame)).is_err() {
                                     alive.store(false, Ordering::SeqCst);
-                                    return; // Session dropped; stop reading.
+                                    return;
                                 }
                             }
                         }
@@ -580,8 +696,7 @@ impl DapSession {
             reader_alive.store(false, Ordering::SeqCst);
         }
 
-        // Stderr forwarder: adapter diagnostics become output lines. Drained
-        // continuously so a verbose adapter cannot block on a full pipe.
+        // Stderr forwarder: adapter diagnostics become output lines.
         if let Some(stderr) = stderr {
             let tx = tx.clone();
             std::thread::spawn(move || {
@@ -597,7 +712,6 @@ impl DapSession {
                 }
             });
         }
-        // Drop our sender so the channel disconnects once both threads end.
         drop(tx);
 
         let mut session = DapSession {
@@ -621,17 +735,11 @@ impl DapSession {
             partial_output: String::new(),
         };
 
-        // Pipeline the opening handshake. Any write failure means the
-        // adapter died on startup; tear down and report it as a launch
-        // error rather than a zombie session.
         let opening = (|| -> Result<(), String> {
             let seq = session.alloc_seq();
             session.write_json(&initialize_request(seq), seq, "initialize")?;
-            session.send_request("launch", launch_arguments(config, cwd))?;
+            session.send_request("launch", launch_args)?;
 
-            // One setBreakpoints per distinct file, in store order. Files
-            // whose breakpoints are all disabled still get a request (with
-            // an empty list) so the adapter's view matches the store.
             let mut files: Vec<&str> = Vec::new();
             for bp in &breakpoints.breakpoints {
                 if !files.contains(&bp.path.as_str()) {
@@ -657,6 +765,7 @@ impl DapSession {
             }
         }
     }
+
 
     // -- state accessors ----------------------------------------------------
 
@@ -1828,5 +1937,324 @@ mod tests {
                 session.disconnect(); // idempotent on a dead session
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UE-274/UE-281 (round 40): js-debug discovery for JS/TS.
+// Microsoft's vscode-js-debug ships `dapDebugServer.js`, a TCP DAP
+// server run as `node dapDebugServer.js <port> <host>` — there is no
+// stdio mode and `node --inspect` speaks CDP, not DAP, which is why
+// `adapter_for_program` returns None for .js/.ts and
+// `DapSession::launch_js_debug` exists as the TCP path.
+// ---------------------------------------------------------------------------
+
+/// A discovered js-debug adapter: the `node` binary and the
+/// `dapDebugServer.js` script, plus where it was found (for status
+/// reporting — discovery must never be a black box).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsDebugAdapter {
+    pub node: PathBuf,
+    pub server_script: PathBuf,
+    pub source: &'static str,
+}
+
+impl JsDebugAdapter {
+    /// Argv to start the adapter server on `port` (loopback only).
+    pub fn server_argv(&self, port: u16) -> Vec<String> {
+        vec![
+            self.node.display().to_string(),
+            self.server_script.display().to_string(),
+            port.to_string(),
+            "127.0.0.1".to_string(),
+        ]
+    }
+}
+
+/// First executable named `name` in `path_var` (a PATH string), if any.
+fn find_on_path(path_var: &str, name: &str) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        // Windows-style executable suffixes, harmless elsewhere.
+        for ext in ["exe", "cmd", "bat"] {
+            let candidate = dir.join(format!("{name}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// `dapDebugServer.js` under an extensions directory whose entries are
+/// versioned (`ms-vscode.js-debug-<version>/...`): newest by name wins.
+fn js_debug_in_extensions(extensions_dir: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    // Bundled (unversioned) layout first.
+    let bundled = extensions_dir
+        .join("ms-vscode.js-debug")
+        .join("src")
+        .join("dapDebugServer.js");
+    if bundled.is_file() {
+        candidates.push(bundled);
+    }
+    if let Ok(entries) = std::fs::read_dir(extensions_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("ms-vscode.js-debug") {
+                let script = entry.path().join("src").join("dapDebugServer.js");
+                if script.is_file() {
+                    candidates.push(script);
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates.pop()
+}
+
+/// Discovery with injected environment, for tests: `override_script`
+/// is `$TERM_ED_JS_DEBUG_SERVER`, `path_var` is `$PATH`, `home` is
+/// `$HOME`. Search order: explicit override, PATH-adjacent installs
+/// (a `dapDebugServer.js` or `js-debug/` tree beside a PATH entry),
+/// VS Code / Cursor / VSCodium extensions under home, Mason
+/// (nvim) packages, then system VS Code installs. Returns `None`
+/// unless both the script and a `node` binary exist — a script
+/// without node cannot run, and claiming otherwise would be a lie.
+pub fn discover_js_debug_adapter_in(
+    override_script: Option<&str>,
+    path_var: &str,
+    home: Option<&Path>,
+) -> Option<JsDebugAdapter> {
+    let node = find_on_path(path_var, "node").or_else(|| find_on_path(path_var, "nodejs"))?;
+
+    if let Some(script) = override_script.filter(|s| !s.trim().is_empty()) {
+        let script = PathBuf::from(script.trim());
+        if script.is_file() {
+            return Some(JsDebugAdapter {
+                node,
+                server_script: script,
+                source: "TERM_ED_JS_DEBUG_SERVER",
+            });
+        }
+        // A set-but-wrong override falls through to discovery rather
+        // than hard-failing; the source label keeps it visible.
+    }
+
+    // PATH-adjacent: `js-debug-adapter` wrappers (Mason-style) sit
+    // beside ../packages/js-debug-adapter/js-debug/src/...; also a
+    // bare dapDebugServer.js on PATH.
+    for dir in std::env::split_paths(path_var) {
+        for rel in [
+            "dapDebugServer.js",
+            "../packages/js-debug-adapter/js-debug/src/dapDebugServer.js",
+            "../lib/js-debug/src/dapDebugServer.js",
+        ] {
+            let script = dir.join(rel);
+            if script.is_file() {
+                return Some(JsDebugAdapter {
+                    node,
+                    server_script: script,
+                    source: "PATH",
+                });
+            }
+        }
+    }
+
+    if let Some(home) = home {
+        for (rel, source) in [
+            (".vscode/extensions", "VS Code extensions"),
+            (".vscode-insiders/extensions", "VS Code Insiders extensions"),
+            (".cursor/extensions", "Cursor extensions"),
+            (".config/Code/User/../../.vscode/extensions", "VS Code extensions"),
+            (
+                ".local/share/nvim/mason/packages/js-debug-adapter",
+                "Mason js-debug-adapter",
+            ),
+        ] {
+            let base = home.join(rel);
+            let script = if rel.ends_with("js-debug-adapter") {
+                let s = base.join("js-debug/src/dapDebugServer.js");
+                s.is_file().then_some(s)
+            } else {
+                js_debug_in_extensions(&base)
+            };
+            if let Some(server_script) = script {
+                return Some(JsDebugAdapter {
+                    node,
+                    server_script,
+                    source,
+                });
+            }
+        }
+    }
+
+    for base in [
+        "/usr/share/code/resources/app/extensions",
+        "/opt/visual-studio-code/resources/app/extensions",
+        "/usr/lib/code/resources/app/extensions",
+        "/snap/code/current/usr/share/code/resources/app/extensions",
+    ] {
+        if let Some(server_script) = js_debug_in_extensions(Path::new(base)) {
+            return Some(JsDebugAdapter {
+                node,
+                server_script,
+                source: "system VS Code",
+            });
+        }
+    }
+    None
+}
+
+/// Discover js-debug from the real environment.
+pub fn discover_js_debug_adapter() -> Option<JsDebugAdapter> {
+    let override_script = std::env::var("TERM_ED_JS_DEBUG_SERVER").ok();
+    let path_var = std::env::var("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    discover_js_debug_adapter_in(
+        override_script.as_deref(),
+        &path_var,
+        home.as_deref(),
+    )
+}
+
+/// True for programs js-debug can debug (JS/TS family).
+pub fn is_js_debug_program(program: &str) -> bool {
+    matches!(
+        Path::new(program)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+            .as_str(),
+        "js" | "mjs" | "cjs" | "ts" | "mts" | "cts" | "jsx" | "tsx"
+    )
+}
+
+/// `launch` arguments in js-debug's dialect (`type: "pwa-node"`).
+/// `console: "integratedTerminal"` + `internalConsoleOptions:
+/// "neverOpen"` keep output flowing as DAP `output` events into the
+/// session log instead of opening an external terminal.
+pub fn js_launch_arguments(config: &LaunchConfig, cwd: &Path) -> serde_json::Value {
+    let env: serde_json::Map<String, serde_json::Value> = config
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+        .collect();
+    serde_json::json!({
+        "name": config.name,
+        "type": "pwa-node",
+        "request": "launch",
+        "program": config.program,
+        "args": config.args,
+        "cwd": config.cwd.clone().unwrap_or_else(|| cwd.display().to_string()),
+        "env": env,
+        "stopOnEntry": config.stop_on_entry,
+        "console": "integratedTerminal",
+        "internalConsoleOptions": "neverOpen",
+        "skipFiles": ["<node_internals>/**"],
+        "sourceMaps": true,
+    })
+}
+
+#[cfg(test)]
+mod tests_r40_js_debug {
+    use super::*;
+
+    fn fake_tree(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "termed-jsdbg-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn discovery_override_extensions_and_honest_none() {
+        let dir = fake_tree("disc");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("node"), "#!/bin/sh\n").unwrap();
+        let path_var = bin.display().to_string();
+
+        // Nothing installed: honest None.
+        assert!(discover_js_debug_adapter_in(None, &path_var, Some(&dir)).is_none());
+        // No node on PATH: also None even with a script present.
+        let script = dir.join("dapDebugServer.js");
+        std::fs::write(&script, "// adapter").unwrap();
+        assert!(
+            discover_js_debug_adapter_in(
+                Some(script.to_str().unwrap()),
+                "/nonexistent",
+                Some(&dir)
+            )
+            .is_none()
+        );
+
+        // Explicit override wins and is labelled.
+        let found = discover_js_debug_adapter_in(
+            Some(script.to_str().unwrap()),
+            &path_var,
+            Some(&dir),
+        )
+        .expect("override discovered");
+        assert_eq!(found.source, "TERM_ED_JS_DEBUG_SERVER");
+        assert_eq!(
+            found.server_argv(8123),
+            vec![
+                bin.join("node").display().to_string(),
+                script.display().to_string(),
+                "8123".to_string(),
+                "127.0.0.1".to_string()
+            ]
+        );
+
+        // VS Code extensions layout, newest version wins.
+        let ext = dir.join(".vscode/extensions");
+        for version in ["ms-vscode.js-debug-1.90.0", "ms-vscode.js-debug-1.96.0"] {
+            let src = ext.join(version).join("src");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join("dapDebugServer.js"), "// adapter").unwrap();
+        }
+        let found =
+            discover_js_debug_adapter_in(None, &path_var, Some(&dir)).expect("extensions");
+        assert_eq!(found.source, "VS Code extensions");
+        assert!(found
+            .server_script
+            .display()
+            .to_string()
+            .contains("1.96.0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn js_launch_arguments_and_program_detection() {
+        assert!(is_js_debug_program("src/app.ts"));
+        assert!(is_js_debug_program("app.mjs"));
+        assert!(!is_js_debug_program("app.py"));
+        // stdio adapter table still honestly returns None for JS:
+        // js-debug is TCP-only and goes through launch_js_debug.
+        assert_eq!(adapter_for_program("app.js"), None);
+
+        let config = LaunchConfig {
+            name: "Debug TS".to_string(),
+            program: "/proj/app.ts".to_string(),
+            args: vec!["--port".to_string()],
+            cwd: None,
+            stop_on_entry: false,
+            env: vec![("NODE_ENV".to_string(), "dev".to_string())],
+        };
+        let args = js_launch_arguments(&config, Path::new("/proj"));
+        assert_eq!(args["type"], "pwa-node");
+        assert_eq!(args["request"], "launch");
+        assert_eq!(args["program"], "/proj/app.ts");
+        assert_eq!(args["cwd"], "/proj");
+        assert_eq!(args["env"]["NODE_ENV"], "dev");
+        assert_eq!(args["console"], "integratedTerminal");
     }
 }

@@ -556,6 +556,7 @@ impl App {
                     ZoomOut => (self.zoom / 1.1).max(0.5),
                     _ => 1.0,
                 };
+                self.save_session();
                 self.toast(
                     format!("Zoom {:.0}% (desktop font)", self.zoom * 100.0),
                     ToastKind::Info,
@@ -630,6 +631,7 @@ impl App {
             }),
             ToggleCursorLineHighlight => {
                 self.cursor_line_highlight = !self.cursor_line_highlight;
+                self.save_session();
                 self.toast(
                     format!(
                         "Cursor line highlight {}",
@@ -644,6 +646,7 @@ impl App {
             }
             ToggleRelativeLineNumbers => {
                 self.relative_line_numbers = !self.relative_line_numbers;
+                self.save_session();
                 self.toast(
                     format!(
                         "Relative line numbers {}",
@@ -658,6 +661,7 @@ impl App {
             }
             ToggleBracketPairHighlight => {
                 self.bracket_pair_highlight = !self.bracket_pair_highlight;
+                self.save_session();
                 self.toast(
                     format!(
                         "Bracket pair highlight {}",

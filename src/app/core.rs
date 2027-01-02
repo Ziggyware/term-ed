@@ -249,7 +249,19 @@ impl App {
         self.macro_playing = true;
         let mut ran = 0usize;
         for id in steps {
-            if let Some(entry) = crate::core::registry::by_id(id) {
+            // UE-294: typed-text steps insert; arg steps dispatch the
+            // command (argument recorded for display/audit).
+            if let Some(text) = crate::core::macros::decode_text_step(id) {
+                if let Some(e) = self.editors.get_mut(self.active) {
+                    e.insert_text(&text);
+                    ran += 1;
+                }
+            } else if let Some((cmd_id, _arg)) = crate::core::macros::decode_arg_step(id) {
+                if let Some(entry) = crate::core::registry::by_id(&cmd_id) {
+                    self.run(entry.cmd);
+                    ran += 1;
+                }
+            } else if let Some(entry) = crate::core::registry::by_id(id) {
                 self.run(entry.cmd);
                 ran += 1;
             }
@@ -298,32 +310,10 @@ impl App {
     /// UE-342: install an index built on the job thread.
     pub(in crate::app) fn install_built_index(&mut self, text: &str) {
         self.index_building = false;
-        let mut lines = text.lines();
-        let (files_scanned, bytes_scanned) = lines
-            .next()
-            .and_then(|head| {
-                let mut parts = head.splitn(2, '\t');
-                Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
-            })
-            .unwrap_or((0, 0));
-        let entries = lines
-            .filter_map(|line| {
-                let mut parts = line.splitn(5, '\t');
-                Some(crate::core::workspace_index::IndexEntry {
-                    path: parts.next()?.to_string(),
-                    line: parts.next()?.parse().ok()?,
-                    kind: parts.next()?.to_string(),
-                    name: parts.next()?.to_string(),
-                    signature: parts.next().unwrap_or_default().to_string(),
-                })
-            })
-            .collect();
-        self.workspace_index = Some(crate::core::workspace_index::WorkspaceIndex {
-            entries,
-            files_scanned,
-            bytes_scanned,
-            stamps: Default::default(),
-        });
+        // UE-270/342: v2 payload carries entries + stamps (legacy
+        // payloads still parse with empty stamps).
+        self.workspace_index =
+            crate::core::workspace_index::WorkspaceIndex::deserialize_job_payload(text);
         self.toast("Workspace index ready", ToastKind::Success);
     }
 
@@ -1447,6 +1437,15 @@ impl App {
                 resolved
             }
             None => raw_req,
+        };
+        // UE-290: `< ./payload.json` body refs resolve (capped, honest
+        // errors) instead of sending the literal ref line.
+        let req = match crate::core::http_client::resolve_body_file_ref(&req, &self.explorer.root) {
+            Ok(req) => req,
+            Err(e) => {
+                self.toast(format!("HTTP body file: {e}"), ToastKind::Error);
+                return;
+            }
         };
         self.toast(format!("🌐 {} …", req.display_name()), ToastKind::Info);
         match crate::core::http_client::execute(&req) {

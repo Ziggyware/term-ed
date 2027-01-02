@@ -526,12 +526,6 @@ static CATALOG: &[TransformInfo] = &[
         TransformKind::Copy,
     ),
     info(
-        "copy-as-go-raw",
-        "Copy as Go raw string",
-        "Copy As",
-        TransformKind::Copy,
-    ),
-    info(
         "copy-as-rust-raw",
         "Copy as Rust raw string",
         "Copy As",
@@ -783,7 +777,6 @@ pub fn apply_with_seed(id: &str, text: &str, seed: u64) -> Result<String, String
         "copy-as-yaml" => Ok(yaml_scalar(text)),
         "copy-as-python" => Ok(python_string(text)),
         "copy-as-c" => Ok(c_string(text)),
-        "copy-as-go-raw" => Ok(go_raw_string(text)),
         "copy-as-rust-raw" => Ok(rust_raw_string(text)),
         "copy-as-markdown-block" => Ok(markdown_code_block(text)),
         "copy-as-blockquote" => Ok(markdown_quote(text)),
@@ -1901,16 +1894,6 @@ fn c_string(text: &str) -> String {
     out
 }
 
-fn go_raw_string(text: &str) -> String {
-    if text.contains('`') {
-        // Raw strings cannot contain a backtick; fall back to an
-        // interpreted Go string literal.
-        json_string(text)
-    } else {
-        format!("`{text}`")
-    }
-}
-
 fn rust_raw_string(text: &str) -> String {
     let mut hashes = 1usize;
     while text.contains(&format!("\"{}", "#".repeat(hashes))) {
@@ -2107,7 +2090,9 @@ mod tests {
         assert_eq!(run("copy-as-shell", "it's"), "'it'\\''s'");
         assert_eq!(run("copy-as-csv", "a\"b"), "\"a\"\"b\"");
         assert_eq!(run("copy-as-python", "it's"), "\"it's\"");
-        assert_eq!(run("copy-as-go-raw", "a\\b"), "`a\\b`");
+        // UE-252 purged (banned copy-as-X class): id must stay gone.
+        assert!(find("copy-as-go-raw").is_none());
+        assert!(apply("copy-as-go-raw", "x").is_err());
         assert_eq!(run("copy-as-rust-raw", "a\"b"), "r#\"a\"b\"#");
         assert_eq!(run("copy-as-markdown-block", "code"), "```\ncode\n```");
         assert_eq!(run("copy-as-blockquote", "a\nb"), "> a\n> b");

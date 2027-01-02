@@ -136,7 +136,9 @@ impl App {
         // UE-364/366/370: trajectory, economics, and a proposed edit
         // transaction with provenance for every spine task.
         self.trajectory.observe(kind.slug());
-        self.run_economics.record_attempt(0, 0.0);
+        // UE-366: persist the attempt; tokens/cost are unknown at
+        // dispatch and join from trace/provider usage, never 0-as-data.
+        let _ = crate::core::ai_live_r39_agent::record_run_attempt(&root, kind.slug(), "root");
         let (changed, _) = self.ai_live_signals();
         if !changed.is_empty() {
             let tx = crate::core::edit_transactions::Transaction::new(
@@ -165,36 +167,21 @@ impl App {
     }
 
     pub(in crate::app) fn ai_menu_enrichment_list(&mut self) {
-        // UE-400: build the live enrichment request for current context.
-        let mut lines = Vec::new();
-        match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
+        // UE-220/UE-400: live enrichment round — cap from the
+        // ai_menu_cap setting, model risk ceiling read-only, any
+        // recorded reply for this fingerprint applied under
+        // dedupe/cap; risk labels audited per entry.
+        let lines = match self.ai_menu_context(crate::core::ai_menu::MenuOrigin::Editor) {
             Some(ctx) => {
                 let base = self.invented_ai_entries(crate::core::ai_menu::MenuOrigin::Editor);
-                lines.push(format!(
-                    "context fingerprint: {:016x}; {} heuristic entr(ies)",
-                    crate::core::ai_menu::context_fingerprint(&ctx),
-                    base.len()
-                ));
-                match crate::core::ai_menu::enrichment_request(
-                    &ctx,
-                    &base,
-                    12,
-                    crate::core::ai_menu::Risk::Edit,
-                ) {
-                    Some(req) => {
-                        lines.push(format!(
-                            "enrichment ready: cap {}, model may add at most {}, risk capped at edit",
-                            req.cap, req.max_model_entries
-                        ));
-                        lines.push("stale-context model replies are discarded wholesale".into());
-                    }
-                    None => lines.push("enrichment disabled by cap".into()),
-                }
+                let cap = usize::from(self.preferences.editor.ai_menu_cap);
+                let inputs = self.live_orchestration_inputs();
+                crate::core::ai_live_r39_agent::menu_enrichment_lines_live(
+                    &inputs, &ctx, &base, cap,
+                )
             }
-            None => {
-                lines.push("invented menus disabled or secret file — enrichment unavailable".into())
-            }
-        }
+            None => vec!["invented menus disabled or secret file — enrichment unavailable".into()],
+        };
         self.open_ai_lines(
             "✧ Invented-menu enrichment — live async path",
             "menu renders instantly; model entries merge under cap/risk/dedupe",
@@ -223,23 +210,6 @@ impl App {
     }
 
     // ---- UE round 23: AI improvements only (UE-441..UE-460) ----
-    pub(in crate::app) fn ai_changed_lines(
-        &self,
-        cap_files: usize,
-        cap_lines: usize,
-    ) -> Vec<(String, usize, String)> {
-        let (changed, _) = self.ai_live_signals();
-        let mut out = Vec::new();
-        for path in changed.iter().take(cap_files) {
-            if let Ok(text) = std::fs::read_to_string(self.explorer.root.join(path)) {
-                for (i, line) in text.lines().enumerate().take(cap_lines) {
-                    out.push((path.clone(), i + 1, line.to_string()));
-                }
-            }
-        }
-        out
-    }
-
     pub(in crate::app) fn ai_semantic_diff_risk_list(&mut self) {
         // UE-456: risk over the real git diff's added lines.
         let inputs = self.live_orchestration_inputs();
@@ -302,10 +272,12 @@ impl App {
     }
 
     pub(in crate::app) fn ai_stale_plan_list(&mut self) {
+        // UE-609: live plans vs recorded bases + HEAD + dirty buffers.
+        let inputs = self.live_orchestration_inputs();
         self.open_ai_lines(
             "🔀 Dual-Control Stale-Plan Rebase (RP-08)",
             "human edits rebase the plan; approvals bind to one diff",
-            crate::core::ai_sentinel::stale_plan_lines(&[]),
+            crate::core::ai_live_r40_governance::stale_plan_lines_live(&inputs),
         );
     }
 

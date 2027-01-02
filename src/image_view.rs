@@ -297,6 +297,59 @@ impl ImageView {
         self.cache = None;
         self.mipmap = None;
     }
+
+    /// UE-232 mouse drag pan, in display pixels. Desktop semantics:
+    /// `pan_x/pan_y` offset the image centre, so dragging right/down
+    /// moves the image with the pointer (`pan += delta`). The TUI
+    /// sampler treats pan as a viewport offset into the scaled image
+    /// and clamps it in `sample_grid`; a TUI drag must pass the
+    /// negated delta. Saturating, never wraps.
+    pub fn drag_pan(&mut self, dx: i32, dy: i32) {
+        self.pan_x = self.pan_x.saturating_add(dx);
+        self.pan_y = self.pan_y.saturating_add(dy);
+    }
+
+    /// UE-232 mouse-wheel zoom anchored at the pointer: step the
+    /// half-octave zoom by `d` while keeping the image point under
+    /// the anchor fixed on screen. `anchor` is the pointer offset
+    /// from the viewport centre in display pixels (the same centre
+    /// `pan_x/pan_y` offset). Unlike [`zoom_by`](Self::zoom_by) this
+    /// does not reset pan to zero — that reset is what made wheel
+    /// zoom jump. Returns false when the zoom clamp meant no step
+    /// happened (pan then stays untouched). From 1:1 mode the caller
+    /// should first convert via `zoom_at_size` semantics; here
+    /// actual-pixels is simply left, anchored at the same point.
+    pub fn zoom_anchored(&mut self, d: i8, anchor_x: i32, anchor_y: i32) -> bool {
+        let old_zoom = self.zoom;
+        let new_zoom = old_zoom.saturating_add(d).clamp(-12, 20);
+        if new_zoom == old_zoom && !self.actual_pixels {
+            return false;
+        }
+        // Display scale multiplies by 2^(step/2) per half-octave step.
+        // From actual-pixels the relative zoom restarts at fit (0), so
+        // the ratio is taken against the fit-relative scale the
+        // caller was painting; approximating it as the step ratio
+        // keeps the anchor approximately fixed rather than centred.
+        let ratio = 2_f64.powf(f64::from(new_zoom - old_zoom) / 2.0);
+        let anchor = |a: i32, pan: i32| -> i32 {
+            (f64::from(a) - (f64::from(a) - f64::from(pan)) * ratio).round() as i32
+        };
+        self.pan_x = anchor(anchor_x, self.pan_x);
+        self.pan_y = anchor(anchor_y, self.pan_y);
+        self.zoom = new_zoom;
+        self.actual_pixels = false;
+        true
+    }
+}
+
+/// UE-232 transparency checkerboard: true for the light square at
+/// display position (`x`, `y`) with `cell`-pixel squares. One
+/// definition for the TUI canvas (cell units) and the desktop paint
+/// (pixel units, clipped to the image rect) so alpha reads the same
+/// on both surfaces. `cell` 0 is treated as 1.
+pub fn checkerboard_light(x: i64, y: i64, cell: i64) -> bool {
+    let cell = cell.max(1);
+    (x.div_euclid(cell) + y.div_euclid(cell)) % 2 == 0
 }
 
 fn resize_premultiplied(
@@ -371,6 +424,37 @@ mod tests {
         // same 1:1 image occupies 80×20 samples — physically identical.
         let (pixels, scale) = image.sample_cells(100, 30, (10, 20), (2, 2));
         assert_eq!((pixels.dimensions(), scale), ((80, 20), 1.0));
+    }
+
+    #[test]
+    fn drag_pan_and_anchored_zoom_keep_the_anchor_point() {
+        let mut image = view(400, 200);
+        image.drag_pan(30, -12);
+        assert_eq!((image.pan_x, image.pan_y), (30, -12));
+        // Zoom in two half-octaves (scale x2) anchored at (100, 0):
+        // pan' = anchor - (anchor - pan) * 2 = 100 - 70*2 = -40, so
+        // the image point under the pointer stays under it.
+        assert!(image.zoom_anchored(2, 100, 0));
+        assert_eq!(image.zoom, 2);
+        assert_eq!((image.pan_x, image.pan_y), (-40, 24));
+        // Zooming back out at the same anchor restores the pan.
+        assert!(image.zoom_anchored(-2, 100, 0));
+        assert_eq!((image.pan_x, image.pan_y), (30, -12));
+        // At the clamp, no step and pan is untouched.
+        image.zoom = 20;
+        assert!(!image.zoom_anchored(1, 100, 0));
+        assert_eq!((image.pan_x, image.pan_y), (30, -12));
+    }
+
+    #[test]
+    fn checkerboard_alternates_by_cell() {
+        assert!(checkerboard_light(0, 0, 8));
+        assert!(!checkerboard_light(8, 0, 8));
+        assert!(!checkerboard_light(0, 8, 8));
+        assert!(checkerboard_light(8, 8, 8));
+        assert!(checkerboard_light(7, 7, 8), "same square");
+        assert!(!checkerboard_light(-1, 0, 8), "negative coords");
+        assert!(checkerboard_light(3, 3, 0), "cell 0 treated as 1");
     }
 
     #[test]
